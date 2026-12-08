@@ -1,0 +1,47 @@
+#pragma once
+// Застосунок nilka: власний LVGL-екран + група фокусу + обробка подій вводу.
+// Усі колбеки викликаються з LVGL-таску під ui::Lock — можна одразу lv_*.
+//
+// Життєвий цикл (керує AppManager):
+//   onCreate  — один раз: побудувати UI у content() / screen()
+//   onShow    — застосунок став верхнім (після відкриття або повернення з іншого)
+//   onHide    — поверх відкрили інший застосунок
+//   onDestroy — перед видаленням (екран і віджети ще живі)
+#include <lvgl.h>
+#include <nilka.h>
+
+#include "screen.h"
+
+namespace ui {
+
+class App {
+public:
+    explicit App(const char* name);
+    virtual ~App();
+    const char* name() const { return appName; }
+
+protected:
+    virtual void onCreate() {}
+    virtual void onShow() {}
+    virtual void onHide() {}
+    virtual void onDestroy() {}
+    // true — подію оброблено (далі не йде: ні в LVGL-фокус, ні в «назад» за замовчуванням)
+    virtual bool onEvent(const nilka::Event&) { return false; }
+
+    lv_obj_t* screen() const { return scr; }   // увесь екран
+    lv_obj_t* content() const { return body; } // контейнер у безпечній зоні
+    lv_group_t* group() const { return grp; }  // фокус-навігація (Rotate / стрілки, A = ENTER)
+    const Screen& display() const { return ui::screen(); }
+
+    void close(); // закрити цей застосунок (безпечно і з onEvent)
+
+private:
+    friend struct AppAccess; // доступ для AppManager (appmanager.cpp)
+    const char* appName;
+    lv_obj_t* scr = nullptr;
+    lv_obj_t* body = nullptr;
+    lv_group_t* grp = nullptr;
+    bool closing = false;
+};
+
+} // namespace ui

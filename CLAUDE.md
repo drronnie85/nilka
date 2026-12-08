@@ -35,28 +35,40 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `nilka::input` (`input.h/.cpp`) — уніфікований ввід для Knob і Лілки (ціль: та сама ОС на обох, НЕ порт Keira).
   Плата в `config.h` задає `NILKA_HAS_KEYS/ENCODER/TOUCH` (+ `NILKA_KEY_PINS` для кнопок), `NILKA_DISPLAY_ROUND`.
   Таск 10 мс опитує залізо -> черга `Event`: KeyDown/Up/Repeat, Rotate(delta), TouchDown/Move/Up, Gesture
-  (Tap, LongPress, Swipe*). Кожна подія має семантичну `Action`: Next/Prev (Rotate±, стрілки), Activate (Tap/A),
-  Back (SwipeDown/B), Menu (LongPress/Start). `caps()` — що є на пристрої.
-- `src/system/ui.*` — LVGL-порт: події вводу розбираються в LVGL-таску під Lock → `ui::setEventHandler`
-  (потім — AppManager); ENCODER-indev (`ui::encoderIndev()`) для lv_group, POINTER-indev з `input.touchState()`.
+  (Tap, LongPress, свайпи). Свайпи за зонами (відносно центру, ‰): From{Top,Bottom,Left,Right} — старт у крайовій
+  зоні (>550) і рух усередину; To{...} — старт у центрі (<350), кінець у крайовій; інакше Swipe{Up,...}.
+  `swipeDirection()` зводить усе до напрямку. Кожна подія має семантичну `Action`: Next/Prev (Rotate±, стрілки),
+  Activate (Tap/A), Back (FromTop / B), Menu (LongPress/Start). `caps()` — що є на пристрої.
+- `src/system/ui.*` — LVGL-порт: події вводу розбираються в LVGL-таску під Lock → `AppManager::dispatch`;
+  необроблені Rotate/стрілки/A -> ENCODER-indev (`ui::encoderIndev()`) для lv_group, POINTER-indev з `input.touchState()`.
   Інше: partial-буфери 360x40 у DMA RAM, byte-swap RGB565 у flush,
   окремий таск з `lv_timer_handler`, рекурсивний м'ютекс `ui::Lock` — будь-які lv_* ззовні тільки під ним.
+  Тема — lv_theme_default dark.
+- `src/system/screen.*` — `ui::screen()`: w/h, round, `safe` (на круглому — вписаний квадрат 254x254), caps.
+- `src/system/app.h` + `appmanager.*` — `ui::App`: власний lv-екран, `content()` (контейнер у safe-зоні),
+  `screen()` (весь екран), своя `lv_group` (віджети з onCreate додаються автоматично), колбеки
+  onCreate/onShow/onHide/onDestroy/onEvent(→bool). `AppManager`: стек, start(root)/open/close, анімації
+  відкриття OVER_TOP (новий виїжджає знизу поверх), закриття — за жестом (FromTop -> OUT_BOTTOM: застосунок
+  з'їжджає, під ним попередній; інші свайпи — у свій бік), кнопкою/close() — OUT_BOTTOM; подія -> верхній app, необроблений Back закриває його (корінь — ні). App видаляється
+  в LV_EVENT_DELETE свого екрана (після анімації), тож close() безпечний з onEvent/колбеків. Доступ до
+  приватного — через `struct AppAccess` (friend).
 - `nilka::os` (`os.h`) — шар ОС для спільного коду: millis/sleep/log/allocDma/startTask/RecursiveMutex/Queue.
   ESP: `os_esp.cpp`; ПК: `sim/sim_win32.cpp`. Спільний код (input, ui, застосунки) НЕ включає Arduino/FreeRTOS.
   ESP-файли SDK обгорнуті `#ifndef NILKA_SIM`. `keys.h/.cpp` — сирі кнопки (Лілка).
 - Симулятор (`lib/nilka/src/sim/`): Win32 GDI вікно реалізує display/backlight/touch/encoder/keys + os на std::thread.
   Миша = тач (на круглому — лише в колі), колесо = енкодер (вниз = +), стрілки/Z/X/C/V/Backspace/Space = кнопки
   (на Knob стрілки емулюють енкодер). `src/main.cpp`: `main()` під NILKA_SIM, `setup()/loop()` на ESP.
-- `src/apps/hello.*` — тестовий екран (дуга + число від енкодера, координати тачу).
+- `src/apps/demo.*` — HomeApp (корінь, кнопки), DialApp (дуга на весь екран, ADV_HITTEST), InfoApp (safe-рамка, події).
+  Шрифти Montserrat — лише латиниця (кирилиця — пізніше, свої шрифти).
 - `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
   на Xtensa він не потрібен, а асемблер падає на typedef із C-заголовків.
 
 ## Статус
 - Knob: дисплей, тач, енкодер (1 клац = 1 крок) перевірені на залізі. Жести — не перевірені.
+- AppManager: перевірено в симуляторі на обох профілях (відкриття, Back, фокус, свайп лише від краю).
 - Симулятор: збирається (MSVC, VS 2026 C++ workload) і малює обидва профілі коректно. run.ps1 — UTF-8 з BOM (PS 5.1).
 - Лілка: збирається; після додавання env користувач написав «працює» (на залізі не перевіряв сам). Параметри (ST7789 80 МГц mode 3, MADCTL 0xA0, X-офсет 20, INVON).
 
 ## Далі
-App/AppManager у стилі Keira на LVGL-екранах: життєвий цикл onCreate/onShow/onHide/onDestroy,
-події енкодера (Rotate ±n) і тачу; без кнопки: «відкрити» = тап, «назад» = свайп вниз.
-Потім круговий лаунчер з тактильно-подібною анімацією, налаштування, SD, Lua.
+Адаптивні компоненти (список/меню: карусель на круглому, список на прямокутному; заголовок; редактор значення;
+діалог), лаунчер на списку, налаштування (яскравість). Потім кирилиця, SD, Lua.

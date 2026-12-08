@@ -2,6 +2,8 @@
 
 #include <nilka.h>
 
+#include "appmanager.h"
+
 using nilka::os::RecursiveMutex;
 
 namespace ui {
@@ -15,7 +17,6 @@ RecursiveMutex* mtx = nullptr;
 lv_display_t* disp = nullptr;
 lv_indev_t* touchDev = nullptr;
 lv_indev_t* encDev = nullptr;
-EventHandler handler = nullptr;
 int32_t encDiff = 0;   // накопичене для LVGL encoder-indev
 bool encEnter = false; // A на Лілці = ENTER
 bool firstFrame = true;
@@ -52,10 +53,12 @@ void encReadCb(lv_indev_t*, lv_indev_data_t* data) {
     data->state = encEnter ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
-// Події вводу -> LVGL encoder-indev + обробник застосунку. Викликається під Lock.
+// Події вводу -> верхній застосунок; необроблене -> LVGL encoder-indev (фокус). Під Lock.
 void dispatchInput() {
     nilka::Event e;
     while (nilka::input.poll(e)) {
+        if (e.type == nilka::EventType::KeyUp && e.key == nilka::Key::A) encEnter = false;
+        if (AppManager::dispatch(e)) continue;
         switch (e.type) {
         case nilka::EventType::Rotate:
             encDiff += e.delta;
@@ -66,13 +69,9 @@ void dispatchInput() {
             else if (e.action == nilka::Action::Prev) encDiff--;
             else if (e.key == nilka::Key::A) encEnter = true;
             break;
-        case nilka::EventType::KeyUp:
-            if (e.key == nilka::Key::A) encEnter = false;
-            break;
         default:
             break;
         }
-        if (handler) handler(e);
     }
 }
 
@@ -104,6 +103,8 @@ void begin() {
     void* buf2 = nilka::os::allocDma(BUF_BYTES);
     lv_display_set_buffers(disp, buf1, buf2, BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flushCb);
+    lv_display_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x2E9BFF), lv_color_hex(0xFF9F2E), true,
+                                                     LV_FONT_DEFAULT));
     nilka::display.setFlushDoneCallback(flushDone, disp);
 
     touchDev = lv_indev_create();
@@ -126,9 +127,5 @@ void unlock() { mtx->unlock(); }
 lv_display_t* display() { return disp; }
 lv_indev_t* touchIndev() { return touchDev; }
 lv_indev_t* encoderIndev() { return encDev; }
-void setEventHandler(EventHandler h) {
-    Lock l;
-    handler = h;
-}
 
 } // namespace ui

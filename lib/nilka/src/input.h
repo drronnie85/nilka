@@ -7,7 +7,29 @@ namespace nilka {
 
 enum class Key : uint8_t { Up, Down, Left, Right, A, B, C, D, Select, Start, Count };
 
-enum class Gesture : uint8_t { Tap, LongPress, SwipeUp, SwipeDown, SwipeLeft, SwipeRight };
+// Свайпи класифікуються за тим, звідки і куди (координати відносно центру екрана, -1..+1):
+//   From*  — почався в крайовій зоні і йде всередину (FromTop = від верхнього краю вниз)
+//   To*    — почався в центрі і закінчився в крайовій зоні (ToTop = з центру до верхнього краю)
+//   Swipe* — усе інше (напрямок руху)
+enum class Gesture : uint8_t {
+    Tap,
+    LongPress,
+    SwipeUp,
+    SwipeDown,
+    SwipeLeft,
+    SwipeRight,
+    FromTop,
+    FromBottom,
+    FromLeft,
+    FromRight,
+    ToTop,
+    ToBottom,
+    ToLeft,
+    ToRight,
+};
+
+// Напрямок руху будь-якого свайпу (FromTop -> SwipeDown, ToTop -> SwipeUp, ...); Tap/LongPress — без змін
+Gesture swipeDirection(Gesture g);
 
 // Семантична дія — те, що цікавить більшість застосунків незалежно від заліза.
 enum class Action : uint8_t {
@@ -15,7 +37,7 @@ enum class Action : uint8_t {
     Next,     // Rotate+ / Down / Right      (count = скільки кроків)
     Prev,     // Rotate- / Up / Left
     Activate, // Tap / A
-    Back,     // SwipeDown / B
+    Back,     // FromTop / B
     Menu,     // LongPress / Start
 };
 

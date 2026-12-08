@@ -1,0 +1,149 @@
+#include "appmanager.h"
+
+#include <vector>
+
+#include "ui.h"
+
+namespace ui {
+
+namespace {
+
+constexpr uint32_t ANIM_MS = 220;
+
+std::vector<App*> stack;
+
+} // namespace
+
+// ---------------------------------------------------------------- App
+
+App::App(const char* name) : appName(name) {}
+
+App::~App() {
+    if (grp) lv_group_delete(grp);
+}
+
+void App::close() { AppManager::close(this); }
+
+// ---------------------------------------------------------------- AppManager
+
+namespace {
+
+void onScreenDeleted(lv_event_t* e) {
+    // Екран видалено (після анімації закриття) — тепер можна видалити і сам застосунок
+    delete static_cast<App*>(lv_event_get_user_data(e));
+}
+
+} // namespace
+
+struct AppAccess {
+    static void create(App* app) {
+        const Screen& s = screen();
+
+        app->scr = lv_obj_create(nullptr);
+        lv_obj_remove_flag(app->scr, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(app->scr, onScreenDeleted, LV_EVENT_DELETE, app);
+
+        app->body = lv_obj_create(app->scr);
+        lv_obj_remove_style_all(app->body);
+        lv_obj_set_pos(app->body, s.safe.x1, s.safe.y1);
+        lv_obj_set_size(app->body, s.safeW(), s.safeH());
+        lv_obj_remove_flag(app->body, LV_OBJ_FLAG_SCROLLABLE);
+
+        app->grp = lv_group_create();
+        lv_group_set_wrap(app->grp, true);
+
+        // Віджети, створені в onCreate, автоматично потрапляють у групу застосунку
+        lv_group_t* prev = lv_group_get_default();
+        lv_group_set_default(app->grp);
+        app->onCreate();
+        lv_group_set_default(prev);
+    }
+
+    static void show(App* app, lv_screen_load_anim_t anim, bool deletePrev) {
+        lv_indev_set_group(encoderIndev(), app->grp);
+        lv_screen_load_anim(app->scr, anim, ANIM_MS, 0, deletePrev);
+        app->onShow();
+    }
+
+    static void hide(App* app) { app->onHide(); }
+    static void destroy(App* app) { app->onDestroy(); }
+    static bool event(App* app, const nilka::Event& e) { return app->onEvent(e); }
+    static bool& closing(App* app) { return app->closing; }
+    static lv_obj_t* scr(App* app) { return app->scr; }
+};
+
+void AppManager::start(App* root) {
+    stack.push_back(root);
+    AppAccess::create(root);
+    AppAccess::show(root, LV_SCR_LOAD_ANIM_NONE, true); // видаляємо порожній стартовий екран LVGL
+}
+
+void AppManager::open(App* app) {
+    if (App* t = top()) AppAccess::hide(t);
+    stack.push_back(app);
+    AppAccess::create(app);
+    AppAccess::show(app, LV_SCR_LOAD_ANIM_OVER_TOP, false); // новий виїжджає знизу вгору поверх
+}
+
+void AppManager::close(App* app, lv_screen_load_anim_t anim) {
+    if (stack.size() <= 1 || stack.front() == app) return; // корінь не закриваємо
+    bool& closing = AppAccess::closing(app);
+    if (closing) return;
+    closing = true;
+
+    if (app == top()) {
+        AppAccess::hide(app);
+        AppAccess::destroy(app);
+        stack.pop_back();
+        // Повертаємось до попереднього; старий екран видалиться після анімації -> onScreenDeleted
+        AppAccess::show(top(), anim, true);
+        return;
+    }
+
+    // Не верхній — прибираємо мовчки
+    for (auto it = stack.begin(); it != stack.end(); ++it) {
+        if (*it == app) {
+            stack.erase(it);
+            break;
+        }
+    }
+    AppAccess::destroy(app);
+    lv_obj_delete_async(AppAccess::scr(app));
+}
+
+namespace {
+
+// Анімація закриття «за жестом»: застосунок їде туди, куди тягнули палець,
+// відкриваючи попередній екран під собою (OUT_*). Кнопка — дзеркально до відкриття (вниз).
+lv_screen_load_anim_t closeAnimFor(const nilka::Event& e) {
+    if (e.type != nilka::EventType::Gesture) return LV_SCR_LOAD_ANIM_OUT_BOTTOM;
+    switch (nilka::swipeDirection(e.gesture)) {
+    case nilka::Gesture::SwipeDown:
+        return LV_SCR_LOAD_ANIM_OUT_BOTTOM;
+    case nilka::Gesture::SwipeUp:
+        return LV_SCR_LOAD_ANIM_OUT_TOP;
+    case nilka::Gesture::SwipeLeft:
+        return LV_SCR_LOAD_ANIM_OUT_LEFT;
+    case nilka::Gesture::SwipeRight:
+        return LV_SCR_LOAD_ANIM_OUT_RIGHT;
+    default:
+        return LV_SCR_LOAD_ANIM_OUT_BOTTOM;
+    }
+}
+
+} // namespace
+
+App* AppManager::top() { return stack.empty() ? nullptr : stack.back(); }
+
+bool AppManager::dispatch(const nilka::Event& e) {
+    App* app = top();
+    if (!app) return false;
+    if (AppAccess::event(app, e)) return true;
+    if (e.action == nilka::Action::Back && stack.size() > 1) {
+        close(app, closeAnimFor(e));
+        return true;
+    }
+    return false;
+}
+
+} // namespace ui

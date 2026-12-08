@@ -23,9 +23,5 @@ lv_display_t* display();
 lv_indev_t* touchIndev();
 lv_indev_t* encoderIndev(); // ENCODER-indev для lv_group (Rotate / кнопки Лілки)
 
-// Обробник подій вводу. Викликається з LVGL-таску під Lock — можна одразу lv_*.
-// (Пізніше це робитиме AppManager, роздаючи події активному застосунку.)
-using EventHandler = void (*)(const nilka::Event&);
-void setEventHandler(EventHandler h);
 
 } // namespace ui

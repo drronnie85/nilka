@@ -1,7 +1,8 @@
-// nilka — точка входу. Поки що: залізо + LVGL + тестовий екран.
+// nilka — точка входу: залізо + LVGL + AppManager з кореневим застосунком.
 #include <nilka.h>
 
-#include "apps/hello.h"
+#include "apps/demo.h"
+#include "system/appmanager.h"
 #include "system/ui.h"
 
 namespace {
@@ -11,7 +12,7 @@ void startOs() {
     ui::begin();
 
     ui::Lock l;
-    helloCreate();
+    ui::AppManager::start(new HomeApp());
 }
 
 } // namespace
