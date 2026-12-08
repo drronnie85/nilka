@@ -1,0 +1,251 @@
+#include "input.h"
+#include "config.h"
+#include "encoder.h"
+#include "keys.h"
+#include "os.h"
+#include "touch.h"
+
+#include <stdlib.h>
+
+namespace nilka {
+
+extern Encoder encoder;
+extern Touch touch;
+extern Keys keys;
+
+namespace {
+
+constexpr uint32_t POLL_MS = 10;
+constexpr int QUEUE_LEN = 32;
+
+// Жести
+constexpr int MOVE_SLOP = 12;          // px: менше — ще «тап»
+constexpr int SWIPE_MIN = 50;          // px: мінімальна довжина свайпу
+constexpr uint32_t LONG_PRESS_MS = 600;
+
+// Кнопки
+constexpr uint32_t KEY_DEBOUNCE_MS = 10;
+constexpr uint32_t KEY_REPEAT_DELAY_MS = 400;
+constexpr uint32_t KEY_REPEAT_RATE_MS = 80;
+
+os::Queue* queue = nullptr;
+volatile uint32_t touchPacked = 0; // bit31 = pressed, [30:16] = x, [15:0] = y
+
+Action actionFor(const Event& e) {
+    switch (e.type) {
+    case EventType::Rotate:
+        return e.delta > 0 ? Action::Next : Action::Prev;
+    case EventType::KeyDown:
+    case EventType::KeyRepeat:
+        switch (e.key) {
+        case Key::Up:
+        case Key::Left:
+            return Action::Prev;
+        case Key::Down:
+        case Key::Right:
+            return Action::Next;
+        case Key::A:
+            return e.type == EventType::KeyDown ? Action::Activate : Action::None;
+        case Key::B:
+            return e.type == EventType::KeyDown ? Action::Back : Action::None;
+        case Key::Start:
+            return e.type == EventType::KeyDown ? Action::Menu : Action::None;
+        default:
+            return Action::None;
+        }
+    case EventType::Gesture:
+        switch (e.gesture) {
+        case Gesture::Tap:
+            return Action::Activate;
+        case Gesture::SwipeDown:
+            return Action::Back;
+        case Gesture::LongPress:
+            return Action::Menu;
+        default:
+            return Action::None;
+        }
+    default:
+        return Action::None;
+    }
+}
+
+void push(Event e) {
+    e.time = os::millis();
+    e.action = actionFor(e);
+    queue->send(&e); // черга повна — подію губимо, не блокуємо опитування
+}
+
+Event make(EventType t) {
+    Event e = {};
+    e.type = t;
+    return e;
+}
+
+#if NILKA_HAS_ENCODER
+void pollEncoder() {
+    const int32_t d = encoder.takeDelta();
+    if (!d) return;
+    Event e = make(EventType::Rotate);
+    e.delta = int16_t(d);
+    push(e);
+}
+#endif
+
+#if NILKA_HAS_TOUCH
+struct {
+    bool down = false;
+    bool moved = false;
+    bool longFired = false;
+    int16_t x0 = 0, y0 = 0, x = 0, y = 0;
+    uint32_t t0 = 0;
+} tp;
+
+void pollTouch() {
+    int16_t x, y;
+    const bool pressed = touch.read(x, y);
+    const uint32_t now = os::millis();
+
+    if (pressed) {
+        touchPacked = 0x80000000u | (uint32_t(x & 0x7FFF) << 16) | uint16_t(y);
+        if (!tp.down) {
+            tp = {};
+            tp.down = true;
+            tp.x0 = tp.x = x;
+            tp.y0 = tp.y = y;
+            tp.t0 = now;
+            Event e = make(EventType::TouchDown);
+            e.pt = {x, y};
+            push(e);
+            return;
+        }
+        if (abs(x - tp.x) >= 2 || abs(y - tp.y) >= 2) {
+            tp.x = x;
+            tp.y = y;
+            Event e = make(EventType::TouchMove);
+            e.pt = {x, y};
+            push(e);
+        }
+        if (abs(tp.x - tp.x0) > MOVE_SLOP || abs(tp.y - tp.y0) > MOVE_SLOP) tp.moved = true;
+        if (!tp.moved && !tp.longFired && now - tp.t0 >= LONG_PRESS_MS) {
+            tp.longFired = true;
+            Event e = make(EventType::Gesture);
+            e.gesture = Gesture::LongPress;
+            e.pt = {tp.x0, tp.y0};
+            push(e);
+        }
+        return;
+    }
+
+    touchPacked &= 0x7FFFFFFFu;
+    if (!tp.down) return;
+    tp.down = false;
+
+    Event up = make(EventType::TouchUp);
+    up.pt = {tp.x, tp.y};
+    push(up);
+
+    if (tp.longFired) return;
+    const int dx = tp.x - tp.x0, dy = tp.y - tp.y0;
+    Event g = make(EventType::Gesture);
+    g.pt = {tp.x0, tp.y0};
+    if (abs(dx) >= SWIPE_MIN || abs(dy) >= SWIPE_MIN) {
+        if (abs(dx) > abs(dy)) g.gesture = dx > 0 ? Gesture::SwipeRight : Gesture::SwipeLeft;
+        else g.gesture = dy > 0 ? Gesture::SwipeDown : Gesture::SwipeUp;
+        push(g);
+    } else if (!tp.moved) {
+        g.gesture = Gesture::Tap;
+        push(g);
+    }
+}
+#endif
+
+#if NILKA_HAS_KEYS
+struct {
+    bool pressed = false;
+    bool raw = false;
+    uint32_t changedAt = 0;
+    uint32_t nextRepeat = 0;
+} keyState[int(Key::Count)];
+
+bool repeats(Key k) { return k == Key::Up || k == Key::Down || k == Key::Left || k == Key::Right; }
+
+void pollKeys() {
+    const uint32_t now = os::millis();
+    for (int i = 0; i < int(Key::Count); i++) {
+        auto& s = keyState[i];
+        const bool raw = keys.pressed(i);
+        if (raw != s.raw) {
+            s.raw = raw;
+            s.changedAt = now;
+        }
+        const Key k = Key(i);
+        if (s.raw != s.pressed && now - s.changedAt >= KEY_DEBOUNCE_MS) {
+            s.pressed = s.raw;
+            s.nextRepeat = now + KEY_REPEAT_DELAY_MS;
+            Event e = make(s.pressed ? EventType::KeyDown : EventType::KeyUp);
+            e.key = k;
+            push(e);
+        } else if (s.pressed && repeats(k) && int32_t(now - s.nextRepeat) >= 0) {
+            s.nextRepeat = now + KEY_REPEAT_RATE_MS;
+            Event e = make(EventType::KeyRepeat);
+            e.key = k;
+            push(e);
+        }
+    }
+}
+#endif
+
+void inputTask(void*) {
+    for (;;) {
+        const uint32_t start = os::millis();
+#if NILKA_HAS_KEYS
+        pollKeys();
+#endif
+#if NILKA_HAS_ENCODER
+        pollEncoder();
+#endif
+#if NILKA_HAS_TOUCH
+        pollTouch();
+#endif
+        const uint32_t spent = os::millis() - start;
+        os::sleepMs(spent < POLL_MS ? POLL_MS - spent : 1);
+    }
+}
+
+} // namespace
+
+void Input::begin() {
+    queue = new os::Queue(sizeof(Event), QUEUE_LEN);
+    os::startTask("nilka_input", inputTask, nullptr, 4096, 3, 0);
+}
+
+uint8_t Input::caps() const {
+    return (NILKA_HAS_KEYS ? CapKeys : 0) | (NILKA_HAS_ENCODER ? CapEncoder : 0) |
+           (NILKA_HAS_TOUCH ? CapTouch : 0) | (NILKA_DISPLAY_ROUND ? CapRoundDisplay : 0);
+}
+
+bool Input::poll(Event& e) { return queue && queue->receive(&e); }
+
+bool Input::touchState(int16_t& x, int16_t& y) const {
+    const uint32_t v = touchPacked;
+    x = int16_t((v >> 16) & 0x7FFF);
+    y = int16_t(v & 0xFFFF);
+    return v & 0x80000000u;
+}
+
+const char* toString(EventType t) {
+    static const char* n[] = {"KeyDown", "KeyUp", "KeyRepeat", "Rotate", "TouchDown", "TouchMove", "TouchUp", "Gesture"};
+    return n[int(t)];
+}
+
+const char* toString(Gesture g) {
+    static const char* n[] = {"Tap", "LongPress", "SwipeUp", "SwipeDown", "SwipeLeft", "SwipeRight"};
+    return n[int(g)];
+}
+
+const char* toString(Action a) {
+    static const char* n[] = {"None", "Next", "Prev", "Activate", "Back", "Menu"};
+    return n[int(a)];
+}
+
+} // namespace nilka

@@ -1,0 +1,35 @@
+﻿# Збирає і запускає ПК-симулятор nilka.
+#   powershell -File sim/run.ps1 [knob|lilka|both] [-Zoom 2] [-NoRun]
+param(
+    [ValidateSet('knob', 'lilka', 'both')] [string]$Board = 'knob',
+    [int]$Zoom = 2,
+    [switch]$NoRun
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$build = Join-Path $root 'build\sim'
+
+# cmake з Visual Studio (C++ workload), якщо його немає в PATH
+$cmake = (Get-Command cmake -ErrorAction SilentlyContinue).Source
+if (-not $cmake) {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if (-not $vs) { throw 'Не знайдено Visual Studio з C++ workload (Desktop development with C++).' }
+    $cmake = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+    if (-not (Test-Path $cmake)) { throw "Немає cmake у VS: $cmake (компонент 'C++ CMake tools for Windows')." }
+}
+
+$targets = if ($Board -eq 'both') { @('knob', 'lilka') } else { @($Board) }
+
+& $cmake -S (Join-Path $root 'sim') -B $build | Out-Host
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+foreach ($t in $targets) {
+    & $cmake --build $build --config Release --target "nilka_sim_$t" | Out-Host
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
+
+if ($NoRun) { exit 0 }
+foreach ($t in $targets) {
+    $exe = Join-Path $build "Release\nilka_sim_$t.exe"
+    Start-Process -FilePath $exe -ArgumentList '--zoom', $Zoom
+}

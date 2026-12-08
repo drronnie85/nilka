@@ -1,0 +1,23 @@
+#pragma once
+// nilka SDK — апаратний шар (аналог lilka SDK). Без LVGL.
+#include "config.h"
+#include "display.h"
+#include "touch.h"
+#include "encoder.h"
+#include "input.h"
+#include "keys.h"
+#include "os.h"
+
+namespace nilka {
+
+extern Display display;
+extern Backlight backlight;
+extern Touch touch;
+extern Encoder encoder;
+extern Keys keys;
+extern Input input;
+
+// Ініціалізує все залізо. maxTransferBytes — найбільший шматок кадру за один flush.
+void begin(size_t maxTransferBytes = NILKA_DISPLAY_WIDTH * 40 * 2);
+
+} // namespace nilka

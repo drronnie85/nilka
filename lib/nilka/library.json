@@ -1,0 +1,7 @@
+{
+  "name": "nilka",
+  "version": "0.1.0",
+  "description": "nilka SDK: hardware layer for JC3636K518 knob (ST77916 QSPI, CST816, encoder)",
+  "frameworks": "arduino",
+  "platforms": "espressif32"
+}

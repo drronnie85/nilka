@@ -1,0 +1,96 @@
+#include "display.h"
+#include "config.h"
+
+#if NILKA_DISPLAY_ST7789 && !defined(NILKA_SIM)
+// ST7789 по звичайному SPI з DC-піном (Лілка v2). Init — стандартна послідовність з даташиту.
+
+#include <Arduino.h>
+#include <driver/gpio.h>
+#include <driver/spi_master.h>
+#include <esp_lcd_panel_io.h>
+
+namespace nilka {
+
+namespace {
+
+constexpr spi_host_device_t LCD_HOST = SPI2_HOST;
+
+esp_lcd_panel_io_handle_t io = nullptr;
+Display::FlushDoneCb flushDoneCb = nullptr;
+void* flushDoneCtx = nullptr;
+
+bool IRAM_ATTR onColorTransDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void*) {
+    if (flushDoneCb) flushDoneCb(flushDoneCtx);
+    return false;
+}
+
+} // namespace
+
+void Display::writeCmd(uint8_t cmd, const uint8_t* data, size_t len) {
+    esp_lcd_panel_io_tx_param(io, cmd, data, len);
+}
+
+void Display::begin(size_t maxTransferBytes) {
+    spi_bus_config_t bus = {};
+    bus.sclk_io_num = NILKA_LCD_SCK;
+    bus.mosi_io_num = NILKA_LCD_MOSI;
+    bus.miso_io_num = NILKA_LCD_MISO;
+    bus.quadwp_io_num = -1;
+    bus.quadhd_io_num = -1;
+    bus.max_transfer_sz = maxTransferBytes;
+    ESP_ERROR_CHECK(spi_bus_initialize(LCD_HOST, &bus, SPI_DMA_CH_AUTO));
+
+    esp_lcd_panel_io_spi_config_t cfg = {};
+    cfg.cs_gpio_num = (gpio_num_t)NILKA_LCD_CS;
+    cfg.dc_gpio_num = (gpio_num_t)NILKA_LCD_DC;
+    cfg.spi_mode = NILKA_LCD_SPI_MODE;
+    cfg.pclk_hz = NILKA_LCD_FREQ_HZ;
+    cfg.trans_queue_depth = 10;
+    cfg.on_color_trans_done = onColorTransDone;
+    cfg.lcd_cmd_bits = 8;
+    cfg.lcd_param_bits = 8;
+    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)LCD_HOST, &cfg, &io));
+
+#if NILKA_LCD_RST >= 0
+    pinMode(NILKA_LCD_RST, OUTPUT);
+    digitalWrite(NILKA_LCD_RST, LOW);
+    delay(10);
+    digitalWrite(NILKA_LCD_RST, HIGH);
+    delay(120);
+#endif
+
+    const uint8_t colmod = 0x55; // RGB565
+    const uint8_t madctl = NILKA_LCD_MADCTL;
+    writeCmd(0x01, nullptr, 0); // SWRESET
+    delay(150);
+    writeCmd(0x11, nullptr, 0); // SLPOUT
+    delay(120);
+    writeCmd(0x3A, &colmod, 1); // COLMOD
+    writeCmd(0x36, &madctl, 1); // MADCTL
+    writeCmd(0x21, nullptr, 0); // INVON (IPS-панель)
+    writeCmd(0x13, nullptr, 0); // NORON
+    writeCmd(0x29, nullptr, 0); // DISPON
+    delay(20);
+}
+
+void Display::setFlushDoneCallback(FlushDoneCb cb, void* ctx) {
+    flushDoneCtx = ctx;
+    flushDoneCb = cb;
+}
+
+void Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
+    x1 += NILKA_LCD_X_OFFSET;
+    x2 += NILKA_LCD_X_OFFSET;
+    y1 += NILKA_LCD_Y_OFFSET;
+    y2 += NILKA_LCD_Y_OFFSET;
+    const uint8_t caset[4] = {uint8_t(x1 >> 8), uint8_t(x1), uint8_t(x2 >> 8), uint8_t(x2)};
+    const uint8_t raset[4] = {uint8_t(y1 >> 8), uint8_t(y1), uint8_t(y2 >> 8), uint8_t(y2)};
+    writeCmd(0x2A, caset, 4);
+    writeCmd(0x2B, raset, 4);
+    const size_t bytes = size_t(x2 - x1 + 1) * size_t(y2 - y1 + 1) * 2;
+    esp_lcd_panel_io_tx_color(io, 0x2C, pixels, bytes);
+}
+
+} // namespace nilka
+
+#endif // NILKA_DISPLAY_ST7789
