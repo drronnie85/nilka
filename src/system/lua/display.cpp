@@ -14,11 +14,15 @@
 //   display.render()                               — показати кадр (задній буфер -> екран)
 //
 // Перший виклик відкриває застосунок-полотно поверх поточного. Два буфери кадру в PSRAM (os::allocFrame) у форматі
-// RGB565_SWAPPED — порядок байт панелі, тож кадр іде в дисплей DMA прямо з PSRAM, без копіювання процесором.
-// Скрипт малює в задній; render() міняє буфери місцями, і таск-відправник передає передній (ui::pushFrame), поки
-// скрипт малює наступний кадр; якщо полотно не на екрані — передній показує lv_canvas через LVGL. Back закриває
-// полотно і зупиняє скрипт;
-// завершення скрипта закриває полотно (__gc у lua_close).
+// RGB565_SWAPPED — порядок байт панелі (передача — лише memcpy). Скрипт малює в задній; render() міняє буфери
+// місцями, і таск-відправник передає передній (ui::pushFrame), поки скрипт малює наступний кадр; якщо полотно не на
+// екрані — передній показує lv_canvas через LVGL. Back закриває полотно і зупиняє скрипт; завершення скрипта
+// закриває полотно (__gc у lua_close).
+//
+// Дельта («брудні прямокутники»): кожен буфер пам'ятає колір фону (останній clear) і рамку «чорнила» — усе, що
+// намальовано поверх фону. clear тим самим кольором чистить лише чорнило; лінива копія після обміну — лише чорнило
+// обох буферів; render передає лише рамку чорнила нового кадру разом із показаним (щоб стерти старе). Інший фон,
+// невдала передача (полотно було перекрите) — повний кадр.
 //
 // Малювання — через LVGL (lv_canvas_init_layer на прихованому canvas заднього буфера) під ui::Lock;
 // pixel/clear — напряму в буфер (LVGL пише в нього лише всередині наших викликів).
@@ -27,6 +31,7 @@
 #include <atomic>
 #include <memory>
 #include <new>
+#include <utility>
 
 #include <lua.hpp>
 
@@ -40,6 +45,29 @@ namespace {
 
 char KEY; // реєстр: userdata зі станом полотна
 
+constexpr lv_area_t NONE = {0, 0, -1, -1}; // порожня рамка
+
+bool isEmpty(const lv_area_t& a) {
+    return a.x1 > a.x2 || a.y1 > a.y2;
+}
+
+lv_area_t join(const lv_area_t& a, const lv_area_t& b) {
+    if (isEmpty(a))
+        return b;
+    if (isEmpty(b))
+        return a;
+    return {LV_MIN(a.x1, b.x1), LV_MIN(a.y1, b.y1), LV_MAX(a.x2, b.x2), LV_MAX(a.y2, b.y2)};
+}
+
+// Обрізати до екрана w x h
+lv_area_t clip(lv_area_t a, int32_t w, int32_t h) {
+    a.x1 = LV_MAX(a.x1, 0);
+    a.y1 = LV_MAX(a.y1, 0);
+    a.x2 = LV_MIN(a.x2, w - 1);
+    a.y2 = LV_MIN(a.y2, h - 1);
+    return a;
+}
+
 struct Canvas {
     int32_t w = 0, h = 0;
     uint16_t* backMem = nullptr; // сюди малює скрипт
@@ -52,6 +80,11 @@ struct Canvas {
     bool stale = false;
     std::atomic<bool> quit{false}; // зупинити таск-відправник
     std::atomic<uint32_t> pushMs{0}; // скільки тривала остання передача (для nilka.show_fps)
+    // Дельта (поля — лише з потоку скрипта; pushArea читає відправник після pushing = true)
+    int32_t backBg = 0, frontBg = 0, shownBg = -1; // фон буфера (значення пікселя), -1 — невідомо
+    lv_area_t backInk = NONE, frontInk = NONE, shownInk = NONE; // рамки чорнила; shown — кадр на екрані
+    lv_area_t pushArea{}; // що передати
+    std::atomic<bool> forceFull{true}; // наступна передача — повний кадр (перша, або після невдалої)
     // Поля нижче — лише під ui::Lock
     lv_obj_t* back = nullptr;
     lv_obj_t* front = nullptr;
@@ -120,6 +153,7 @@ void pusher(void* p) {
             continue;
         }
         const uint32_t t0 = nilka::os::millis();
+        const lv_area_t a = c->pushArea;
         lv_obj_t* scr;
         bool closed;
         {
@@ -128,7 +162,8 @@ void pusher(void* p) {
             scr = c->scr;
         }
         // Полотно не на екрані (анімація, діалог зверху) — хай LVGL перемалює canvas сам
-        if (!closed && !ui::pushFrame(scr, c->frontMem)) {
+        if (!closed && !ui::pushFrame(scr, c->frontMem, a)) {
+            c->forceFull = true; // на екрані те, що намалював LVGL — наступного разу весь кадр
             ui::Lock lock;
             if (!c->closed)
                 lv_obj_invalidate(c->front);
@@ -208,14 +243,41 @@ Canvas* canvas(lua_State* L) {
     return c;
 }
 
-// Полотно для малювання поверх наявного: якщо буфери щойно поміняли — відновити останній кадр
+// Скопіювати прямокутник a з src у dst (обидва — повний кадр w x h)
+void copyArea(Canvas* c, uint16_t* dst, const uint16_t* src, const lv_area_t& a) {
+    const size_t n = size_t(a.x2 - a.x1 + 1) * 2;
+    for (int32_t y = a.y1; y <= a.y2; y++)
+        memcpy(dst + size_t(y) * c->w + a.x1, src + size_t(y) * c->w + a.x1, n);
+}
+
+// Полотно для малювання поверх наявного: якщо буфери щойно поміняли — відновити в задньому останній кадр
+// (frontMem відправник лише читає — копіювати можна паралельно). Відрізняються вони лише чорнилом обох.
 Canvas* target(lua_State* L) {
     Canvas* c = canvas(L);
     if (c->stale) {
-        memcpy(c->backMem, c->frontMem, c->bytes()); // frontMem відправник лише читає — копіювати можна паралельно
+        if (c->backBg >= 0 && c->backBg == c->frontBg) {
+            const lv_area_t a = join(c->backInk, c->frontInk);
+            if (!isEmpty(a))
+                copyArea(c, c->backMem, c->frontMem, a);
+        } else {
+            memcpy(c->backMem, c->frontMem, c->bytes());
+        }
+        c->backBg = c->frontBg;
+        c->backInk = c->frontInk;
         c->stale = false;
     }
     return c;
+}
+
+// Позначити чорнило (з запасом на згладжування)
+void ink(Canvas* c, lv_area_t a, int32_t margin = 2) {
+    a.x1 -= margin;
+    a.y1 -= margin;
+    a.x2 += margin;
+    a.y2 += margin;
+    a = clip(a, c->w, c->h);
+    if (!isEmpty(a))
+        c->backInk = join(c->backInk, a);
 }
 
 // Піксель у форматі буфера (RGB565_SWAPPED — порядок байт панелі)
@@ -270,15 +332,29 @@ int d_rgb(lua_State* L) {
 int d_clear(lua_State* L) {
     const uint16_t v = px565(lua_isnoneornil(L, 1) ? lv_color_black() : color(L, 1));
     Canvas* c = canvas(L);
-    c->stale = false; // усе одно заливаємо весь буфер
-    const size_t n = size_t(c->w) * size_t(c->h);
-    // по 2 пікселі за запис (буфер вирівняний, w*h парне для наших екранів)
-    uint32_t* p = reinterpret_cast<uint32_t*>(c->backMem);
-    const uint32_t v2 = uint32_t(v) | (uint32_t(v) << 16);
-    for (size_t i = 0; i < n / 2; i++)
-        p[i] = v2;
-    if (n & 1)
-        c->backMem[n - 1] = v;
+    c->stale = false; // задній усе одно заливаємо — копія не потрібна
+    if (c->backBg == int32_t(v)) {
+        // Той самий фон — стерти лише чорнило
+        const lv_area_t& a = c->backInk;
+        if (!isEmpty(a)) {
+            for (int32_t y = a.y1; y <= a.y2; y++) {
+                uint16_t* p = c->backMem + size_t(y) * c->w;
+                for (int32_t x = a.x1; x <= a.x2; x++)
+                    p[x] = v;
+            }
+        }
+    } else {
+        const size_t n = size_t(c->w) * size_t(c->h);
+        // по 2 пікселі за запис (буфер вирівняний, w*h парне для наших екранів)
+        uint32_t* p = reinterpret_cast<uint32_t*>(c->backMem);
+        const uint32_t v2 = uint32_t(v) | (uint32_t(v) << 16);
+        for (size_t i = 0; i < n / 2; i++)
+            p[i] = v2;
+        if (n & 1)
+            c->backMem[n - 1] = v;
+        c->backBg = v;
+    }
+    c->backInk = NONE;
     return 0;
 }
 
@@ -286,8 +362,10 @@ int d_pixel(lua_State* L) {
     const lua_Integer x = luaL_checkinteger(L, 1), y = luaL_checkinteger(L, 2);
     const uint16_t v = px565(color(L, 3));
     Canvas* c = target(L);
-    if (x >= 0 && y >= 0 && x < c->w && y < c->h)
+    if (x >= 0 && y >= 0 && x < c->w && y < c->h) {
         c->backMem[y * c->w + x] = v;
+        ink(c, {int32_t(x), int32_t(y), int32_t(x), int32_t(y)}, 0);
+    }
     return 0;
 }
 
@@ -301,7 +379,9 @@ int d_line(lua_State* L) {
     d.color = color(L, 5);
     d.width = int32_t(luaL_optinteger(L, 6, 1));
     d.round_start = d.round_end = d.width > 2;
-    draw(target(L), [&](lv_layer_t* l) {
+    Canvas* c = target(L);
+    ink(c, {int32_t(LV_MIN(d.p1.x, d.p2.x)), int32_t(LV_MIN(d.p1.y, d.p2.y)), int32_t(LV_MAX(d.p1.x, d.p2.x)) + 1, int32_t(LV_MAX(d.p1.y, d.p2.y)) + 1}, d.width / 2 + 2);
+    draw(c, [&](lv_layer_t* l) {
         lv_draw_line(l, &d);
     });
     return 0;
@@ -322,7 +402,9 @@ int rectImpl(lua_State* L, bool fill) {
         d.border_width = 1;
         d.border_opa = LV_OPA_COVER;
     }
-    draw(target(L), [&](lv_layer_t* l) {
+    Canvas* c = target(L);
+    ink(c, a);
+    draw(c, [&](lv_layer_t* l) {
         lv_draw_rect(l, &d, &a);
     });
     return 0;
@@ -352,7 +434,9 @@ int circleImpl(lua_State* L, bool fill) {
         d.border_width = 1;
         d.border_opa = LV_OPA_COVER;
     }
-    draw(target(L), [&](lv_layer_t* l) {
+    Canvas* c = target(L);
+    ink(c, a);
+    draw(c, [&](lv_layer_t* l) {
         lv_draw_rect(l, &d, &a);
     });
     return 0;
@@ -376,7 +460,9 @@ int d_arc(lua_State* L) {
     d.end_angle = lv_value_precise_t(luaL_checknumber(L, 5));
     d.color = color(L, 6);
     d.width = int32_t(luaL_optinteger(L, 7, 1));
-    draw(target(L), [&](lv_layer_t* l) {
+    Canvas* c = target(L);
+    ink(c, area(d.center.x - d.radius, d.center.y - d.radius, 2 * d.radius + 1, 2 * d.radius + 1));
+    draw(c, [&](lv_layer_t* l) {
         lv_draw_arc(l, &d);
     });
     return 0;
@@ -409,7 +495,9 @@ int d_text(lua_State* L) {
     d.font = f;
     d.color = col;
     d.align = align == 1 ? LV_TEXT_ALIGN_CENTER : align == 2 ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT;
-    draw(target(L), [&](lv_layer_t* l) {
+    Canvas* c = target(L);
+    ink(c, a);
+    draw(c, [&](lv_layer_t* l) {
         lv_draw_label(l, &d, &a);
     });
     return 0;
@@ -441,7 +529,11 @@ int d_render(lua_State* L) {
             return luaL_error(L, "interrupted");
         nilka::os::sleepMs(1);
     }
-    if (!c->stale) { // stale — нічого не малювали після попереднього render(): кадр той самий, лише передати ще раз
+    if (c->stale) {
+        // Нічого не малювали після попереднього render(): кадр той самий — передавати нічого (хіба весь, якщо треба)
+        if (!c->forceFull)
+            return 0;
+    } else {
         uint16_t* t = c->frontMem;
         c->frontMem = c->backMem;
         c->backMem = t;
@@ -456,8 +548,17 @@ int d_render(lua_State* L) {
             lv_image_cache_drop(&c->frontBuf);
             lv_image_cache_drop(&c->backBuf);
         }
+        std::swap(c->frontBg, c->backBg);
+        std::swap(c->frontInk, c->backInk);
         c->stale = true;
     }
+    // Що змінилось на екрані: чорнило нового кадру і показаного (там, де було старе, тепер фон)
+    const bool full = c->forceFull.exchange(false) || c->frontBg < 0 || c->frontBg != c->shownBg;
+    c->pushArea = full ? lv_area_t{0, 0, c->w - 1, c->h - 1} : join(c->frontInk, c->shownInk);
+    c->shownBg = c->frontBg;
+    c->shownInk = c->frontInk;
+    if (isEmpty(c->pushArea))
+        return 0; // кадр нічим не відрізняється від показаного
     c->pushing = true;
     return 0;
 }

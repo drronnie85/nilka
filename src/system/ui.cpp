@@ -133,18 +133,25 @@ bool waitPending(int n) {
     return true;
 }
 
-// Шматками по BUF_LINES через буфери LVGL (внутрішня DMA-RAM; LVGL зараз стоїть): копія одного шматка
-// перекривається з передачею попереднього.
-void pushCopy(const void* px) {
-    const auto* src = static_cast<const uint8_t*>(px);
+// Прямокутник a (у межах екрана) шматками через буфери LVGL (внутрішня DMA-RAM; LVGL зараз стоїть): у буфер
+// вміщається BUF_LINES повних рядків — вужчих більше. Копія шматка перекривається з передачею попереднього.
+void pushCopy(const void* px, lv_area_t a) {
+    // Парні межі по x — про всяк випадок для контролера (зайві пікселі беремо з того ж кадру)
+    a.x1 &= ~1;
+    a.x2 = LV_MIN(a.x2 | 1, NILKA_DISPLAY_WIDTH - 1);
+    const int32_t w = a.x2 - a.x1 + 1;
+    const int32_t perChunk = int32_t(BUF_BYTES / (size_t(w) * 2));
+    const auto* src = static_cast<const uint16_t*>(px);
     pending = 0;
-    for (int y = 0, k = 0; y < NILKA_DISPLAY_HEIGHT; y += BUF_LINES, k++) {
-        const int rows = LV_MIN(BUF_LINES, NILKA_DISPLAY_HEIGHT - y);
+    for (int32_t y = a.y1, k = 0; y <= a.y2; y += perChunk, k++) {
+        const int32_t rows = LV_MIN(perChunk, a.y2 - y + 1);
         if (!waitPending(1)) // буфер k&1 звільниться, коли завершиться передача k-2
             break;
-        memcpy(bufs[k & 1], src + size_t(y) * NILKA_DISPLAY_WIDTH * 2, size_t(rows) * NILKA_DISPLAY_WIDTH * 2);
+        auto* dst = static_cast<uint16_t*>(bufs[k & 1]);
+        for (int32_t r = 0; r < rows; r++)
+            memcpy(dst + size_t(r) * w, src + size_t(y + r) * NILKA_DISPLAY_WIDTH + a.x1, size_t(w) * 2);
         pending++;
-        if (!nilka::display.drawBitmap(0, y, NILKA_DISPLAY_WIDTH - 1, y + rows - 1, bufs[k & 1]))
+        if (!nilka::display.drawBitmap(a.x1, y, a.x2, y + rows - 1, dst))
             pending--;
     }
     if (!waitPending(0)) {
@@ -153,7 +160,7 @@ void pushCopy(const void* px) {
     }
 }
 
-bool pushFrame(lv_obj_t* scr, const void* px) {
+bool pushFrame(lv_obj_t* scr, const void* px, const lv_area_t& area) {
     {
         Lock l;
         // Лише коли екран уже показаний і не анімується — інакше LVGL малює щось інше
@@ -164,7 +171,7 @@ bool pushFrame(lv_obj_t* scr, const void* px) {
         direct = true; // з цього моменту flushCb LVGL чекає; Lock відпускаємо — Lua малює далі
     }
     // Не DMA прямо з PSRAM (psram_dma_direct): PSRAM не встигає за QSPI -> "DMA TX underflow" і зламана шина
-    pushCopy(px);
+    pushCopy(px, area);
     direct = false;
     return true;
 }

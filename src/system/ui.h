@@ -33,10 +33,10 @@ lv_indev_t* encoderIndev(); // ENCODER-indev для lv_group (Rotate / кноп�
 // (відкрити/закрити застосунок) з колбеків його ж віджетів. Викликати з LVGL-таску або під Lock.
 void post(std::function<void()> fn);
 
-// Показати повноекранний кадр повз рендер LVGL (копіювання шматками у внутрішні DMA-буфери). px — RGB565 у порядку байт панелі
-// (LV_COLOR_FORMAT_RGB565_SWAPPED), розмір дисплея, з os::allocFrame (PSRAM).
+// Показати кадр повз рендер LVGL (копіювання шматками у внутрішні DMA-буфери). px — повний кадр розміру дисплея,
+// RGB565 у порядку байт панелі (LV_COLOR_FORMAT_RGB565_SWAPPED); передається лише прямокутник area (включно).
 // Лише якщо scr — активний екран без анімації; інакше false (тоді — lv_obj_invalidate). Блокує до кінця передачі,
 // але ui::Lock тримає лише на початку — викликати з окремого таску, паралельно з малюванням.
-bool pushFrame(lv_obj_t* scr, const void* px);
+bool pushFrame(lv_obj_t* scr, const void* px, const lv_area_t& area);
 
 } // namespace ui

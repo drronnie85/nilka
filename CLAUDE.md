@@ -112,6 +112,11 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   подвійна буферизація; без перестановки байт — кадр уже swapped). DMA прямо з PSRAM (`psram_dma_direct`) ПРОБУВАЛИ:
   "E spi_master: DMA TX underflow" — PSRAM не встигає за QSPI, шина ламається. Не повертатись.
   Max transfer — 40 рядків (межа GPSPI ~32 КБ). pushFrame — тайм-аут 500 мс.
+  Дельта: кожен буфер пам'ятає фон (останній clear) і рамку «чорнила» (усе поверх фону, з запасом 2 px); clear тим
+  самим кольором стирає лише чорнило, лінива копія — лише чорнило обох буферів, render передає join(чорнило кадру,
+  чорнило показаного) — `ui::pushFrame(scr, px, area)`. Інший фон / невдала передача (forceFull) — повний кадр.
+  Кадр без змін не передається.
+  З дельтою (bounce): fps=30 -> 30 d13 r2 p7-9; fps=60 -> 48-52 d17-20 r2 p13.
   show_fps: fps, u/d/r — update/draw/render, p — передача (мс). Вузьке місце — пропускна здатність PSRAM (кадр 260 КБ):
   синхронно 23 fps d23 r20; асинхронно з memcpy 23 fps d20 r22 p29 (таски заважали один одному через PSRAM).
   З обміном буферів: 30 fps (стеля nilka.fps) d16 r2 p22; з fps=60: 33 fps d20 r10 p30 (знову ділять PSRAM).
