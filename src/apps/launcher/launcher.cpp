@@ -1,9 +1,8 @@
 #include "launcher.h"
 
-#include "apps/demos/dial/dial.h"
-#include "apps/demos/list/list.h"
-#include "apps/tests/screeninfo/screeninfo.h"
-#include "apps/wificonfig/wificonfig.h"
+#include "apps/about/about.h"
+#include "apps/filemanager/filemanager.h"
+#include "apps/settings/settings.h"
 #include "system/appmanager.h"
 
 namespace {
@@ -21,10 +20,9 @@ ui::App* make() {
 
 // Застосунки лаунчера (Montserrat — лише латиниця, тож назви поки англійською)
 const Entry entries[] = {
-    {LV_SYMBOL_WIFI, "WiFi", make<WiFiConfigApp>},
-    {LV_SYMBOL_REFRESH, "Dial", make<DialApp>},
-    {LV_SYMBOL_LIST, "List", make<ListApp>},
-    {LV_SYMBOL_SETTINGS, "Screen", make<ScreenInfoApp>},
+    {LV_SYMBOL_DIRECTORY, "Files", make<FileManagerApp>},
+    {LV_SYMBOL_SETTINGS, "Settings", makeSettingsApp},
+    {LV_SYMBOL_HOME, "About", makeAboutApp},
 };
 
 } // namespace

@@ -60,7 +60,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   центр = activate, сусід = select; анімація ease_out 180 мс); прямокутний — вертикальний список з підсвіткою
   (колір primary теми), scroll_to_view, тап = activate. `handle(e)` — Next/Prev/Activate з енкодера/кнопок
   (жести ігнорує: тач обробляє саме меню). Мітки — `fitLabel()`: ширина за текстом, а якщо не влазить —
-  фіксована + LONG_DOT (LONG_DOT без фіксованої ширини LVGL обрізає до самих «...»). Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
+  фіксована + LONG_DOT (LONG_DOT без фіксованої ширини LVGL обрізає до самих «...»). `setBack(cb)` — пункт ".." першим (у всіх меню, крім кореня);
+  публічні індекси його не враховують (selected() == -1 на ".."), вибір за замовчуванням — перший власний пункт.
+  Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
   видаляє анімацію (LVGL-об'єкти видаляє екран).
 - `nilka::os` (`os.h`) — шар ОС для спільного коду: millis/sleep/log/allocDma/startTask/RecursiveMutex/Queue.
   ESP: `os_esp.cpp`; ПК: `sim/sim_win32.cpp`. Спільний код (input, ui, застосунки) НЕ включає Arduino/FreeRTOS.
@@ -72,12 +74,23 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `nilka::wifi` (`wifi_sta.h` — НЕ `wifi.h`: на Windows `<WiFi.h>` підхоплював би наш файл) — радіо, асинхронний скан,
   connect, State/Error. ESP: `wifi_esp.cpp` (Arduino WiFi, autoReconnect вимкнено, persistent(false)); sim: `sim/sim_wifi.cpp`
   (вигадані мережі; "nilka-home" пароль "password", "Coffee Free" відкрита, інші — Wrong password).
+- `nilka::fs` (`filesystem.h` — НЕ `fs.h`: колізія з `<FS.h>` на Windows) — "/flash" (LittleFS, розділ "spiffs",
+  форматується при збої) і "/sd" (FAT через esp_vfs_fat). TF на Knob: SDMMC 4-bit CLK4 CMD3 D0 5 D1 6 D2 42 D3 2
+  (схеми V1/V2 однакові; вендорський pincfg.h бреше). Лілка: SDSPI на шині дисплея SPI2, CS 16 (шину ініціалізує дисплей,
+  тому fs::begin() — в кінці nilka::begin()). API: list/stat/open/remove/mkdir/rename/info/mountSd, шляхи «пристроєві»,
+  `native()` для fopen/LVGL. ESP — POSIX/VFS; sim — std::filesystem у `nilka_fs/{flash,sd}`.
 - `src/services/network` — сервіс: пам'ятає enabled і паролі (prefs "wifi": `p<FNV-хеш SSID>`, `last`), зберігає пароль
   після успішного підключення, автопідключення до last з backoff 5..60 с; `holdAutoConnect()` — поки відкриті налаштування.
 - `ui::post(fn)` (`ui.h`) — виконати наступним циклом LVGL; для open/close з колбеків віджетів екрана, що видаляється.
 - `src/system/dialogs/textinput.*` — `ui::TextInput` (App): круглий — кільце символів (енкодер + тап, сторінки abc/ABC/123/#+=),
   прямокутний — lv_buttonmatrix з 2D-навігацією стрілками (A — натиснути, B — стерти, Select — сторінка, Start — OK).
-- Застосунки: `apps/wificonfig` (вкл/викл, скан, підключення, деталі/забути — довгий тап / Start), `apps/launcher` (LauncherApp — корінь, таблиця `entries` {icon, name, factory} -> Menu),
+- `ui::MenuApp` (`system/menuapp.*`) — застосунок-меню: title + add(icon, text, cb) до відкриття, ".." автоматично;
+  пункти без cb — рядки інформації. `opener<T>()` — колбек «відкрити T». Версія ОС — `system/version.h`.
+- `nilka::sys::info()` (`sysinfo.h`) — чип, ядра/МГц, flash/PSRAM, вільна RAM, MAC; `NILKA_BOARD_TITLE` у boards/*.h.
+- Лаунчер (корінь): Files, Settings (MenuApp: WiFi), About (MenuApp: Program / Board — сторінки будуються при відкритті).
+  Демо dial/list/screeninfo з лаунчера прибрано (код лишився).
+- Застосунки: `apps/settings`, `apps/about`, `apps/filemanager` (корінь Flash/SD, кожна папка — окремий App у стеку; деталі: розмір/перейменувати/
+  видалити; «New folder»), `apps/wificonfig` (вкл/викл, скан, підключення, деталі/забути — довгий тап / Start), `apps/launcher` (LauncherApp — корінь, таблиця `entries` {icon, name, factory} -> Menu),
   `apps/demos/dial` (дуга на весь екран, ADV_HITTEST), `apps/demos/list` (20 пунктів),
   `apps/tests/screeninfo` (safe-рамка, події вводу).
   Шрифти Montserrat 14/20/28/48 — лише латиниця (кирилиця — пізніше, свої шрифти).
@@ -92,6 +105,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 
 - Menu: збирається (sim + ESP); користувач бачив «...» замість тексту — виправлено fitLabel, ще не перевірено.
 
+- ФС + файловий менеджер: збирається (sim + обидва ESP), не перевірено.
 - WiFi: збирається (sim + обидва ESP), не перевірено ні в симуляторі, ні на залізі.
 
 ## Далі

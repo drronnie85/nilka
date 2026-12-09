@@ -2,6 +2,7 @@
 // JC3636K518CN (клон Waveshare ESP32-S3-Knob-Touch-LCD-1.8). Піни — з вендорського pincfg.h
 
 #define NILKA_BOARD_NAME "knob"
+#define NILKA_BOARD_TITLE "JC3636K518 Knob"
 
 // Дисплей ST77916, QSPI, 360x360, круглий
 #define NILKA_DISPLAY_ST77916 1
@@ -38,3 +39,12 @@
 #ifndef NILKA_ENC_STEPS_PER_DETENT
 #define NILKA_ENC_STEPS_PER_DETENT 1
 #endif
+
+// TF-картка: SDMMC 4-bit (схеми V1 і V2 однакові; зовнішні pull-up 10K)
+#define NILKA_SD_MMC  1
+#define NILKA_SD_CLK  4
+#define NILKA_SD_CMD  3
+#define NILKA_SD_D0   5
+#define NILKA_SD_D1   6
+#define NILKA_SD_D2   42
+#define NILKA_SD_D3   2

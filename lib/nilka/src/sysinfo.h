@@ -1,0 +1,25 @@
+#pragma once
+// Відомості про залізо: чип, пам'ять, MAC. ESP — sysinfo_esp.cpp, симулятор — sim/sim_sysinfo.cpp.
+#include <stdint.h>
+
+#include <string>
+
+namespace nilka {
+namespace sys {
+
+struct Info {
+    const char* board; // NILKA_BOARD_TITLE
+    std::string chip; // "ESP32-S3 rev 0.2"
+    int cores;
+    int cpuMhz; // 0 — невідомо
+    uint32_t flash; // байти, 0 — невідомо
+    uint32_t psram;
+    uint32_t freeHeap;
+    uint32_t freePsram;
+    std::string mac; // "" — немає
+};
+
+Info info();
+
+} // namespace sys
+} // namespace nilka

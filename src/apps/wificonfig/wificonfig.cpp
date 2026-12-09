@@ -147,6 +147,9 @@ protected:
     void onCreate() override {
         menu = std::make_unique<ui::Menu>(screen());
         menu->setTitle(net.ssid.c_str());
+        menu->setBack([this] {
+            close();
+        });
         if (isCurrent(net.ssid)) {
             menu->add(LV_SYMBOL_CLOSE, "Disconnect", [this] {
                 network::disconnect();
@@ -198,6 +201,9 @@ void WiFiConfigApp::onCreate() {
     network::holdAutoConnect(true); // не заважати скануванню
     menu = std::make_unique<ui::Menu>(screen());
     menu->setTitle("WiFi");
+    menu->setBack([this] {
+        close();
+    });
     rebuild();
     timer = lv_timer_create(onTimer, 300, this);
     if (network::enabled())

@@ -2,6 +2,7 @@
 // Лілка v2 (ESP32-S3). Піни — з lilka-sdk config.h (LILKA_VERSION == 2)
 
 #define NILKA_BOARD_NAME "lilka_v2"
+#define NILKA_BOARD_TITLE "Lilka v2"
 
 // Дисплей ST7789, SPI, панель 240x280 (IPS), у ландшафті 280x240
 #define NILKA_DISPLAY_ST7789 1
@@ -31,4 +32,6 @@
 //                      up  down left right A  B  C   D  select start
 #define NILKA_KEY_PINS  {38, 41, 39, 40, 5, 6, 10, 9, 0, 4}
 
+// SD-картка: SPI на спільній з дисплеєм шині (SPI2)
+#define NILKA_SD_SPI    1
 #define NILKA_SDCARD_CS 16

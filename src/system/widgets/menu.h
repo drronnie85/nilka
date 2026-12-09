@@ -7,7 +7,10 @@
 //
 // Використання в застосунку:
 //   menu = std::make_unique<ui::Menu>(screen());
+//   menu->setBack([this] { close(); });   // пункт ".." першим (у кореневому меню — не треба)
 //   menu->add(LV_SYMBOL_SETTINGS, "Settings", [] { ... });
+//
+// Індекси (add/select/selected/count/set*) — лише власні пункти; ".." у них не входить (selected() == -1).
 //   bool onEvent(const nilka::Event& e) override { return menu->handle(e); }
 #include <lvgl.h>
 #include <nilka.h>
@@ -28,6 +31,7 @@ public:
     Menu& operator=(const Menu&) = delete;
 
     void setTitle(const char* title);
+    void setBack(Callback onBack); // пункт ".." на початку списку; вибір за замовчуванням — перший після нього
     int add(const char* icon, const char* text, Callback onActivate = nullptr);
     void setText(int index, const char* text);
     void setIcon(int index, const char* icon); // nullptr — без іконки
@@ -35,10 +39,10 @@ public:
     void clear(); // прибрати всі пункти
     void select(int index, bool animate = true);
     int selected() const {
-        return sel;
+        return sel - off();
     }
     int count() const {
-        return int(items.size());
+        return int(items.size()) - off();
     }
 
     // Next/Prev/Activate з енкодера й кнопок. Тач обробляє саме меню (LVGL-події), жести тут ігноруються.
@@ -54,7 +58,13 @@ private:
         lv_obj_t* textLbl;
     };
 
+    // Внутрішні індекси (з урахуванням "..")
+    int off() const {
+        return hasBack ? 1 : 0;
+    }
+    void selectAt(int index, bool animate = true);
     void activate(int index);
+    lv_obj_t* createItem(Item& it);
     void createItemRound(Item& it);
     void createItemRect(Item& it);
     void refreshItem(Item& it); // тексти, ширина міток (і точка масштабу на круглому)
@@ -69,6 +79,7 @@ private:
     const bool round;
     std::vector<Item> items;
     int sel = 0;
+    bool hasBack = false;
 
     lv_obj_t* root = nullptr;
     lv_obj_t* title = nullptr;

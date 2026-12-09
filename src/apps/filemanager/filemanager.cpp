@@ -1,0 +1,175 @@
+#include "filemanager.h"
+
+#include <ctype.h>
+#include <string.h>
+
+#include "system/appmanager.h"
+#include "system/dialogs/textinput.h"
+#include "system/ui.h"
+
+namespace fs = nilka::fs;
+
+namespace {
+
+const char* iconFor(const fs::Entry& e) {
+    if (e.dir)
+        return LV_SYMBOL_DIRECTORY;
+    const size_t dot = e.name.find_last_of('.');
+    std::string ext = dot == std::string::npos ? "" : e.name.substr(dot + 1);
+    for (char& c : ext)
+        c = char(tolower(uint8_t(c)));
+    if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "bmp" || ext == "gif")
+        return LV_SYMBOL_IMAGE;
+    if (ext == "mp3" || ext == "wav" || ext == "ogg" || ext == "mod" || ext == "flac")
+        return LV_SYMBOL_AUDIO;
+    if (ext == "mjpeg" || ext == "avi" || ext == "mp4")
+        return LV_SYMBOL_VIDEO;
+    return LV_SYMBOL_FILE;
+}
+
+// Ім'я файлу: без '/', не порожнє, не "." / ".."
+bool validName(const std::string& n) {
+    return !n.empty() && n != "." && n != ".." && n.find('/') == std::string::npos;
+}
+
+// ---------------------------------------------------------------- деталі файлу / папки
+
+class DetailsApp : public ui::App {
+public:
+    explicit DetailsApp(std::string path) : App("file-details"), path(std::move(path)) {
+    }
+
+protected:
+    void onCreate() override {
+        fs::Entry e{};
+        fs::stat(path, e);
+        menu = std::make_unique<ui::Menu>(screen());
+        menu->setTitle(fs::basename(path).c_str());
+        menu->setBack([this] {
+            close();
+        });
+        menu->add(iconFor(e), e.dir ? "Folder" : fs::formatSize(e.size).c_str());
+        menu->add(LV_SYMBOL_EDIT, "Rename", [this] {
+            const std::string p = path;
+            ui::post([this, p] {
+                close();
+                ui::AppManager::open(new ui::TextInput("Rename", fs::basename(p), false, [p](const std::string& name) {
+                    if (validName(name) && name != fs::basename(p))
+                        fs::rename(p, fs::join(fs::parent(p), name));
+                }));
+            });
+        });
+        menu->add(LV_SYMBOL_TRASH, e.dir ? "Delete (if empty)" : "Delete", [this] {
+            if (!fs::remove(path))
+                nilka::os::log("[files] can't delete %s\n", path.c_str());
+            ui::post([this] {
+                close();
+            });
+        });
+    }
+
+    bool onEvent(const nilka::Event& e) override {
+        return menu->handle(e);
+    }
+
+private:
+    std::string path;
+    std::unique_ptr<ui::Menu> menu;
+};
+
+} // namespace
+
+// ---------------------------------------------------------------- список
+
+void FileManagerApp::onCreate() {
+    menu = std::make_unique<ui::Menu>(screen());
+    menu->setBack([this] {
+        close();
+    });
+    reload();
+}
+
+void FileManagerApp::onShow() {
+    // Повернулись із деталей / вводу — вміст міг змінитись
+    if (shown++) // перший onShow — одразу після onCreate
+        reload();
+}
+
+bool FileManagerApp::onEvent(const nilka::Event& e) {
+    if (e.action == nilka::Action::Menu && !path.empty()) {
+        openEntry(menu->selected(), true);
+        return true;
+    }
+    return menu->handle(e);
+}
+
+void FileManagerApp::reload() {
+    const int sel = menu->selected();
+    menu->clear();
+    if (path.empty())
+        buildRoot();
+    else
+        buildDir();
+    if (sel >= 0)
+        menu->select(sel < menu->count() ? sel : menu->count() - 1, false);
+}
+
+void FileManagerApp::buildRoot() {
+    menu->setTitle("Files");
+    struct Root {
+        const char* icon;
+        const char* name;
+        const char* path;
+    };
+    static const Root roots[] = {{LV_SYMBOL_DRIVE, "Flash", fs::FLASH}, {LV_SYMBOL_SD_CARD, "SD card", fs::SD}};
+    for (const Root& r : roots) {
+        std::string text = r.name;
+        fs::Info inf;
+        if (fs::info(r.path, inf))
+            text += " (" + fs::formatSize(inf.total - inf.used) + " free)";
+        else if (!fs::mounted(r.path))
+            text += ": none";
+        const char* p = r.path;
+        menu->add(r.icon, text.c_str(), [this, p] {
+            if (!fs::mounted(p) && !(strcmp(p, fs::SD) == 0 && fs::mountSd())) {
+                ui::post([this] {
+                    reload(); // ще раз не вийшло — лишаємо "none"
+                });
+                return;
+            }
+            ui::AppManager::open(new FileManagerApp(p));
+        });
+    }
+}
+
+void FileManagerApp::buildDir() {
+    const std::string name = path == fs::FLASH ? "Flash" : path == fs::SD ? "SD card" : fs::basename(path);
+    menu->setTitle(name.c_str());
+    if (!fs::list(path, entries)) {
+        entries.clear();
+        menu->add(LV_SYMBOL_WARNING, "Can't open");
+        return;
+    }
+    for (int i = 0; i < int(entries.size()); i++) {
+        menu->add(iconFor(entries[i]), entries[i].name.c_str(), [this, i] {
+            openEntry(i, false);
+        });
+    }
+    menu->add(LV_SYMBOL_PLUS, "New folder", [this] {
+        const std::string dir = path;
+        ui::AppManager::open(new ui::TextInput("New folder", "", false, [dir](const std::string& n) {
+            if (validName(n))
+                fs::mkdir(fs::join(dir, n));
+        }));
+    });
+}
+
+void FileManagerApp::openEntry(int i, bool details) {
+    if (i < 0 || i >= int(entries.size()))
+        return;
+    const std::string p = fs::join(path, entries[i].name);
+    if (entries[i].dir && !details)
+        ui::AppManager::open(new FileManagerApp(p));
+    else
+        ui::AppManager::open(new DetailsApp(p));
+}

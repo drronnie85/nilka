@@ -34,6 +34,7 @@ void begin(size_t maxTransferBytes) {
     keys.begin();
 #endif
     input.begin();
+    fs::begin(); // після дисплея: на Лілці SD на його SPI-шині
     os::log("[nilka] ready: %s %dx%d%s\n", NILKA_BOARD_NAME, NILKA_DISPLAY_WIDTH, NILKA_DISPLAY_HEIGHT, NILKA_DISPLAY_ROUND ? " round" : "");
 }
 

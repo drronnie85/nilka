@@ -4,10 +4,12 @@
 #include "display.h"
 #include "touch.h"
 #include "encoder.h"
+#include "filesystem.h"
 #include "input.h"
 #include "keys.h"
 #include "os.h"
 #include "prefs.h"
+#include "sysinfo.h"
 #include "wifi_sta.h"
 
 namespace nilka {

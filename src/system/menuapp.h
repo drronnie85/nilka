@@ -1,0 +1,49 @@
+#pragma once
+// Застосунок-меню: заголовок + пункти (+ ".." назад). Для розділів (Settings, About) і сторінок інформації
+// (пункти без колбеку — просто рядки). Пункти додаються до відкриття:
+//
+//   auto* app = new ui::MenuApp("Settings");
+//   app->add(LV_SYMBOL_WIFI, "WiFi", [] { ui::AppManager::open(new WiFiConfigApp()); });
+//   ui::AppManager::open(app);
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "app.h"
+#include "widgets/menu.h"
+
+namespace ui {
+
+class MenuApp : public App {
+public:
+    explicit MenuApp(std::string title, bool back = true);
+
+    MenuApp& add(const char* icon, std::string text, Menu::Callback onActivate = nullptr);
+
+    // Відкрити застосунок T (для колбеку пункту): add(icon, "WiFi", MenuApp::opener<WiFiConfigApp>())
+    template <class T>
+    static Menu::Callback opener() {
+        return [] {
+            openApp(new T());
+        };
+    }
+
+protected:
+    void onCreate() override;
+    bool onEvent(const nilka::Event& e) override;
+
+private:
+    static void openApp(App* app);
+
+    struct Entry {
+        const char* icon;
+        std::string text;
+        Menu::Callback cb;
+    };
+    std::string title;
+    bool back;
+    std::vector<Entry> entries;
+    std::unique_ptr<Menu> menu;
+};
+
+} // namespace ui

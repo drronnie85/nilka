@@ -1,0 +1,35 @@
+#include "menuapp.h"
+
+#include "appmanager.h"
+
+namespace ui {
+
+MenuApp::MenuApp(std::string title, bool back) : App("menu"), title(std::move(title)), back(back) {
+}
+
+MenuApp& MenuApp::add(const char* icon, std::string text, Menu::Callback onActivate) {
+    entries.push_back({icon, std::move(text), std::move(onActivate)});
+    return *this;
+}
+
+void MenuApp::onCreate() {
+    menu = std::make_unique<Menu>(screen());
+    menu->setTitle(title.c_str());
+    if (back) {
+        menu->setBack([this] {
+            close();
+        });
+    }
+    for (Entry& e : entries)
+        menu->add(e.icon, e.text.c_str(), e.cb);
+}
+
+bool MenuApp::onEvent(const nilka::Event& e) {
+    return menu->handle(e);
+}
+
+void MenuApp::openApp(App* app) {
+    AppManager::open(app);
+}
+
+} // namespace ui

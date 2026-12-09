@@ -1,0 +1,134 @@
+#ifdef NILKA_SIM
+// ФС симулятора: "/flash/..." і "/sd/..." -> nilka_fs/flash і nilka_fs/sd у робочій папці.
+#include <stdio.h>
+#include <string.h>
+
+#include <filesystem>
+#include <system_error>
+
+#include "../filesystem.h"
+#include "../os.h"
+
+namespace nilka {
+namespace fs {
+
+void sortEntries(std::vector<Entry>& v);
+
+namespace {
+
+namespace stdfs = std::filesystem;
+
+const char* BASE = "nilka_fs";
+bool sdOn = false;
+
+bool under(const std::string& path, const char* root) {
+    const size_t n = strlen(root);
+    return path.compare(0, n, root) == 0 && (path.size() == n || path[n] == '/');
+}
+
+stdfs::path hostPath(const std::string& path) {
+    stdfs::path p = stdfs::u8path(BASE);
+    std::string rest = path;
+    while (!rest.empty() && rest[0] == '/')
+        rest.erase(0, 1);
+    return p / stdfs::u8path(rest);
+}
+
+} // namespace
+
+void begin() {
+    std::error_code ec;
+    stdfs::create_directories(hostPath(FLASH), ec);
+    stdfs::create_directories(hostPath(SD), ec);
+    sdOn = true;
+    os::log("[sim fs] %s\n", stdfs::absolute(BASE, ec).u8string().c_str());
+}
+
+bool mountSd() {
+    sdOn = stdfs::is_directory(hostPath(SD));
+    return sdOn;
+}
+
+void unmountSd() {
+    sdOn = false;
+}
+
+bool mounted(const char* root) {
+    if (std::string(root) == SD)
+        return sdOn;
+    return std::string(root) == FLASH;
+}
+
+bool info(const char* root, Info& out) {
+    if (!mounted(root))
+        return false;
+    std::error_code ec;
+    // Ємність «пристрою» умовна: flash 3.4 MB, SD — вільне місце диска
+    uint64_t used = 0;
+    for (auto& e : stdfs::recursive_directory_iterator(hostPath(root), ec))
+        if (e.is_regular_file(ec))
+            used += e.file_size(ec);
+    if (std::string(root) == FLASH) {
+        out.total = 0x360000;
+    } else {
+        const stdfs::space_info s = stdfs::space(hostPath(root), ec);
+        out.total = ec ? used : used + s.available;
+    }
+    out.used = used;
+    return true;
+}
+
+bool list(const std::string& dir, std::vector<Entry>& out) {
+    out.clear();
+    if (under(dir, SD) && !sdOn)
+        return false;
+    std::error_code ec;
+    stdfs::directory_iterator it(hostPath(dir), ec);
+    if (ec)
+        return false;
+    for (auto& e : it) {
+        const bool d = e.is_directory(ec);
+        out.push_back({e.path().filename().u8string(), d, d ? 0 : uint64_t(e.file_size(ec))});
+    }
+    sortEntries(out);
+    return true;
+}
+
+bool stat(const std::string& path, Entry& out) {
+    std::error_code ec;
+    const stdfs::path p = hostPath(path);
+    if (!stdfs::exists(p, ec))
+        return false;
+    const bool d = stdfs::is_directory(p, ec);
+    out = {basename(path), d, d ? 0 : uint64_t(stdfs::file_size(p, ec))};
+    return true;
+}
+
+FILE* open(const std::string& path, const char* mode) {
+    return _wfopen(hostPath(path).wstring().c_str(), stdfs::path(mode).wstring().c_str());
+}
+
+bool remove(const std::string& path) {
+    std::error_code ec;
+    return stdfs::remove(hostPath(path), ec);
+}
+
+bool mkdir(const std::string& path) {
+    std::error_code ec;
+    return stdfs::create_directory(hostPath(path), ec);
+}
+
+bool rename(const std::string& from, const std::string& to) {
+    std::error_code ec;
+    stdfs::rename(hostPath(from), hostPath(to), ec);
+    return !ec;
+}
+
+std::string native(const std::string& path) {
+    return hostPath(path).u8string();
+}
+
+} // namespace fs
+} // namespace nilka
+
+#endif // NILKA_SIM

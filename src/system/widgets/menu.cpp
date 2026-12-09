@@ -101,19 +101,35 @@ void Menu::setTitle(const char* text) {
         lv_obj_add_flag(title, LV_OBJ_FLAG_HIDDEN);
 }
 
+lv_obj_t* Menu::createItem(Item& it) {
+    if (round)
+        createItemRound(it);
+    else
+        createItemRect(it);
+    return it.obj;
+}
+
+void Menu::setBack(Callback onBack) {
+    if (hasBack) {
+        items[0].cb = std::move(onBack);
+        return;
+    }
+    items.insert(items.begin(), Item{"..", nullptr, std::move(onBack), nullptr, nullptr, nullptr});
+    hasBack = true;
+    lv_obj_t* o = createItem(items[0]);
+    if (!round)
+        lv_obj_move_to_index(o, 0);
+    selectAt(items.size() > 1 ? sel + 1 : 1, false); // вибір лишається на тому ж власному пункті
+}
+
 int Menu::add(const char* icon, const char* text, Callback onActivate) {
     items.push_back({text ? text : "", icon, std::move(onActivate), nullptr, nullptr, nullptr});
-    Item& it = items.back();
-    if (round) {
-        createItemRound(it);
-        if (items.size() > 1)
-            lv_obj_remove_flag(indicator, LV_OBJ_FLAG_HIDDEN);
-        layoutRound();
-    } else {
-        createItemRect(it);
-        highlightRect();
-    }
-    return int(items.size()) - 1;
+    createItem(items.back());
+    if (round && items.size() > 1)
+        lv_obj_remove_flag(indicator, LV_OBJ_FLAG_HIDDEN);
+    // Перший власний пункт — вибраний (а не "..")
+    selectAt(count() == 1 ? off() : sel, false);
+    return count() - 1;
 }
 
 // ---------------------------------------------------------------- круглий: карусель
@@ -227,7 +243,7 @@ void Menu::onRootEvent(lv_event_t* e) {
         if (d == 0)
             m->activate(m->sel);
         else
-            m->select(m->sel + d);
+            m->selectAt(m->sel + d);
     }
 }
 
@@ -267,7 +283,7 @@ void Menu::onItemClicked(lv_event_t* e) {
     lv_obj_t* target = lv_event_get_current_target_obj(e);
     for (int i = 0; i < int(m->items.size()); i++) {
         if (m->items[i].obj == target) {
-            m->select(i, false);
+            m->selectAt(i, false);
             m->activate(i);
             return;
         }
@@ -304,7 +320,8 @@ void Menu::refreshItem(Item& it) {
 }
 
 void Menu::setText(int index, const char* text) {
-    if (index < 0 || index >= int(items.size()))
+    index += off();
+    if (index < off() || index >= int(items.size()))
         return;
     items[index].text = text ? text : "";
     refreshItem(items[index]);
@@ -313,7 +330,8 @@ void Menu::setText(int index, const char* text) {
 }
 
 void Menu::setIcon(int index, const char* icon) {
-    if (index < 0 || index >= int(items.size()))
+    index += off();
+    if (index < off() || index >= int(items.size()))
         return;
     items[index].icon = icon;
     refreshItem(items[index]);
@@ -322,24 +340,32 @@ void Menu::setIcon(int index, const char* icon) {
 }
 
 void Menu::setCallback(int index, Callback onActivate) {
-    if (index >= 0 && index < int(items.size()))
+    index += off();
+    if (index >= off() && index < int(items.size()))
         items[index].cb = std::move(onActivate);
 }
 
 void Menu::clear() {
+    // ".." лишається
     lv_anim_delete(this, animExec);
-    for (Item& it : items)
-        lv_obj_delete(it.obj);
-    items.clear();
+    for (size_t i = off(); i < items.size(); i++)
+        lv_obj_delete(items[i].obj);
+    items.resize(off());
     sel = 0;
     pos = 0;
     if (round) {
         lv_obj_add_flag(indicator, LV_OBJ_FLAG_HIDDEN);
         layoutRound();
+    } else {
+        highlightRect();
     }
 }
 
 void Menu::select(int index, bool animate) {
+    selectAt(index + off(), animate);
+}
+
+void Menu::selectAt(int index, bool animate) {
     if (items.empty())
         return;
     sel = LV_CLAMP(0, index, int(items.size()) - 1);
@@ -369,10 +395,10 @@ bool Menu::handle(const nilka::Event& e) {
         return false; // тач — через LVGL-події самого меню
     switch (e.action) {
         case nilka::Action::Next:
-            select(sel + e.count());
+            selectAt(sel + e.count());
             return true;
         case nilka::Action::Prev:
-            select(sel - e.count());
+            selectAt(sel - e.count());
             return true;
         case nilka::Action::Activate:
             activate(sel);
