@@ -3,6 +3,7 @@
 
 #include "apps/launcher/launcher.h"
 #include "services/network/network.h"
+#include "services/telnet/telnet.h"
 #include "system/appmanager.h"
 #include "system/ui.h"
 
@@ -12,6 +13,7 @@ void startOs() {
     nilka::begin();
     ui::begin();
     network::begin();
+    telnet::begin();
 
     ui::Lock l;
     ui::AppManager::start(new LauncherApp());

@@ -20,6 +20,7 @@ struct Info {
 };
 
 Info info();
+void reboot(); // ESP — esp_restart(), симулятор — вихід
 
 } // namespace sys
 } // namespace nilka

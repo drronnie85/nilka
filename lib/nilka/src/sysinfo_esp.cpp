@@ -29,6 +29,10 @@ Info info() {
     return i;
 }
 
+void reboot() {
+    esp_restart();
+}
+
 } // namespace sys
 } // namespace nilka
 

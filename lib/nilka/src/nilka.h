@@ -7,6 +7,7 @@
 #include "filesystem.h"
 #include "input.h"
 #include "keys.h"
+#include "net.h"
 #include "os.h"
 #include "prefs.h"
 #include "sysinfo.h"

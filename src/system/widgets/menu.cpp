@@ -21,17 +21,24 @@ int32_t textWidth(lv_obj_t* obj, const char* txt) {
     return lv_text_get_width(txt, uint32_t(strlen(txt)), f, lv_obj_get_style_text_letter_space(obj, LV_PART_MAIN));
 }
 
-// Однорядкова мітка: вміщається — ширина за текстом; ні — фіксована ширина і «...» в кінці.
-// (LV_LABEL_LONG_DOT без фіксованої ширини LVGL обрізає до самих крапок.)
-void fitLabel(lv_obj_t* l, int32_t avail) {
+// Однорядкова мітка: вміщається — ширина за текстом; ні — фіксована ширина і «...» в кінці,
+// а на вибраному пункті (scroll) — плавна прокрутка по колу, щоб було видно весь текст.
+// (LV_LABEL_LONG_DOT без фіксованої ширини LVGL обрізає до самих крапок, а з висотою «за вмістом» — переносить.)
+// Режим міняємо лише коли він інший: lv_label_set_long_mode перезапускає прокрутку.
+void fitLabel(lv_obj_t* l, int32_t avail, bool scroll) {
     const int32_t w = textWidth(l, lv_label_get_text(l));
-    if (avail > 0 && w > avail) {
-        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-        lv_obj_set_width(l, avail);
-    } else {
-        lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
-        lv_obj_set_width(l, LV_SIZE_CONTENT);
-    }
+    const bool overflow = avail > 0 && w > avail;
+    const lv_label_long_mode_t mode = !overflow ? LV_LABEL_LONG_CLIP : scroll ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT;
+    if (lv_label_get_long_mode(l) != mode)
+        lv_label_set_long_mode(l, mode);
+    lv_obj_set_width(l, overflow ? avail : LV_SIZE_CONTENT);
+    lv_obj_set_height(l, overflow ? lv_font_get_line_height(lv_obj_get_style_text_font(l, LV_PART_MAIN)) : LV_SIZE_CONTENT);
+}
+
+// Не чіпати мітку з тим самим текстом: lv_label_set_text скидає прокрутку
+void setLabelText(lv_obj_t* l, const char* t) {
+    if (strcmp(lv_label_get_text(l), t) != 0)
+        lv_label_set_text(l, t);
 }
 
 } // namespace
@@ -114,11 +121,21 @@ void Menu::setBack(Callback onBack) {
         items[0].cb = std::move(onBack);
         return;
     }
-    items.insert(items.begin(), Item{"..", nullptr, std::move(onBack), nullptr, nullptr, nullptr});
+    // Круглий: лише стрілка в кружечку над першим пунктом; прямокутний: «<  Back»
+    items.insert(items.begin(), Item{round ? "" : "Back", LV_SYMBOL_LEFT, std::move(onBack), nullptr, nullptr, nullptr});
     hasBack = true;
+    if (marquee >= 0)
+        marquee++; // індекси зсунулись
     lv_obj_t* o = createItem(items[0]);
-    if (!round)
+    if (round) {
+        lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(o, COLOR_ITEM_BG, 0);
+        lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_pad_all(o, 14, 0);
+        refreshItem(items[0]); // точка масштабу — з урахуванням відступів
+    } else {
         lv_obj_move_to_index(o, 0);
+    }
     selectAt(items.size() > 1 ? sel + 1 : 1, false); // вибір лишається на тому ж власному пункті
 }
 
@@ -127,7 +144,7 @@ int Menu::add(const char* icon, const char* text, Callback onActivate) {
     createItem(items.back());
     if (round && items.size() > 1)
         lv_obj_remove_flag(indicator, LV_OBJ_FLAG_HIDDEN);
-    // Перший власний пункт — вибраний (а не "..")
+    // Перший власний пункт — вибраний (а не «назад»)
     selectAt(count() == 1 ? off() : sel, false);
     return count() - 1;
 }
@@ -228,6 +245,7 @@ void Menu::onRootEvent(lv_event_t* e) {
             // Доводимо до найближчого пункту
             const int idx = LV_CLAMP(0, int(lroundf(m->pos / 1000.0f)), n - 1);
             m->sel = idx;
+            m->updateMarquee();
             m->animateTo(idx);
         }
     } else if (code == LV_EVENT_SHORT_CLICKED) {
@@ -302,14 +320,19 @@ void Menu::refreshItem(Item& it) {
     }
     const int32_t gap = lv_obj_get_style_pad_column(it.obj, 0);
     if (it.icon) {
-        lv_label_set_text(it.iconLbl, it.icon);
+        setLabelText(it.iconLbl, it.icon);
         lv_obj_remove_flag(it.iconLbl, LV_OBJ_FLAG_HIDDEN);
         avail -= textWidth(it.iconLbl, it.icon) + gap;
     } else {
         lv_obj_add_flag(it.iconLbl, LV_OBJ_FLAG_HIDDEN);
     }
-    lv_label_set_text(it.textLbl, it.text.c_str());
-    fitLabel(it.textLbl, avail);
+    setLabelText(it.textLbl, it.text.c_str());
+    fitLabel(it.textLbl, avail, !items.empty() && &it == &items[sel]);
+    // Без тексту — ховаємо мітку, щоб відступ між іконкою і текстом не зсував іконку з центру
+    if (it.text.empty())
+        lv_obj_add_flag(it.textLbl, LV_OBJ_FLAG_HIDDEN);
+    else
+        lv_obj_remove_flag(it.textLbl, LV_OBJ_FLAG_HIDDEN);
 
     if (round) {
         // Масштаб відносно центру пункту
@@ -319,11 +342,26 @@ void Menu::refreshItem(Item& it) {
     }
 }
 
+void Menu::updateMarquee() {
+    // Прокрутка довгого тексту — лише на вибраному пункті
+    if (marquee == sel)
+        return;
+    const int old = marquee;
+    marquee = sel;
+    if (old >= 0 && old < int(items.size()))
+        refreshItem(items[old]);
+    if (sel < int(items.size()))
+        refreshItem(items[sel]);
+}
+
 void Menu::setText(int index, const char* text) {
     index += off();
     if (index < off() || index >= int(items.size()))
         return;
-    items[index].text = text ? text : "";
+    const char* t = text ? text : "";
+    if (items[index].text == t)
+        return; // без змін — не перебудовуємо (і не скидаємо прокрутку)
+    items[index].text = t;
     refreshItem(items[index]);
     if (round)
         layoutRound();
@@ -332,6 +370,8 @@ void Menu::setText(int index, const char* text) {
 void Menu::setIcon(int index, const char* icon) {
     index += off();
     if (index < off() || index >= int(items.size()))
+        return;
+    if (items[index].icon == icon)
         return;
     items[index].icon = icon;
     refreshItem(items[index]);
@@ -346,11 +386,12 @@ void Menu::setCallback(int index, Callback onActivate) {
 }
 
 void Menu::clear() {
-    // ".." лишається
+    // «назад» лишається
     lv_anim_delete(this, animExec);
     for (size_t i = off(); i < items.size(); i++)
         lv_obj_delete(items[i].obj);
     items.resize(off());
+    marquee = -1;
     sel = 0;
     pos = 0;
     if (round) {
@@ -369,6 +410,7 @@ void Menu::selectAt(int index, bool animate) {
     if (items.empty())
         return;
     sel = LV_CLAMP(0, index, int(items.size()) - 1);
+    updateMarquee();
     if (round) {
         if (animate) {
             animateTo(sel);

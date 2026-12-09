@@ -1,4 +1,6 @@
 #ifdef NILKA_SIM
+#include <stdlib.h>
+
 #include <thread>
 
 #include "../config.h"
@@ -13,6 +15,10 @@ Info info() {
     i.chip = "Simulator (Win32)";
     i.cores = int(std::thread::hardware_concurrency());
     return i;
+}
+
+void reboot() {
+    _Exit(0);
 }
 
 } // namespace sys

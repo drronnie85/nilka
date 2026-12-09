@@ -7,10 +7,10 @@
 //
 // Використання в застосунку:
 //   menu = std::make_unique<ui::Menu>(screen());
-//   menu->setBack([this] { close(); });   // пункт ".." першим (у кореневому меню — не треба)
+//   menu->setBack([this] { close(); });   // пункт «назад» першим (у кореневому меню — не треба)
 //   menu->add(LV_SYMBOL_SETTINGS, "Settings", [] { ... });
 //
-// Індекси (add/select/selected/count/set*) — лише власні пункти; ".." у них не входить (selected() == -1).
+// Індекси (add/select/selected/count/set*) — лише власні пункти; «назад» у них не входить (selected() == -1).
 //   bool onEvent(const nilka::Event& e) override { return menu->handle(e); }
 #include <lvgl.h>
 #include <nilka.h>
@@ -31,7 +31,7 @@ public:
     Menu& operator=(const Menu&) = delete;
 
     void setTitle(const char* title);
-    void setBack(Callback onBack); // пункт ".." на початку списку; вибір за замовчуванням — перший після нього
+    void setBack(Callback onBack); // пункт «назад» на початку списку (круглий — стрілка в кружечку, прямокутний — «< Back»); вибір за замовчуванням — перший після нього
     int add(const char* icon, const char* text, Callback onActivate = nullptr);
     void setText(int index, const char* text);
     void setIcon(int index, const char* icon); // nullptr — без іконки
@@ -58,7 +58,7 @@ private:
         lv_obj_t* textLbl;
     };
 
-    // Внутрішні індекси (з урахуванням "..")
+    // Внутрішні індекси (з урахуванням пункту «назад»)
     int off() const {
         return hasBack ? 1 : 0;
     }
@@ -67,7 +67,8 @@ private:
     lv_obj_t* createItem(Item& it);
     void createItemRound(Item& it);
     void createItemRect(Item& it);
-    void refreshItem(Item& it); // тексти, ширина міток (і точка масштабу на круглому)
+    void refreshItem(Item& it);
+    void updateMarquee(); // довгий текст прокручується лише на вибраному пункті // тексти, ширина міток (і точка масштабу на круглому)
     void layoutRound(); // розставити пункти каруселі за поточною позицією pos
     void highlightRect();
     void animateTo(int index);
@@ -79,6 +80,7 @@ private:
     const bool round;
     std::vector<Item> items;
     int sel = 0;
+    int marquee = -1; // пункт, чий текст зараз може прокручуватись
     bool hasBack = false;
 
     lv_obj_t* root = nullptr;

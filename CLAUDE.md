@@ -59,9 +59,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   сусіди scale/opa менші, ±2 видно, індикатор-дуга 330°..30° справа; тягнути пальцем + доводка, SHORT_CLICKED:
   центр = activate, сусід = select; анімація ease_out 180 мс); прямокутний — вертикальний список з підсвіткою
   (колір primary теми), scroll_to_view, тап = activate. `handle(e)` — Next/Prev/Activate з енкодера/кнопок
-  (жести ігнорує: тач обробляє саме меню). Мітки — `fitLabel()`: ширина за текстом, а якщо не влазить —
-  фіксована + LONG_DOT (LONG_DOT без фіксованої ширини LVGL обрізає до самих «...»). `setBack(cb)` — пункт ".." першим (у всіх меню, крім кореня);
-  публічні індекси його не враховують (selected() == -1 на ".."), вибір за замовчуванням — перший власний пункт.
+  (жести ігнорує: тач обробляє саме меню). Мітки — `fitLabel()`: ширина за текстом, а якщо не влазить — на вибраному пункті SCROLL_CIRCULAR, на інших
+  фіксована ширина + висота в 1 рядок + LONG_DOT. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; круглий — стрілка в кружечку, прямокутний — «< Back»);
+  публічні індекси його не враховують (selected() == -1 на «назад»), вибір за замовчуванням — перший власний пункт.
   Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
   видаляє анімацію (LVGL-об'єкти видаляє екран).
 - `nilka::os` (`os.h`) — шар ОС для спільного коду: millis/sleep/log/allocDma/startTask/RecursiveMutex/Queue.
@@ -84,10 +84,19 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `ui::post(fn)` (`ui.h`) — виконати наступним циклом LVGL; для open/close з колбеків віджетів екрана, що видаляється.
 - `src/system/dialogs/textinput.*` — `ui::TextInput` (App): круглий — кільце символів (енкодер + тап, сторінки abc/ABC/123/#+=),
   прямокутний — lv_buttonmatrix з 2D-навігацією стрілками (A — натиснути, B — стерти, Select — сторінка, Start — OK).
-- `ui::MenuApp` (`system/menuapp.*`) — застосунок-меню: title + add(icon, text, cb) до відкриття, ".." автоматично;
+- `nilka::net` (`net.h`) — неблокуючі TCP-сокети: ESP lwIP, sim winsock (лише 127.0.0.1, лінкується ws2_32).
+- `src/system/shell/` — busybox-подібна оболонка, незалежна від транспорту (`shell::Output` + `Shell::exec(line)`):
+  віртуальний корінь "/" з /flash, /sd; `> >>`; лапки. Аплети в `commands.cpp` (таблиця COMMANDS): ls cd pwd cat head
+  hexdump wc echo touch mkdir rm rmdir mv cp df free uptime uname ifconfig wifi sleep clear reboot exit.
+- `src/services/telnet` — сервер на 23 (один клієнт; зайвим — «busy»), вимкнений за замовчуванням (prefs "telnet":
+  enabled, pass — відкрито). IAC WILL ECHO/SGA, посимвольний режим, ехо сервером, backspace, ^C, ^D, історія ↑↓,
+  логін з паролем (3 спроби), idle 15 хв. Слухає при WiFi Connected (у sim — завжди). Таск 8 КБ.
+  UI: Settings → Telnet (`apps/telnetconfig`: вкл/викл, пароль через TextInput, стан/адреса).
+- `nilka::sys::reboot()`.
+- `ui::MenuApp` (`system/menuapp.*`) — застосунок-меню: title + add(icon, text, cb) до відкриття, «назад» автоматично;
   пункти без cb — рядки інформації. `opener<T>()` — колбек «відкрити T». Версія ОС — `system/version.h`.
 - `nilka::sys::info()` (`sysinfo.h`) — чип, ядра/МГц, flash/PSRAM, вільна RAM, MAC; `NILKA_BOARD_TITLE` у boards/*.h.
-- Лаунчер (корінь): Files, Settings (MenuApp: WiFi), About (MenuApp: Program / Board — сторінки будуються при відкритті).
+- Лаунчер (корінь): Files, Settings (MenuApp: WiFi, Telnet), About (MenuApp: Program / Board — сторінки будуються при відкритті).
   Демо dial/list/screeninfo з лаунчера прибрано (код лишився).
 - Застосунки: `apps/settings`, `apps/about`, `apps/filemanager` (корінь Flash/SD, кожна папка — окремий App у стеку; деталі: розмір/перейменувати/
   видалити; «New folder»), `apps/wificonfig` (вкл/викл, скан, підключення, деталі/забути — довгий тап / Start), `apps/launcher` (LauncherApp — корінь, таблиця `entries` {icon, name, factory} -> Menu),
@@ -105,6 +114,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 
 - Menu: збирається (sim + ESP); користувач бачив «...» замість тексту — виправлено fitLabel, ще не перевірено.
 
+- Telnet + shell: збирається (sim + обидва ESP), не перевірено.
 - ФС + файловий менеджер: збирається (sim + обидва ESP), не перевірено.
 - WiFi: збирається (sim + обидва ESP), не перевірено ні в симуляторі, ні на залізі.
 
