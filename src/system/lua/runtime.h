@@ -1,0 +1,47 @@
+#pragma once
+// Lua 5.4 для nilka: VM з пам'яттю в PSRAM, print -> shell::Output, переривання (хук), шляхи пристрою
+// (/flash, /sd, відносні від cwd) для io.open/io.lines/dofile/loadfile/os.remove/os.rename/require.
+// Модулі nilka (modules.cpp): sys, fs, wifi, ui. Скрипти виконуються НЕ в LVGL-таску (ui.* блокують, чекаючи UI).
+//
+// Помилки Lua — longjmp: у C-функціях-обгортках не тримати живих C++-об'єктів під час викликів, що можуть кинути.
+#include <stdint.h>
+
+#include <atomic>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "system/shell/shell.h"
+
+struct lua_State;
+
+namespace luart {
+
+struct Context {
+    shell::Output* out = nullptr;
+    std::function<bool()> aborted; // true — перервати (^C у telnet, закриття консолі)
+    std::string cwd = "/"; // для відносних шляхів
+    uint32_t lastYield = 0;
+    // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted
+    std::atomic<bool> killed{false};
+    bool exited = false; // скрипт викликав os.exit()
+};
+
+lua_State* open(Context* ctx);
+void close(lua_State* L);
+Context* context(lua_State* L);
+
+// Виконати файл/рядок; помилку (з traceback) друкує в ctx->out. os.exit() — нормальне завершення.
+bool runFile(lua_State* L, const std::string& path, const std::vector<std::string>& args = {});
+bool runString(lua_State* L, const std::string& code, const char* chunkName = "=(command line)");
+// REPL: спершу як вираз ("return ..."), результати друкуються
+void replLine(lua_State* L, const std::string& line);
+
+std::string resolve(lua_State* L, const char* path); // шлях пристрою (абсолютний)
+bool aborted(lua_State* L);
+void sleep(lua_State* L, uint32_t ms); // з перевіркою переривання (кидає Lua-помилку)
+
+void openModules(lua_State* L); // modules.cpp
+void openDisplay(lua_State* L); // display.cpp
+
+} // namespace luart

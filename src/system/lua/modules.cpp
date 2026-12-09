@@ -1,0 +1,376 @@
+// Модулі nilka для Lua:
+//   sys:  millis(), sleep(ms), version(), board(), info() -> {chip, cores, mhz, flash, psram, heap_free, psram_free, mac},
+//         reboot()
+//   fs:   list(dir) -> {{name, dir, size}, ...}, exists(p), isdir(p), size(p), mkdir(p), remove(p), rename(a, b),
+//         path(p) -> абсолютний шлях, cwd()
+//   wifi: state() -> "off"|"disconnected"|"connecting"|"connected", ip(), ssid(), rssi()
+//   ui:   alert(title, text), menu(title, {items}) -> index | nil, input(title [, default [, masked]]) -> text | nil
+//         (блокують скрипт до відповіді користувача; Back — nil)
+// Помилки Lua — longjmp: C++-об'єкти живуть лише в блоках, що не кидають.
+#include <ctype.h>
+#include <string.h>
+
+#include <atomic>
+#include <memory>
+
+#include <lua.hpp>
+
+#include "runtime.h"
+#include "system/appmanager.h"
+#include "system/dialogs/textinput.h"
+#include "system/menuapp.h"
+#include "system/ui.h"
+#include "system/version.h"
+
+namespace luart {
+
+namespace {
+
+namespace fs = nilka::fs;
+namespace wifi = nilka::wifi;
+
+void setField(lua_State* L, const char* k, lua_Integer v) {
+    lua_pushinteger(L, v);
+    lua_setfield(L, -2, k);
+}
+
+void setField(lua_State* L, const char* k, const char* v) {
+    lua_pushstring(L, v);
+    lua_setfield(L, -2, k);
+}
+
+// ---------------------------------------------------------------- sys
+
+int sys_millis(lua_State* L) {
+    lua_pushinteger(L, nilka::os::millis());
+    return 1;
+}
+
+int sys_sleep(lua_State* L) {
+    const lua_Integer ms = luaL_checkinteger(L, 1);
+    sleep(L, ms > 0 ? uint32_t(ms) : 0);
+    return 0;
+}
+
+int sys_version(lua_State* L) {
+    lua_pushstring(L, NILKA_OS_NAME " " NILKA_OS_VERSION);
+    return 1;
+}
+
+int sys_board(lua_State* L) {
+    lua_pushstring(L, NILKA_BOARD_NAME);
+    return 1;
+}
+
+int sys_info(lua_State* L) {
+    lua_createtable(L, 0, 8);
+    {
+        const nilka::sys::Info i = nilka::sys::info();
+        setField(L, "board", i.board);
+        setField(L, "chip", i.chip.c_str());
+        setField(L, "cores", i.cores);
+        setField(L, "mhz", i.cpuMhz);
+        setField(L, "flash", lua_Integer(i.flash));
+        setField(L, "psram", lua_Integer(i.psram));
+        setField(L, "heap_free", lua_Integer(i.freeHeap));
+        setField(L, "psram_free", lua_Integer(i.freePsram));
+        setField(L, "mac", i.mac.c_str());
+    }
+    return 1;
+}
+
+int sys_reboot(lua_State*) {
+    nilka::sys::reboot();
+    return 0;
+}
+
+// ---------------------------------------------------------------- fs
+
+// Шлях з аргументу -> рядок у стеку Lua (щоб не тримати std::string під час можливих помилок)
+const char* argPath(lua_State* L, int i) {
+    const char* p = luaL_checkstring(L, i);
+    {
+        const std::string r = resolve(L, p);
+        lua_pushlstring(L, r.data(), r.size());
+    }
+    lua_replace(L, i);
+    return lua_tostring(L, i);
+}
+
+int fs_list(lua_State* L) {
+    const char* dir = argPath(L, 1);
+    bool ok;
+    {
+        std::vector<fs::Entry> v;
+        ok = fs::list(dir, v);
+        lua_createtable(L, int(v.size()), 0);
+        for (size_t i = 0; i < v.size(); i++) {
+            lua_createtable(L, 0, 3);
+            setField(L, "name", v[i].name.c_str());
+            lua_pushboolean(L, v[i].dir);
+            lua_setfield(L, -2, "dir");
+            setField(L, "size", lua_Integer(v[i].size));
+            lua_rawseti(L, -2, lua_Integer(i + 1));
+        }
+    }
+    if (!ok) {
+        lua_pop(L, 1);
+        lua_pushnil(L);
+        lua_pushfstring(L, "can't open %s", dir);
+        return 2;
+    }
+    return 1;
+}
+
+int fs_exists(lua_State* L) {
+    fs::Entry e;
+    lua_pushboolean(L, fs::stat(argPath(L, 1), e));
+    return 1;
+}
+
+int fs_isdir(lua_State* L) {
+    fs::Entry e;
+    lua_pushboolean(L, fs::stat(argPath(L, 1), e) && e.dir);
+    return 1;
+}
+
+int fs_size(lua_State* L) {
+    fs::Entry e;
+    if (fs::stat(argPath(L, 1), e))
+        lua_pushinteger(L, lua_Integer(e.size));
+    else
+        lua_pushnil(L);
+    return 1;
+}
+
+int fs_mkdir(lua_State* L) {
+    lua_pushboolean(L, fs::mkdir(argPath(L, 1)));
+    return 1;
+}
+
+int fs_remove(lua_State* L) {
+    lua_pushboolean(L, fs::remove(argPath(L, 1)));
+    return 1;
+}
+
+int fs_rename(lua_State* L) {
+    const char* a = argPath(L, 1);
+    const char* b = argPath(L, 2);
+    lua_pushboolean(L, fs::rename(a, b));
+    return 1;
+}
+
+int fs_path(lua_State* L) {
+    argPath(L, 1);
+    lua_settop(L, 1);
+    return 1;
+}
+
+int fs_cwd(lua_State* L) {
+    lua_pushstring(L, context(L)->cwd.c_str());
+    return 1;
+}
+
+// ---------------------------------------------------------------- wifi
+
+int wifi_state(lua_State* L) {
+    static const char* names[] = {"off", "disconnected", "connecting", "connected"};
+    lua_pushstring(L, names[int(wifi::state())]);
+    return 1;
+}
+
+int wifi_ip(lua_State* L) {
+    {
+        const std::string ip = wifi::ip();
+        lua_pushstring(L, ip.c_str());
+    }
+    return 1;
+}
+
+int wifi_ssid(lua_State* L) {
+    {
+        const std::string s = wifi::ssid();
+        lua_pushstring(L, s.c_str());
+    }
+    return 1;
+}
+
+int wifi_rssi(lua_State* L) {
+    lua_pushinteger(L, wifi::rssi());
+    return 1;
+}
+
+// ---------------------------------------------------------------- ui (блокуючі діалоги)
+
+// Стан діалогу, спільний для Lua-таску і LVGL-таску
+struct Wait {
+    std::atomic<bool> closed{false}; // застосунок закрито (onClose, синхронно в LVGL-таску)
+    std::atomic<bool> done{false}; // результат готовий (для input — після onDone, див. нижче)
+    int index = 0;
+    bool ok = false;
+    std::string text;
+    ui::App* app = nullptr;
+};
+
+// Відкрити застосунок діалогу (під Lock) і чекати. false — скрипт перервали (діалог закриваємо).
+bool runDialog(lua_State* L, const std::shared_ptr<Wait>& w, ui::App* app, bool deferDone) {
+    {
+        ui::Lock lock;
+        w->app = app;
+        app->setOnClose([w, deferDone] {
+            w->closed = true;
+            if (deferDone) // TextInput кладе onDone у ui::post перед закриттям — done ставимо після нього
+                ui::post([w] {
+                    w->done = true;
+                });
+            else
+                w->done = true;
+        });
+        ui::AppManager::open(app);
+    }
+    while (!w->done) {
+        if (aborted(L)) {
+            ui::Lock lock;
+            ui::post([w] {
+                if (!w->closed)
+                    w->app->close();
+            });
+            return false;
+        }
+        nilka::os::sleepMs(20);
+    }
+    context(L)->lastYield = nilka::os::millis();
+    return true;
+}
+
+int ui_alert(lua_State* L) {
+    const char* title = luaL_checkstring(L, 1);
+    const char* text = luaL_optstring(L, 2, "");
+    bool ok;
+    {
+        auto w = std::make_shared<Wait>();
+        auto* app = new ui::MenuApp(title);
+        // Кожен рядок тексту — окремий пункт
+        const char* p = text;
+        while (*p) {
+            const char* e = strchr(p, '\n');
+            const std::string line = e ? std::string(p, e) : std::string(p);
+            if (!line.empty())
+                app->add(nullptr, line);
+            p = e ? e + 1 : p + line.size();
+        }
+        ui::MenuApp* a = app;
+        app->add(LV_SYMBOL_OK, "OK", [a] {
+            a->close();
+        });
+        ok = runDialog(L, w, app, false);
+    }
+    if (!ok)
+        return luaL_error(L, "interrupted");
+    return 0;
+}
+
+int ui_menu(lua_State* L) {
+    const char* title = luaL_checkstring(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    const lua_Integer n = luaL_len(L, 2);
+    bool ok;
+    int index;
+    {
+        auto w = std::make_shared<Wait>();
+        auto* app = new ui::MenuApp(title);
+        ui::MenuApp* a = app;
+        for (lua_Integer i = 1; i <= n; i++) {
+            lua_geti(L, 2, i);
+            const char* s = lua_tostring(L, -1); // без метаметодів — не кидає
+            app->add(nullptr, s ? s : "?", [a, w, i] {
+                w->index = int(i);
+                a->close();
+            });
+            lua_pop(L, 1);
+        }
+        ok = runDialog(L, w, app, false);
+        index = w->index;
+    }
+    if (!ok)
+        return luaL_error(L, "interrupted");
+    if (index > 0)
+        lua_pushinteger(L, index);
+    else
+        lua_pushnil(L);
+    return 1;
+}
+
+int ui_input(lua_State* L) {
+    const char* title = luaL_checkstring(L, 1);
+    const char* def = luaL_optstring(L, 2, "");
+    const bool masked = lua_toboolean(L, 3);
+    bool ok, entered;
+    {
+        auto w = std::make_shared<Wait>();
+        auto* app = new ui::TextInput(title, def, masked, [w](const std::string& s) {
+            w->text = s;
+            w->ok = true;
+        });
+        ok = runDialog(L, w, app, true);
+        entered = w->ok;
+        if (ok && entered)
+            lua_pushlstring(L, w->text.data(), w->text.size());
+    }
+    if (!ok)
+        return luaL_error(L, "interrupted");
+    if (!entered)
+        lua_pushnil(L);
+    return 1;
+}
+
+void lib(lua_State* L, const char* name, const luaL_Reg* fns) {
+    lua_newtable(L);
+    luaL_setfuncs(L, fns, 0);
+    lua_setglobal(L, name);
+}
+
+} // namespace
+
+void openModules(lua_State* L) {
+    static const luaL_Reg sys[] = {
+        {"millis", sys_millis},
+        {"sleep", sys_sleep},
+        {"version", sys_version},
+        {"board", sys_board},
+        {"info", sys_info},
+        {"reboot", sys_reboot},
+        {nullptr, nullptr},
+    };
+    static const luaL_Reg fsl[] = {
+        {"list", fs_list},
+        {"exists", fs_exists},
+        {"isdir", fs_isdir},
+        {"size", fs_size},
+        {"mkdir", fs_mkdir},
+        {"remove", fs_remove},
+        {"rename", fs_rename},
+        {"path", fs_path},
+        {"cwd", fs_cwd},
+        {nullptr, nullptr},
+    };
+    static const luaL_Reg wifil[] = {
+        {"state", wifi_state},
+        {"ip", wifi_ip},
+        {"ssid", wifi_ssid},
+        {"rssi", wifi_rssi},
+        {nullptr, nullptr},
+    };
+    static const luaL_Reg uil[] = {
+        {"alert", ui_alert},
+        {"menu", ui_menu},
+        {"input", ui_input},
+        {nullptr, nullptr},
+    };
+    lib(L, "sys", sys);
+    lib(L, "fs", fsl);
+    lib(L, "wifi", wifil);
+    lib(L, "ui", uil);
+}
+
+} // namespace luart

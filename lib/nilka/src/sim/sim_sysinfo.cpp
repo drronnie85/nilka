@@ -17,6 +17,10 @@ Info info() {
     return i;
 }
 
+const char* resetReason() {
+    return "power on";
+}
+
 void reboot() {
     _Exit(0);
 }

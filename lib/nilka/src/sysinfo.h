@@ -17,9 +17,11 @@ struct Info {
     uint32_t freeHeap;
     uint32_t freePsram;
     std::string mac; // "" — немає
+    const char* resetReason = ""; // чому стартували востаннє (panic, watchdog, ...)
 };
 
 Info info();
+const char* resetReason();
 void reboot(); // ESP — esp_restart(), симулятор — вихід
 
 } // namespace sys

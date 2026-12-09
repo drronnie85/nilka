@@ -12,8 +12,9 @@ public:
 
     void begin(size_t maxTransferBytes);
     void setFlushDoneCallback(FlushDoneCb cb, void* ctx);
-    // x2/y2 включно; pixels — RGB565 у порядку байт для панелі (big-endian)
-    void drawBitmap(int x1, int y1, int x2, int y2, const void* pixels);
+    // x2/y2 включно; pixels — RGB565 у порядку байт для панелі (big-endian). Лише внутрішня DMA-пам'ять
+    // (DMA прямо з PSRAM не встигає за QSPI — "DMA TX underflow")
+    bool drawBitmap(int x1, int y1, int x2, int y2, const void* pixels); // false — передачу не поставлено
 
     int width() const;
     int height() const;

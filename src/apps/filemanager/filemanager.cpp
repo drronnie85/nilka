@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <string.h>
 
+#include "apps/luarunner/luarunner.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/ui.h"
@@ -22,12 +23,19 @@ const char* iconFor(const fs::Entry& e) {
         return LV_SYMBOL_IMAGE;
     if (ext == "mp3" || ext == "wav" || ext == "ogg" || ext == "mod" || ext == "flac")
         return LV_SYMBOL_AUDIO;
+    if (ext == "lua")
+        return LV_SYMBOL_PLAY;
     if (ext == "mjpeg" || ext == "avi" || ext == "mp4")
         return LV_SYMBOL_VIDEO;
     return LV_SYMBOL_FILE;
 }
 
 // Ім'я файлу: без '/', не порожнє, не "." / ".."
+bool isLua(const std::string& name) {
+    const size_t n = name.size();
+    return n > 4 && (name.compare(n - 4, 4, ".lua") == 0 || name.compare(n - 4, 4, ".LUA") == 0);
+}
+
 bool validName(const std::string& n) {
     return !n.empty() && n != "." && n != ".." && n.find('/') == std::string::npos;
 }
@@ -49,6 +57,15 @@ protected:
             close();
         });
         menu->add(iconFor(e), e.dir ? "Folder" : fs::formatSize(e.size).c_str());
+        if (!e.dir && isLua(path)) {
+            menu->add(LV_SYMBOL_PLAY, "Run", [this] {
+                const std::string p = path;
+                ui::post([this, p] {
+                    close();
+                    ui::AppManager::open(new LuaRunnerApp(p));
+                });
+            });
+        }
         menu->add(LV_SYMBOL_EDIT, "Rename", [this] {
             const std::string p = path;
             ui::post([this, p] {
@@ -170,6 +187,8 @@ void FileManagerApp::openEntry(int i, bool details) {
     const std::string p = fs::join(path, entries[i].name);
     if (entries[i].dir && !details)
         ui::AppManager::open(new FileManagerApp(p));
+    else if (!details && isLua(entries[i].name))
+        ui::AppManager::open(new LuaRunnerApp(p));
     else
         ui::AppManager::open(new DetailsApp(p));
 }

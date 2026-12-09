@@ -79,6 +79,7 @@ ui::App* makeBoard() {
     app->add(LV_SYMBOL_KEYBOARD, in);
     if (!i.mac.empty())
         app->add(LV_SYMBOL_WIFI, i.mac);
+    app->add(LV_SYMBOL_REFRESH, std::string("Reset: ") + i.resetReason);
     return app;
 }
 

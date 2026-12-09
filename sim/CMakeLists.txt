@@ -29,6 +29,24 @@ add_library(lvgl STATIC ${LVGL_SOURCES})
 target_include_directories(lvgl PUBLIC "${LVGL_DIR}" "${ROOT}/include")
 target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
 
+# --- Lua 5.4 (mischief/lua з .pio/libdeps). Файловий ввід/вивід у ній увімкнено лише під ARDUINO_ARCH_ESP32 —
+#     визначаємо його тільки для цієї бібліотеки (код там — стандартний C).
+set(LUA_DIR "${ROOT}/.pio/libdeps/knob/lua" CACHE PATH "mischief/lua sources")
+if(NOT EXISTS "${LUA_DIR}/src/lua.h")
+    message(FATAL_ERROR "Lua не знайдено в ${LUA_DIR}. Зберіть спершу `pio run -e knob`.")
+endif()
+set(LUA_FILES lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser lstate lstring
+    ltable ltm lundump lvm lzio lauxlib lbaselib ldblib liolib lmathlib loslib ltablib lstrlib lutf8lib loadlib
+    lcorolib linit)
+list(TRANSFORM LUA_FILES PREPEND "${LUA_DIR}/src/")
+list(TRANSFORM LUA_FILES APPEND ".c")
+add_library(lua STATIC ${LUA_FILES})
+target_include_directories(lua PUBLIC "${LUA_DIR}/src" "${LUA_DIR}/include")
+target_compile_definitions(lua PRIVATE ARDUINO_ARCH_ESP32)
+if(MSVC)
+    target_compile_options(lua PRIVATE /wd4244 /wd4267 /wd4334 /wd4996)
+endif()
+
 # --- nilka + застосунки
 file(GLOB NILKA_SOURCES CONFIGURE_DEPENDS "${ROOT}/lib/nilka/src/*.cpp" "${ROOT}/lib/nilka/src/sim/*.cpp")
 file(GLOB_RECURSE APP_SOURCES CONFIGURE_DEPENDS "${ROOT}/src/*.cpp")
@@ -37,7 +55,7 @@ function(nilka_sim target board)
     add_executable(${target} ${NILKA_SOURCES} ${APP_SOURCES})
     target_include_directories(${target} PRIVATE "${ROOT}/lib/nilka/src" "${ROOT}/src")
     target_compile_definitions(${target} PRIVATE NILKA_SIM ${board})
-    target_link_libraries(${target} PRIVATE lvgl user32 gdi32 ws2_32)
+    target_link_libraries(${target} PRIVATE lvgl lua user32 gdi32 ws2_32)
 endfunction()
 
 nilka_sim(nilka_sim_knob NILKA_BOARD_KNOB)

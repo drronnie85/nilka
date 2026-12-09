@@ -1,0 +1,416 @@
+#include "runtime.h"
+
+#include <nilka.h>
+
+#include <lua.hpp>
+
+namespace luart {
+
+namespace {
+
+char EXIT_KEY; // os.exit() кидає lightuserdata(&EXIT_KEY) — це не помилка
+
+void* alloc(void*, void* p, size_t, size_t n) {
+    return nilka::os::reallocLarge(p, n);
+}
+
+void hook(lua_State* L, lua_Debug*) {
+    Context* c = context(L);
+    // Віддати процесор (на ESP інакше голодує idle-таск і спрацьовує watchdog)
+    const uint32_t now = nilka::os::millis();
+    if (now - c->lastYield > 100) {
+        nilka::os::sleepMs(1);
+        c->lastYield = now;
+    }
+    if (c->killed || (c->aborted && c->aborted()))
+        luaL_error(L, "interrupted");
+}
+
+int l_print(lua_State* L) {
+    shell::Output* out = context(L)->out;
+    const int n = lua_gettop(L);
+    for (int i = 1; i <= n; i++) {
+        size_t len;
+        const char* s = luaL_tolstring(L, i, &len);
+        if (out) {
+            if (i > 1)
+                out->write("\t", 1);
+            out->write(s, len);
+        }
+        lua_pop(L, 1);
+    }
+    if (out)
+        out->write("\n", 1);
+    return 0;
+}
+
+// io.write -> той самий вивід, що й print (stdout на ESP нікуди не веде)
+int l_write(lua_State* L) {
+    shell::Output* out = context(L)->out;
+    const int n = lua_gettop(L);
+    for (int i = 1; i <= n; i++) {
+        size_t len;
+        const char* s = luaL_checklstring(L, i, &len);
+        if (out)
+            out->write(s, len);
+    }
+    return 0;
+}
+
+int l_exit(lua_State* L) {
+    lua_pushlightuserdata(L, &EXIT_KEY);
+    return lua_error(L);
+}
+
+// Обгортка функції з шляхами: upvalue 1 — оригінал, upvalue 2 — бітова маска аргументів-шляхів.
+// Шлях -> абсолютний шлях пристрою -> native() (у симуляторі — папка на диску).
+int l_pathWrapper(lua_State* L) {
+    const lua_Integer mask = lua_tointeger(L, lua_upvalueindex(2));
+    const int n = lua_gettop(L);
+    for (int i = 1; i <= n && i <= 8; i++) {
+        if (!(mask & (1 << (i - 1))) || lua_type(L, i) != LUA_TSTRING)
+            continue;
+        {
+            const std::string p = nilka::fs::native(resolve(L, lua_tostring(L, i)));
+            lua_pushlstring(L, p.data(), p.size()); // не кидає (крім браку пам'яті)
+        }
+        lua_replace(L, i);
+    }
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_call(L, n, LUA_MULTRET);
+    return lua_gettop(L);
+}
+
+void wrap(lua_State* L, const char* table, const char* name, int mask) {
+    if (table) {
+        lua_getglobal(L, table);
+        lua_getfield(L, -1, name);
+    } else {
+        lua_getglobal(L, name);
+    }
+    lua_pushinteger(L, mask);
+    lua_pushcclosure(L, l_pathWrapper, 2);
+    if (table) {
+        lua_setfield(L, -2, name);
+        lua_pop(L, 1);
+    } else {
+        lua_setglobal(L, name);
+    }
+}
+
+int msgHandler(lua_State* L) {
+    if (lua_touserdata(L, 1) == &EXIT_KEY)
+        return 1;
+    const char* msg = lua_tostring(L, 1);
+    if (!msg)
+        msg = lua_pushfstring(L, "(error object is a %s value)", luaL_typename(L, 1));
+    luaL_traceback(L, L, msg, 1);
+    return 1;
+}
+
+// pcall з traceback; помилку друкує
+bool call(lua_State* L, int nargs, int nresults) {
+    const int base = lua_gettop(L) - nargs;
+    lua_pushcfunction(L, msgHandler);
+    lua_insert(L, base);
+    const int st = lua_pcall(L, nargs, nresults, base);
+    lua_remove(L, base);
+    if (st == LUA_OK)
+        return true;
+    const bool exited = lua_touserdata(L, -1) == &EXIT_KEY;
+    if (exited)
+        context(L)->exited = true;
+    else if (!context(L)->killed) { // закрили полотно (Back) — це не помилка, мовчимо
+        if (shell::Output* out = context(L)->out)
+            out->printf("%s\n", lua_tostring(L, -1) ? lua_tostring(L, -1) : "error");
+    }
+    lua_pop(L, 1);
+    return exited;
+}
+
+bool report(lua_State* L, int status) {
+    if (status == LUA_OK)
+        return true;
+    if (shell::Output* out = context(L)->out)
+        out->printf("%s\n", lua_tostring(L, -1));
+    lua_pop(L, 1);
+    return false;
+}
+
+void setPackagePath(lua_State* L) {
+    const std::string cwd = context(L)->cwd;
+    std::string path;
+    for (const std::string& dir : {cwd, std::string("/flash/lua"), std::string("/sd/lua")}) {
+        const std::string d = nilka::fs::native(dir);
+        path += d + "/?.lua;" + d + "/?/init.lua;";
+    }
+    lua_getglobal(L, "package");
+    lua_pushlstring(L, path.data(), path.size());
+    lua_setfield(L, -2, "path");
+    lua_pushliteral(L, "");
+    lua_setfield(L, -2, "cpath");
+    lua_pop(L, 1);
+}
+
+char PRELUDE_KEY; // реєстр: таблиця службових функцій з PRELUDE
+
+// Службова частина на Lua: таблиця nilka (цикл init/update/draw) і збережуваний state.
+// Повертає {load_state, save_state, loop} для runFile.
+const char PRELUDE[] = R"lua(
+nilka = {fps = 30, show_fps = false}
+
+-- Серіалізація state: рядки, числа, булеві, вкладені таблиці (без циклів); решта пропускається
+local function ser(v, out, depth, seen)
+  local t = type(v)
+  if t == "number" then
+    if v ~= v or v == math.huge or v == -math.huge then return false end
+    out[#out + 1] = math.type(v) == "integer" and string.format("%d", v) or string.format("%.17g", v)
+  elseif t == "string" then
+    out[#out + 1] = string.format("%q", v)
+  elseif t == "boolean" then
+    out[#out + 1] = tostring(v)
+  elseif t == "table" then
+    if seen[v] or depth > 32 then return false end
+    seen[v] = true
+    out[#out + 1] = "{"
+    for k, x in pairs(v) do
+      local kt = type(k)
+      if kt == "string" or kt == "number" or kt == "boolean" then
+        local mark = #out
+        out[#out + 1] = "["
+        local ok = ser(k, out, depth + 1, seen)
+        if ok then
+          out[#out + 1] = "]="
+          ok = ser(x, out, depth + 1, seen)
+        end
+        if ok then
+          out[#out + 1] = ",\n"
+        else
+          for i = #out, mark + 1, -1 do out[i] = nil end
+        end
+      end
+    end
+    out[#out + 1] = "}"
+    seen[v] = nil
+  else
+    return false
+  end
+  return true
+end
+
+local statePath
+
+local function save_state()
+  if not statePath or type(state) ~= "table" then return false end
+  local out = {"return "}
+  ser(state, out, 0, {})
+  local f, err = io.open(statePath, "w")
+  if not f then return false, err end
+  f:write(table.concat(out), "\n")
+  f:close()
+  return true
+end
+
+local function methods()
+  return {
+    save = save_state,
+    reset = function()
+      state = setmetatable({}, getmetatable(state))
+      if statePath then os.remove(statePath) end
+    end,
+  }
+end
+
+local function load_state(path)
+  statePath = path
+  local t
+  local f = loadfile(path, "t", {})
+  if f then
+    local ok, r = pcall(f)
+    if ok and type(r) == "table" then t = r end
+  end
+  state = setmetatable(t or {}, {__index = methods()})
+end
+
+local function loop()
+  if nilka.init then nilka.init() end
+  if not (nilka.update or nilka.draw) then return end
+  local last = sys.millis()
+  local fps, tu, td, tr = 0, 0, 0, 0 -- згладжені fps і час update/draw/render, мс
+  local function avg(a, v) return a * 0.9 + v * 0.1 end
+  while true do
+    local now = sys.millis()
+    local dt = (now - last) / 1000
+    last = now
+    if dt > 0 then fps = avg(fps, 1 / dt) end
+    if nilka.update then nilka.update(dt) end
+    local t1 = sys.millis()
+    tu = avg(tu, t1 - now)
+    if nilka.draw then
+      nilka.draw()
+      local t2 = sys.millis()
+      td = avg(td, t2 - t1)
+      if nilka.show_fps then
+        display.text(string.format("%d fps  u%d d%d r%d p%d", math.floor(fps + 0.5), math.floor(tu + 0.5),
+                                   math.floor(td + 0.5), math.floor(tr + 0.5), display._push_ms()),
+                     display.width // 2, display.round and 24 or 2, 0x00FF00, 14, "center")
+      end
+      display.render()
+      tr = avg(tr, sys.millis() - t2)
+    end
+    local frame = 1000 // math.max(1, nilka.fps or 30)
+    local spent = sys.millis() - now
+    sys.sleep(spent < frame and frame - spent or 0)
+  end
+end
+
+return {load_state = load_state, save_state = save_state, loop = loop}
+)lua";
+
+// Викликати службову функцію з PRELUDE (через call: помилки друкуються)
+bool callPrelude(lua_State* L, const char* name, const std::string* arg = nullptr) {
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
+    lua_getfield(L, -1, name);
+    lua_remove(L, -2);
+    if (arg)
+        lua_pushlstring(L, arg->data(), arg->size());
+    return call(L, arg ? 1 : 0, 0);
+}
+
+} // namespace
+
+Context* context(lua_State* L) {
+    return *static_cast<Context**>(lua_getextraspace(L));
+}
+
+lua_State* open(Context* ctx) {
+    lua_State* L = lua_newstate(alloc, nullptr);
+    if (!L)
+        return nullptr;
+    *static_cast<Context**>(lua_getextraspace(L)) = ctx;
+    ctx->lastYield = nilka::os::millis();
+    luaL_openlibs(L);
+
+    lua_register(L, "print", l_print);
+    lua_getglobal(L, "os");
+    lua_pushcfunction(L, l_exit);
+    lua_setfield(L, -2, "exit");
+    lua_pushnil(L);
+    lua_setfield(L, -2, "execute");
+    lua_pop(L, 1);
+    lua_getglobal(L, "io");
+    lua_pushcfunction(L, l_write);
+    lua_setfield(L, -2, "write");
+    lua_pop(L, 1);
+
+    wrap(L, "io", "open", 1);
+    wrap(L, "io", "lines", 1);
+    wrap(L, nullptr, "dofile", 1);
+    wrap(L, nullptr, "loadfile", 1);
+    wrap(L, "os", "remove", 1);
+    wrap(L, "os", "rename", 3);
+    setPackagePath(L);
+
+    openModules(L);
+    openDisplay(L);
+    if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
+        nilka::os::log("[lua] prelude: %s\n", lua_tostring(L, -1));
+        lua_close(L);
+        return nullptr;
+    }
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
+    lua_sethook(L, hook, LUA_MASKCOUNT, 1000);
+    return L;
+}
+
+void close(lua_State* L) {
+    if (L)
+        lua_close(L);
+}
+
+std::string resolve(lua_State* L, const char* path) {
+    return shell::resolvePath(context(L)->cwd, path ? path : "");
+}
+
+bool aborted(lua_State* L) {
+    Context* c = context(L);
+    return c->killed || (c->aborted && c->aborted());
+}
+
+void sleep(lua_State* L, uint32_t ms) {
+    const uint32_t start = nilka::os::millis();
+    bool stop = false;
+    while (!(stop = aborted(L))) {
+        const uint32_t done = nilka::os::millis() - start;
+        if (done >= ms)
+            break;
+        nilka::os::sleepMs(ms - done > 20 ? 20 : ms - done);
+    }
+    context(L)->lastYield = nilka::os::millis();
+    if (stop)
+        luaL_error(L, "interrupted");
+}
+
+bool runFile(lua_State* L, const std::string& path, const std::vector<std::string>& args) {
+    // arg = {[0] = path, ...}
+    lua_createtable(L, int(args.size()), 1);
+    lua_pushlstring(L, path.data(), path.size());
+    lua_rawseti(L, -2, 0);
+    for (size_t i = 0; i < args.size(); i++) {
+        lua_pushlstring(L, args[i].data(), args[i].size());
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+    lua_setglobal(L, "arg");
+
+    // state: foo.lua -> foo.state поруч
+    const size_t dot = path.rfind('.');
+    const size_t slash = path.rfind('/');
+    const std::string statePath = (dot != std::string::npos && (slash == std::string::npos || dot > slash) ? path.substr(0, dot) : path) + ".state";
+    callPrelude(L, "load_state", &statePath);
+
+    const std::string native = nilka::fs::native(path);
+    bool ok = report(L, luaL_loadfile(L, native.c_str()));
+    if (ok) {
+        for (auto& a : args)
+            lua_pushlstring(L, a.data(), a.size());
+        ok = call(L, int(args.size()), 0);
+    }
+    Context* c = context(L);
+    if (ok && !c->exited && !c->killed)
+        ok = callPrelude(L, "loop"); // nilka.init / update / draw, якщо скрипт їх визначив
+
+    // Зберегти state навіть після помилки чи переривання — без хука, щоб його не перервало
+    lua_sethook(L, nullptr, 0, 0);
+    callPrelude(L, "save_state");
+    lua_sethook(L, hook, LUA_MASKCOUNT, 1000);
+    return ok || c->killed; // закриття полотна (Back) — звичайний вихід
+}
+
+bool runString(lua_State* L, const std::string& code, const char* chunkName) {
+    if (!report(L, luaL_loadbuffer(L, code.data(), code.size(), chunkName)))
+        return false;
+    return call(L, 0, 0);
+}
+
+void replLine(lua_State* L, const std::string& line) {
+    const std::string ret = "return " + line;
+    if (luaL_loadbuffer(L, ret.data(), ret.size(), "=stdin") != LUA_OK) {
+        lua_pop(L, 1);
+        if (!report(L, luaL_loadbuffer(L, line.data(), line.size(), "=stdin")))
+            return;
+    }
+    const int base = lua_gettop(L) - 1;
+    if (!call(L, 0, LUA_MULTRET))
+        return;
+    const int n = lua_gettop(L) - base;
+    if (n > 0) {
+        // print(результати...)
+        lua_pushcfunction(L, l_print);
+        lua_insert(L, base + 1);
+        call(L, n, 0);
+    }
+    lua_settop(L, base);
+}
+
+} // namespace luart

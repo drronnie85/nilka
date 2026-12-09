@@ -25,8 +25,10 @@ int32_t textWidth(lv_obj_t* obj, const char* txt) {
 // а на вибраному пункті (scroll) — плавна прокрутка по колу, щоб було видно весь текст.
 // (LV_LABEL_LONG_DOT без фіксованої ширини LVGL обрізає до самих крапок, а з висотою «за вмістом» — переносить.)
 // Режим міняємо лише коли він інший: lv_label_set_long_mode перезапускає прокрутку.
-void fitLabel(lv_obj_t* l, int32_t avail, bool scroll) {
-    const int32_t w = textWidth(l, lv_label_get_text(l));
+// text — повний текст: у режимі LONG_DOT LVGL вписує «...» просто в текст мітки, тож lv_label_get_text тоді
+// повертає вже обрізаний рядок, і довгий пункт хибно «влазив» (CLIP без прокрутки, обрізаний краями екрана).
+void fitLabel(lv_obj_t* l, const char* text, int32_t avail, bool scroll) {
+    const int32_t w = textWidth(l, text);
     const bool overflow = avail > 0 && w > avail;
     const lv_label_long_mode_t mode = !overflow ? LV_LABEL_LONG_CLIP : scroll ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT;
     if (lv_label_get_long_mode(l) != mode)
@@ -185,7 +187,11 @@ void Menu::layoutRound() {
         lv_obj_align(o, LV_ALIGN_CENTER, 0, int32_t(d * spacing));
         lv_obj_set_style_transform_scale(o, int32_t(256 * (1.0f - 0.32f * k)), 0);
         const float opa = 255 * (1.0f - 0.6f * (ad < 1.6f ? ad : 1.6f));
-        lv_obj_set_style_opa(o, lv_opa_t(opa < 0 ? 0 : opa), 0);
+        // text_opa (успадковують мітки), а не opa: LVGL 9.3 не малює opa < 255 разом із transform_scale
+        const lv_opa_t a = lv_opa_t(opa < 0 ? 0 : opa);
+        lv_obj_set_style_text_opa(o, a, 0);
+        if (hasBack && i == 0)
+            lv_obj_set_style_bg_opa(o, a, 0); // кружечок «назад»
     }
 
     if (items.size() > 1) {
@@ -327,7 +333,7 @@ void Menu::refreshItem(Item& it) {
         lv_obj_add_flag(it.iconLbl, LV_OBJ_FLAG_HIDDEN);
     }
     setLabelText(it.textLbl, it.text.c_str());
-    fitLabel(it.textLbl, avail, !items.empty() && &it == &items[sel]);
+    fitLabel(it.textLbl, it.text.c_str(), avail, !items.empty() && &it == &items[sel]);
     // Без тексту — ховаємо мітку, щоб відступ між іконкою і текстом не зсував іконку з центру
     if (it.text.empty())
         lv_obj_add_flag(it.textLbl, LV_OBJ_FLAG_HIDDEN);

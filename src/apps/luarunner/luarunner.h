@@ -1,0 +1,32 @@
+#pragma once
+// Запуск Lua-скрипта з консоллю на екрані. Скрипт — в окремому таску; print -> консоль (і в лог).
+// Back / закриття — перериває скрипт. Енкодер / стрілки — прокрутка консолі.
+#include <memory>
+#include <string>
+
+#include "system/app.h"
+
+struct LuaRun; // стан, спільний для застосунку і таску скрипта
+
+class LuaRunnerApp : public ui::App {
+public:
+    explicit LuaRunnerApp(std::string path);
+
+protected:
+    void onCreate() override;
+    void onDestroy() override;
+    bool onEvent(const nilka::Event& e) override;
+
+private:
+    static void onTimer(lv_timer_t* t);
+    void pump(); // забрати вивід скрипта в консоль
+
+    std::string path;
+    std::shared_ptr<LuaRun> run;
+    lv_obj_t* box = nullptr;
+    lv_obj_t* log = nullptr;
+    lv_obj_t* status = nullptr;
+    lv_timer_t* timer = nullptr;
+    std::string text;
+    bool finishedShown = false;
+};

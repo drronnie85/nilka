@@ -81,6 +81,21 @@ public:
         const uint8_t neg[] = {IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA, IAC, DO, OPT_SGA};
         out.raw(neg, sizeof(neg));
         sh.banner();
+        // ^C під час довгої команди / Lua: підглядаємо в сокет (решту введеного під час виконання відкидаємо)
+        sh.interrupted = [this] {
+            const uint32_t now = nilka::os::millis();
+            if (now - lastPeek < 50)
+                return interruptSeen;
+            lastPeek = now;
+            uint8_t b[32];
+            const int n = net::recv(this->sock, b, sizeof(b));
+            if (n < 0)
+                interruptSeen = true; // клієнт відключився
+            for (int i = 0; i < n; i++)
+                if (b[i] == 0x03)
+                    interruptSeen = true;
+            return interruptSeen;
+        };
         Guard g;
         login = !password.empty();
         lastInput = nilka::os::millis();
@@ -179,6 +194,12 @@ private:
             promptNow();
             return;
         }
+        if (c == 0x04 && line.empty() && sh.mode) { // Ctrl-D у REPL — вийти з нього
+            sh.mode = nullptr;
+            out.print("\n");
+            promptNow();
+            return;
+        }
         if (c == 0x04 && line.empty()) { // Ctrl-D
             out.print("\n");
             alive = false;
@@ -222,6 +243,7 @@ private:
             if (history.size() > HISTORY)
                 history.pop_front();
         }
+        interruptSeen = false;
         if (!sh.exec(l)) {
             alive = false;
             return;
@@ -264,6 +286,8 @@ private:
     bool alive = true;
     int tries = 0;
     uint32_t lastInput = 0;
+    uint32_t lastPeek = 0;
+    bool interruptSeen = false;
 };
 
 bool wantListen() {
@@ -343,7 +367,7 @@ void begin() {
     on = prefs::getInt(NS, "enabled", 0) != 0;
     password = prefs::getString(NS, "pass", "");
     // Стек: shell + сесія + fs/форматування
-    nilka::os::startTask("telnet", task, nullptr, 8192, 1, -1);
+    nilka::os::startTask("telnet", task, nullptr, 24 * 1024, 1, -1); // Lua (парсер рекурсивний)
 }
 
 void setEnabled(bool v) {

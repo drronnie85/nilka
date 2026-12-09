@@ -5,9 +5,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <memory>
+
 #include <nilka.h>
 
 #include "services/network/network.h"
+#include "system/lua/runtime.h"
 #include "system/version.h"
 
 namespace shell {
@@ -403,6 +406,44 @@ void cmdReboot(Shell& sh, const Args&) {
     nilka::sys::reboot();
 }
 
+// lua            — REPL (exit — вийти)
+// lua -e CODE    — виконати рядок
+// lua FILE [ARG...]
+void cmdLua(Shell& sh, const Args& a) {
+    struct Vm {
+        luart::Context ctx;
+        lua_State* L = nullptr;
+        ~Vm() {
+            luart::close(L);
+        }
+    };
+    auto vm = std::make_shared<Vm>();
+    vm->ctx.out = &sh.o();
+    vm->ctx.cwd = sh.cwd;
+    vm->ctx.aborted = sh.interrupted;
+    vm->L = luart::open(&vm->ctx);
+    if (!vm->L)
+        return sh.o().print("lua: out of memory\n");
+
+    if (a.size() == 1) {
+        sh.o().print("Lua 5.4 on nilka. 'exit' to leave, ^C interrupts.\n");
+        sh.modePrompt = "> ";
+        sh.mode = [vm](const std::string& line) {
+            if (line == "exit" || line == "quit")
+                return false;
+            luart::replLine(vm->L, line);
+            return true;
+        };
+    } else if (a[1] == "-e") {
+        if (a.size() > 2)
+            luart::runString(vm->L, a[2]);
+    } else {
+        const std::string path = sh.resolve(a[1]);
+        vm->ctx.cwd = nilka::fs::parent(path);
+        luart::runFile(vm->L, path, Args(a.begin() + 2, a.end()));
+    }
+}
+
 void cmdExit(Shell& sh, const Args&) {
     sh.quit = true;
 }
@@ -433,6 +474,7 @@ const Command COMMANDS[] = {
     {"sleep", "sleep SECONDS", cmdSleep},
     {"clear", "clear", cmdClear},
     {"reboot", "reboot", cmdReboot},
+    {"lua", "lua [-e CODE | FILE [ARG...]]", cmdLua},
     {"exit", "exit", cmdExit},
     {"logout", "logout", cmdExit},
 };

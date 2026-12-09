@@ -1,5 +1,6 @@
 #include "display.h"
 #include "config.h"
+#include "os.h"
 
 #if NILKA_DISPLAY_ST77916 && !defined(NILKA_SIM)
 // ST77916 по QSPI (Knob)
@@ -97,13 +98,16 @@ void Display::setFlushDoneCallback(FlushDoneCb cb, void* ctx) {
     flushDoneCb = cb;
 }
 
-void Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
+bool Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
     const uint8_t caset[4] = {uint8_t(x1 >> 8), uint8_t(x1), uint8_t(x2 >> 8), uint8_t(x2)};
     const uint8_t raset[4] = {uint8_t(y1 >> 8), uint8_t(y1), uint8_t(y2 >> 8), uint8_t(y2)};
     writeCmd(0x2A, caset, 4);
     writeCmd(0x2B, raset, 4);
     const size_t bytes = size_t(x2 - x1 + 1) * size_t(y2 - y1 + 1) * 2;
-    esp_lcd_panel_io_tx_color(io, (OP_WRITE_COLOR << 24) | (0x2Cu << 8), pixels, bytes);
+    const esp_err_t err = esp_lcd_panel_io_tx_color(io, (OP_WRITE_COLOR << 24) | (0x2Cu << 8), pixels, bytes);
+    if (err != ESP_OK)
+        os::log("[display] drawBitmap %p %u: %s\n", pixels, unsigned(bytes), esp_err_to_name(err));
+    return err == ESP_OK;
 }
 
 } // namespace nilka

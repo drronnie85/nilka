@@ -14,8 +14,14 @@ void log(const char* fmt, ...);
 // Буфер для DMA-передачі на дисплей (на ESP — внутрішня DMA-пам'ять)
 void* allocDma(size_t bytes);
 
+// Велика пам'ять (ESP — PSRAM, якщо є; інакше звичайна). n == 0 — звільнити, повертає nullptr.
+void* reallocLarge(void* p, size_t n);
+// Буфер кадру для DMA прямо з PSRAM: вирівняний на 64 байти (рядок кешу). Звільняти freeFrame.
+void* allocFrame(size_t n);
+void freeFrame(void* p);
+
 using TaskFn = void (*)(void*);
-// core: -1 — будь-яке ядро
+// core: -1 — будь-яке ядро. fn може повернутись — таск завершиться сам.
 void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core);
 
 class RecursiveMutex {

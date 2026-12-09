@@ -2,6 +2,10 @@
 
 #include <nilka.h>
 
+#include <string.h>
+
+#include <atomic>
+
 #include "appmanager.h"
 
 using nilka::os::RecursiveMutex;
@@ -20,6 +24,12 @@ lv_indev_t* encDev = nullptr;
 int32_t encDiff = 0; // накопичене для LVGL encoder-indev
 bool encEnter = false; // A на Лілці = ENTER
 bool firstFrame = true;
+void* bufs[2] = {nullptr, nullptr};
+
+// Пряма відправка кадру (pushFrame) ділить із LVGL буфери і колбек завершення DMA
+std::atomic<bool> lvglFlushing{false}; // LVGL віддав буфер у DMA і ще не отримав flush_ready
+std::atomic<bool> direct{false};
+std::atomic<int> pending{0}; // передач pushFrame у польоті
 
 uint32_t tickCb() {
     return nilka::os::millis();
@@ -30,11 +40,19 @@ void logCb(lv_log_level_t, const char* msg) {
 }
 
 void flushDone(void* ctx) {
+    if (direct) {
+        pending--;
+        return;
+    }
+    lvglFlushing = false;
     lv_display_flush_ready(static_cast<lv_display_t*>(ctx));
 }
 
 void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
     lv_draw_sw_rgb565_swap(px, lv_area_get_size(a));
+    while (direct) // pushFrame передає кадр — чекаємо (рідко: лише якщо LVGL щось перемалював під час гри)
+        nilka::os::sleepMs(1);
+    lvglFlushing = true;
     nilka::display.drawBitmap(a->x1, a->y1, a->x2, a->y2, px);
     if (firstFrame && lv_display_flush_is_last(d)) {
         firstFrame = false;
@@ -104,6 +122,53 @@ void lvglTask(void*) {
 
 } // namespace
 
+// Чекати, поки у польоті лишиться не більше n передач; false — тайм-аут (передача зірвалась)
+bool waitPending(int n) {
+    const uint32_t t0 = nilka::os::millis();
+    while (pending > n) {
+        if (nilka::os::millis() - t0 > 500)
+            return false;
+        nilka::os::sleepMs(1);
+    }
+    return true;
+}
+
+// Шматками по BUF_LINES через буфери LVGL (внутрішня DMA-RAM; LVGL зараз стоїть): копія одного шматка
+// перекривається з передачею попереднього.
+void pushCopy(const void* px) {
+    const auto* src = static_cast<const uint8_t*>(px);
+    pending = 0;
+    for (int y = 0, k = 0; y < NILKA_DISPLAY_HEIGHT; y += BUF_LINES, k++) {
+        const int rows = LV_MIN(BUF_LINES, NILKA_DISPLAY_HEIGHT - y);
+        if (!waitPending(1)) // буфер k&1 звільниться, коли завершиться передача k-2
+            break;
+        memcpy(bufs[k & 1], src + size_t(y) * NILKA_DISPLAY_WIDTH * 2, size_t(rows) * NILKA_DISPLAY_WIDTH * 2);
+        pending++;
+        if (!nilka::display.drawBitmap(0, y, NILKA_DISPLAY_WIDTH - 1, y + rows - 1, bufs[k & 1]))
+            pending--;
+    }
+    if (!waitPending(0)) {
+        nilka::os::log("[ui] pushFrame: timeout\n");
+        pending = 0;
+    }
+}
+
+bool pushFrame(lv_obj_t* scr, const void* px) {
+    {
+        Lock l;
+        // Лише коли екран уже показаний і не анімується — інакше LVGL малює щось інше
+        if (lv_screen_active() != scr || lv_display_get_screen_prev(disp) != nullptr)
+            return false;
+        while (lvglFlushing) {
+        } // останній шматок LVGL ще передається
+        direct = true; // з цього моменту flushCb LVGL чекає; Lock відпускаємо — Lua малює далі
+    }
+    // Не DMA прямо з PSRAM (psram_dma_direct): PSRAM не встигає за QSPI -> "DMA TX underflow" і зламана шина
+    pushCopy(px);
+    direct = false;
+    return true;
+}
+
 void begin() {
     mtx = new RecursiveMutex();
 
@@ -112,9 +177,9 @@ void begin() {
     lv_log_register_print_cb(logCb);
 
     disp = lv_display_create(NILKA_DISPLAY_WIDTH, NILKA_DISPLAY_HEIGHT);
-    void* buf1 = nilka::os::allocDma(BUF_BYTES);
-    void* buf2 = nilka::os::allocDma(BUF_BYTES);
-    lv_display_set_buffers(disp, buf1, buf2, BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    bufs[0] = nilka::os::allocDma(BUF_BYTES);
+    bufs[1] = nilka::os::allocDma(BUF_BYTES);
+    lv_display_set_buffers(disp, bufs[0], bufs[1], BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flushCb);
     lv_display_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x2E9BFF), lv_color_hex(0xFF9F2E), true, LV_FONT_DEFAULT));
     nilka::display.setFlushDoneCallback(flushDone, disp);

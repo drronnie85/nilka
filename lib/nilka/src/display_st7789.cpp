@@ -1,5 +1,6 @@
 #include "display.h"
 #include "config.h"
+#include "os.h"
 
 #if NILKA_DISPLAY_ST7789 && !defined(NILKA_SIM)
 // ST7789 по звичайному SPI з DC-піном (Лілка v2). Init — стандартна послідовність з даташиту.
@@ -79,7 +80,7 @@ void Display::setFlushDoneCallback(FlushDoneCb cb, void* ctx) {
     flushDoneCb = cb;
 }
 
-void Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
+bool Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
     x1 += NILKA_LCD_X_OFFSET;
     x2 += NILKA_LCD_X_OFFSET;
     y1 += NILKA_LCD_Y_OFFSET;
@@ -89,7 +90,10 @@ void Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
     writeCmd(0x2A, caset, 4);
     writeCmd(0x2B, raset, 4);
     const size_t bytes = size_t(x2 - x1 + 1) * size_t(y2 - y1 + 1) * 2;
-    esp_lcd_panel_io_tx_color(io, 0x2C, pixels, bytes);
+    const esp_err_t err = esp_lcd_panel_io_tx_color(io, 0x2C, pixels, bytes);
+    if (err != ESP_OK)
+        os::log("[display] drawBitmap %p %u: %s\n", pixels, unsigned(bytes), esp_err_to_name(err));
+    return err == ESP_OK;
 }
 
 } // namespace nilka

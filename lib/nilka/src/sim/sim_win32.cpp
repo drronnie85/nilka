@@ -25,6 +25,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -53,6 +54,22 @@ void log(const char* fmt, ...) {
     vprintf(fmt, ap);
     va_end(ap);
     fflush(stdout);
+}
+
+void* reallocLarge(void* p, size_t n) {
+    if (n == 0) {
+        free(p);
+        return nullptr;
+    }
+    return realloc(p, n);
+}
+
+void* allocFrame(size_t n) {
+    return _aligned_malloc(n, 64);
+}
+
+void freeFrame(void* p) {
+    _aligned_free(p);
 }
 
 void* allocDma(size_t bytes) {
@@ -306,7 +323,7 @@ void Display::setFlushDoneCallback(FlushDoneCb cb, void* ctx) {
     flushDoneCb = cb;
 }
 
-void Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
+bool Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
     // ui віддає RGB565 у порядку байт для панелі (big-endian) — повертаємо нативний
     const auto* src = static_cast<const uint16_t*>(pixels);
     {
@@ -322,6 +339,7 @@ void Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
     dirty = true;
     if (flushDoneCb)
         flushDoneCb(flushDoneCtx);
+    return true;
 }
 
 void Backlight::begin() {
@@ -369,6 +387,102 @@ bool Keys::pressed(int index) const {
     return index >= 0 && index < 32 && (keyBits.load() & (1u << index));
 }
 
+// ---------------------------------------------------------------- сценарій (налагодження без людини)
+// --script "wait 500; enc 1; tap 180 180; key 4; shot out.bmp; quit"
+//   wait MS · enc N (кроки енкодера) · tap X Y · drag X1 Y1 X2 Y2 · key I (індекс кнопки, натиснути+відпустити)
+//   shot FILE (кадр у BMP) · quit
+namespace {
+
+void saveBmp(const char* path) {
+    std::vector<uint8_t> px;
+    const int stride = (W * 3 + 3) & ~3;
+    px.resize(size_t(stride) * H);
+    {
+        std::lock_guard<std::mutex> l(fbMutex);
+        for (int y = 0; y < H; y++) {
+            uint8_t* row = &px[size_t(H - 1 - y) * stride]; // BMP — знизу вгору
+            for (int x = 0; x < W; x++) {
+                const uint16_t c = fb[size_t(y) * W + x];
+                row[x * 3 + 0] = uint8_t((c & 0x1F) << 3);
+                row[x * 3 + 1] = uint8_t(((c >> 5) & 0x3F) << 2);
+                row[x * 3 + 2] = uint8_t(((c >> 11) & 0x1F) << 3);
+            }
+        }
+    }
+    FILE* f = fopen(path, "wb");
+    if (!f)
+        return;
+    const uint32_t dataSize = uint32_t(px.size()), fileSize = 54 + dataSize;
+    uint8_t h[54] = {'B', 'M'};
+    auto put32 = [&](int o, uint32_t v) {
+        for (int i = 0; i < 4; i++)
+            h[o + i] = uint8_t(v >> (8 * i));
+    };
+    put32(2, fileSize);
+    put32(10, 54);
+    put32(14, 40);
+    put32(18, uint32_t(W));
+    put32(22, uint32_t(H));
+    h[26] = 1;
+    h[28] = 24;
+    put32(34, dataSize);
+    fwrite(h, 1, 54, f);
+    fwrite(px.data(), 1, px.size(), f);
+    fclose(f);
+    os::log("[sim] shot %s\n", path);
+}
+
+void runScript(std::string script) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // дати системі стартувати
+    size_t i = 0;
+    while (i < script.size()) {
+        size_t j = script.find(';', i);
+        if (j == std::string::npos)
+            j = script.size();
+        char cmd[16] = {};
+        char arg[260] = {};
+        int a = 0, b = 0, c = 0, d = 0;
+        const std::string line = script.substr(i, j - i);
+        i = j + 1;
+        if (sscanf(line.c_str(), " %15s", cmd) != 1)
+            continue;
+        if (!strcmp(cmd, "wait") && sscanf(line.c_str(), " %*s %d", &a) == 1) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(a));
+        } else if (!strcmp(cmd, "enc") && sscanf(line.c_str(), " %*s %d", &a) == 1) {
+            encoderSteps += a;
+        } else if (!strcmp(cmd, "tap") && sscanf(line.c_str(), " %*s %d %d", &a, &b) == 2) {
+            touchX = a;
+            touchY = b;
+            touchDown = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(80));
+            touchDown = false;
+        } else if (!strcmp(cmd, "drag") && sscanf(line.c_str(), " %*s %d %d %d %d", &a, &b, &c, &d) == 4) {
+            touchX = a;
+            touchY = b;
+            touchDown = true;
+            for (int k = 1; k <= 10; k++) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                touchX = a + (c - a) * k / 10;
+                touchY = b + (d - b) * k / 10;
+            }
+            touchDown = false;
+        } else if (!strcmp(cmd, "key") && sscanf(line.c_str(), " %*s %d", &a) == 1) {
+            keyBits |= (1u << a);
+            std::this_thread::sleep_for(std::chrono::milliseconds(80));
+            keyBits &= ~(1u << a);
+        } else if (!strcmp(cmd, "shot") && sscanf(line.c_str(), " %*s %259s", arg) == 1) {
+            saveBmp(arg);
+        } else if (!strcmp(cmd, "quit")) {
+            fflush(stdout);
+            std::_Exit(0);
+        } else {
+            os::log("[sim] script: unknown '%s'\n", line.c_str());
+        }
+    }
+}
+
+} // namespace
+
 // ---------------------------------------------------------------- вікно
 namespace sim {
 
@@ -376,6 +490,8 @@ void init(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--zoom") && i + 1 < argc)
             zoom = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--script") && i + 1 < argc)
+            std::thread(runScript, std::string(argv[++i])).detach();
     }
     if (zoom < 1)
         zoom = 1;

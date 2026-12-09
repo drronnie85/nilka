@@ -1,0 +1,140 @@
+#include "luarunner.h"
+
+#include <atomic>
+
+#include "system/lua/runtime.h"
+
+namespace {
+
+constexpr size_t MAX_TEXT = 4000; // скільки символів тримає консоль
+constexpr uint32_t STACK = 24 * 1024; // парсер Lua рекурсивний
+const lv_color_t COLOR_DIM = lv_color_hex(0x8A929C);
+
+} // namespace
+
+struct LuaRun {
+    std::string path;
+    std::atomic<bool> abort{false};
+    std::atomic<bool> finished{false};
+    std::atomic<bool> ok{false};
+    nilka::os::RecursiveMutex mtx;
+    std::string pending; // вивід, ще не показаний
+
+    // print скрипта -> pending (+ лог)
+    struct Out : shell::Output {
+        LuaRun* r;
+        explicit Out(LuaRun* r) : r(r) {
+        }
+        void write(const char* s, size_t n) override {
+            r->mtx.lock();
+            r->pending.append(s, n);
+            r->mtx.unlock();
+        }
+    };
+
+    static void task(void* p) {
+        // Таск тримає власне посилання: застосунок може закритись раніше, ніж скрипт помітить abort
+        auto* holder = static_cast<std::shared_ptr<LuaRun>*>(p);
+        std::shared_ptr<LuaRun> r = *holder;
+        delete holder;
+
+        Out out(r.get());
+        luart::Context ctx;
+        ctx.out = &out;
+        ctx.cwd = nilka::fs::parent(r->path);
+        LuaRun* raw = r.get();
+        ctx.aborted = [raw] {
+            return raw->abort.load();
+        };
+        if (lua_State* L = luart::open(&ctx)) {
+            r->ok = luart::runFile(L, r->path);
+            luart::close(L);
+        } else {
+            out.print("out of memory\n");
+        }
+        r->finished = true;
+    }
+};
+
+LuaRunnerApp::LuaRunnerApp(std::string path) : App("lua"), path(std::move(path)) {
+}
+
+void LuaRunnerApp::onCreate() {
+    lv_obj_t* c = content();
+    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(c, 4, 0);
+
+    status = lv_label_create(c);
+    lv_obj_set_width(status, lv_pct(100));
+    lv_obj_set_style_text_font(status, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(status, COLOR_DIM, 0);
+    lv_obj_set_style_text_align(status, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(status, LV_LABEL_LONG_DOT);
+    lv_label_set_text_fmt(status, LV_SYMBOL_PLAY " %s", nilka::fs::basename(path).c_str());
+
+    box = lv_obj_create(c);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_width(box, lv_pct(100));
+    lv_obj_set_flex_grow(box, 1);
+    lv_obj_set_scroll_dir(box, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(box, LV_SCROLLBAR_MODE_ACTIVE);
+
+    log = lv_label_create(box);
+    lv_obj_set_width(log, lv_pct(100));
+    lv_obj_set_style_text_font(log, &lv_font_montserrat_14, 0);
+    lv_label_set_long_mode(log, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(log, "");
+
+    run = std::make_shared<LuaRun>();
+    run->path = path;
+    // Ядро 1: на ядрі 0 таск-відправник кадрів display (крутиться в очікуванні DMA) і WiFi
+    nilka::os::startTask("lua", LuaRun::task, new std::shared_ptr<LuaRun>(run), STACK, 1, 1);
+    timer = lv_timer_create(onTimer, 100, this);
+}
+
+void LuaRunnerApp::onDestroy() {
+    lv_timer_delete(timer);
+    run->abort = true; // таск доробить сам і звільнить стан
+}
+
+bool LuaRunnerApp::onEvent(const nilka::Event& e) {
+    // Прокрутка консолі: енкодер / стрілки
+    if (e.action == nilka::Action::Next || e.action == nilka::Action::Prev) {
+        const int32_t d = (e.action == nilka::Action::Next ? 1 : -1) * e.count() * 30;
+        lv_obj_scroll_by_bounded(box, 0, -d, LV_ANIM_ON);
+        return true;
+    }
+    return false; // Back закриває (і перериває скрипт)
+}
+
+void LuaRunnerApp::onTimer(lv_timer_t* t) {
+    static_cast<LuaRunnerApp*>(lv_timer_get_user_data(t))->pump();
+}
+
+void LuaRunnerApp::pump() {
+    std::string add;
+    run->mtx.lock();
+    add.swap(run->pending);
+    run->mtx.unlock();
+
+    if (!add.empty()) {
+        nilka::os::log("[lua] %s", add.c_str());
+        // Внизу консолі? Тоді після додавання теж прокрутимо вниз
+        const bool atBottom = lv_obj_get_scroll_bottom(box) <= 4;
+        text += add;
+        if (text.size() > MAX_TEXT) {
+            size_t cut = text.size() - MAX_TEXT;
+            const size_t nl = text.find('\n', cut);
+            text.erase(0, nl == std::string::npos ? cut : nl + 1);
+        }
+        lv_label_set_text(log, text.c_str());
+        if (atBottom) {
+            lv_obj_update_layout(box);
+            lv_obj_scroll_by(box, 0, -lv_obj_get_scroll_bottom(box), LV_ANIM_OFF);
+        }
+    }
+    if (run->finished && !finishedShown) {
+        finishedShown = true;
+        lv_label_set_text_fmt(status, "%s %s", run->ok ? LV_SYMBOL_OK : LV_SYMBOL_WARNING, nilka::fs::basename(path).c_str());
+    }
+}

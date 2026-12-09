@@ -1,6 +1,7 @@
 #ifndef NILKA_SIM
 #include <Arduino.h>
 #include <esp_mac.h>
+#include <esp_system.h>
 
 #include "config.h"
 #include "sysinfo.h"
@@ -26,7 +27,39 @@ Info info() {
         snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
         i.mac = buf;
     }
+    i.resetReason = resetReason();
     return i;
+}
+
+const char* resetReason() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON:
+            return "power on";
+        case ESP_RST_EXT:
+            return "external pin";
+        case ESP_RST_SW:
+            return "software";
+        case ESP_RST_PANIC:
+            return "panic (crash)";
+        case ESP_RST_INT_WDT:
+            return "interrupt watchdog";
+        case ESP_RST_TASK_WDT:
+            return "task watchdog";
+        case ESP_RST_WDT:
+            return "watchdog";
+        case ESP_RST_DEEPSLEEP:
+            return "deep sleep";
+        case ESP_RST_BROWNOUT:
+            return "brownout";
+        case ESP_RST_SDIO:
+            return "SDIO";
+        case ESP_RST_USB:
+            return "USB";
+        case ESP_RST_JTAG:
+            return "JTAG";
+        default:
+            return "unknown";
+    }
 }
 
 void reboot() {

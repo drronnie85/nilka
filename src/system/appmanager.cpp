@@ -74,6 +74,10 @@ struct AppAccess {
     }
     static void destroy(App* app) {
         app->onDestroy();
+        if (app->onClose) {
+            auto cb = std::move(app->onClose);
+            cb();
+        }
     }
     static bool event(App* app, const nilka::Event& e) {
         return app->onEvent(e);

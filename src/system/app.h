@@ -8,6 +8,8 @@
 //   onHide    — поверх відкрили інший застосунок
 //   onDestroy — перед видаленням (екран і віджети ще живі)
 #include <lvgl.h>
+
+#include <functional>
 #include <nilka.h>
 
 #include "screen.h"
@@ -20,6 +22,12 @@ public:
     virtual ~App();
     const char* name() const {
         return appName;
+    }
+    void close(); // закрити цей застосунок (безпечно і з onEvent/колбеків; з LVGL-таску або під Lock)
+
+    // Викликається в LVGL-таску, коли застосунок закрито (після onDestroy, до видалення об'єкта)
+    void setOnClose(std::function<void()> cb) {
+        onClose = std::move(cb);
     }
 
 protected:
@@ -49,8 +57,6 @@ protected:
         return ui::screen();
     }
 
-    void close(); // закрити цей застосунок (безпечно і з onEvent)
-
 private:
     friend struct AppAccess; // доступ для AppManager (appmanager.cpp)
     const char* appName;
@@ -58,6 +64,7 @@ private:
     lv_obj_t* body = nullptr;
     lv_group_t* grp = nullptr;
     bool closing = false;
+    std::function<void()> onClose;
 };
 
 } // namespace ui

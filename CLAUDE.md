@@ -24,6 +24,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Після зміни build-прапорців — clean. НЕ редагувати platformio.ini під час збірки (pio чистить build посеред компіляції).
 - ПК-симулятор: `powershell -File sim/run.ps1 [knob|lilka|both] [-Zoom 2]` — CMake + MSVC (VS C++ workload),
   LVGL з `.pio/libdeps/knob/lvgl`. Вивід у `build/sim`.
+  Сценарій без людини: `nilka_sim_knob.exe --zoom 1 --script "wait 1500; enc 1; tap X Y; drag X1 Y1 X2 Y2; key I; shot f.bmp; quit"`
+  (кадр у BMP — для налагодження UI Claude-ом).
+  Після оновлення LVGL — видалити `build/sim` (у пакета старі дати файлів, MSBuild не перекомпілює -> LNK2019).
 
 ## Архітектура
 - `lib/nilka` — SDK, апаратний шар БЕЗ LVGL (як lilka SDK): `nilka::display` — один інтерфейс, драйвер за платою
@@ -60,7 +63,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   центр = activate, сусід = select; анімація ease_out 180 мс); прямокутний — вертикальний список з підсвіткою
   (колір primary теми), scroll_to_view, тап = activate. `handle(e)` — Next/Prev/Activate з енкодера/кнопок
   (жести ігнорує: тач обробляє саме меню). Мітки — `fitLabel()`: ширина за текстом, а якщо не влазить — на вибраному пункті SCROLL_CIRCULAR, на інших
-  фіксована ширина + висота в 1 рядок + LONG_DOT. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; круглий — стрілка в кружечку, прямокутний — «< Back»);
+  фіксована ширина + висота в 1 рядок + LONG_DOT. Прозорість сусідів — text_opa (+bg_opa кружечка «назад»), НЕ opa: LVGL 9.3.0 не малює opa<255 разом із transform_scale. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; круглий — стрілка в кружечку, прямокутний — «< Back»);
   публічні індекси його не враховують (selected() == -1 на «назад»), вибір за замовчуванням — перший власний пункт.
   Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
   видаляє анімацію (LVGL-об'єкти видаляє екран).
@@ -92,10 +95,42 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   enabled, pass — відкрито). IAC WILL ECHO/SGA, посимвольний режим, ехо сервером, backspace, ^C, ^D, історія ↑↓,
   логін з паролем (3 спроби), idle 15 хв. Слухає при WiFi Connected (у sim — завжди). Таск 8 КБ.
   UI: Settings → Telnet (`apps/telnetconfig`: вкл/викл, пароль через TextInput, стан/адреса).
-- `nilka::sys::reboot()`.
+- `nilka::sys::reboot()`. `os::reallocLarge` (PSRAM), `os::startTask` — fn може повернутись (таск видаляється сам).
+- Lua 5.4 (`mischief/lua @0.1.1`, MIT; у sim — бібліотека з `.pio/libdeps/knob/lua`, з `-DARDUINO_ARCH_ESP32` лише для неї,
+  бо файловий I/O там під цим макросом). `src/system/lua/runtime.*` — `luart::open(Context{out, aborted, cwd})`, хук кожні
+  1000 інструкцій (yield 1 мс раз на 100 мс + переривання), print/io.write -> `shell::Output`, os.exit, шляхи пристрою
+  в io.open/io.lines/dofile/loadfile/os.remove/os.rename, package.path = cwd, /flash/lua, /sd/lua.
+  `modules.cpp`: sys (millis sleep version board info reboot), fs (list exists isdir size mkdir remove rename path cwd),
+  wifi (state ip ssid rssi), ui (alert/menu/input — блокують скрипт; відкривають App, чекають `App::setOnClose`).
+  `display.cpp`: полотно — перший виклик display.* відкриває CanvasApp; два буфери кадру в PSRAM (`os::allocFrame`,
+  вирівняно на 64) у форматі LV_COLOR_FORMAT_RGB565_SWAPPED (порядок байт панелі; потрібен LVGL >= 9.3): задній —
+  ціль малювання (прихований lv_canvas), передній — видимий lv_canvas для LVGL при анімації/перекриттях. Малювання через
+  lv_canvas_init_layer + lv_draw_* під Lock, pixel/clear — напряму в буфер (значення переставлені). render() чекає
+  попередню передачу, МІНЯЄ буфери місцями (лише data-вказівники в lv_draw_buf_t, без invalidate; задній стає stale —
+  перша операція не-clear копіює останній кадр) і віддає таску "lua push" (core 0, prio 2) -> `ui::pushFrame`: Lock лише
+  на старті (flushCb LVGL чекає, поки йде передача), кадр шматками по 40 рядків memcpy у буфери LVGL (внутрішня DMA-RAM,
+  подвійна буферизація; без перестановки байт — кадр уже swapped). DMA прямо з PSRAM (`psram_dma_direct`) ПРОБУВАЛИ:
+  "E spi_master: DMA TX underflow" — PSRAM не встигає за QSPI, шина ламається. Не повертатись.
+  Max transfer — 40 рядків (межа GPSPI ~32 КБ). pushFrame — тайм-аут 500 мс.
+  show_fps: fps, u/d/r — update/draw/render, p — передача (мс). Вузьке місце — пропускна здатність PSRAM (кадр 260 КБ):
+  синхронно 23 fps d23 r20; асинхронно з memcpy 23 fps d20 r22 p29 (таски заважали один одному через PSRAM).
+  З обміном буферів: 30 fps (стеля nilka.fps) d16 r2 p22; з fps=60: 33 fps d20 r10 p30 (знову ділять PSRAM).
+  RGB565_SWAPPED + memcpy (без swap): fps=30 -> 30 d15 r2 p17; fps=60 -> 39 d23 r2 p20. Тепер межа — малювання (d). API: width/height/round, rgb, clear, pixel, line, rect/fill_rect, circle/fill_circle, arc, text
+  (size 14/20/28/48, align), text_size, render. Back закриває полотно -> `Context::killed` (тихе завершення);
+  кінець скрипта закриває полотно (__gc).
+  Прелюдія на Lua (PRELUDE у runtime.cpp): `nilka.init/update(dt)/draw` — якщо визначені, після основного коду цикл кадрів
+  (`nilka.fps` = 30, `nilka.show_fps`), після draw — display.render(); `state` — з `<скрипт>.state` (Lua-таблиця
+  "return {...}"), зберігається при виході (навіть після помилки, без хука), `state.save()/reset()` через метатаблицю.
+  Перевірка прелюдії без симулятора: хостовий lua.exe з тих самих джерел (CMake, lua.c).
+  Скрипти НЕ в LVGL-таску. Помилки Lua — longjmp: C++-об'єкти в обгортках лише в блоках без викликів, що кидають.
+  Shell: `lua` (REPL через `Shell::mode`), `lua -e CODE`, `lua FILE ARGS`; ^C у telnet — `Shell::interrupted` (підгляд у сокет),
+  ^D — вийти з REPL; стек telnet 24 КБ. `apps/luarunner` — консоль (таск 24 КБ, Back перериває); файловий менеджер
+  запускає `.lua` тапом (і «Run» у деталях). Скрипти (hello, bounce) — у `data/lua/` -> /flash/lua: `pio run -e knob -t uploadfs`
+  (`board_build.filesystem = littlefs`; перезаписує весь розділ), sim/run.ps1 копіює `data/` у `nilka_fs/flash`
+  і запускає симулятор з кореня репозиторію.
 - `ui::MenuApp` (`system/menuapp.*`) — застосунок-меню: title + add(icon, text, cb) до відкриття, «назад» автоматично;
   пункти без cb — рядки інформації. `opener<T>()` — колбек «відкрити T». Версія ОС — `system/version.h`.
-- `nilka::sys::info()` (`sysinfo.h`) — чип, ядра/МГц, flash/PSRAM, вільна RAM, MAC; `NILKA_BOARD_TITLE` у boards/*.h.
+- `nilka::sys::info()` (`sysinfo.h`) — причина скидання (`resetReason()`, у лозі старту і About → Board), чип, ядра/МГц, flash/PSRAM, вільна RAM, MAC; `NILKA_BOARD_TITLE` у boards/*.h.
 - Лаунчер (корінь): Files, Settings (MenuApp: WiFi, Telnet), About (MenuApp: Program / Board — сторінки будуються при відкритті).
   Демо dial/list/screeninfo з лаунчера прибрано (код лишився).
 - Застосунки: `apps/settings`, `apps/about`, `apps/filemanager` (корінь Flash/SD, кожна папка — окремий App у стеку; деталі: розмір/перейменувати/
@@ -110,6 +145,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Knob: дисплей, тач, енкодер (1 клац = 1 крок) перевірені на залізі. Жести — не перевірені.
 - AppManager: перевірено в симуляторі на обох профілях (відкриття, Back, фокус, свайп лише від краю).
 - Симулятор: збирається (MSVC, VS 2026 C++ workload) і малює обидва профілі коректно. run.ps1 — UTF-8 з BOM (PS 5.1).
+- LVGL оновлено 9.2.2 -> 9.3.0 (заради RGB565_SWAPPED): збирається без змін коду, на залізі не перевірено UI.
 - Лілка: збирається; після додавання env користувач написав «працює» (на залізі не перевіряв сам). Параметри (ST7789 80 МГц mode 3, MADCTL 0xA0, X-офсет 20, INVON).
 
 - Menu: збирається (sim + ESP); користувач бачив «...» замість тексту — виправлено fitLabel, ще не перевірено.
@@ -117,7 +153,11 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Telnet + shell: збирається (sim + обидва ESP), не перевірено.
 - ФС + файловий менеджер: збирається (sim + обидва ESP), не перевірено.
 - WiFi: збирається (sim + обидва ESP), не перевірено ні в симуляторі, ні на залізі.
+- Lua: збирається (sim + обидва ESP), не перевірено.
+- УВАГА: НЕ перезаписувати файли через PowerShell Get-Content/Set-Content (UTF-8 без BOM читається як cp1252 —
+  кракозябри). Правки — Edit або python з encoding=utf-8.
+- УВАГА: pio може перезаписати `.gitignore` (бачили після додавання lib_deps) — перевіряти `git status`.
 
 ## Далі
 Адаптивні компоненти: заголовок, редактор значення (дуга / слайдер), діалог;
-налаштування (яскравість). Потім кирилиця, SD, Lua.
+налаштування (яскравість). Потім кирилиця; Lua — графіка/ввід для ігор.

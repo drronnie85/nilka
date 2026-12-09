@@ -7,6 +7,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,9 @@ public:
 
 using Args = std::vector<std::string>;
 
+// Абсолютний нормалізований шлях (cwd — для відносних; "." і ".." враховуються)
+std::string resolvePath(const std::string& cwd, const std::string& path);
+
 class Shell {
 public:
     explicit Shell(Output& out) : out(&out) {
@@ -43,9 +47,18 @@ public:
     Output& o() {
         return *out;
     }
-    std::string resolve(const std::string& path) const; // абсолютний нормалізований шлях
+    std::string resolve(const std::string& path) const {
+        return resolvePath(cwd, path);
+    }
     std::string cwd = "/";
     bool quit = false;
+
+    // Транспорт: чи натиснули ^C (для довгих команд і Lua). Може бути порожнім.
+    std::function<bool()> interrupted;
+
+    // Режим (REPL Lua): рядки йдуть у mode замість команд; mode повертає false — вийти з режиму
+    std::function<bool(const std::string&)> mode;
+    std::string modePrompt;
 
 private:
     Output* out;

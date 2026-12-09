@@ -58,7 +58,7 @@ Args split(const std::string& line) {
     return out;
 }
 
-std::string Shell::resolve(const std::string& path) const {
+std::string resolvePath(const std::string& cwd, const std::string& path) {
     const std::string full = (!path.empty() && path[0] == '/') ? path : cwd + "/" + path;
     std::vector<std::string> parts;
     size_t i = 0;
@@ -82,6 +82,8 @@ std::string Shell::resolve(const std::string& path) const {
 }
 
 std::string Shell::prompt() const {
+    if (mode)
+        return modePrompt;
     return std::string(NILKA_OS_NAME) + ":" + cwd + "$ ";
 }
 
@@ -107,6 +109,12 @@ private:
 } // namespace
 
 bool Shell::exec(const std::string& line) {
+    if (mode) {
+        auto m = mode; // копія: mode може скинути сам себе
+        if (!m(line))
+            mode = nullptr;
+        return !quit;
+    }
     Args args = split(line);
     if (args.empty())
         return !quit;

@@ -32,8 +32,45 @@ void* allocDma(size_t bytes) {
     return heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 }
 
+void* reallocLarge(void* p, size_t n) {
+    if (n == 0) {
+        heap_caps_free(p);
+        return nullptr;
+    }
+    void* r = heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return r ? r : heap_caps_realloc(p, n, MALLOC_CAP_8BIT);
+}
+
+void* allocFrame(size_t n) {
+    void* p = heap_caps_aligned_alloc(64, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : heap_caps_aligned_alloc(64, n, MALLOC_CAP_8BIT);
+}
+
+void freeFrame(void* p) {
+    heap_caps_free(p);
+}
+
+namespace {
+struct TaskStart {
+    TaskFn fn;
+    void* arg;
+};
+
+// Задача FreeRTOS не може просто повернутись — видаляємо себе
+void taskTrampoline(void* p) {
+    TaskStart s = *static_cast<TaskStart*>(p);
+    delete static_cast<TaskStart*>(p);
+    s.fn(s.arg);
+    vTaskDelete(nullptr);
+}
+} // namespace
+
 void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core) {
-    xTaskCreatePinnedToCore(fn, name, stackBytes, arg, priority, nullptr, core < 0 ? tskNO_AFFINITY : core);
+    auto* s = new TaskStart{fn, arg};
+    if (xTaskCreatePinnedToCore(taskTrampoline, name, stackBytes, s, priority, nullptr, core < 0 ? tskNO_AFFINITY : core) != pdPASS) {
+        log("[os] can't start task %s\n", name);
+        delete s;
+    }
 }
 
 RecursiveMutex::RecursiveMutex() : h(xSemaphoreCreateRecursiveMutex()) {

@@ -28,8 +28,14 @@ foreach ($t in $targets) {
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 
+# data/ -> nilka_fs/flash (аналог uploadfs; існуючі файли перезаписуються, зайві не видаляються)
+$flash = Join-Path $root 'nilka_fs\flash'
+New-Item -ItemType Directory -Force $flash | Out-Null
+Copy-Item -Path (Join-Path $root 'data\*') -Destination $flash -Recurse -Force
+
 if ($NoRun) { exit 0 }
 foreach ($t in $targets) {
     $exe = Join-Path $build "Release\nilka_sim_$t.exe"
-    Start-Process -FilePath $exe -ArgumentList '--zoom', $Zoom
+    # Робоча папка — корінь репозиторію: там nilka_fs/ і nilka_prefs.txt
+    Start-Process -FilePath $exe -ArgumentList '--zoom', $Zoom -WorkingDirectory $root
 }
