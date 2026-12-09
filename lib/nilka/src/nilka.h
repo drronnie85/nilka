@@ -7,6 +7,8 @@
 #include "input.h"
 #include "keys.h"
 #include "os.h"
+#include "prefs.h"
+#include "wifi_sta.h"
 
 namespace nilka {
 

@@ -16,13 +16,17 @@ std::vector<App*> stack;
 
 // ---------------------------------------------------------------- App
 
-App::App(const char* name) : appName(name) {}
-
-App::~App() {
-    if (grp) lv_group_delete(grp);
+App::App(const char* name) : appName(name) {
 }
 
-void App::close() { AppManager::close(this); }
+App::~App() {
+    if (grp)
+        lv_group_delete(grp);
+}
+
+void App::close() {
+    AppManager::close(this);
+}
 
 // ---------------------------------------------------------------- AppManager
 
@@ -65,11 +69,21 @@ struct AppAccess {
         app->onShow();
     }
 
-    static void hide(App* app) { app->onHide(); }
-    static void destroy(App* app) { app->onDestroy(); }
-    static bool event(App* app, const nilka::Event& e) { return app->onEvent(e); }
-    static bool& closing(App* app) { return app->closing; }
-    static lv_obj_t* scr(App* app) { return app->scr; }
+    static void hide(App* app) {
+        app->onHide();
+    }
+    static void destroy(App* app) {
+        app->onDestroy();
+    }
+    static bool event(App* app, const nilka::Event& e) {
+        return app->onEvent(e);
+    }
+    static bool& closing(App* app) {
+        return app->closing;
+    }
+    static lv_obj_t* scr(App* app) {
+        return app->scr;
+    }
 };
 
 void AppManager::start(App* root) {
@@ -79,16 +93,19 @@ void AppManager::start(App* root) {
 }
 
 void AppManager::open(App* app) {
-    if (App* t = top()) AppAccess::hide(t);
+    if (App* t = top())
+        AppAccess::hide(t);
     stack.push_back(app);
     AppAccess::create(app);
     AppAccess::show(app, LV_SCR_LOAD_ANIM_OVER_TOP, false); // новий виїжджає знизу вгору поверх
 }
 
 void AppManager::close(App* app, lv_screen_load_anim_t anim) {
-    if (stack.size() <= 1 || stack.front() == app) return; // корінь не закриваємо
+    if (stack.size() <= 1 || stack.front() == app)
+        return; // корінь не закриваємо
     bool& closing = AppAccess::closing(app);
-    if (closing) return;
+    if (closing)
+        return;
     closing = true;
 
     if (app == top()) {
@@ -116,29 +133,34 @@ namespace {
 // Анімація закриття «за жестом»: застосунок їде туди, куди тягнули палець,
 // відкриваючи попередній екран під собою (OUT_*). Кнопка — дзеркально до відкриття (вниз).
 lv_screen_load_anim_t closeAnimFor(const nilka::Event& e) {
-    if (e.type != nilka::EventType::Gesture) return LV_SCR_LOAD_ANIM_OUT_BOTTOM;
+    if (e.type != nilka::EventType::Gesture)
+        return LV_SCR_LOAD_ANIM_OUT_BOTTOM;
     switch (nilka::swipeDirection(e.gesture)) {
-    case nilka::Gesture::SwipeDown:
-        return LV_SCR_LOAD_ANIM_OUT_BOTTOM;
-    case nilka::Gesture::SwipeUp:
-        return LV_SCR_LOAD_ANIM_OUT_TOP;
-    case nilka::Gesture::SwipeLeft:
-        return LV_SCR_LOAD_ANIM_OUT_LEFT;
-    case nilka::Gesture::SwipeRight:
-        return LV_SCR_LOAD_ANIM_OUT_RIGHT;
-    default:
-        return LV_SCR_LOAD_ANIM_OUT_BOTTOM;
+        case nilka::Gesture::SwipeDown:
+            return LV_SCR_LOAD_ANIM_OUT_BOTTOM;
+        case nilka::Gesture::SwipeUp:
+            return LV_SCR_LOAD_ANIM_OUT_TOP;
+        case nilka::Gesture::SwipeLeft:
+            return LV_SCR_LOAD_ANIM_OUT_LEFT;
+        case nilka::Gesture::SwipeRight:
+            return LV_SCR_LOAD_ANIM_OUT_RIGHT;
+        default:
+            return LV_SCR_LOAD_ANIM_OUT_BOTTOM;
     }
 }
 
 } // namespace
 
-App* AppManager::top() { return stack.empty() ? nullptr : stack.back(); }
+App* AppManager::top() {
+    return stack.empty() ? nullptr : stack.back();
+}
 
 bool AppManager::dispatch(const nilka::Event& e) {
     App* app = top();
-    if (!app) return false;
-    if (AppAccess::event(app, e)) return true;
+    if (!app)
+        return false;
+    if (AppAccess::event(app, e))
+        return true;
     if (e.action == nilka::Action::Back && stack.size() > 1) {
         close(app, closeAnimFor(e));
         return true;

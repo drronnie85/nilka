@@ -15,7 +15,8 @@ void Backlight::begin() {
 }
 
 void Backlight::set(uint8_t percent) {
-    if (percent > 100) percent = 100;
+    if (percent > 100)
+        percent = 100;
     level = percent;
 #if NILKA_LCD_BL >= 0
     ledcWrite(NILKA_LCD_BL, (uint32_t(percent) * 1023) / 100);

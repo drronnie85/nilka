@@ -9,15 +9,15 @@
 #define NILKA_DISPLAY_HEIGHT  360
 #define NILKA_DISPLAY_ROUND   1
 
-#define NILKA_LCD_CS      14
-#define NILKA_LCD_SCK     13
-#define NILKA_LCD_D0      15
-#define NILKA_LCD_D1      16
-#define NILKA_LCD_D2      17
-#define NILKA_LCD_D3      18
-#define NILKA_LCD_RST     21
-#define NILKA_LCD_BL      47
-#define NILKA_LCD_FREQ_HZ (50 * 1000 * 1000)
+#define NILKA_LCD_CS          14
+#define NILKA_LCD_SCK         13
+#define NILKA_LCD_D0          15
+#define NILKA_LCD_D1          16
+#define NILKA_LCD_D2          17
+#define NILKA_LCD_D3          18
+#define NILKA_LCD_RST         21
+#define NILKA_LCD_BL          47
+#define NILKA_LCD_FREQ_HZ     (50 * 1000 * 1000)
 
 // Ввід
 #define NILKA_HAS_KEYS    0

@@ -36,8 +36,8 @@ class Queue {
 public:
     Queue(size_t itemSize, int length);
     ~Queue();
-    bool send(const void* item);  // false, якщо повна
-    bool receive(void* item);     // false, якщо порожня
+    bool send(const void* item); // false, якщо повна
+    bool receive(void* item); // false, якщо порожня
     Queue(const Queue&) = delete;
     Queue& operator=(const Queue&) = delete;
 

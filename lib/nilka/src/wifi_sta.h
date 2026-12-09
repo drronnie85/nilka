@@ -1,0 +1,62 @@
+#pragma once
+// WiFi (станція): радіо, асинхронне сканування, підключення, стан.
+// ESP — Arduino WiFi; симулятор — вигадані мережі (sim/sim_wifi.cpp).
+// Політика (збережені паролі, автопідключення) — не тут, а в сервісі мережі ОС.
+// Усі функції потокобезпечні й неблокуючі.
+#include <stdint.h>
+
+#include <string>
+#include <vector>
+
+namespace nilka {
+namespace wifi {
+
+enum class State : uint8_t {
+    Off, // радіо вимкнено
+    Disconnected, // увімкнено, не підключено
+    Connecting,
+    Connected, // є IP
+};
+
+enum class Error : uint8_t {
+    None,
+    WrongPassword,
+    NotFound, // мережу не видно
+    Failed, // інше
+};
+
+struct Network {
+    std::string ssid;
+    int8_t rssi;
+    uint8_t channel;
+    bool secure;
+    const char* security; // "Open", "WPA2", ...
+};
+
+void setEnabled(bool on); // увімкнути/вимкнути радіо (за замовчуванням вимкнено)
+bool enabled();
+
+// Сканування: startScan() запускає, scanResult() повертає -1 поки триває, -2 якщо помилка/не запускалось,
+// інакше кількість мереж (без прихованих і дублікатів SSID, від найсильнішої)
+bool startScan();
+int scanResult(std::vector<Network>& out);
+
+void connect(const std::string& ssid, const std::string& password);
+void disconnect();
+
+State state();
+Error lastError(); // причина останнього невдалого підключення
+std::string ssid(); // поточна (або та, до якої підключаємось)
+std::string ip();
+int8_t rssi();
+
+// 0..3 (для іконки)
+inline int bars(int8_t rssi) {
+    return rssi >= -55 ? 3 : rssi >= -67 ? 2 : rssi >= -78 ? 1 : 0;
+}
+
+const char* toString(State s);
+const char* toString(Error e);
+
+} // namespace wifi
+} // namespace nilka

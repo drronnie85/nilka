@@ -15,11 +15,13 @@ constexpr int COUNT = sizeof(pins) / sizeof(pins[0]);
 
 void Keys::begin() {
     for (int i = 0; i < COUNT; i++)
-        if (pins[i] >= 0) pinMode(pins[i], INPUT_PULLUP);
+        if (pins[i] >= 0)
+            pinMode(pins[i], INPUT_PULLUP);
 }
 
 bool Keys::pressed(int index) const {
-    if (index < 0 || index >= COUNT || pins[index] < 0) return false;
+    if (index < 0 || index >= COUNT || pins[index] < 0)
+        return false;
     return digitalRead(pins[index]) == LOW;
 }
 

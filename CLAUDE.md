@@ -39,6 +39,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   зоні (>550) і рух усередину; To{...} — старт у центрі (<350), кінець у крайовій; інакше Swipe{Up,...}.
   `swipeDirection()` зводить усе до напрямку. Кожна подія має семантичну `Action`: Next/Prev (Rotate±, стрілки),
   Activate (Tap/A), Back (FromTop / B), Menu (LongPress/Start). `caps()` — що є на пристрої.
+- Структура `src/` як у Keira: `system/` — ядро ОС (аналог `src/keira`: app, appmanager, ui, screen,
+  `widgets/`), `apps/<name>/` — кожен застосунок у своїй папці (`launcher/`, `demos/<name>/`, `tests/<name>/`),
+  `services/` — фонові сервіси (з'являться пізніше). Include від кореня `src`: `"system/app.h"`, `"apps/..."`.
 - `src/system/ui.*` — LVGL-порт: події вводу розбираються в LVGL-таску під Lock → `AppManager::dispatch`;
   необроблені Rotate/стрілки/A -> ENCODER-indev (`ui::encoderIndev()`) для lv_group, POINTER-indev з `input.touchState()`.
   Інше: partial-буфери 360x40 у DMA RAM, byte-swap RGB565 у flush,
@@ -52,14 +55,32 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   з'їжджає, під ним попередній; інші свайпи — у свій бік), кнопкою/close() — OUT_BOTTOM; подія -> верхній app, необроблений Back закриває його (корінь — ні). App видаляється
   в LV_EVENT_DELETE свого екрана (після анімації), тож close() безпечний з onEvent/колбеків. Доступ до
   приватного — через `struct AppAccess` (friend).
+- `src/system/widgets/menu.*` — `ui::Menu` (адаптивне меню, один API): круглий — карусель (pos у ‰ пункту, центр великий,
+  сусіди scale/opa менші, ±2 видно, індикатор-дуга 330°..30° справа; тягнути пальцем + доводка, SHORT_CLICKED:
+  центр = activate, сусід = select; анімація ease_out 180 мс); прямокутний — вертикальний список з підсвіткою
+  (колір primary теми), scroll_to_view, тап = activate. `handle(e)` — Next/Prev/Activate з енкодера/кнопок
+  (жести ігнорує: тач обробляє саме меню). Мітки — `fitLabel()`: ширина за текстом, а якщо не влазить —
+  фіксована + LONG_DOT (LONG_DOT без фіксованої ширини LVGL обрізає до самих «...»). Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
+  видаляє анімацію (LVGL-об'єкти видаляє екран).
 - `nilka::os` (`os.h`) — шар ОС для спільного коду: millis/sleep/log/allocDma/startTask/RecursiveMutex/Queue.
   ESP: `os_esp.cpp`; ПК: `sim/sim_win32.cpp`. Спільний код (input, ui, застосунки) НЕ включає Arduino/FreeRTOS.
   ESP-файли SDK обгорнуті `#ifndef NILKA_SIM`. `keys.h/.cpp` — сирі кнопки (Лілка).
 - Симулятор (`lib/nilka/src/sim/`): Win32 GDI вікно реалізує display/backlight/touch/encoder/keys + os на std::thread.
   Миша = тач (на круглому — лише в колі), колесо = енкодер (вниз = +), стрілки/Z/X/C/V/Backspace/Space = кнопки
   (на Knob стрілки емулюють енкодер). `src/main.cpp`: `main()` під NILKA_SIM, `setup()/loop()` на ESP.
-- `src/apps/demo.*` — HomeApp (корінь, кнопки), DialApp (дуга на весь екран, ADV_HITTEST), InfoApp (safe-рамка, події).
-  Шрифти Montserrat — лише латиниця (кирилиця — пізніше, свої шрифти).
+- `nilka::prefs` (`prefs.h`) — рядки/числа «простір/ключ» (ESP: NVS/Preferences, ключ ≤15 символів; sim: `nilka_prefs.txt`).
+- `nilka::wifi` (`wifi_sta.h` — НЕ `wifi.h`: на Windows `<WiFi.h>` підхоплював би наш файл) — радіо, асинхронний скан,
+  connect, State/Error. ESP: `wifi_esp.cpp` (Arduino WiFi, autoReconnect вимкнено, persistent(false)); sim: `sim/sim_wifi.cpp`
+  (вигадані мережі; "nilka-home" пароль "password", "Coffee Free" відкрита, інші — Wrong password).
+- `src/services/network` — сервіс: пам'ятає enabled і паролі (prefs "wifi": `p<FNV-хеш SSID>`, `last`), зберігає пароль
+  після успішного підключення, автопідключення до last з backoff 5..60 с; `holdAutoConnect()` — поки відкриті налаштування.
+- `ui::post(fn)` (`ui.h`) — виконати наступним циклом LVGL; для open/close з колбеків віджетів екрана, що видаляється.
+- `src/system/dialogs/textinput.*` — `ui::TextInput` (App): круглий — кільце символів (енкодер + тап, сторінки abc/ABC/123/#+=),
+  прямокутний — lv_buttonmatrix з 2D-навігацією стрілками (A — натиснути, B — стерти, Select — сторінка, Start — OK).
+- Застосунки: `apps/wificonfig` (вкл/викл, скан, підключення, деталі/забути — довгий тап / Start), `apps/launcher` (LauncherApp — корінь, таблиця `entries` {icon, name, factory} -> Menu),
+  `apps/demos/dial` (дуга на весь екран, ADV_HITTEST), `apps/demos/list` (20 пунктів),
+  `apps/tests/screeninfo` (safe-рамка, події вводу).
+  Шрифти Montserrat 14/20/28/48 — лише латиниця (кирилиця — пізніше, свої шрифти).
 - `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
   на Xtensa він не потрібен, а асемблер падає на typedef із C-заголовків.
 
@@ -69,6 +90,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Симулятор: збирається (MSVC, VS 2026 C++ workload) і малює обидва профілі коректно. run.ps1 — UTF-8 з BOM (PS 5.1).
 - Лілка: збирається; після додавання env користувач написав «працює» (на залізі не перевіряв сам). Параметри (ST7789 80 МГц mode 3, MADCTL 0xA0, X-офсет 20, INVON).
 
+- Menu: збирається (sim + ESP); користувач бачив «...» замість тексту — виправлено fitLabel, ще не перевірено.
+
+- WiFi: збирається (sim + обидва ESP), не перевірено ні в симуляторі, ні на залізі.
+
 ## Далі
-Адаптивні компоненти (список/меню: карусель на круглому, список на прямокутному; заголовок; редактор значення;
-діалог), лаунчер на списку, налаштування (яскравість). Потім кирилиця, SD, Lua.
+Адаптивні компоненти: заголовок, редактор значення (дуга / слайдер), діалог;
+налаштування (яскравість). Потім кирилиця, SD, Lua.

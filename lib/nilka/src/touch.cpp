@@ -29,17 +29,23 @@ bool Touch::begin() {
 bool Touch::read(int16_t& x, int16_t& y) {
     Wire.beginTransmission(NILKA_TOUCH_ADDR);
     Wire.write(0x02);
-    if (Wire.endTransmission(false) != 0) return false;
-    if (Wire.requestFrom((uint16_t)NILKA_TOUCH_ADDR, (size_t)5, true) != 5) return false;
+    if (Wire.endTransmission(false) != 0)
+        return false;
+    if (Wire.requestFrom((uint16_t)NILKA_TOUCH_ADDR, (size_t)5, true) != 5)
+        return false;
 
     uint8_t b[5];
-    for (auto& v : b) v = Wire.read();
+    for (auto& v : b)
+        v = Wire.read();
 
-    if ((b[0] & 0x0F) == 0) return false;
+    if ((b[0] & 0x0F) == 0)
+        return false;
     x = int16_t(((b[1] & 0x0F) << 8) | b[2]);
     y = int16_t(((b[3] & 0x0F) << 8) | b[4]);
-    if (x >= NILKA_DISPLAY_WIDTH) x = NILKA_DISPLAY_WIDTH - 1;
-    if (y >= NILKA_DISPLAY_HEIGHT) y = NILKA_DISPLAY_HEIGHT - 1;
+    if (x >= NILKA_DISPLAY_WIDTH)
+        x = NILKA_DISPLAY_WIDTH - 1;
+    if (y >= NILKA_DISPLAY_HEIGHT)
+        y = NILKA_DISPLAY_HEIGHT - 1;
     return true;
 }
 

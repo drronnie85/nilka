@@ -9,7 +9,9 @@ public:
     bool begin();
     // true, якщо є дотик; координати в пікселях екрана
     bool read(int16_t& x, int16_t& y);
-    bool isOk() const { return ok; }
+    bool isOk() const {
+        return ok;
+    }
 
 private:
     bool ok = false;

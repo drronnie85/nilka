@@ -20,7 +20,8 @@ Display::FlushDoneCb flushDoneCb = nullptr;
 void* flushDoneCtx = nullptr;
 
 bool IRAM_ATTR onColorTransDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void*) {
-    if (flushDoneCb) flushDoneCb(flushDoneCtx);
+    if (flushDoneCb)
+        flushDoneCb(flushDoneCtx);
     return false;
 }
 

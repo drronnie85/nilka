@@ -18,20 +18,36 @@ class App {
 public:
     explicit App(const char* name);
     virtual ~App();
-    const char* name() const { return appName; }
+    const char* name() const {
+        return appName;
+    }
 
 protected:
-    virtual void onCreate() {}
-    virtual void onShow() {}
-    virtual void onHide() {}
-    virtual void onDestroy() {}
+    virtual void onCreate() {
+    }
+    virtual void onShow() {
+    }
+    virtual void onHide() {
+    }
+    virtual void onDestroy() {
+    }
     // true — подію оброблено (далі не йде: ні в LVGL-фокус, ні в «назад» за замовчуванням)
-    virtual bool onEvent(const nilka::Event&) { return false; }
+    virtual bool onEvent(const nilka::Event&) {
+        return false;
+    }
 
-    lv_obj_t* screen() const { return scr; }   // увесь екран
-    lv_obj_t* content() const { return body; } // контейнер у безпечній зоні
-    lv_group_t* group() const { return grp; }  // фокус-навігація (Rotate / стрілки, A = ENTER)
-    const Screen& display() const { return ui::screen(); }
+    lv_obj_t* screen() const {
+        return scr;
+    } // увесь екран
+    lv_obj_t* content() const {
+        return body;
+    } // контейнер у безпечній зоні
+    lv_group_t* group() const {
+        return grp;
+    } // фокус-навігація (Rotate / стрілки, A = ENTER)
+    const Screen& display() const {
+        return ui::screen();
+    }
 
     void close(); // закрити цей застосунок (безпечно і з onEvent)
 

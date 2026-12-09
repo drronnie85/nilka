@@ -39,11 +39,12 @@ std::mutex logMutex;
 } // namespace
 
 uint32_t millis() {
-    return uint32_t(
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+    return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
 }
 
-void sleepMs(uint32_t ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+void sleepMs(uint32_t ms) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
 
 void log(const char* fmt, ...) {
     std::lock_guard<std::mutex> l(logMutex);
@@ -54,12 +55,19 @@ void log(const char* fmt, ...) {
     fflush(stdout);
 }
 
-void* allocDma(size_t bytes) { return malloc(bytes); }
+void* allocDma(size_t bytes) {
+    return malloc(bytes);
+}
 
-void startTask(const char*, TaskFn fn, void* arg, uint32_t, int, int) { std::thread(fn, arg).detach(); }
+void startTask(const char*, TaskFn fn, void* arg, uint32_t, int, int) {
+    std::thread(fn, arg).detach();
+}
 
-RecursiveMutex::RecursiveMutex() : h(new std::recursive_timed_mutex) {}
-RecursiveMutex::~RecursiveMutex() { delete static_cast<std::recursive_timed_mutex*>(h); }
+RecursiveMutex::RecursiveMutex() : h(new std::recursive_timed_mutex) {
+}
+RecursiveMutex::~RecursiveMutex() {
+    delete static_cast<std::recursive_timed_mutex*>(h);
+}
 
 bool RecursiveMutex::lock(uint32_t timeoutMs) {
     auto* m = static_cast<std::recursive_timed_mutex*>(h);
@@ -70,7 +78,9 @@ bool RecursiveMutex::lock(uint32_t timeoutMs) {
     return m->try_lock_for(std::chrono::milliseconds(timeoutMs));
 }
 
-void RecursiveMutex::unlock() { static_cast<std::recursive_timed_mutex*>(h)->unlock(); }
+void RecursiveMutex::unlock() {
+    static_cast<std::recursive_timed_mutex*>(h)->unlock();
+}
 
 namespace {
 struct QueueImpl {
@@ -81,13 +91,17 @@ struct QueueImpl {
 };
 } // namespace
 
-Queue::Queue(size_t itemSize, int length) : h(new QueueImpl{{}, {}, itemSize, size_t(length)}) {}
-Queue::~Queue() { delete static_cast<QueueImpl*>(h); }
+Queue::Queue(size_t itemSize, int length) : h(new QueueImpl{{}, {}, itemSize, size_t(length)}) {
+}
+Queue::~Queue() {
+    delete static_cast<QueueImpl*>(h);
+}
 
 bool Queue::send(const void* item) {
     auto* q = static_cast<QueueImpl*>(h);
     std::lock_guard<std::mutex> l(q->m);
-    if (q->items.size() >= q->length) return false;
+    if (q->items.size() >= q->length)
+        return false;
     const auto* p = static_cast<const uint8_t*>(item);
     q->items.emplace_back(p, p + q->itemSize);
     return true;
@@ -96,7 +110,8 @@ bool Queue::send(const void* item) {
 bool Queue::receive(void* item) {
     auto* q = static_cast<QueueImpl*>(h);
     std::lock_guard<std::mutex> l(q->m);
-    if (q->items.empty()) return false;
+    if (q->items.empty())
+        return false;
     memcpy(item, q->items.front().data(), q->itemSize);
     q->items.pop_front();
     return true;
@@ -130,7 +145,8 @@ Display::FlushDoneCb flushDoneCb = nullptr;
 void* flushDoneCtx = nullptr;
 
 bool insideScreen(int x, int y) {
-    if (x < 0 || y < 0 || x >= W || y >= H) return false;
+    if (x < 0 || y < 0 || x >= W || y >= H)
+        return false;
 #if NILKA_DISPLAY_ROUND
     const int dx = 2 * x + 1 - W, dy = 2 * y + 1 - H;
     return dx * dx + dy * dy <= W * W;
@@ -142,17 +158,30 @@ bool insideScreen(int x, int y) {
 // Індекс nilka::Key за віртуальною клавішею (-1 — не кнопка)
 int keyIndex(WPARAM vk) {
     switch (vk) {
-    case VK_UP: return 0;
-    case VK_DOWN: return 1;
-    case VK_LEFT: return 2;
-    case VK_RIGHT: return 3;
-    case 'Z': case VK_RETURN: return 4; // A
-    case 'X': case VK_ESCAPE: return 5; // B
-    case 'C': return 6;
-    case 'V': return 7;                 // D
-    case VK_BACK: return 8;             // Select
-    case VK_SPACE: return 9;            // Start
-    default: return -1;
+        case VK_UP:
+            return 0;
+        case VK_DOWN:
+            return 1;
+        case VK_LEFT:
+            return 2;
+        case VK_RIGHT:
+            return 3;
+        case 'Z':
+        case VK_RETURN:
+            return 4; // A
+        case 'X':
+        case VK_ESCAPE:
+            return 5; // B
+        case 'C':
+            return 6;
+        case 'V':
+            return 7; // D
+        case VK_BACK:
+            return 8; // Select
+        case VK_SPACE:
+            return 9; // Start
+        default:
+            return -1;
     }
 }
 
@@ -199,70 +228,78 @@ void setTouch(LPARAM lp) {
 
 LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
-    case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(w, &ps);
-        paint(hdc);
-        EndPaint(w, &ps);
-        return 0;
-    }
-    case WM_ERASEBKGND:
-        return 1;
-    case WM_TIMER:
-        if (dirty.exchange(false)) InvalidateRect(w, nullptr, FALSE);
-        return 0;
-#if NILKA_HAS_TOUCH
-    case WM_LBUTTONDOWN:
-        if (!insideScreen(GET_X_LPARAM(lp) / zoom, GET_Y_LPARAM(lp) / zoom)) return 0;
-        SetCapture(w);
-        setTouch(lp);
-        touchDown = true;
-        return 0;
-    case WM_MOUSEMOVE:
-        if (touchDown) setTouch(lp);
-        return 0;
-    case WM_LBUTTONUP:
-        if (touchDown) {
-            setTouch(lp);
-            touchDown = false;
-            ReleaseCapture();
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(w, &ps);
+            paint(hdc);
+            EndPaint(w, &ps);
+            return 0;
         }
-        return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_TIMER:
+            if (dirty.exchange(false))
+                InvalidateRect(w, nullptr, FALSE);
+            return 0;
+#if NILKA_HAS_TOUCH
+        case WM_LBUTTONDOWN:
+            if (!insideScreen(GET_X_LPARAM(lp) / zoom, GET_Y_LPARAM(lp) / zoom))
+                return 0;
+            SetCapture(w);
+            setTouch(lp);
+            touchDown = true;
+            return 0;
+        case WM_MOUSEMOVE:
+            if (touchDown)
+                setTouch(lp);
+            return 0;
+        case WM_LBUTTONUP:
+            if (touchDown) {
+                setTouch(lp);
+                touchDown = false;
+                ReleaseCapture();
+            }
+            return 0;
 #endif
 #if NILKA_HAS_ENCODER
-    case WM_MOUSEWHEEL:
-        encoderSteps += GET_WHEEL_DELTA_WPARAM(wp) > 0 ? -1 : 1;
-        return 0;
+        case WM_MOUSEWHEEL:
+            encoderSteps += GET_WHEEL_DELTA_WPARAM(wp) > 0 ? -1 : 1;
+            return 0;
 #endif
-    case WM_KEYDOWN:
-    case WM_KEYUP: {
-        const bool down = msg == WM_KEYDOWN;
+        case WM_KEYDOWN:
+        case WM_KEYUP: {
+            const bool down = msg == WM_KEYDOWN;
 #if NILKA_HAS_KEYS
-        const int k = keyIndex(wp);
-        if (k >= 0) {
-            if (down) keyBits |= (1u << k);
-            else keyBits &= ~(1u << k);
-        }
+            const int k = keyIndex(wp);
+            if (k >= 0) {
+                if (down)
+                    keyBits |= (1u << k);
+                else
+                    keyBits &= ~(1u << k);
+            }
 #elif NILKA_HAS_ENCODER
-        // Кнопок немає — стрілки емулюють енкодер (з автоповтором клавіатури)
-        if (down && (wp == VK_RIGHT || wp == VK_DOWN)) encoderSteps += 1;
-        if (down && (wp == VK_LEFT || wp == VK_UP)) encoderSteps -= 1;
+            // Кнопок немає — стрілки емулюють енкодер (з автоповтором клавіатури)
+            if (down && (wp == VK_RIGHT || wp == VK_DOWN))
+                encoderSteps += 1;
+            if (down && (wp == VK_LEFT || wp == VK_UP))
+                encoderSteps -= 1;
 #endif
-        (void)down;
-        return 0;
-    }
-    case WM_DESTROY:
-        PostQuitMessage(0);
-        return 0;
-    default:
-        return DefWindowProcA(w, msg, wp, lp);
+            (void)down;
+            return 0;
+        }
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+        default:
+            return DefWindowProcA(w, msg, wp, lp);
     }
 }
 
 } // namespace
 
 // ---------------------------------------------------------------- залізо
-void Display::begin(size_t) {}
+void Display::begin(size_t) {
+}
 
 void Display::setFlushDoneCallback(FlushDoneCb cb, void* ctx) {
     flushDoneCtx = ctx;
@@ -277,18 +314,23 @@ void Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
         for (int y = y1; y <= y2; y++) {
             for (int x = x1; x <= x2; x++) {
                 const uint16_t v = *src++;
-                if (x >= 0 && y >= 0 && x < W && y < H) fb[size_t(y) * W + x] = uint16_t((v >> 8) | (v << 8));
+                if (x >= 0 && y >= 0 && x < W && y < H)
+                    fb[size_t(y) * W + x] = uint16_t((v >> 8) | (v << 8));
             }
         }
     }
     dirty = true;
-    if (flushDoneCb) flushDoneCb(flushDoneCtx);
+    if (flushDoneCb)
+        flushDoneCb(flushDoneCtx);
 }
 
-void Backlight::begin() { set(0); }
+void Backlight::begin() {
+    set(0);
+}
 
 void Backlight::set(uint8_t percent) {
-    if (percent > 100) percent = 100;
+    if (percent > 100)
+        percent = 100;
     level = percent;
     brightness = percent;
     dirty = true;
@@ -300,13 +342,15 @@ bool Touch::begin() {
 }
 
 bool Touch::read(int16_t& x, int16_t& y) {
-    if (!touchDown) return false;
+    if (!touchDown)
+        return false;
     x = int16_t(touchX.load());
     y = int16_t(touchY.load());
     return true;
 }
 
-void Encoder::begin() {}
+void Encoder::begin() {
+}
 
 int32_t Encoder::takeDelta() {
     const int32_t d = encoderSteps.exchange(0);
@@ -314,21 +358,29 @@ int32_t Encoder::takeDelta() {
     return d;
 }
 
-int32_t Encoder::position() const { return encoderPosition; }
+int32_t Encoder::position() const {
+    return encoderPosition;
+}
 
-void Keys::begin() {}
+void Keys::begin() {
+}
 
-bool Keys::pressed(int index) const { return index >= 0 && index < 32 && (keyBits.load() & (1u << index)); }
+bool Keys::pressed(int index) const {
+    return index >= 0 && index < 32 && (keyBits.load() & (1u << index));
+}
 
 // ---------------------------------------------------------------- вікно
 namespace sim {
 
 void init(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--zoom") && i + 1 < argc) zoom = atoi(argv[++i]);
+        if (!strcmp(argv[i], "--zoom") && i + 1 < argc)
+            zoom = atoi(argv[++i]);
     }
-    if (zoom < 1) zoom = 1;
-    if (zoom > 6) zoom = 6;
+    if (zoom < 1)
+        zoom = 1;
+    if (zoom > 6)
+        zoom = 6;
     SetProcessDPIAware(); // без цього Windows розтягує вікно (розмито); масштаб — лише --zoom
 
     HINSTANCE inst = GetModuleHandleA(nullptr);
@@ -345,8 +397,7 @@ void init(int argc, char** argv) {
 
     char title[128];
     snprintf(title, sizeof(title), "nilka sim - %s %dx%d%s", NILKA_BOARD_NAME, W, H, NILKA_DISPLAY_ROUND ? " round" : "");
-    hwnd = CreateWindowA("nilka_sim", title, style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top,
-                         nullptr, nullptr, inst, nullptr);
+    hwnd = CreateWindowA("nilka_sim", title, style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
     ShowWindow(hwnd, SW_SHOW);
     SetTimer(hwnd, 1, 16, nullptr);
 

@@ -1,0 +1,86 @@
+#pragma once
+// Адаптивне меню: один API, вигляд за формою екрана.
+//   круглий       — карусель: вибраний пункт великий у центрі, сусіди менші й бліді, індикатор позиції по краю;
+//                   енкодер — плавна прокрутка, палець — тягнути вгору/вниз, тап по центру — відкрити,
+//                   тап по сусіду — вибрати його
+//   прямокутний   — вертикальний список з підсвіткою; стрілки, A — відкрити, тап — відкрити
+//
+// Використання в застосунку:
+//   menu = std::make_unique<ui::Menu>(screen());
+//   menu->add(LV_SYMBOL_SETTINGS, "Settings", [] { ... });
+//   bool onEvent(const nilka::Event& e) override { return menu->handle(e); }
+#include <lvgl.h>
+#include <nilka.h>
+
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace ui {
+
+class Menu {
+public:
+    using Callback = std::function<void()>;
+
+    explicit Menu(lv_obj_t* parent); // заповнює parent повністю (зазвичай App::screen())
+    ~Menu();
+    Menu(const Menu&) = delete;
+    Menu& operator=(const Menu&) = delete;
+
+    void setTitle(const char* title);
+    int add(const char* icon, const char* text, Callback onActivate = nullptr);
+    void setText(int index, const char* text);
+    void setIcon(int index, const char* icon); // nullptr — без іконки
+    void setCallback(int index, Callback onActivate);
+    void clear(); // прибрати всі пункти
+    void select(int index, bool animate = true);
+    int selected() const {
+        return sel;
+    }
+    int count() const {
+        return int(items.size());
+    }
+
+    // Next/Prev/Activate з енкодера й кнопок. Тач обробляє саме меню (LVGL-події), жести тут ігноруються.
+    bool handle(const nilka::Event& e);
+
+private:
+    struct Item {
+        std::string text;
+        const char* icon;
+        Callback cb;
+        lv_obj_t* obj;
+        lv_obj_t* iconLbl;
+        lv_obj_t* textLbl;
+    };
+
+    void activate(int index);
+    void createItemRound(Item& it);
+    void createItemRect(Item& it);
+    void refreshItem(Item& it); // тексти, ширина міток (і точка масштабу на круглому)
+    void layoutRound(); // розставити пункти каруселі за поточною позицією pos
+    void highlightRect();
+    void animateTo(int index);
+
+    static void animExec(void* var, int32_t v);
+    static void onRootEvent(lv_event_t* e);
+    static void onItemClicked(lv_event_t* e);
+
+    const bool round;
+    std::vector<Item> items;
+    int sel = 0;
+
+    lv_obj_t* root = nullptr;
+    lv_obj_t* title = nullptr;
+    lv_obj_t* list = nullptr; // прямокутний: контейнер пунктів
+    lv_obj_t* indicator = nullptr; // круглий: дуга позиції
+
+    // Карусель: позиція у тисячних пункту (0 = перший у центрі)
+    int32_t pos = 0;
+    int32_t spacing = 0;
+    int32_t dragStartPos = 0;
+    int32_t dragAccum = 0;
+    bool dragging = false;
+};
+
+} // namespace ui

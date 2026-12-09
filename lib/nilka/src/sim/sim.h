@@ -13,7 +13,7 @@ namespace nilka {
 namespace sim {
 
 void init(int argc, char** argv); // створює вікно; викликати з головного потоку до nilka::begin()
-int run();                        // цикл повідомлень вікна; повертається, коли вікно закрито
+int run(); // цикл повідомлень вікна; повертається, коли вікно закрито
 
 } // namespace sim
 } // namespace nilka

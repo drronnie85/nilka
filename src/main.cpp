@@ -1,7 +1,8 @@
 // nilka — точка входу: залізо + LVGL + AppManager з кореневим застосунком.
 #include <nilka.h>
 
-#include "apps/demo.h"
+#include "apps/launcher/launcher.h"
+#include "services/network/network.h"
 #include "system/appmanager.h"
 #include "system/ui.h"
 
@@ -10,9 +11,10 @@ namespace {
 void startOs() {
     nilka::begin();
     ui::begin();
+    network::begin();
 
     ui::Lock l;
-    ui::AppManager::start(new HomeApp());
+    ui::AppManager::start(new LauncherApp());
 }
 
 } // namespace
@@ -37,6 +39,8 @@ void setup() {
     startOs();
 }
 
-void loop() { vTaskDelay(pdMS_TO_TICKS(1000)); }
+void loop() {
+    vTaskDelay(pdMS_TO_TICKS(1000));
+}
 
 #endif

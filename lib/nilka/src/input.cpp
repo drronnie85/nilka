@@ -19,11 +19,11 @@ constexpr uint32_t POLL_MS = 10;
 constexpr int QUEUE_LEN = 32;
 
 // Жести
-constexpr int MOVE_SLOP = 12;          // px: менше — ще «тап»
-constexpr int SWIPE_MIN = 50;          // px: мінімальна довжина свайпу
+constexpr int MOVE_SLOP = 12; // px: менше — ще «тап»
+constexpr int SWIPE_MIN = 50; // px: мінімальна довжина свайпу
 constexpr uint32_t LONG_PRESS_MS = 600;
 // Зони для From*/To* у тисячних від центру до краю (0 — центр, 1000 — край)
-constexpr int EDGE_ZONE = 550;   // далі — крайова зона
+constexpr int EDGE_ZONE = 550; // далі — крайова зона
 constexpr int CENTER_ZONE = 350; // ближче — центральна зона
 
 // Кнопки
@@ -36,39 +36,39 @@ volatile uint32_t touchPacked = 0; // bit31 = pressed, [30:16] = x, [15:0] = y
 
 Action actionFor(const Event& e) {
     switch (e.type) {
-    case EventType::Rotate:
-        return e.delta > 0 ? Action::Next : Action::Prev;
-    case EventType::KeyDown:
-    case EventType::KeyRepeat:
-        switch (e.key) {
-        case Key::Up:
-        case Key::Left:
-            return Action::Prev;
-        case Key::Down:
-        case Key::Right:
-            return Action::Next;
-        case Key::A:
-            return e.type == EventType::KeyDown ? Action::Activate : Action::None;
-        case Key::B:
-            return e.type == EventType::KeyDown ? Action::Back : Action::None;
-        case Key::Start:
-            return e.type == EventType::KeyDown ? Action::Menu : Action::None;
+        case EventType::Rotate:
+            return e.delta > 0 ? Action::Next : Action::Prev;
+        case EventType::KeyDown:
+        case EventType::KeyRepeat:
+            switch (e.key) {
+                case Key::Up:
+                case Key::Left:
+                    return Action::Prev;
+                case Key::Down:
+                case Key::Right:
+                    return Action::Next;
+                case Key::A:
+                    return e.type == EventType::KeyDown ? Action::Activate : Action::None;
+                case Key::B:
+                    return e.type == EventType::KeyDown ? Action::Back : Action::None;
+                case Key::Start:
+                    return e.type == EventType::KeyDown ? Action::Menu : Action::None;
+                default:
+                    return Action::None;
+            }
+        case EventType::Gesture:
+            switch (e.gesture) {
+                case Gesture::Tap:
+                    return Action::Activate;
+                case Gesture::FromTop:
+                    return Action::Back; // «назад» — від верхнього краю вниз
+                case Gesture::LongPress:
+                    return Action::Menu;
+                default:
+                    return Action::None;
+            }
         default:
             return Action::None;
-        }
-    case EventType::Gesture:
-        switch (e.gesture) {
-        case Gesture::Tap:
-            return Action::Activate;
-        case Gesture::FromTop:
-            return Action::Back; // «назад» — від верхнього краю вниз
-        case Gesture::LongPress:
-            return Action::Menu;
-        default:
-            return Action::None;
-        }
-    default:
-        return Action::None;
     }
 }
 
@@ -87,7 +87,8 @@ Event make(EventType t) {
 #if NILKA_HAS_ENCODER
 void pollEncoder() {
     const int32_t d = encoder.takeDelta();
-    if (!d) return;
+    if (!d)
+        return;
     Event e = make(EventType::Rotate);
     e.delta = int16_t(d);
     push(e);
@@ -104,7 +105,9 @@ struct {
 } tp;
 
 // Координата відносно центру: -1000 (лівий/верхній край) .. +1000 (правий/нижній)
-int norm(int v, int size) { return (2 * v - size) * 1000 / size; }
+int norm(int v, int size) {
+    return (2 * v - size) * 1000 / size;
+}
 
 Gesture classifySwipe(int x0, int y0, int x1, int y1) {
     const int dx = x1 - x0, dy = y1 - y0;
@@ -114,21 +117,29 @@ Gesture classifySwipe(int x0, int y0, int x1, int y1) {
 
     if (abs(dx) > abs(dy)) {
         if (dx > 0) {
-            if (u0 <= -EDGE_ZONE) return Gesture::FromLeft;
-            if (fromCenter && u1 >= EDGE_ZONE) return Gesture::ToRight;
+            if (u0 <= -EDGE_ZONE)
+                return Gesture::FromLeft;
+            if (fromCenter && u1 >= EDGE_ZONE)
+                return Gesture::ToRight;
             return Gesture::SwipeRight;
         }
-        if (u0 >= EDGE_ZONE) return Gesture::FromRight;
-        if (fromCenter && u1 <= -EDGE_ZONE) return Gesture::ToLeft;
+        if (u0 >= EDGE_ZONE)
+            return Gesture::FromRight;
+        if (fromCenter && u1 <= -EDGE_ZONE)
+            return Gesture::ToLeft;
         return Gesture::SwipeLeft;
     }
     if (dy > 0) {
-        if (v0 <= -EDGE_ZONE) return Gesture::FromTop;
-        if (fromCenter && v1 >= EDGE_ZONE) return Gesture::ToBottom;
+        if (v0 <= -EDGE_ZONE)
+            return Gesture::FromTop;
+        if (fromCenter && v1 >= EDGE_ZONE)
+            return Gesture::ToBottom;
         return Gesture::SwipeDown;
     }
-    if (v0 >= EDGE_ZONE) return Gesture::FromBottom;
-    if (fromCenter && v1 <= -EDGE_ZONE) return Gesture::ToTop;
+    if (v0 >= EDGE_ZONE)
+        return Gesture::FromBottom;
+    if (fromCenter && v1 <= -EDGE_ZONE)
+        return Gesture::ToTop;
     return Gesture::SwipeUp;
 }
 
@@ -157,7 +168,8 @@ void pollTouch() {
             e.pt = {x, y};
             push(e);
         }
-        if (abs(tp.x - tp.x0) > MOVE_SLOP || abs(tp.y - tp.y0) > MOVE_SLOP) tp.moved = true;
+        if (abs(tp.x - tp.x0) > MOVE_SLOP || abs(tp.y - tp.y0) > MOVE_SLOP)
+            tp.moved = true;
         if (!tp.moved && !tp.longFired && now - tp.t0 >= LONG_PRESS_MS) {
             tp.longFired = true;
             Event e = make(EventType::Gesture);
@@ -169,14 +181,16 @@ void pollTouch() {
     }
 
     touchPacked &= 0x7FFFFFFFu;
-    if (!tp.down) return;
+    if (!tp.down)
+        return;
     tp.down = false;
 
     Event up = make(EventType::TouchUp);
     up.pt = {tp.x, tp.y};
     push(up);
 
-    if (tp.longFired) return;
+    if (tp.longFired)
+        return;
     const int dx = tp.x - tp.x0, dy = tp.y - tp.y0;
     Event g = make(EventType::Gesture);
     g.pt = {tp.x0, tp.y0};
@@ -198,7 +212,9 @@ struct {
     uint32_t nextRepeat = 0;
 } keyState[int(Key::Count)];
 
-bool repeats(Key k) { return k == Key::Up || k == Key::Down || k == Key::Left || k == Key::Right; }
+bool repeats(Key k) {
+    return k == Key::Up || k == Key::Down || k == Key::Left || k == Key::Right;
+}
 
 void pollKeys() {
     const uint32_t now = os::millis();
@@ -251,11 +267,12 @@ void Input::begin() {
 }
 
 uint8_t Input::caps() const {
-    return (NILKA_HAS_KEYS ? CapKeys : 0) | (NILKA_HAS_ENCODER ? CapEncoder : 0) |
-           (NILKA_HAS_TOUCH ? CapTouch : 0) | (NILKA_DISPLAY_ROUND ? CapRoundDisplay : 0);
+    return (NILKA_HAS_KEYS ? CapKeys : 0) | (NILKA_HAS_ENCODER ? CapEncoder : 0) | (NILKA_HAS_TOUCH ? CapTouch : 0) | (NILKA_DISPLAY_ROUND ? CapRoundDisplay : 0);
 }
 
-bool Input::poll(Event& e) { return queue && queue->receive(&e); }
+bool Input::poll(Event& e) {
+    return queue && queue->receive(&e);
+}
 
 bool Input::touchState(int16_t& x, int16_t& y) const {
     const uint32_t v = touchPacked;
@@ -270,28 +287,26 @@ const char* toString(EventType t) {
 }
 
 const char* toString(Gesture g) {
-    static const char* n[] = {"Tap",      "LongPress",  "SwipeUp",  "SwipeDown", "SwipeLeft",
-                              "SwipeRight", "FromTop",  "FromBottom", "FromLeft", "FromRight",
-                              "ToTop",    "ToBottom",   "ToLeft",   "ToRight"};
+    static const char* n[] = {"Tap", "LongPress", "SwipeUp", "SwipeDown", "SwipeLeft", "SwipeRight", "FromTop", "FromBottom", "FromLeft", "FromRight", "ToTop", "ToBottom", "ToLeft", "ToRight"};
     return n[int(g)];
 }
 
 Gesture swipeDirection(Gesture g) {
     switch (g) {
-    case Gesture::FromTop:
-    case Gesture::ToBottom:
-        return Gesture::SwipeDown;
-    case Gesture::FromBottom:
-    case Gesture::ToTop:
-        return Gesture::SwipeUp;
-    case Gesture::FromLeft:
-    case Gesture::ToRight:
-        return Gesture::SwipeRight;
-    case Gesture::FromRight:
-    case Gesture::ToLeft:
-        return Gesture::SwipeLeft;
-    default:
-        return g;
+        case Gesture::FromTop:
+        case Gesture::ToBottom:
+            return Gesture::SwipeDown;
+        case Gesture::FromBottom:
+        case Gesture::ToTop:
+            return Gesture::SwipeUp;
+        case Gesture::FromLeft:
+        case Gesture::ToRight:
+            return Gesture::SwipeRight;
+        case Gesture::FromRight:
+        case Gesture::ToLeft:
+            return Gesture::SwipeLeft;
+        default:
+            return g;
     }
 }
 

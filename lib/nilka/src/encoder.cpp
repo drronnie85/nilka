@@ -14,7 +14,7 @@ namespace nilka {
 
 namespace {
 
-constexpr uint32_t POLL_US = 1000;     // період опитування
+constexpr uint32_t POLL_US = 1000; // період опитування
 constexpr uint8_t DEBOUNCE_SAMPLES = 3; // скільки однакових вибірок підряд = стабільний рівень
 
 struct Channel {
@@ -37,10 +37,12 @@ void poll(Channel& c) {
         c.cnt = 0;
         return;
     }
-    if (++c.cnt < DEBOUNCE_SAMPLES) return;
+    if (++c.cnt < DEBOUNCE_SAMPLES)
+        return;
     c.cnt = 0;
     c.stable = raw;
-    if (raw) steps = steps + c.dir; // кінець LOW-імпульсу
+    if (raw)
+        steps = steps + c.dir; // кінець LOW-імпульсу
 }
 
 void onTimer(void*) {
@@ -69,7 +71,9 @@ int32_t Encoder::takeDelta() {
     return detents;
 }
 
-int32_t Encoder::position() const { return steps / NILKA_ENC_STEPS_PER_DETENT; }
+int32_t Encoder::position() const {
+    return steps / NILKA_ENC_STEPS_PER_DETENT;
+}
 
 } // namespace nilka
 

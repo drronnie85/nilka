@@ -29,7 +29,9 @@ class Backlight {
 public:
     void begin();
     void set(uint8_t percent); // 0..100
-    uint8_t get() const { return level; }
+    uint8_t get() const {
+        return level;
+    }
 
 private:
     uint8_t level = 0;

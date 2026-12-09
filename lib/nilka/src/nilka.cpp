@@ -10,15 +10,22 @@ Encoder encoder;
 Keys keys;
 Input input;
 
-int Display::width() const { return NILKA_DISPLAY_WIDTH; }
-int Display::height() const { return NILKA_DISPLAY_HEIGHT; }
-bool Display::isRound() const { return NILKA_DISPLAY_ROUND; }
+int Display::width() const {
+    return NILKA_DISPLAY_WIDTH;
+}
+int Display::height() const {
+    return NILKA_DISPLAY_HEIGHT;
+}
+bool Display::isRound() const {
+    return NILKA_DISPLAY_ROUND;
+}
 
 void begin(size_t maxTransferBytes) {
     backlight.begin();
     display.begin(maxTransferBytes);
 #if NILKA_HAS_TOUCH
-    if (!touch.begin()) os::log("[nilka] touch: CST816 not responding\n");
+    if (!touch.begin())
+        os::log("[nilka] touch: CST816 not responding\n");
 #endif
 #if NILKA_HAS_ENCODER
     encoder.begin();
@@ -27,8 +34,7 @@ void begin(size_t maxTransferBytes) {
     keys.begin();
 #endif
     input.begin();
-    os::log("[nilka] ready: %s %dx%d%s\n", NILKA_BOARD_NAME, NILKA_DISPLAY_WIDTH, NILKA_DISPLAY_HEIGHT,
-            NILKA_DISPLAY_ROUND ? " round" : "");
+    os::log("[nilka] ready: %s %dx%d%s\n", NILKA_BOARD_NAME, NILKA_DISPLAY_WIDTH, NILKA_DISPLAY_HEIGHT, NILKA_DISPLAY_ROUND ? " round" : "");
 }
 
 } // namespace nilka

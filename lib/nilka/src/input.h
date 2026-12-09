@@ -34,22 +34,22 @@ Gesture swipeDirection(Gesture g);
 // Семантична дія — те, що цікавить більшість застосунків незалежно від заліза.
 enum class Action : uint8_t {
     None,
-    Next,     // Rotate+ / Down / Right      (count = скільки кроків)
-    Prev,     // Rotate- / Up / Left
+    Next, // Rotate+ / Down / Right      (count = скільки кроків)
+    Prev, // Rotate- / Up / Left
     Activate, // Tap / A
-    Back,     // FromTop / B
-    Menu,     // LongPress / Start
+    Back, // FromTop / B
+    Menu, // LongPress / Start
 };
 
 enum class EventType : uint8_t {
     KeyDown,
     KeyUp,
     KeyRepeat,
-    Rotate,    // delta: + за годинниковою
+    Rotate, // delta: + за годинниковою
     TouchDown, // pt
     TouchMove, // pt
-    TouchUp,   // pt (остання точка)
-    Gesture,   // gesture (+ pt — де почався)
+    TouchUp, // pt (остання точка)
+    Gesture, // gesture (+ pt — де почався)
 };
 
 struct Event {
@@ -65,7 +65,9 @@ struct Event {
         int16_t x, y;
     } pt;
     // Для Next/Prev — кількість кроків (>=1), інакше 1
-    int16_t count() const { return (type == EventType::Rotate) ? (delta < 0 ? -delta : delta) : 1; }
+    int16_t count() const {
+        return (type == EventType::Rotate) ? (delta < 0 ? -delta : delta) : 1;
+    }
 };
 
 enum Caps : uint8_t {

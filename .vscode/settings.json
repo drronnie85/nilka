@@ -1,0 +1,13 @@
+{
+    // clang-format з Visual Studio (у PATH його немає); стиль — .clang-format у корені
+    "clang-format.executable": "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Tools\\Llvm\\x64\\bin\\clang-format.exe",
+    "clang-format.style": "file",
+    "[c]": {
+        "editor.defaultFormatter": "xaver.clang-format",
+        "editor.formatOnSave": true
+    },
+    "[cpp]": {
+        "editor.defaultFormatter": "xaver.clang-format",
+        "editor.formatOnSave": true
+    }
+}

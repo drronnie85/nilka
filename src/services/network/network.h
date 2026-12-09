@@ -1,0 +1,29 @@
+#pragma once
+// Сервіс мережі: політика над nilka::wifi.
+//   - пам'ятає, чи увімкнено WiFi, і паролі мереж, до яких вдалося підключитись (prefs "wifi")
+//   - при старті й після обриву сам перепідключається до останньої мережі (з наростаючою паузою)
+// Фоновий таск опитує стан раз на 500 мс. Функції можна викликати з будь-якого потоку.
+#include <nilka.h>
+
+#include <string>
+
+namespace network {
+
+void begin();
+
+void setEnabled(bool on); // запам'ятовується
+bool enabled();
+
+// Підключитись; пароль збережеться, якщо підключення вдасться
+void connect(const std::string& ssid, const std::string& password);
+// Підключитись зі збереженим паролем; false — пароля немає
+bool connectSaved(const std::string& ssid);
+void disconnect(); // і не перепідключатись, доки не попросять
+
+bool isSaved(const std::string& ssid);
+void forget(const std::string& ssid);
+
+// Поки true — без автопідключення (напр., поки відкрито сканування в налаштуваннях)
+void holdAutoConnect(bool hold);
+
+} // namespace network

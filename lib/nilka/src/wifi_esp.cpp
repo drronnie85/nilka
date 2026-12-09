@@ -1,0 +1,259 @@
+#ifndef NILKA_SIM
+#include <WiFi.h>
+#include <esp_mac.h>
+#include <esp_wifi.h>
+
+#include <algorithm>
+#include <atomic>
+#include <set>
+
+#include "os.h"
+#include "wifi_sta.h"
+
+namespace nilka {
+namespace wifi {
+
+namespace {
+
+std::atomic<State> st{State::Off};
+std::atomic<Error> err{Error::None};
+std::atomic<bool> attempting{false}; // connect() викликано, IP ще не отримали
+bool eventsHooked = false;
+std::string curSsid, curIp;
+
+os::RecursiveMutex& mtx() {
+    static os::RecursiveMutex m;
+    return m;
+}
+
+struct Guard {
+    Guard() {
+        mtx().lock();
+    }
+    ~Guard() {
+        mtx().unlock();
+    }
+};
+
+Error errorFor(uint8_t reason) {
+    switch (reason) {
+        case WIFI_REASON_AUTH_FAIL:
+        case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+        case WIFI_REASON_HANDSHAKE_TIMEOUT:
+        case WIFI_REASON_MIC_FAILURE:
+            return Error::WrongPassword;
+        case WIFI_REASON_NO_AP_FOUND:
+            return Error::NotFound;
+        default:
+            return Error::Failed;
+    }
+}
+
+const char* securityName(wifi_auth_mode_t m) {
+    switch (m) {
+        case WIFI_AUTH_OPEN:
+            return "Open";
+        case WIFI_AUTH_WEP:
+            return "WEP";
+        case WIFI_AUTH_WPA_PSK:
+            return "WPA";
+        case WIFI_AUTH_WPA2_PSK:
+            return "WPA2";
+        case WIFI_AUTH_WPA_WPA2_PSK:
+            return "WPA/WPA2";
+        case WIFI_AUTH_WPA2_ENTERPRISE:
+            return "WPA2 Enterprise";
+        case WIFI_AUTH_WPA3_PSK:
+            return "WPA3";
+        case WIFI_AUTH_WPA2_WPA3_PSK:
+            return "WPA2/WPA3";
+        default:
+            return "Other";
+    }
+}
+
+// Викликається з таску подій WiFi
+void onEvent(arduino_event_id_t event, arduino_event_info_t info) {
+    switch (event) {
+        case ARDUINO_EVENT_WIFI_STA_GOT_IP: {
+            {
+                Guard g;
+                curIp = WiFi.localIP().toString().c_str();
+            }
+            attempting = false;
+            err = Error::None;
+            st = State::Connected;
+            os::log("[wifi] connected\n");
+            break;
+        }
+        case ARDUINO_EVENT_WIFI_STA_LOST_IP: {
+            {
+                Guard g;
+                curIp.clear();
+            }
+            if (st == State::Connected)
+                st = State::Connecting;
+            break;
+        }
+        case ARDUINO_EVENT_WIFI_STA_DISCONNECTED: {
+            const uint8_t reason = info.wifi_sta_disconnected.reason;
+            os::log("[wifi] disconnected, reason %u\n", reason);
+            if (st == State::Off)
+                break;
+            // ASSOC_LEAVE — це ми самі викликали disconnect() (зокрема перед новим begin() у connect())
+            if (reason == WIFI_REASON_ASSOC_LEAVE && attempting)
+                break;
+            {
+                Guard g;
+                curIp.clear();
+            }
+            if (reason != WIFI_REASON_ASSOC_LEAVE)
+                err = errorFor(reason);
+            attempting = false;
+            st = State::Disconnected;
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+} // namespace
+
+// Керуючі виклики (setEnabled/connect/...) серіалізуємо окремим м'ютексом, який НЕ береться
+// в обробнику подій: WiFi.* може чекати на таск подій, і спільний м'ютекс дав би дедлок.
+os::RecursiveMutex& ctl() {
+    static os::RecursiveMutex m;
+    return m;
+}
+
+struct CtlGuard {
+    CtlGuard() {
+        ctl().lock();
+    }
+    ~CtlGuard() {
+        ctl().unlock();
+    }
+};
+
+void setEnabled(bool on) {
+    CtlGuard g;
+    if (on == (st != State::Off))
+        return;
+    if (on) {
+        if (!eventsHooked) {
+            WiFi.onEvent(onEvent);
+            eventsHooked = true;
+        }
+        uint8_t mac[6];
+        esp_read_mac(mac, ESP_MAC_WIFI_STA);
+        char host[20];
+        snprintf(host, sizeof(host), "nilka-%02x%02x%02x", mac[3], mac[4], mac[5]);
+        WiFi.setHostname(host);
+        WiFi.persistent(false); // креденшели зберігає ОС, не IDF
+        WiFi.setAutoReconnect(false); // перепідключенням керує сервіс мережі
+        WiFi.mode(WIFI_STA);
+        err = Error::None;
+        st = State::Disconnected;
+    } else {
+        st = State::Off;
+        attempting = false;
+        {
+            Guard s;
+            curIp.clear();
+        }
+        WiFi.scanDelete();
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);
+    }
+}
+
+bool enabled() {
+    return st != State::Off;
+}
+
+bool startScan() {
+    if (st == State::Off)
+        return false;
+    CtlGuard g;
+    if (WiFi.scanComplete() == WIFI_SCAN_RUNNING)
+        return true;
+    WiFi.scanDelete();
+    return WiFi.scanNetworks(true, false) == WIFI_SCAN_RUNNING;
+}
+
+int scanResult(std::vector<Network>& out) {
+    out.clear();
+    if (st == State::Off)
+        return -2;
+    CtlGuard g;
+    const int16_t n = WiFi.scanComplete();
+    if (n < 0)
+        return n == WIFI_SCAN_RUNNING ? -1 : -2;
+    std::set<std::string> seen;
+    for (int16_t i = 0; i < n; i++) {
+        std::string s = WiFi.SSID(i).c_str();
+        if (s.empty() || !seen.insert(s).second)
+            continue; // приховані й повтори (кілька точок однієї мережі)
+        const wifi_auth_mode_t m = WiFi.encryptionType(i);
+        out.push_back({s, int8_t(WiFi.RSSI(i)), uint8_t(WiFi.channel(i)), m != WIFI_AUTH_OPEN, securityName(m)});
+    }
+    // scanNetworks уже сортує за RSSI, але дублікати могли трапитись не в тому порядку
+    std::sort(out.begin(), out.end(), [](const Network& a, const Network& b) {
+        return a.rssi > b.rssi;
+    });
+    return int(out.size());
+}
+
+void connect(const std::string& ssid, const std::string& password) {
+    if (st == State::Off)
+        setEnabled(true);
+    CtlGuard g;
+    {
+        Guard s;
+        curSsid = ssid;
+        curIp.clear();
+    }
+    err = Error::None;
+    attempting = true;
+    st = State::Connecting;
+    WiFi.disconnect();
+    WiFi.begin(ssid.c_str(), password.empty() ? nullptr : password.c_str());
+    os::log("[wifi] connecting to %s\n", ssid.c_str());
+}
+
+void disconnect() {
+    if (st == State::Off)
+        return;
+    CtlGuard g;
+    attempting = false;
+    err = Error::None;
+    st = State::Disconnected;
+    WiFi.disconnect();
+}
+
+State state() {
+    return st;
+}
+Error lastError() {
+    return err;
+}
+
+std::string ssid() {
+    Guard g;
+    return curSsid;
+}
+
+std::string ip() {
+    Guard g;
+    return curIp;
+}
+
+int8_t rssi() {
+    return st == State::Connected ? int8_t(WiFi.RSSI()) : 0;
+}
+
+} // namespace wifi
+} // namespace nilka
+
+#endif // NILKA_SIM

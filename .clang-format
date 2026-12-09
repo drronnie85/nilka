@@ -23,7 +23,7 @@ BinPackArguments: 'false'
 # BinPackParameters: 'false'
 ColumnLimit: '200'
 IndentCaseLabels: 'true'
-IndentPPDirectives: BeforeHash
+IndentPPDirectives: None
 IndentWidth: '4'
 MaxEmptyLinesToKeep: '1'
 PointerAlignment: Left

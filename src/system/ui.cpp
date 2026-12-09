@@ -17,15 +17,21 @@ RecursiveMutex* mtx = nullptr;
 lv_display_t* disp = nullptr;
 lv_indev_t* touchDev = nullptr;
 lv_indev_t* encDev = nullptr;
-int32_t encDiff = 0;   // накопичене для LVGL encoder-indev
+int32_t encDiff = 0; // накопичене для LVGL encoder-indev
 bool encEnter = false; // A на Лілці = ENTER
 bool firstFrame = true;
 
-uint32_t tickCb() { return nilka::os::millis(); }
+uint32_t tickCb() {
+    return nilka::os::millis();
+}
 
-void logCb(lv_log_level_t, const char* msg) { nilka::os::log("%s", msg); }
+void logCb(lv_log_level_t, const char* msg) {
+    nilka::os::log("%s", msg);
+}
 
-void flushDone(void* ctx) { lv_display_flush_ready(static_cast<lv_display_t*>(ctx)); }
+void flushDone(void* ctx) {
+    lv_display_flush_ready(static_cast<lv_display_t*>(ctx));
+}
 
 void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
     lv_draw_sw_rgb565_swap(px, lv_area_get_size(a));
@@ -57,20 +63,25 @@ void encReadCb(lv_indev_t*, lv_indev_data_t* data) {
 void dispatchInput() {
     nilka::Event e;
     while (nilka::input.poll(e)) {
-        if (e.type == nilka::EventType::KeyUp && e.key == nilka::Key::A) encEnter = false;
-        if (AppManager::dispatch(e)) continue;
+        if (e.type == nilka::EventType::KeyUp && e.key == nilka::Key::A)
+            encEnter = false;
+        if (AppManager::dispatch(e))
+            continue;
         switch (e.type) {
-        case nilka::EventType::Rotate:
-            encDiff += e.delta;
-            break;
-        case nilka::EventType::KeyDown:
-        case nilka::EventType::KeyRepeat:
-            if (e.action == nilka::Action::Next) encDiff++;
-            else if (e.action == nilka::Action::Prev) encDiff--;
-            else if (e.key == nilka::Key::A) encEnter = true;
-            break;
-        default:
-            break;
+            case nilka::EventType::Rotate:
+                encDiff += e.delta;
+                break;
+            case nilka::EventType::KeyDown:
+            case nilka::EventType::KeyRepeat:
+                if (e.action == nilka::Action::Next)
+                    encDiff++;
+                else if (e.action == nilka::Action::Prev)
+                    encDiff--;
+                else if (e.key == nilka::Key::A)
+                    encEnter = true;
+                break;
+            default:
+                break;
         }
     }
 }
@@ -83,8 +94,10 @@ void lvglTask(void*) {
             dispatchInput();
             wait = lv_timer_handler();
         }
-        if (wait < 2) wait = 2;
-        if (wait > 10) wait = 10; // не рідше за опитування вводу
+        if (wait < 2)
+            wait = 2;
+        if (wait > 10)
+            wait = 10; // не рідше за опитування вводу
         nilka::os::sleepMs(wait);
     }
 }
@@ -103,8 +116,7 @@ void begin() {
     void* buf2 = nilka::os::allocDma(BUF_BYTES);
     lv_display_set_buffers(disp, buf1, buf2, BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flushCb);
-    lv_display_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x2E9BFF), lv_color_hex(0xFF9F2E), true,
-                                                     LV_FONT_DEFAULT));
+    lv_display_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x2E9BFF), lv_color_hex(0xFF9F2E), true, LV_FONT_DEFAULT));
     nilka::display.setFlushDoneCallback(flushDone, disp);
 
     touchDev = lv_indev_create();
@@ -120,12 +132,34 @@ void begin() {
     nilka::os::startTask("lvgl", lvglTask, nullptr, 8192, 2, 1);
 }
 
-bool lock(uint32_t timeoutMs) { return mtx->lock(timeoutMs); }
+bool lock(uint32_t timeoutMs) {
+    return mtx->lock(timeoutMs);
+}
 
-void unlock() { mtx->unlock(); }
+void unlock() {
+    mtx->unlock();
+}
 
-lv_display_t* display() { return disp; }
-lv_indev_t* touchIndev() { return touchDev; }
-lv_indev_t* encoderIndev() { return encDev; }
+lv_display_t* display() {
+    return disp;
+}
+lv_indev_t* touchIndev() {
+    return touchDev;
+}
+lv_indev_t* encoderIndev() {
+    return encDev;
+}
+
+void post(std::function<void()> fn) {
+    auto* p = new std::function<void()>(std::move(fn));
+    lv_async_call(
+        [](void* d) {
+            auto* f = static_cast<std::function<void()>*>(d);
+            (*f)();
+            delete f;
+        },
+        p
+    );
+}
 
 } // namespace ui

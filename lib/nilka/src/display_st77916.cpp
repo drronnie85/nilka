@@ -33,7 +33,8 @@ Display::FlushDoneCb flushDoneCb = nullptr;
 void* flushDoneCtx = nullptr;
 
 bool IRAM_ATTR onColorTransDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void*) {
-    if (flushDoneCb) flushDoneCb(flushDoneCtx);
+    if (flushDoneCb)
+        flushDoneCb(flushDoneCtx);
     return false;
 }
 
@@ -86,7 +87,8 @@ void Display::begin(size_t maxTransferBytes) {
 
     for (const auto& c : initCmds) {
         writeCmd(c.cmd, c.data, c.len);
-        if (c.delayMs) delay(c.delayMs);
+        if (c.delayMs)
+            delay(c.delayMs);
     }
 }
 
@@ -103,7 +105,6 @@ void Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
     const size_t bytes = size_t(x2 - x1 + 1) * size_t(y2 - y1 + 1) * 2;
     esp_lcd_panel_io_tx_color(io, (OP_WRITE_COLOR << 24) | (0x2Cu << 8), pixels, bytes);
 }
-
 
 } // namespace nilka
 

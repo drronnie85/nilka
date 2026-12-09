@@ -1,0 +1,69 @@
+#ifndef NILKA_SIM
+#include "prefs.h"
+
+#include <Preferences.h>
+#include <stdlib.h>
+
+#include "os.h"
+
+namespace nilka {
+namespace prefs {
+
+namespace {
+
+os::RecursiveMutex& mtx() {
+    static os::RecursiveMutex m;
+    return m;
+}
+
+struct Session {
+    Preferences p;
+    bool ok;
+    Session(const char* ns, bool readOnly) {
+        mtx().lock();
+        ok = p.begin(ns, readOnly);
+    }
+    ~Session() {
+        if (ok)
+            p.end();
+        mtx().unlock();
+    }
+};
+
+} // namespace
+
+std::string getString(const char* ns, const char* key, const char* def) {
+    Session s(ns, true); // read-only begin падає, якщо простору ще немає — тоді def
+    if (!s.ok || !s.p.isKey(key))
+        return def;
+    return s.p.getString(key, def).c_str();
+}
+
+bool putString(const char* ns, const char* key, const std::string& value) {
+    Session s(ns, false);
+    return s.ok && s.p.putString(key, value.c_str()) == value.size();
+}
+
+bool has(const char* ns, const char* key) {
+    Session s(ns, true);
+    return s.ok && s.p.isKey(key);
+}
+
+bool remove(const char* ns, const char* key) {
+    Session s(ns, false);
+    return s.ok && s.p.remove(key);
+}
+
+int getInt(const char* ns, const char* key, int def) {
+    const std::string v = getString(ns, key, "");
+    return v.empty() ? def : atoi(v.c_str());
+}
+
+bool putInt(const char* ns, const char* key, int value) {
+    return putString(ns, key, std::to_string(value));
+}
+
+} // namespace prefs
+} // namespace nilka
+
+#endif // NILKA_SIM
