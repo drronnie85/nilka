@@ -17,7 +17,7 @@ struct LuaRun {
     std::atomic<bool> abort{false};
     std::atomic<bool> finished{false};
     std::atomic<bool> ok{false};
-    std::atomic<bool> killed{false}; // користувач закрив полотно (Back) — закрити й консоль
+    std::atomic<bool> killed{false}; // скрипт був грою (полотно) — без помилки закрити й консоль
     nilka::os::RecursiveMutex mtx;
     std::string pending; // вивід, ще не показаний
 
@@ -50,7 +50,7 @@ struct LuaRun {
         if (lua_State* L = luart::open(&ctx)) {
             r->ok = luart::runFile(L, r->path);
             luart::close(L);
-            r->killed = ctx.killed.load();
+            r->killed = ctx.killed.load() || ctx.display; // гра (полотно) — консоль після неї не потрібна
         } else {
             out.print("out of memory\n");
         }
@@ -91,7 +91,8 @@ void LuaRunnerApp::onCreate() {
     run = std::make_shared<LuaRun>();
     run->path = path;
     // Ядро 1: на ядрі 0 таск-відправник кадрів display (крутиться в очікуванні DMA) і WiFi
-    nilka::os::startTask("lua", LuaRun::task, new std::shared_ptr<LuaRun>(run), STACK, 1, 1);
+    // Ядро 0: ядро 1 зайняте LVGL і передачею кадрів ("lua push") — малювання йде паралельно з передачею
+    nilka::os::startTask("lua", LuaRun::task, new std::shared_ptr<LuaRun>(run), STACK, 1, 0);
     timer = lv_timer_create(onTimer, 100, this);
 }
 
@@ -137,7 +138,7 @@ void LuaRunnerApp::pump() {
         }
     }
     if (run->finished && run->killed && run->ok) {
-        // Гру закрили (свайп / Back) — назад туди, звідки запускали, без проміжної консолі
+        // Гра завершилась (закрили полотно або вийшла сама) — назад туди, звідки запускали, без проміжної консолі
         close();
         return;
     }

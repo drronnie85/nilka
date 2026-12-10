@@ -204,33 +204,28 @@ void subtract(const lv_area_t& a, const std::vector<lv_area_t>& boxes, std::vect
 // справді змінились пікселі, а не щоразу, як рамка змін кадру його зачепила
 struct Snap {
     lv_area_t a; // у координатах екрана
-    std::vector<uint16_t> px;
+    uint32_t hash; // FNV-1a пікселів під віджетом — без копії (копії з'їдали внутрішню RAM)
 };
 std::vector<Snap> snaps;
 lv_obj_t* snapCanvas = nullptr;
 
 // true — пікселі кадру в b (екран; кадр зсунутий на oy, ширина stride) змінились відтоді, як їх бачив LVGL
 bool changedUnder(const lv_area_t& b, const uint16_t* frame, int32_t stride, int32_t oy) {
-    const int32_t w = b.x2 - b.x1 + 1, h = b.y2 - b.y1 + 1;
-    Snap* s = nullptr;
-    for (Snap& x : snaps)
-        if (x.a.x1 == b.x1 && x.a.y1 == b.y1 && x.a.x2 == b.x2 && x.a.y2 == b.y2)
-            s = &x;
-    bool changed = false;
-    if (!s) {
-        snaps.push_back({b, std::vector<uint16_t>(size_t(w) * h)});
-        s = &snaps.back();
-        changed = true;
+    uint32_t h = 2166136261u;
+    for (int32_t y = b.y1; y <= b.y2; y++) {
+        const uint16_t* row = frame + size_t(y - oy) * stride;
+        for (int32_t x = b.x1; x <= b.x2; x++)
+            h = (h ^ row[x]) * 16777619u;
     }
-    for (int32_t y = 0; y < h; y++) {
-        const uint16_t* src = frame + size_t(b.y1 - oy + y) * stride + b.x1;
-        uint16_t* dst = s->px.data() + size_t(y) * w;
-        if (changed || memcmp(dst, src, size_t(w) * 2) != 0) {
-            memcpy(dst, src, size_t(w) * 2);
-            changed = true;
+    for (Snap& s : snaps) {
+        if (s.a.x1 == b.x1 && s.a.y1 == b.y1 && s.a.x2 == b.x2 && s.a.y2 == b.y2) {
+            const bool changed = s.hash != h;
+            s.hash = h;
+            return changed;
         }
     }
-    return changed;
+    snaps.push_back({b, h});
+    return true;
 }
 
 bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t& area) {

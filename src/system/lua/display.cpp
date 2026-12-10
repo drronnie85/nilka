@@ -39,6 +39,8 @@
 //
 // Малювання — через LVGL (lv_canvas_init_layer на прихованому canvas заднього буфера) під ui::Lock;
 // pixel/clear — напряму в буфер (LVGL пише в нього лише всередині наших викликів).
+#include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <atomic>
@@ -351,10 +353,13 @@ Canvas* canvas(lua_State* L) {
         lua_pop(L, 1);
         c->app = app;
         c->owner = context(L);
+        c->owner->display = true;
         ui::AppManager::open(app);
         lua_rawgetp(L, LUA_REGISTRYINDEX, &KEY);
         // Стек як у LVGL-таску: pushFrame домальовує смужку під статусбаром (lv_refr_now) прямо в цьому таску
-        nilka::os::startTask("lua push", pusher, new Handle(*static_cast<Handle*>(lua_touserdata(L, -1))), 10240, 2, 0);
+        // Ядро 1 — там LVGL і переривання SPI дисплея: з іншого ядра нова передача могла стартувати, поки ISR
+        // попередньої ще не вийшов (flushDone кличеться всередині ISR) -> panic у spi_bus_lock_bg_exit
+        nilka::os::startTask("lua push", pusher, new Handle(*static_cast<Handle*>(lua_touserdata(L, -1))), 10240, 2, 1);
         lua_pop(L, 1);
     }
     return c;
@@ -401,6 +406,17 @@ void ink(Canvas* c, lv_area_t a, int32_t margin = 2) {
 uint16_t px565(lv_color_t c) {
     const uint16_t v = lv_color_to_u16(c);
     return uint16_t((v >> 8) | (v << 8));
+}
+
+// Координати й розміри: цілі або дробові (відкидаємо дробову частину — Keira-ігри рахують у float)
+lua_Integer checkInt(lua_State* L, int i) {
+    if (lua_isinteger(L, i))
+        return lua_tointeger(L, i);
+    return lua_Integer(floor(luaL_checknumber(L, i)));
+}
+
+lua_Integer optInt(lua_State* L, int i, lua_Integer def) {
+    return lua_isnoneornil(L, i) ? def : checkInt(L, i);
 }
 
 lv_color_t color(lua_State* L, int i) {
@@ -476,7 +492,7 @@ int d_clear(lua_State* L) {
 }
 
 int d_pixel(lua_State* L) {
-    const lua_Integer x = luaL_checkinteger(L, 1), y = luaL_checkinteger(L, 2);
+    const lua_Integer x = checkInt(L, 1), y = checkInt(L, 2);
     const uint16_t v = px565(color(L, 3));
     Canvas* c = target(L);
     if (x >= 0 && y >= 0 && x < c->w && y < c->h) {
@@ -494,7 +510,7 @@ int d_line(lua_State* L) {
     d.p2.x = lv_value_precise_t(luaL_checknumber(L, 3));
     d.p2.y = lv_value_precise_t(luaL_checknumber(L, 4));
     d.color = color(L, 5);
-    d.width = int32_t(luaL_optinteger(L, 6, 1));
+    d.width = int32_t(optInt(L, 6, 1));
     d.round_start = d.round_end = d.width > 2;
     Canvas* c = target(L);
     ink(c, {int32_t(LV_MIN(d.p1.x, d.p2.x)), int32_t(LV_MIN(d.p1.y, d.p2.y)), int32_t(LV_MAX(d.p1.x, d.p2.x)) + 1, int32_t(LV_MAX(d.p1.y, d.p2.y)) + 1}, d.width / 2 + 2);
@@ -505,10 +521,10 @@ int d_line(lua_State* L) {
 }
 
 int rectImpl(lua_State* L, bool fill) {
-    const lv_area_t a = area(int32_t(luaL_checkinteger(L, 1)), int32_t(luaL_checkinteger(L, 2)), int32_t(luaL_checkinteger(L, 3)), int32_t(luaL_checkinteger(L, 4)));
+    const lv_area_t a = area(int32_t(checkInt(L, 1)), int32_t(checkInt(L, 2)), int32_t(checkInt(L, 3)), int32_t(checkInt(L, 4)));
     lv_draw_rect_dsc_t d;
     lv_draw_rect_dsc_init(&d);
-    d.radius = int32_t(luaL_optinteger(L, 6, 0));
+    d.radius = int32_t(optInt(L, 6, 0));
     const lv_color_t col = color(L, 5);
     if (fill) {
         d.bg_color = col;
@@ -536,8 +552,10 @@ int d_fill_rect(lua_State* L) {
 }
 
 int circleImpl(lua_State* L, bool fill) {
-    const int32_t x = int32_t(luaL_checkinteger(L, 1)), y = int32_t(luaL_checkinteger(L, 2)), r = int32_t(luaL_checkinteger(L, 3));
+    const int32_t x = int32_t(checkInt(L, 1)), y = int32_t(checkInt(L, 2)), r = int32_t(checkInt(L, 3));
     const lv_color_t col = color(L, 4);
+    if (r <= 0)
+        return 0;
     const lv_area_t a = area(x - r, y - r, 2 * r + 1, 2 * r + 1);
     lv_draw_rect_dsc_t d;
     lv_draw_rect_dsc_init(&d);
@@ -570,13 +588,13 @@ int d_fill_circle(lua_State* L) {
 int d_arc(lua_State* L) {
     lv_draw_arc_dsc_t d;
     lv_draw_arc_dsc_init(&d);
-    d.center.x = int32_t(luaL_checkinteger(L, 1));
-    d.center.y = int32_t(luaL_checkinteger(L, 2));
-    d.radius = uint16_t(luaL_checkinteger(L, 3));
+    d.center.x = int32_t(checkInt(L, 1));
+    d.center.y = int32_t(checkInt(L, 2));
+    d.radius = uint16_t(checkInt(L, 3));
     d.start_angle = lv_value_precise_t(luaL_checknumber(L, 4));
     d.end_angle = lv_value_precise_t(luaL_checknumber(L, 5));
     d.color = color(L, 6);
-    d.width = int32_t(luaL_optinteger(L, 7, 1));
+    d.width = int32_t(optInt(L, 7, 1));
     Canvas* c = target(L);
     ink(c, area(d.center.x - d.radius, d.center.y - d.radius, 2 * d.radius + 1, 2 * d.radius + 1));
     draw(c, [&](lv_layer_t* l) {
@@ -593,10 +611,10 @@ lv_point_t textSize(const char* s, const lv_font_t* f) {
 
 int d_text(lua_State* L) {
     const char* s = luaL_checkstring(L, 1);
-    int32_t x = int32_t(luaL_checkinteger(L, 2));
-    const int32_t y = int32_t(luaL_checkinteger(L, 3));
+    int32_t x = int32_t(checkInt(L, 2));
+    const int32_t y = int32_t(checkInt(L, 3));
     const lv_color_t col = color(L, 4);
-    const lv_font_t* f = font(int(luaL_optinteger(L, 5, 20)));
+    const lv_font_t* f = font(int(optInt(L, 5, 20)));
     static const char* const aligns[] = {"left", "center", "right", nullptr};
     const int align = luaL_checkoption(L, 6, "left", aligns);
 
@@ -622,7 +640,7 @@ int d_text(lua_State* L) {
 
 int d_text_size(lua_State* L) {
     const char* s = luaL_checkstring(L, 1);
-    const lv_point_t sz = textSize(s, font(int(luaL_optinteger(L, 2, 20))));
+    const lv_point_t sz = textSize(s, font(int(optInt(L, 2, 20))));
     lua_pushinteger(L, sz.x);
     lua_pushinteger(L, sz.y);
     return 2;
@@ -783,6 +801,263 @@ int c_caps(lua_State* L) {
 
 } // namespace
 
+// ---------------------------------------------------------------- зображення (спрайти)
+//
+// image.load(path [, transparent]) -> img   — BMP (8/16/24/32 біт; альфа < 128 — прозоро); transparent — колір 0xRRGGBB,
+//                                            пікселі якого не малюються
+// image.rotate(img, degrees [, blank]) -> img — новий того ж розміру, поворот за годинниковою навколо центру;
+//                                            пусті кути — blank (за замовчуванням — прозорий колір img)
+// img.width, img.height; img:free() — звільнити одразу (інакше — збирач сміття)
+// display.image(img, x, y)                    — намалювати (x, y — лівий верхній кут)
+
+const char* const IMAGE = "nilka.image";
+constexpr int32_t NO_KEY = -1;
+constexpr uint16_t ALPHA_KEY = 0x1FF8; // magenta (RGB565, переставлений) — для прозорості з альфа-каналу
+
+struct Image {
+    int32_t w = 0, h = 0;
+    int32_t key = NO_KEY; // прозорий піксель (у форматі буфера) або NO_KEY
+    uint16_t* px = nullptr;
+};
+
+Image* checkImage(lua_State* L, int i) {
+    Image* img = static_cast<Image*>(luaL_checkudata(L, i, IMAGE));
+    if (!img->px)
+        luaL_error(L, "image is freed");
+    return img;
+}
+
+// Нове зображення на вершині стеку
+Image* newImage(lua_State* L, int32_t w, int32_t h) {
+    Image* img = static_cast<Image*>(lua_newuserdatauv(L, sizeof(Image), 0));
+    *img = Image();
+    luaL_setmetatable(L, IMAGE);
+    img->px = static_cast<uint16_t*>(nilka::os::reallocLarge(nullptr, size_t(w) * h * 2));
+    if (!img->px)
+        luaL_error(L, "image: out of memory (%dx%d)", int(w), int(h));
+    img->w = w;
+    img->h = h;
+    return img;
+}
+
+int img_free(lua_State* L) {
+    Image* img = static_cast<Image*>(luaL_checkudata(L, 1, IMAGE));
+    if (img->px)
+        nilka::os::reallocLarge(img->px, 0);
+    img->px = nullptr;
+    return 0;
+}
+
+int img_index(lua_State* L) {
+    Image* img = static_cast<Image*>(luaL_checkudata(L, 1, IMAGE));
+    const char* k = luaL_checkstring(L, 2);
+    if (strcmp(k, "width") == 0)
+        lua_pushinteger(L, img->w);
+    else if (strcmp(k, "height") == 0)
+        lua_pushinteger(L, img->h);
+    else if (strcmp(k, "free") == 0)
+        lua_pushcfunction(L, img_free);
+    else
+        lua_pushnil(L);
+    return 1;
+}
+
+uint32_t le32(const uint8_t* p) {
+    return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+}
+
+// Компонента за маскою -> 0..255
+uint8_t channel(uint32_t v, uint32_t mask) {
+    if (!mask)
+        return 0;
+    int shift = 0;
+    while (!(mask & (1u << shift)))
+        shift++;
+    const uint32_t m = mask >> shift;
+    return uint8_t(((v & mask) >> shift) * 255 / m);
+}
+
+// Прочитати файл цілком (у PSRAM). nullptr — немає
+uint8_t* readFile(const std::string& path, size_t& n) {
+    FILE* f = fopen(nilka::fs::native(path).c_str(), "rb");
+    if (!f)
+        return nullptr;
+    fseek(f, 0, SEEK_END);
+    n = size_t(ftell(f));
+    fseek(f, 0, SEEK_SET);
+    uint8_t* d = static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, n ? n : 1));
+    if (d && fread(d, 1, n, f) != n) {
+        nilka::os::reallocLarge(d, 0);
+        d = nullptr;
+    }
+    fclose(f);
+    return d;
+}
+
+// Розібрати BMP у img (уже на стеку). Повертає текст помилки або nullptr
+const char* decodeBmp(lua_State* L, const uint8_t* d, size_t n, int32_t key, Image** out) {
+    if (n < 54 || d[0] != 'B' || d[1] != 'M')
+        return "not a BMP";
+    const uint32_t off = le32(d + 10), hs = le32(d + 14);
+    const int32_t w = int32_t(le32(d + 18));
+    int32_t h = int32_t(le32(d + 22));
+    const int bpp = d[28] | d[29] << 8;
+    const uint32_t comp = le32(d + 30);
+    const bool topDown = h < 0;
+    if (topDown)
+        h = -h;
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096)
+        return "bad size";
+    if (comp != 0 && comp != 3)
+        return "compressed BMP is not supported";
+    uint32_t rm, gm, bm, am = 0;
+    if (bpp == 16) {
+        rm = 0x7C00, gm = 0x03E0, bm = 0x001F; // 555
+    } else {
+        rm = 0xFF0000, gm = 0xFF00, bm = 0xFF;
+    }
+    if (comp == 3 && n >= 14 + 40 + 12) {
+        rm = le32(d + 54), gm = le32(d + 58), bm = le32(d + 62);
+        if (hs >= 56 && n >= 70)
+            am = le32(d + 66);
+    }
+    if (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+        return "unsupported bits per pixel";
+    const size_t stride = (size_t(w) * bpp + 31) / 32 * 4;
+    if (off + stride * h > n)
+        return "truncated BMP";
+    const uint8_t* pal = d + 14 + hs;
+
+    Image* img = newImage(L, w, h);
+    const bool alpha = am != 0;
+    img->key = key >= 0 ? key : alpha ? int32_t(ALPHA_KEY) : NO_KEY;
+    for (int32_t y = 0; y < h; y++) {
+        const uint8_t* row = d + off + stride * size_t(topDown ? y : h - 1 - y);
+        uint16_t* dst = img->px + size_t(y) * w;
+        for (int32_t x = 0; x < w; x++) {
+            uint8_t r, g, b, a = 255;
+            if (bpp == 8) {
+                const uint8_t* e = pal + size_t(row[x]) * 4;
+                b = e[0], g = e[1], r = e[2];
+            } else if (bpp == 24) {
+                const uint8_t* p = row + x * 3;
+                b = p[0], g = p[1], r = p[2];
+            } else {
+                const uint32_t v = bpp == 16 ? uint32_t(row[x * 2] | row[x * 2 + 1] << 8) : le32(row + x * 4);
+                r = channel(v, rm), g = channel(v, gm), b = channel(v, bm);
+                if (alpha)
+                    a = channel(v, am);
+            }
+            const uint16_t v = px565(lv_color_make(r, g, b));
+            dst[x] = alpha && a < 128 ? uint16_t(img->key) : v;
+        }
+    }
+    *out = img;
+    return nullptr;
+}
+
+int optKey(lua_State* L, int i) {
+    return lua_isnoneornil(L, i) ? NO_KEY : int32_t(px565(color(L, i)));
+}
+
+int img_load(lua_State* L) {
+    const char* arg = luaL_checkstring(L, 1);
+    const int32_t key = optKey(L, 2);
+    {
+        const std::string p = resolve(L, arg); // C++-рядок — лише в блоці без Lua-помилок
+        lua_pushstring(L, p.c_str());
+    }
+    const char* path = lua_tostring(L, -1);
+    size_t n = 0;
+    uint8_t* d = readFile(path, n);
+    if (!d)
+        return luaL_error(L, "image.load: can't read %s", path);
+    // Помилка Lua (out of memory) не має загубити d — тому newImage викликаємо через захищений шлях нижче
+    lua_pushcfunction(L, [](lua_State* L) -> int {
+        auto* d = static_cast<const uint8_t*>(lua_touserdata(L, 1));
+        const size_t n = size_t(lua_tointeger(L, 2));
+        Image* img = nullptr;
+        const char* err = decodeBmp(L, d, n, int32_t(lua_tointeger(L, 3)), &img);
+        if (err)
+            return luaL_error(L, "%s", err);
+        return 1;
+    });
+    lua_pushlightuserdata(L, d);
+    lua_pushinteger(L, lua_Integer(n));
+    lua_pushinteger(L, key);
+    const int st = lua_pcall(L, 3, 1, 0);
+    nilka::os::reallocLarge(d, 0);
+    if (st != LUA_OK)
+        return luaL_error(L, "image.load %s: %s", path, lua_tostring(L, -1));
+    return 1;
+}
+
+int img_rotate(lua_State* L) {
+    Image* src = checkImage(L, 1);
+    const double deg = luaL_checknumber(L, 2);
+    const int32_t blank = lua_isnoneornil(L, 3) ? (src->key >= 0 ? src->key : 0) : optKey(L, 3);
+    Image* dst = newImage(L, src->w, src->h);
+    src = checkImage(L, 1); // newImage міг запустити збирач — src той самий userdata, але перечитаємо
+    dst->key = lua_isnoneornil(L, 3) ? src->key : blank;
+    const double rad = deg * 3.14159265358979 / 180.0;
+    const float cs = float(cos(rad)), sn = float(sin(rad));
+    const float cx = (src->w - 1) / 2.0f, cy = (src->h - 1) / 2.0f;
+    for (int32_t y = 0; y < dst->h; y++) {
+        const float dy = y - cy;
+        uint16_t* out = dst->px + size_t(y) * dst->w;
+        for (int32_t x = 0; x < dst->w; x++) {
+            const float dx = x - cx;
+            // Зворотний поворот: звідки в джерелі береться піксель
+            const int32_t sx = int32_t(lroundf(dx * cs + dy * sn + cx));
+            const int32_t sy = int32_t(lroundf(-dx * sn + dy * cs + cy));
+            out[x] = sx >= 0 && sy >= 0 && sx < src->w && sy < src->h ? src->px[size_t(sy) * src->w + sx] : uint16_t(blank);
+        }
+    }
+    return 1;
+}
+
+int d_image(lua_State* L) {
+    Image* img = checkImage(L, 1);
+    const int32_t x0 = int32_t(checkInt(L, 2)), y0 = int32_t(checkInt(L, 3));
+    Canvas* c = target(L);
+    const lv_area_t a = clip(area(x0, y0, img->w, img->h), c->w, c->h);
+    if (isEmpty(a))
+        return 0;
+    ink(c, a, 0);
+    const bool keyed = img->key >= 0;
+    const uint16_t key = uint16_t(img->key);
+    for (int32_t y = a.y1; y <= a.y2; y++) {
+        const uint16_t* s = img->px + size_t(y - y0) * img->w + (a.x1 - x0);
+        uint16_t* d = c->backMem + size_t(y) * c->w + a.x1;
+        const int32_t n = a.x2 - a.x1 + 1;
+        if (!keyed) {
+            memcpy(d, s, size_t(n) * 2);
+        } else {
+            for (int32_t i = 0; i < n; i++)
+                if (s[i] != key)
+                    d[i] = s[i];
+        }
+    }
+    return 0;
+}
+
+void openImage(lua_State* L) {
+    luaL_newmetatable(L, IMAGE);
+    lua_pushcfunction(L, img_index);
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, img_free);
+    lua_setfield(L, -2, "__gc");
+    lua_pop(L, 1);
+    static const luaL_Reg fns[] = {
+        {"load", img_load},
+        {"rotate", img_rotate},
+        {nullptr, nullptr},
+    };
+    lua_newtable(L);
+    luaL_setfuncs(L, fns, 0);
+    lua_setglobal(L, "image");
+}
+
 void openDisplay(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"rgb", d_rgb},
@@ -796,6 +1071,7 @@ void openDisplay(lua_State* L) {
         {"arc", d_arc},
         {"text", d_text},
         {"text_size", d_text_size},
+        {"image", d_image},
         {"render", d_render},
         {"_push_ms", d_push_ms},
         {nullptr, nullptr},
@@ -819,6 +1095,7 @@ void openDisplay(lua_State* L) {
     lua_newtable(L);
     luaL_setfuncs(L, ctl, 0);
     lua_setglobal(L, "controller");
+    openImage(L);
 }
 
 } // namespace luart

@@ -323,6 +323,7 @@ lua_State* open(Context* ctx) {
         return nullptr;
     }
     lua_rawsetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
+    openKeira(L); // після прелюдії: lilka = nilka
     lua_sethook(L, hook, LUA_MASKCOUNT, 1000);
     return L;
 }

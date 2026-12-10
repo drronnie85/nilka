@@ -25,6 +25,7 @@ struct Context {
     // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted
     std::atomic<bool> killed{false};
     bool exited = false; // скрипт викликав os.exit()
+    bool display = false; // скрипт відкривав полотно (гра) — після завершення консоль не потрібна
 };
 
 lua_State* open(Context* ctx);
@@ -43,5 +44,6 @@ void sleep(lua_State* L, uint32_t ms); // з перевіркою перерив
 
 void openModules(lua_State* L); // modules.cpp
 void openDisplay(lua_State* L); // display.cpp
+bool openKeira(lua_State* L); // keira.cpp — імена Lua API KeiraOS поверх nilka
 
 } // namespace luart

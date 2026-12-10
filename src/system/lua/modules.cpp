@@ -1,5 +1,5 @@
 // Модулі nilka для Lua:
-//   sys:  millis(), sleep(ms), version(), board(), info() -> {chip, cores, mhz, flash, psram, heap_free, psram_free, mac},
+//   sys:  millis(), sleep(ms), version(), board(), info() -> {chip, cores, mhz, flash, psram, heap_free, heap_total, psram_free, mac},
 //         reboot()
 //   fs:   list(dir) -> {{name, dir, size}, ...}, exists(p), isdir(p), size(p), mkdir(p), remove(p), rename(a, b),
 //         path(p) -> абсолютний шлях, cwd()
@@ -76,6 +76,7 @@ int sys_info(lua_State* L) {
         setField(L, "flash", lua_Integer(i.flash));
         setField(L, "psram", lua_Integer(i.psram));
         setField(L, "heap_free", lua_Integer(i.freeHeap));
+        setField(L, "heap_total", lua_Integer(nilka::sys::totalHeap()));
         setField(L, "psram_free", lua_Integer(i.freePsram));
         setField(L, "mac", i.mac.c_str());
     }

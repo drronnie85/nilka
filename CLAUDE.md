@@ -95,7 +95,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   lv_timer_handler — інакше рендерив би в ті самі буфери (артефакти, коли статусбар видно). Віджети застосунків `statusbar::add/setText/remove`,
   Lua `statusbar.add(text, align)` -> w:set/w:remove (__gc). USB — батарейка з блискавкою. FPS (за замовч. off) — max(кадри LVGL, кадри pushFrame) за секунду (`ui::frameCounters`). pushFrame передає напряму область кадру мінус
   `statusbar::covered()` (круглий — рамки повернутих віджетів, прямокутний — смужка), під віджетами — лише якщо пікселі там змінились
-  (знімки кадру під віджетами) — інвалідує і одразу lv_refr_now (складає LVGL; тому стек "lua push" 10 КБ); зсув кадру — з координат canvas. `system/notify.*` — `ui::notify(text, ms)`
+  (хеш пікселів під кожним віджетом; копії пікселів не тримати — це внутрішня RAM) — інвалідує і одразу lv_refr_now (складає LVGL; тому стек "lua push" 10 КБ); зсув кадру — з координат canvas. `system/notify.*` — `ui::notify(text, ms)`
   з будь-якого таску: пігулка знизу, черга; Lua `ui.notify(text [, ms])`. pushFrame не передає кадр, поки показано
   оверлей (тоді канвас малює LVGL). Сервіс network при підключенні: `timesync::start()` + notify.
 - `nilka::timesync` — POSIX TZ у prefs "clock"/"tz" (за замовч. Київ), SNTP (configTzTime) після підключення; до синхронізації
@@ -125,7 +125,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   ціль малювання (прихований lv_canvas), передній — видимий lv_canvas для LVGL при анімації/перекриттях. Малювання через
   lv_canvas_init_layer + lv_draw_* під Lock, pixel/clear — напряму в буфер (значення переставлені). render() чекає
   попередню передачу, МІНЯЄ буфери місцями (лише data-вказівники в lv_draw_buf_t, без invalidate; задній стає stale —
-  перша операція не-clear копіює останній кадр) і віддає таску "lua push" (core 0, prio 2) -> `ui::pushFrame`: Lock лише
+  перша операція не-clear копіює останній кадр) і віддає таску "lua push" (core 1 — разом з LVGL і ISR SPI; з core 0 був panic у spi_bus_lock_bg_exit:
+  нова передача стартувала, поки ISR попередньої ще не вийшов; prio 2; скрипт "lua" — core 0) -> `ui::pushFrame`: Lock лише
   на старті (flushCb LVGL чекає, поки йде передача), кадр шматками по 40 рядків memcpy у буфери LVGL (внутрішня DMA-RAM,
   подвійна буферизація; без перестановки байт — кадр уже swapped). DMA прямо з PSRAM (`psram_dma_direct`) ПРОБУВАЛИ:
   "E spi_master: DMA TX underflow" — PSRAM не встигає за QSPI, шина ламається. Не повертатись.
@@ -143,6 +144,13 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   кінець скрипта закриває полотно (__gc). Полотно за замовчуванням — звичайний App (статусбар видно; на прямокутному
   display.height = h-20), `nilka.fullscreen = true` до першого display.* — на весь екран. Закрили полотно (Back/свайп) —
   консоль luarunner теж закривається (назад у файловий менеджер).
+  Спрайти (display.cpp): `image.load(path [, transparent])` — BMP 8/16/24/32 біт (bitfields, альфа<128 — прозоро),
+  у PSRAM, формат буфера; `image.rotate(img, deg [, blank])`, `img.width/height`, `img:free()`, `display.image(img, x, y)` —
+  пряма копія в задній буфер із прозорим кольором. Координати всіх display.* — цілі або дробові (floor).
+  `keira.cpp` — сумісність з Lua API KeiraOS (свої реалізації імен): lilka = nilka, display.color565/fill_screen/
+  queue_draw/draw_*/print з курсором, resources.load_image/rotate_image/delete, util.time/exit/…, math.clamp/norm/dist/
+  rotate/…, buzzer/audio — заглушки. Гра `data/lua/asteroids` (Keira, автор and3rson) — майже без змін + керування Knob
+  (енкодер — поворот, тап — постріл/старт, утримання — тяга). luarunner закриває консоль після скрипта з полотном.
   `controller` (теж у display.cpp, бо події отримує CanvasApp::onEvent -> InputState під ui::Lock): лише опитування, як у
   Keira — get_state() (відкриває полотно) -> up..start {pressed, just_pressed, just_released} з попереднього виклику,
   rotate, touch {.., x, y}, gesture ("tap", "from_top"...), swipe (напрямок), next/prev (кроки, числа),
