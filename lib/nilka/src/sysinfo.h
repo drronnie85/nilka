@@ -22,6 +22,7 @@ struct Info {
 
 Info info();
 uint32_t freeHeap(); // вільна внутрішня RAM (швидко — для статусбару)
+uint32_t totalHeap(); // уся внутрішня RAM купи
 const char* resetReason();
 void reboot(); // ESP — esp_restart(), симулятор — вихід
 

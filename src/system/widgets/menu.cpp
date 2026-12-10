@@ -22,17 +22,35 @@ int32_t textWidth(lv_obj_t* obj, const char* txt) {
 }
 
 // Однорядкова мітка: вміщається — ширина за текстом; ні — фіксована ширина і «...» в кінці,
-// а на вибраному пункті (scroll) — плавна прокрутка по колу, щоб було видно весь текст.
+// а на вибраному пункті (scroll) — плавна прокрутка туди-назад з паузою на краях, щоб було видно весь текст.
 // (LV_LABEL_LONG_DOT без фіксованої ширини LVGL обрізає до самих крапок, а з висотою «за вмістом» — переносить.)
 // Режим міняємо лише коли він інший: lv_label_set_long_mode перезапускає прокрутку.
 // text — повний текст: у режимі LONG_DOT LVGL вписує «...» просто в текст мітки, тож lv_label_get_text тоді
 // повертає вже обрізаний рядок, і довгий пункт хибно «влазив» (CLIP без прокрутки, обрізаний краями екрана).
+// Шаблон анімації прокрутки (style anim: LVGL бере з нього паузи) — 2 с на кожному краю і перед стартом
+const lv_anim_t* scrollTemplate() {
+    static lv_anim_t a;
+    static bool init = false;
+    if (!init) {
+        lv_anim_init(&a);
+        lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+        lv_anim_set_reverse_delay(&a, 2000);
+        lv_anim_set_repeat_delay(&a, 2000);
+        a.act_time = -2000; // затримка першого руху
+        init = true;
+    }
+    return &a;
+}
+
 void fitLabel(lv_obj_t* l, const char* text, int32_t avail, bool scroll) {
     const int32_t w = textWidth(l, text);
     const bool overflow = avail > 0 && w > avail;
-    const lv_label_long_mode_t mode = !overflow ? LV_LABEL_LONG_CLIP : scroll ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT;
-    if (lv_label_get_long_mode(l) != mode)
+    const lv_label_long_mode_t mode = !overflow ? LV_LABEL_LONG_CLIP : scroll ? LV_LABEL_LONG_SCROLL : LV_LABEL_LONG_DOT;
+    if (lv_label_get_long_mode(l) != mode) {
+        if (mode == LV_LABEL_LONG_SCROLL)
+            lv_obj_set_style_anim(l, scrollTemplate(), 0);
         lv_label_set_long_mode(l, mode);
+    }
     lv_obj_set_width(l, overflow ? avail : LV_SIZE_CONTENT);
     lv_obj_set_height(l, overflow ? lv_font_get_line_height(lv_obj_get_style_text_font(l, LV_PART_MAIN)) : LV_SIZE_CONTENT);
 }

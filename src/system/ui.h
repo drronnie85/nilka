@@ -37,6 +37,11 @@ void post(std::function<void()> fn);
 // RGB565 у порядку байт панелі (LV_COLOR_FORMAT_RGB565_SWAPPED); передається лише прямокутник area (включно).
 // Лише якщо scr — активний екран без анімації; інакше false (тоді — lv_obj_invalidate). Блокує до кінця передачі,
 // але ui::Lock тримає лише на початку — викликати з окремого таску, паралельно з малюванням.
-bool pushFrame(lv_obj_t* scr, const void* px, const lv_area_t& area);
+// Рендерить LVGL у таску, що викликає (смужка під статусбаром), — стек як у LVGL-таску (8+ КБ).
+// canvas — об'єкт, що показує цей кадр (його місце на екрані — зсув; під статусбаром кадр складає LVGL).
+bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t& area);
+
+// Лічильники показаних кадрів (ростуть): домальованих LVGL і переданих pushFrame — для FPS
+void frameCounters(uint32_t& lvgl, uint32_t& pushed);
 
 } // namespace ui

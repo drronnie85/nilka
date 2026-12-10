@@ -2,6 +2,7 @@
 -- nilka.init() — один раз; nilka.update(dt) і nilka.draw() — щокадру (nilka.fps, за замовчуванням 30).
 -- state зберігається у bounce.state поруч і відновлюється при наступному запуску. Back — вийти.
 nilka.fps = 60
+-- nilka.fullscreen = true
 local W, H = display.width, display.height
 local balls = {}
 
@@ -50,5 +51,3 @@ function nilka.draw()
   display.text(string.format("%.1f s", t), W // 2, H // 2 - 14, 0xFFFFFF, 28, "center")
   display.text(string.format("run #%d  best %.1f s", state.runs, state.best), W // 2, H // 2 + 20, 0x8090A0, 14, "center")
 end
-
-nilka.show_fps = true

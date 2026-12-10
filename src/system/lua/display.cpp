@@ -51,6 +51,7 @@
 
 #include "runtime.h"
 #include "system/appmanager.h"
+#include "system/statusbar.h"
 #include "system/ui.h"
 
 namespace luart {
@@ -177,6 +178,7 @@ struct Canvas {
     ui::App* app = nullptr;
     bool closed = false;
     Context* owner = nullptr; // скрипт, якому сказати «стоп», коли полотно закрили
+    bool fullscreen = false;
 
     ~Canvas() {
         nilka::os::freeFrame(backMem);
@@ -189,8 +191,8 @@ struct Canvas {
 
 class CanvasApp : public ui::App {
 public:
-    explicit CanvasApp(std::shared_ptr<Canvas> c) : App("lua display"), c(std::move(c)) {
-        setFullscreen(true);
+    CanvasApp(std::shared_ptr<Canvas> c, bool fullscreen) : App("lua display"), c(std::move(c)) {
+        setFullscreen(fullscreen);
     }
 
 protected:
@@ -244,14 +246,16 @@ void pusher(void* p) {
         const uint32_t t0 = nilka::os::millis();
         const lv_area_t a = c->pushArea;
         lv_obj_t* scr;
+        lv_obj_t* front;
         bool closed;
         {
             ui::Lock lock;
             closed = c->closed;
             scr = c->scr;
+            front = c->front;
         }
         // Полотно не на екрані (анімація, діалог зверху) — хай LVGL перемалює canvas сам
-        if (!closed && !ui::pushFrame(scr, c->frontMem, a)) {
+        if (!closed && !ui::pushFrame(scr, front, c->frontMem, a)) {
             c->forceFull = true; // на екрані те, що намалював LVGL — наступного разу весь кадр
             ui::Lock lock;
             if (!c->closed)
@@ -276,6 +280,28 @@ int canvasGc(lua_State* L) {
     return 0;
 }
 
+// nilka.fullscreen — полотно на весь екран (без статусбару); за замовчуванням — звичайний застосунок
+bool wantFullscreen(lua_State* L) {
+    bool v = false;
+    if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
+        lua_getfield(L, -1, "fullscreen");
+        v = lua_toboolean(L, -1);
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return v;
+}
+
+int32_t canvasWidth() {
+    return ui::screen().w;
+}
+
+// Прямокутний екран зі статусбаром — смужка зверху не належить полотну
+int32_t canvasHeight(bool fullscreen) {
+    const ui::Screen& s = ui::screen();
+    return s.h - (!s.round && !fullscreen ? ui::statusbar::HEIGHT : 0);
+}
+
 // Полотно скрипта (відкриває при першому виклику). Помилка — якщо полотно вже закрили.
 Canvas* canvas(lua_State* L) {
     if (lua_rawgetp(L, LUA_REGISTRYINDEX, &KEY) == LUA_TUSERDATA) {
@@ -298,8 +324,9 @@ Canvas* canvas(lua_State* L) {
     {
         auto* h = new (mem) Handle(std::make_shared<Canvas>());
         c = h->get();
-        c->w = ui::screen().w;
-        c->h = ui::screen().h;
+        c->fullscreen = wantFullscreen(L);
+        c->w = canvasWidth();
+        c->h = canvasHeight(c->fullscreen);
         c->backMem = static_cast<uint16_t*>(nilka::os::allocFrame(c->bytes()));
         c->frontMem = static_cast<uint16_t*>(nilka::os::allocFrame(c->bytes()));
         ok = c->backMem && c->frontMem;
@@ -320,13 +347,14 @@ Canvas* canvas(lua_State* L) {
     {
         ui::Lock lock;
         lua_rawgetp(L, LUA_REGISTRYINDEX, &KEY); // не кидає
-        auto* app = new CanvasApp(*static_cast<Handle*>(lua_touserdata(L, -1)));
+        auto* app = new CanvasApp(*static_cast<Handle*>(lua_touserdata(L, -1)), c->fullscreen);
         lua_pop(L, 1);
         c->app = app;
         c->owner = context(L);
         ui::AppManager::open(app);
         lua_rawgetp(L, LUA_REGISTRYINDEX, &KEY);
-        nilka::os::startTask("lua push", pusher, new Handle(*static_cast<Handle*>(lua_touserdata(L, -1))), 4096, 2, 0);
+        // Стек як у LVGL-таску: pushFrame домальовує смужку під статусбаром (lv_refr_now) прямо в цьому таску
+        nilka::os::startTask("lua push", pusher, new Handle(*static_cast<Handle*>(lua_touserdata(L, -1))), 10240, 2, 0);
         lua_pop(L, 1);
     }
     return c;
@@ -612,6 +640,25 @@ int d_push_ms(lua_State* L) {
 
 void syncCapture(lua_State* L, Canvas* c);
 
+// display.width / display.height: розмір відкритого полотна, а до відкриття — яким воно буде
+int d_index(lua_State* L) {
+    const char* k = lua_tostring(L, 2);
+    if (!k)
+        return 0;
+    const bool w = strcmp(k, "width") == 0;
+    if (!w && strcmp(k, "height") != 0)
+        return 0;
+    Canvas* c = nullptr;
+    if (lua_rawgetp(L, LUA_REGISTRYINDEX, &KEY) == LUA_TUSERDATA)
+        c = static_cast<Handle*>(lua_touserdata(L, -1))->get();
+    lua_pop(L, 1);
+    if (w)
+        lua_pushinteger(L, c ? c->w : canvasWidth());
+    else
+        lua_pushinteger(L, c ? c->h : canvasHeight(wantFullscreen(L)));
+    return 1;
+}
+
 int d_render(lua_State* L) {
     Canvas* c = canvas(L);
     syncCapture(L, c);
@@ -755,12 +802,13 @@ void openDisplay(lua_State* L) {
     };
     lua_newtable(L);
     luaL_setfuncs(L, fns, 0);
-    lua_pushinteger(L, ui::screen().w);
-    lua_setfield(L, -2, "width");
-    lua_pushinteger(L, ui::screen().h);
-    lua_setfield(L, -2, "height");
     lua_pushboolean(L, ui::screen().round);
     lua_setfield(L, -2, "round");
+    // width/height — через __index: висота залежить від nilka.fullscreen (на прямокутному — смужка статусбару)
+    lua_createtable(L, 0, 1);
+    lua_pushcfunction(L, d_index);
+    lua_setfield(L, -2, "__index");
+    lua_setmetatable(L, -2);
     lua_setglobal(L, "display");
 
     static const luaL_Reg ctl[] = {

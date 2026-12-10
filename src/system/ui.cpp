@@ -1,5 +1,8 @@
 #include "ui.h"
 
+#include <algorithm>
+#include <vector>
+
 #include <nilka.h>
 
 #include <string.h>
@@ -32,6 +35,8 @@ void* bufs[2] = {nullptr, nullptr};
 std::atomic<bool> lvglFlushing{false}; // LVGL віддав буфер у DMA і ще не отримав flush_ready
 std::atomic<bool> direct{false};
 std::atomic<int> pending{0}; // передач pushFrame у польоті
+std::atomic<uint32_t> lvglFrames{0}; // кадрів, які LVGL домалював до кінця
+std::atomic<uint32_t> directFrames{0}; // кадрів через pushFrame
 
 uint32_t tickCb() {
     return nilka::os::millis();
@@ -56,6 +61,8 @@ void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
         nilka::os::sleepMs(1);
     lvglFlushing = true;
     nilka::display.drawBitmap(a->x1, a->y1, a->x2, a->y2, px);
+    if (lv_display_flush_is_last(d))
+        lvglFrames++;
     if (firstFrame && lv_display_flush_is_last(d)) {
         firstFrame = false;
         nilka::backlight.set(100); // вмикаємо підсвітку після першого кадру — без «сміття» на старті
@@ -112,7 +119,8 @@ void lvglTask(void*) {
         {
             Lock l;
             dispatchInput();
-            wait = lv_timer_handler();
+            // pushFrame пише кадр у ті самі буфери, куди LVGL рендерить, — поки йде передача, LVGL не малює
+            wait = direct ? 1 : lv_timer_handler();
         }
         if (wait < 2)
             wait = 2;
@@ -137,7 +145,7 @@ bool waitPending(int n) {
 
 // Прямокутник a (у межах екрана) шматками через буфери LVGL (внутрішня DMA-RAM; LVGL зараз стоїть): у буфер
 // вміщається BUF_LINES повних рядків — вужчих більше. Копія шматка перекривається з передачею попереднього.
-void pushCopy(const void* px, lv_area_t a) {
+void pushCopy(const void* px, lv_area_t a, int32_t oy) {
     // Парні межі по x — про всяк випадок для контролера (зайві пікселі беремо з того ж кадру)
     a.x1 &= ~1;
     a.x2 = LV_MIN(a.x2 | 1, NILKA_DISPLAY_WIDTH - 1);
@@ -153,7 +161,7 @@ void pushCopy(const void* px, lv_area_t a) {
         for (int32_t r = 0; r < rows; r++)
             memcpy(dst + size_t(r) * w, src + size_t(y + r) * NILKA_DISPLAY_WIDTH + a.x1, size_t(w) * 2);
         pending++;
-        if (!nilka::display.drawBitmap(a.x1, y, a.x2, y + rows - 1, dst))
+        if (!nilka::display.drawBitmap(a.x1, y + oy, a.x2, y + oy + rows - 1, dst))
             pending--;
     }
     if (!waitPending(0)) {
@@ -162,23 +170,127 @@ void pushCopy(const void* px, lv_area_t a) {
     }
 }
 
-bool pushFrame(lv_obj_t* scr, const void* px, const lv_area_t& area) {
+// a мінус boxes -> прямокутники (зверху вниз): зрізи за межами boxes по y, у кожному — вільні відрізки по x
+void subtract(const lv_area_t& a, const std::vector<lv_area_t>& boxes, std::vector<lv_area_t>& out) {
+    std::vector<int32_t> ys{a.y1, a.y2 + 1};
+    for (const lv_area_t& b : boxes) {
+        if (b.y1 > a.y1 && b.y1 <= a.y2)
+            ys.push_back(b.y1);
+        if (b.y2 + 1 > a.y1 && b.y2 + 1 <= a.y2)
+            ys.push_back(b.y2 + 1);
+    }
+    std::sort(ys.begin(), ys.end());
+    ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+    std::vector<std::pair<int32_t, int32_t>> blocked;
+    for (size_t i = 0; i + 1 < ys.size(); i++) {
+        const int32_t y1 = ys[i], y2 = ys[i + 1] - 1;
+        blocked.clear();
+        for (const lv_area_t& b : boxes)
+            if (b.y1 <= y1 && b.y2 >= y2 && b.x2 >= a.x1 && b.x1 <= a.x2)
+                blocked.push_back({b.x1, b.x2});
+        std::sort(blocked.begin(), blocked.end());
+        int32_t x = a.x1;
+        for (const auto& bx : blocked) {
+            if (bx.first > x)
+                out.push_back({x, y1, bx.first - 1, y2});
+            x = LV_MAX(x, bx.second + 1);
+        }
+        if (x <= a.x2)
+            out.push_back({x, y1, a.x2, y2});
+    }
+}
+
+// Знімки кадру під віджетами статусбару: перемальовувати віджет (LVGL, з поворотом — дорого) лише коли під ним
+// справді змінились пікселі, а не щоразу, як рамка змін кадру його зачепила
+struct Snap {
+    lv_area_t a; // у координатах екрана
+    std::vector<uint16_t> px;
+};
+std::vector<Snap> snaps;
+lv_obj_t* snapCanvas = nullptr;
+
+// true — пікселі кадру в b (екран; кадр зсунутий на oy, ширина stride) змінились відтоді, як їх бачив LVGL
+bool changedUnder(const lv_area_t& b, const uint16_t* frame, int32_t stride, int32_t oy) {
+    const int32_t w = b.x2 - b.x1 + 1, h = b.y2 - b.y1 + 1;
+    Snap* s = nullptr;
+    for (Snap& x : snaps)
+        if (x.a.x1 == b.x1 && x.a.y1 == b.y1 && x.a.x2 == b.x2 && x.a.y2 == b.y2)
+            s = &x;
+    bool changed = false;
+    if (!s) {
+        snaps.push_back({b, std::vector<uint16_t>(size_t(w) * h)});
+        s = &snaps.back();
+        changed = true;
+    }
+    for (int32_t y = 0; y < h; y++) {
+        const uint16_t* src = frame + size_t(b.y1 - oy + y) * stride + b.x1;
+        uint16_t* dst = s->px.data() + size_t(y) * w;
+        if (changed || memcmp(dst, src, size_t(w) * 2) != 0) {
+            memcpy(dst, src, size_t(w) * 2);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t& area) {
+    std::vector<lv_area_t> boxes, direct_, under; // у координатах екрана
+    int32_t oy;
     {
         Lock l;
         // Лише коли екран уже показаний і не анімується — інакше LVGL малює щось інше
         if (lv_screen_active() != scr || lv_display_get_screen_prev(disp) != nullptr)
             return false;
-        // Поверх щось показано (повідомлення, статусбар) — хай LVGL складе кадр сам, інакше ми б його затерли
-        if (notifyActive() || statusbar::visible())
+        // Повідомлення поверх — хай LVGL складе кадр сам, інакше ми б його затерли
+        if (notifyActive())
             return false;
-        while (lvglFlushing) {
-        } // останній шматок LVGL ще передається
-        direct = true; // з цього моменту flushCb LVGL чекає; Lock відпускаємо — Lua малює далі
+        lv_area_t c;
+        lv_obj_get_coords(canvas, &c);
+        oy = c.y1;
+        const lv_area_t abs = {area.x1, area.y1 + oy, area.x2, area.y2 + oy};
+        // Під віджетами статусбару кадр складає LVGL (полотно + віджет), решту передаємо напряму
+        statusbar::covered(boxes);
+        subtract(abs, boxes, direct_);
+        if (snapCanvas != canvas || boxes.size() > 16) {
+            snaps.clear();
+            snapCanvas = canvas;
+        }
+        if (snaps.size() > 16)
+            snaps.clear(); // віджети переїхали — старі знімки не потрібні
+        for (const lv_area_t& b : boxes) {
+            // Віджет у межах полотна, і рамка змін його зачепила
+            const lv_area_t bc = {LV_MAX(b.x1, c.x1), LV_MAX(b.y1, c.y1), LV_MIN(b.x2, c.x2), LV_MIN(b.y2, c.y2)};
+            const bool hit = bc.x1 <= bc.x2 && bc.y1 <= bc.y2 && bc.x2 >= abs.x1 && bc.x1 <= abs.x2 && bc.y2 >= abs.y1 && bc.y1 <= abs.y2;
+            if (hit && changedUnder(bc, static_cast<const uint16_t*>(px), lv_area_get_width(&c), oy))
+                under.push_back(bc);
+        }
+        if (!direct_.empty()) {
+            while (lvglFlushing) {
+            } // останній шматок LVGL ще передається
+            direct = true; // з цього моменту flushCb LVGL чекає; Lock відпускаємо — Lua малює далі
+        }
     }
     // Не DMA прямо з PSRAM (psram_dma_direct): PSRAM не встигає за QSPI -> "DMA TX underflow" і зламана шина
-    pushCopy(px, area);
+    for (lv_area_t r : direct_) {
+        r.y1 -= oy;
+        r.y2 -= oy;
+        pushCopy(px, r, oy);
+    }
     direct = false;
+    if (!under.empty()) {
+        Lock l;
+        for (const lv_area_t& u : under)
+            lv_obj_invalidate_area(canvas, &u);
+        // Домалювати одразу, а не наступним циклом LVGL (до ~33 мс) — інакше під віджетами кадр запізнюється
+        lv_refr_now(disp);
+    }
+    directFrames++;
     return true;
+}
+
+void frameCounters(uint32_t& lvgl, uint32_t& pushed) {
+    lvgl = lvglFrames;
+    pushed = directFrames;
 }
 
 void begin() {

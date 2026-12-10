@@ -10,6 +10,10 @@
 namespace nilka {
 namespace sys {
 
+uint32_t totalHeap() {
+    return heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
+}
+
 uint32_t freeHeap() {
     return heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
 }

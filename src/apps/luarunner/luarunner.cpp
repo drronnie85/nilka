@@ -17,6 +17,7 @@ struct LuaRun {
     std::atomic<bool> abort{false};
     std::atomic<bool> finished{false};
     std::atomic<bool> ok{false};
+    std::atomic<bool> killed{false}; // користувач закрив полотно (Back) — закрити й консоль
     nilka::os::RecursiveMutex mtx;
     std::string pending; // вивід, ще не показаний
 
@@ -49,6 +50,7 @@ struct LuaRun {
         if (lua_State* L = luart::open(&ctx)) {
             r->ok = luart::runFile(L, r->path);
             luart::close(L);
+            r->killed = ctx.killed.load();
         } else {
             out.print("out of memory\n");
         }
@@ -133,6 +135,11 @@ void LuaRunnerApp::pump() {
             lv_obj_update_layout(box);
             lv_obj_scroll_by(box, 0, -lv_obj_get_scroll_bottom(box), LV_ANIM_OFF);
         }
+    }
+    if (run->finished && run->killed && run->ok) {
+        // Гру закрили (свайп / Back) — назад туди, звідки запускали, без проміжної консолі
+        close();
+        return;
     }
     if (run->finished && !finishedShown) {
         finishedShown = true;

@@ -6,6 +6,7 @@
 #include "apps/luarunner/luarunner.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
+#include "system/menuapp.h"
 #include "system/ui.h"
 
 namespace fs = nilka::fs;
@@ -113,8 +114,11 @@ void FileManagerApp::onShow() {
 }
 
 bool FileManagerApp::onEvent(const nilka::Event& e) {
-    if (e.action == nilka::Action::Menu && !path.empty()) {
-        openEntry(menu->selected(), true);
+    if (e.action == nilka::Action::Menu) {
+        if (path.empty())
+            openVolumeInfo(menu->selected());
+        else
+            openEntry(menu->selected(), true);
         return true;
     }
     return menu->handle(e);
@@ -141,10 +145,7 @@ void FileManagerApp::buildRoot() {
     static const Root roots[] = {{LV_SYMBOL_DRIVE, "Flash", fs::FLASH}, {LV_SYMBOL_SD_CARD, "SD card", fs::SD}};
     for (const Root& r : roots) {
         std::string text = r.name;
-        fs::Info inf;
-        if (fs::info(r.path, inf))
-            text += " (" + fs::formatSize(inf.total - inf.used) + " free)";
-        else if (!fs::mounted(r.path))
+        if (!fs::mounted(r.path))
             text += ": none";
         const char* p = r.path;
         menu->add(r.icon, text.c_str(), [this, p] {
@@ -157,6 +158,24 @@ void FileManagerApp::buildRoot() {
             ui::AppManager::open(new FileManagerApp(p));
         });
     }
+}
+
+// Властивості тому (Flash / SD): обсяг, зайнято, вільно
+void FileManagerApp::openVolumeInfo(int i) {
+    static const char* const paths[] = {fs::FLASH, fs::SD};
+    static const char* const names[] = {"Flash", "SD card"};
+    if (i < 0 || i > 1)
+        return;
+    auto* app = new ui::MenuApp(names[i]);
+    fs::Info inf;
+    if (fs::info(paths[i], inf)) {
+        app->add(LV_SYMBOL_DRIVE, "Total: " + fs::formatSize(inf.total));
+        app->add(LV_SYMBOL_FILE, "Used: " + fs::formatSize(inf.used));
+        app->add(LV_SYMBOL_OK, "Free: " + fs::formatSize(inf.total - inf.used));
+    } else {
+        app->add(LV_SYMBOL_WARNING, fs::mounted(paths[i]) ? "No info" : "Not mounted");
+    }
+    ui::AppManager::open(app);
 }
 
 void FileManagerApp::buildDir() {

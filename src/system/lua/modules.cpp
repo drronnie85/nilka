@@ -5,7 +5,8 @@
 //         path(p) -> абсолютний шлях, cwd()
 //   wifi: state() -> "off"|"disconnected"|"connecting"|"connected", ip(), ssid(), rssi()
 //   ui:   alert(title, text), menu(title, {items}) -> index | nil, input(title [, default [, masked]]) -> text | nil
-//         (блокують скрипт до відповіді користувача; Back — nil)
+//         (блокують скрипт до відповіді користувача; Back — nil); notify(text [, ms]) — не блокує
+//   statusbar: add(text [, "left"|"center"|"right"]) -> w; w:set(text); w:remove() (і сам — коли скрипт завершився)
 // Помилки Lua — longjmp: C++-об'єкти живуть лише в блоках, що не кидають.
 #include <ctype.h>
 #include <string.h>
@@ -20,6 +21,7 @@
 #include "system/dialogs/textinput.h"
 #include "system/menuapp.h"
 #include "system/notify.h"
+#include "system/statusbar.h"
 #include "system/ui.h"
 #include "system/version.h"
 
@@ -333,6 +335,69 @@ int ui_input(lua_State* L) {
     return 1;
 }
 
+// ---------------------------------------------------------------- statusbar
+
+const char* const SB_META = "nilka.statusbar";
+
+int* sbId(lua_State* L) {
+    return static_cast<int*>(luaL_checkudata(L, 1, SB_META));
+}
+
+int sb_add(lua_State* L) {
+    const char* t = luaL_checkstring(L, 1);
+    static const char* const aligns[] = {"left", "center", "right", nullptr};
+    const int a = luaL_checkoption(L, 2, "right", aligns);
+    int* id = static_cast<int*>(lua_newuserdatauv(L, sizeof(int), 0));
+    *id = 0;
+    luaL_setmetatable(L, SB_META);
+    {
+        ui::Lock lock;
+        *id = ui::statusbar::add(t, ui::statusbar::Align(a));
+    }
+    return 1;
+}
+
+int sb_set(lua_State* L) {
+    int* id = sbId(L);
+    const char* t = luaL_checkstring(L, 2);
+    ui::Lock lock;
+    ui::statusbar::setText(*id, t);
+    return 0;
+}
+
+int sb_remove(lua_State* L) {
+    int* id = sbId(L);
+    if (*id) {
+        ui::Lock lock;
+        ui::statusbar::remove(*id);
+        *id = 0;
+    }
+    return 0;
+}
+
+void openStatusbar(lua_State* L) {
+    static const luaL_Reg methods[] = {
+        {"set", sb_set},
+        {"remove", sb_remove},
+        {nullptr, nullptr},
+    };
+    luaL_newmetatable(L, SB_META);
+    lua_newtable(L);
+    luaL_setfuncs(L, methods, 0);
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, sb_remove);
+    lua_setfield(L, -2, "__gc"); // кінець скрипта (lua_close) — прибрати з статусбару
+    lua_pop(L, 1);
+
+    static const luaL_Reg fns[] = {
+        {"add", sb_add},
+        {nullptr, nullptr},
+    };
+    lua_newtable(L);
+    luaL_setfuncs(L, fns, 0);
+    lua_setglobal(L, "statusbar");
+}
+
 void lib(lua_State* L, const char* name, const luaL_Reg* fns) {
     lua_newtable(L);
     luaL_setfuncs(L, fns, 0);
@@ -381,6 +446,7 @@ void openModules(lua_State* L) {
     lib(L, "fs", fsl);
     lib(L, "wifi", wifil);
     lib(L, "ui", uil);
+    openStatusbar(L);
 }
 
 } // namespace luart

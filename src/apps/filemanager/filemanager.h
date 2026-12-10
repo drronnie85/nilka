@@ -1,6 +1,6 @@
 #pragma once
 // Файловий менеджер. Кожна папка — окремий застосунок у стеку, тож ".." / жест «назад» = на рівень вище.
-//   корінь     — Flash / SD card (SD без картки — спроба змонтувати ще раз)
+//   корінь     — Flash / SD card (SD без картки — спроба змонтувати ще раз); Menu — властивості (обсяг/вільно)
 //   папка      — папки, потім файли; Activate: папка — відкрити, файл — деталі; Menu (довгий тап / Start) — деталі
 //   деталі     — розмір, перейменувати, видалити
 #include <memory>
@@ -25,6 +25,7 @@ private:
     void buildRoot();
     void buildDir();
     void openEntry(int i, bool details);
+    void openVolumeInfo(int i);
 
     std::string path; // "" — корінь
     std::unique_ptr<ui::Menu> menu;

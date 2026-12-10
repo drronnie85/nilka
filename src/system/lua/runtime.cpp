@@ -158,7 +158,7 @@ char PRELUDE_KEY; // реєстр: таблиця службових функц�
 // Службова частина на Lua: таблиця nilka (цикл init/update/draw) і збережуваний state.
 // Повертає {load_state, save_state, loop} для runFile.
 const char PRELUDE[] = R"lua(
-nilka = {fps = 30, show_fps = false}
+nilka = {fps = 30, fullscreen = false}
 
 -- Серіалізація state: рядки, числа, булеві, вкладені таблиці (без циклів); решта пропускається
 local function ser(v, out, depth, seen)
@@ -201,20 +201,33 @@ end
 
 local statePath
 
-local function save_state()
-  if not statePath or type(state) ~= "table" then return false end
+-- state.save([path]) — у файл стану скрипта (або path)
+local function save_state(path)
+  if type(path) == "table" then path = nil end -- state:save()
+  path = path or statePath
+  if not path or type(state) ~= "table" then return false end
   local out = {"return "}
   ser(state, out, 0, {})
-  local f, err = io.open(statePath, "w")
+  local f, err = io.open(path, "w")
   if not f then return false, err end
   f:write(table.concat(out), "\n")
   f:close()
   return true
 end
 
+local read_state
+
 local function methods()
   return {
     save = save_state,
+    -- state.load([path]) — замінити state вмістом файлу; false, якщо файлу немає / він зіпсований
+    load = function(path)
+      if type(path) == "table" then path = nil end
+      local t = read_state(path or statePath)
+      if not t then return false end
+      state = setmetatable(t, getmetatable(state))
+      return true
+    end,
     reset = function()
       state = setmetatable({}, getmetatable(state))
       if statePath then os.remove(statePath) end
@@ -222,42 +235,32 @@ local function methods()
   }
 end
 
+read_state = function(path)
+  if not path then return nil end
+  local f = loadfile(path, "t", {})
+  if not f then return nil end
+  local ok, r = pcall(f)
+  if ok and type(r) == "table" then return r end
+  return nil
+end
+
 local function load_state(path)
   statePath = path
-  local t
-  local f = loadfile(path, "t", {})
-  if f then
-    local ok, r = pcall(f)
-    if ok and type(r) == "table" then t = r end
-  end
-  state = setmetatable(t or {}, {__index = methods()})
+  state = setmetatable(read_state(path) or {}, {__index = methods()})
 end
 
 local function loop()
   if nilka.init then nilka.init() end
   if not (nilka.update or nilka.draw) then return end
   local last = sys.millis()
-  local fps, tu, td, tr = 0, 0, 0, 0 -- згладжені fps і час update/draw/render, мс
-  local function avg(a, v) return a * 0.9 + v * 0.1 end
   while true do
     local now = sys.millis()
     local dt = (now - last) / 1000
     last = now
-    if dt > 0 then fps = avg(fps, 1 / dt) end
     if nilka.update then nilka.update(dt) end
-    local t1 = sys.millis()
-    tu = avg(tu, t1 - now)
     if nilka.draw then
       nilka.draw()
-      local t2 = sys.millis()
-      td = avg(td, t2 - t1)
-      if nilka.show_fps then
-        display.text(string.format("%d fps  u%d d%d r%d p%d", math.floor(fps + 0.5), math.floor(tu + 0.5),
-                                   math.floor(td + 0.5), math.floor(tr + 0.5), display._push_ms()),
-                     display.width // 2, display.round and 24 or 2, 0x00FF00, 14, "center")
-      end
       display.render()
-      tr = avg(tr, sys.millis() - t2)
     end
     local frame = 1000 // math.max(1, nilka.fps or 30)
     local spent = sys.millis() - now

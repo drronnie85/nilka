@@ -62,7 +62,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   сусіди scale/opa менші, ±2 видно, індикатор-дуга 330°..30° справа; тягнути пальцем + доводка, SHORT_CLICKED:
   центр = activate, сусід = select; анімація ease_out 180 мс); прямокутний — вертикальний список з підсвіткою
   (колір primary теми), scroll_to_view, тап = activate. `handle(e)` — Next/Prev/Activate з енкодера/кнопок
-  (жести ігнорує: тач обробляє саме меню). Мітки — `fitLabel()`: ширина за текстом, а якщо не влазить — на вибраному пункті SCROLL_CIRCULAR, на інших
+  (жести ігнорує: тач обробляє саме меню). Мітки — `fitLabel()`: ширина за текстом, а якщо не влазить — на вибраному пункті SCROLL (туди-назад, паузи 2 с — шаблон style anim), на інших
   фіксована ширина + висота в 1 рядок + LONG_DOT. Прозорість сусідів — text_opa (+bg_opa кружечка «назад»), НЕ opa: LVGL 9.3.0 не малює opa<255 разом із transform_scale. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; круглий — стрілка в кружечку, прямокутний — «< Back»);
   публічні індекси його не враховують (selected() == -1 на «назад»), вибір за замовчуванням — перший власний пункт.
   Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
@@ -88,7 +88,14 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   по дузі вгорі кола (зліва направо mem, годинник, WiFi, батарея; кожен повернутий по дотичній, r = R-17, сховані не
   займають місця); прямокутний — смужка `statusbar::HEIGHT` = 20 зверху (AppManager ставить екрану pad_top і зменшує
   content()). Оновлення lv_timer 1 с (батарея — раз на 10 с). WiFi — 4 смужки (Connecting — біжать), Off — сховано.
-  `App::setFullscreen(true)` у конструкторі — без статусбару (Lua-полотно, dial). `system/notify.*` — `ui::notify(text, ms)`
+  `App::setFullscreen(true)` у конструкторі — без статусбару (dial; Lua — `nilka.fullscreen = true`). Місця фіксовані: ліворуч пам'ять, FPS («30f»); центр годинник;
+  праворуч WiFi, батарея (круглий: центр на вертикалі, бічні — далі по дузі). Режими (prefs "statusbar", Settings → Status bar):
+  пам'ять/батарея off/icon (смужка-індикатор, колір зелений/жовтий/червоний)/value (число того ж кольору), годинник,
+  FPS і WiFi on/off. Батарея міряється щосекунди. Поки pushFrame передає кадр (`direct`), LVGL-таск не викликає
+  lv_timer_handler — інакше рендерив би в ті самі буфери (артефакти, коли статусбар видно). Віджети застосунків `statusbar::add/setText/remove`,
+  Lua `statusbar.add(text, align)` -> w:set/w:remove (__gc). USB — батарейка з блискавкою. FPS (за замовч. off) — max(кадри LVGL, кадри pushFrame) за секунду (`ui::frameCounters`). pushFrame передає напряму область кадру мінус
+  `statusbar::covered()` (круглий — рамки повернутих віджетів, прямокутний — смужка), під віджетами — лише якщо пікселі там змінились
+  (знімки кадру під віджетами) — інвалідує і одразу lv_refr_now (складає LVGL; тому стек "lua push" 10 КБ); зсув кадру — з координат canvas. `system/notify.*` — `ui::notify(text, ms)`
   з будь-якого таску: пігулка знизу, черга; Lua `ui.notify(text [, ms])`. pushFrame не передає кадр, поки показано
   оверлей (тоді канвас малює LVGL). Сервіс network при підключенні: `timesync::start()` + notify.
 - `nilka::timesync` — POSIX TZ у prefs "clock"/"tz" (за замовч. Київ), SNTP (configTzTime) після підключення; до синхронізації
@@ -133,15 +140,17 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   З обміном буферів: 30 fps (стеля nilka.fps) d16 r2 p22; з fps=60: 33 fps d20 r10 p30 (знову ділять PSRAM).
   RGB565_SWAPPED + memcpy (без swap): fps=30 -> 30 d15 r2 p17; fps=60 -> 39 d23 r2 p20. Тепер межа — малювання (d). API: width/height/round, rgb, clear, pixel, line, rect/fill_rect, circle/fill_circle, arc, text
   (size 14/20/28/48, align), text_size, render. Back закриває полотно -> `Context::killed` (тихе завершення);
-  кінець скрипта закриває полотно (__gc).
+  кінець скрипта закриває полотно (__gc). Полотно за замовчуванням — звичайний App (статусбар видно; на прямокутному
+  display.height = h-20), `nilka.fullscreen = true` до першого display.* — на весь екран. Закрили полотно (Back/свайп) —
+  консоль luarunner теж закривається (назад у файловий менеджер).
   `controller` (теж у display.cpp, бо події отримує CanvasApp::onEvent -> InputState під ui::Lock): лише опитування, як у
   Keira — get_state() (відкриває полотно) -> up..start {pressed, just_pressed, just_released} з попереднього виклику,
   rotate, touch {.., x, y}, gesture ("tap", "from_top"...), swipe (напрямок), next/prev (кроки, числа),
   activate/back/menu (bool); caps(). Back закриває полотно, якщо не `nilka.capture_back = true` (читається в get_state/render;
   тоді гра виходить сама). Демо `data/lua/input.lua`.
   Прелюдія на Lua (PRELUDE у runtime.cpp): `nilka.init/update(dt)/draw` — якщо визначені, після основного коду цикл кадрів
-  (`nilka.fps` = 30, `nilka.show_fps`), після draw — display.render(); `state` — з `<скрипт>.state` (Lua-таблиця
-  "return {...}"), зберігається при виході (навіть після помилки, без хука), `state.save()/reset()` через метатаблицю.
+  (`nilka.fps` = 30; лічильник FPS — у статусбарі, `show_fps` прибрано), після draw — display.render(); `state` — з `<скрипт>.state` (Lua-таблиця
+  "return {...}"), зберігається при виході (навіть після помилки, без хука), `state.save([path])/load([path])/reset()` через метатаблицю.
   Перевірка прелюдії без симулятора: хостовий lua.exe з тих самих джерел (CMake, lua.c).
   Скрипти НЕ в LVGL-таску. Помилки Lua — longjmp: C++-об'єкти в обгортках лише в блоках без викликів, що кидають.
   Shell: `lua` (REPL через `Shell::mode`), `lua -e CODE`, `lua FILE ARGS`; ^C у telnet — `Shell::interrupted` (підгляд у сокет),
