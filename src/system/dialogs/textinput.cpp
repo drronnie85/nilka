@@ -79,6 +79,7 @@ lv_obj_t* makeButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb, void*
 
 TextInput::TextInput(std::string title, std::string initial, bool masked, Done onDone) :
     App("textinput"), titleText(std::move(title)), text(std::move(initial)), masked(masked), onDone(std::move(onDone)) {
+    setFullscreen(true); // статусбар закривав би символи клавіатури
 }
 
 void TextInput::onCreate() {

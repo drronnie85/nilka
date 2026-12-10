@@ -67,8 +67,9 @@ SOUND_MODES = {
     Buzzer = 1,    -- Використовуємо buzzer для відтворення мелодій
     Audio = 2,     -- Використовуємо аудіо для відтворення звуків
 }
-local sound_mode = SOUND_MODES.Buzzer
-local sound_mode_name = 'Buzzer'
+-- nilka: є звук — грає WAV (Knob без кнопок не може перемкнути режим), інакше баззер
+local sound_mode = audio.available and SOUND_MODES.Audio or SOUND_MODES.Buzzer
+local sound_mode_name = audio.available and 'Audio' or 'Buzzer'
 
 -- nilka: ввід без кнопок (Knob)
 local KNOB_TURN = 15        -- градусів на клац енкодера

@@ -4,10 +4,11 @@
 //   display          — color565, fill_screen, queue_draw, draw_pixel/line/rect/circle/image, fill_rect/circle,
 //                      set_cursor, set_font, set_text_color, set_text_size, print (курсор: y — базова лінія)
 //   resources        — load_image(path [, transparent]), rotate_image(img, deg, blank), delete(img),
-//                      read_file/write_file; load_audio -> nil (звуку поки немає)
+//                      read_file/write_file; load_audio(path) -> audio.load (лише WAV; mp3 -> nil)
 //   util             — time() (секунди), sleep(s), exit(), free_ram(), total_ram()
 //   math             — clamp, lerp, map, sign, round, norm, len, dist, rotate (градуси, за годинниковою), sum, avg
-//   buzzer, audio    — заглушки (нічого не грають)
+//   buzzer           — той самий, що в nilka (play, play_melody, stop), notes.*
+//   audio            — nilka audio + play(sound) / stop() / set_volume(0..1) / get_volume / is_playing / pause / resume
 // Кольори — 0xRRGGBB, як у nilka (color565 повертає той самий формат).
 #include <lua.hpp>
 #include <nilka.h>
@@ -65,7 +66,7 @@ resources = {
   load_image = function(path, transparent) return image.load(path, transparent) end,
   rotate_image = function(img, deg, blank) return image.rotate(img, deg, blank) end,
   delete = function(img) if img and img.free then img:free() end end,
-  load_audio = function() return nil end,
+  load_audio = function(p) return (audio.load(p)) end,
   read_file = function(path)
     local f = assert(io.open(path, "rb"))
     local s = f:read("a")
@@ -108,9 +109,11 @@ end
 m.sum = m.sum or function(t) local s = 0 for _, v in ipairs(t) do s = s + v end return s end
 m.avg = m.avg or function(t) return #t > 0 and m.sum(t) / #t or 0 end
 
-local function nop() end
-buzzer = {play = nop, play_melody = nop, stop = nop}
-audio = {play = nop, stop = nop, set_volume = nop}
+audio.set_volume = function(g) audio.volume(math.floor(g * 100 + 0.5)) end
+audio.get_volume = function() return audio.volume() / 100 end
+audio.is_playing = function() return audio.playing() end
+audio.pause = function() end
+audio.resume = function() end
 )lua";
 
 } // namespace

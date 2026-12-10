@@ -14,9 +14,9 @@ data = {
     PRESS_START = resources.load_image(ROOT .. "press_start.bmp"),
     YOU_ARE_DEAD = resources.load_image(ROOT .. "game_over.bmp"),
 
-    SHOOT_SOUND = resources.load_audio(ROOT .. "shoot.mp3"),
-    BOOM_SOUND = resources.load_audio(ROOT .. "boom.mp3"),
-    DEATH_SOUND = resources.load_audio(ROOT .. "death.mp3"),
+    SHOOT_SOUND = resources.load_audio(ROOT .. "shoot.wav"),
+    BOOM_SOUND = resources.load_audio(ROOT .. "boom.wav"),
+    DEATH_SOUND = resources.load_audio(ROOT .. "death.wav"),
 
     SHOOT_MELODY = {
         { 880, 8 },

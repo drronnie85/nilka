@@ -1,7 +1,7 @@
 #pragma once
 // Lua 5.4 для nilka: VM з пам'яттю в PSRAM, print -> shell::Output, переривання (хук), шляхи пристрою
 // (/flash, /sd, відносні від cwd) для io.open/io.lines/dofile/loadfile/os.remove/os.rename/require.
-// Модулі nilka (modules.cpp): sys, fs, wifi, ui. Скрипти виконуються НЕ в LVGL-таску (ui.* блокують, чекаючи UI).
+// Модулі nilka (modules.cpp): sys, fs, wifi, ui; sound.cpp: audio, buzzer, vibro. Скрипти виконуються НЕ в LVGL-таску (ui.* блокують, чекаючи UI).
 //
 // Помилки Lua — longjmp: у C-функціях-обгортках не тримати живих C++-об'єктів під час викликів, що можуть кинути.
 #include <stdint.h>
@@ -44,6 +44,8 @@ void sleep(lua_State* L, uint32_t ms); // з перевіркою перерив
 
 void openModules(lua_State* L); // modules.cpp
 void openDisplay(lua_State* L); // display.cpp
+void openSound(lua_State* L); // sound.cpp — audio, buzzer, vibro, notes
+void stopSound(); // sound.cpp — тиша наприкінці скрипта
 bool openKeira(lua_State* L); // keira.cpp — імена Lua API KeiraOS поверх nilka
 
 } // namespace luart

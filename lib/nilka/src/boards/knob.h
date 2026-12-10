@@ -54,3 +54,33 @@
 #define NILKA_BATTERY_PIN 1
 #define NILKA_BATTERY_MUL 2
 #define NILKA_BATTERY_DIV 1
+
+// Звук: I2S -> ЦАП PCM5100 (вихід на навушники). Джерело ЦАП обирає перемикач CH445P (GPIO0): ESP32-S3 або
+// співпроцесор ESP32. Рівень 1 — S3 (перевірено: на 0 у навушниках тиша). XSMT (mute ЦАП) — на співпроцесорі (IO32),
+// але звук іде і з заводською прошивкою співпроцесора.
+// Вимкнути: -DNILKA_HAS_AUDIO=0
+#ifndef NILKA_HAS_AUDIO
+#define NILKA_HAS_AUDIO 1
+#endif
+#define NILKA_I2S_BCLK 39
+#define NILKA_I2S_LRCK 40
+#define NILKA_I2S_DOUT 41
+#define NILKA_AUDIO_SEL_PIN 0
+#ifndef NILKA_AUDIO_SEL_LEVEL
+#define NILKA_AUDIO_SEL_LEVEL 1
+#endif
+
+// Баззера немає — емулюється через звук
+#ifndef NILKA_HAS_BUZZER
+#define NILKA_HAS_BUZZER 0
+#endif
+
+// Вібромотор: DRV2605L на I2C тачу (адреса 0x5A). LRA; автокалібрування не проходить (див. vibro_esp.cpp)
+#ifndef NILKA_HAS_VIBRO
+#define NILKA_HAS_VIBRO 1
+#endif
+#define NILKA_VIBRO_SDA NILKA_TOUCH_SDA
+#define NILKA_VIBRO_SCL NILKA_TOUCH_SCL
+#define NILKA_VIBRO_LRA_HZ 205 // LRA без зворотного зв'язку (калібрування не проходить); підібрано на дотик
+
+// Мікрофон PDM: CLK 45, DATA 46 (поки не використовується)

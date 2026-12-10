@@ -166,10 +166,25 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   запускає `.lua` тапом (і «Run» у деталях). Скрипти (hello, bounce) — у `data/lua/` -> /flash/lua: `pio run -e knob -t uploadfs`
   (`board_build.filesystem = littlefs`; перезаписує весь розділ), sim/run.ps1 копіює `data/` у `nilka_fs/flash`
   і запускає симулятор з кореня репозиторію.
+- Звук (`NILKA_HAS_AUDIO/BUZZER/VIBRO` у boards/*.h, `#ifndef` — можна вимкнути -D...=0; програми питають `available()`):
+  `nilka::audio` (`audio.cpp` — мікшер 8 голосів 44100 стерео: звуки WAV PCM 8/16 у PSRAM з лінійною інтерполяцією, тони
+  square/sine/triangle/saw/noise, обвідна проти клацань; таск "audio" core 0 prio 5; тиша > 1 с — вихід вимикається;
+  бекенд `audio_backend.h`: `audio_esp.cpp` I2S std / `sim/sim_audio.cpp` waveOut, winmm). Knob: PCM5100, BCK39 WS40 DIN41,
+  перемикач джерела CH445P на GPIO0 (`NILKA_AUDIO_SEL_LEVEL` = 1 — S3, перевірено; навушники грають), XSMT ЦАП — на
+  співпроцесорі (IO32). Лілка: BCLK42 LRCK1 DOUT2. `nilka::buzzer` — мелодії як Keira ((60000/tempo)/|size|, <0 — x1.5), вихід LEDC
+  (Лілка GPIO11) або емуляція квадратом через audio (Knob, sim). `nilka::vibro` — DRV2605 (0x5A, на I2C тачу, LRA, бібліотека 6;
+  play(effect), pulse(ms, сила) через RTP + esp_timer; автокалібрування на Knob не проходить ні як LRA, ні як ERM
+  (0xe8/0xec) -> LRA open loop на `NILKA_VIBRO_LRA_HZ` = 205 (підібрано на дотик скриптом `data/lua/vibro.lua`, `vibro._reg`));
+  sim — лог. Lua (`lua/sound.cpp`): audio/buzzer/vibro з `.available`,
+  `notes.*`, `sys.caps()`; кінець скрипта — `stopSound()`. Keira: resources.load_audio -> WAV, audio.set_volume/... .
+  `ui.menu(title, items, fn)` — меню не закривається, fn(i) на вибір (true — закрити). 
+  `system/feedback.*` — prefs "sound" (vol, vibro) і віброклац на Rotate/Tap/A; Settings -> Sound. Тест — `data/lua/sound.lua`.
+  BT-аудіо: S3 має лише BLE (A2DP нема); можливо лише через співпроцесор ESP32 (Classic BT) з власною прошивкою + UART.
+- TextInput — fullscreen (статусбар закривав символи).
 - `ui::MenuApp` (`system/menuapp.*`) — застосунок-меню: title + add(icon, text, cb) до відкриття, «назад» автоматично;
   пункти без cb — рядки інформації. `opener<T>()` — колбек «відкрити T». Версія ОС — `system/version.h`.
 - `nilka::sys::info()` (`sysinfo.h`) — причина скидання (`resetReason()`, у лозі старту і About → Board), чип, ядра/МГц, flash/PSRAM, вільна RAM, MAC; `NILKA_BOARD_TITLE` у boards/*.h.
-- Лаунчер (корінь): Files, Settings (MenuApp: WiFi, Telnet), About (MenuApp: Program / Board — сторінки будуються при відкритті).
+- Лаунчер (корінь): Files, Settings (MenuApp: Network -> WiFi, Telnet; Display -> Status bar; Sound), About (MenuApp: Program / Board — сторінки будуються при відкритті).
   Демо dial/list/screeninfo з лаунчера прибрано (код лишився).
 - Застосунки: `apps/settings`, `apps/about`, `apps/filemanager` (корінь Flash/SD, кожна папка — окремий App у стеку; деталі: розмір/перейменувати/
   видалити; «New folder»), `apps/wificonfig` (вкл/викл, скан, підключення, деталі/забути — довгий тап / Start), `apps/launcher` (LauncherApp — корінь, таблиця `entries` {icon, name, factory} -> Menu),

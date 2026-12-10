@@ -1,5 +1,5 @@
 #pragma once
-// Налаштування: розділ-меню (WiFi, далі — яскравість тощо).
+// Налаштування: Network (WiFi, Telnet), Display (Status bar), Sound.
 #include "system/app.h"
 
 ui::App* makeSettingsApp();

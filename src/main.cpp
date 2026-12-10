@@ -5,6 +5,7 @@
 #include "services/network/network.h"
 #include "services/telnet/telnet.h"
 #include "system/appmanager.h"
+#include "system/feedback.h"
 #include "system/ui.h"
 
 namespace {
@@ -12,6 +13,7 @@ namespace {
 void startOs() {
     nilka::begin();
     ui::begin();
+    ui::feedback::begin();
     network::begin();
     telnet::begin();
 

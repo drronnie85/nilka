@@ -27,6 +27,13 @@ public:
             openApp(new T());
         };
     }
+    // Відкрити те, що поверне factory (напр. підменю — інший MenuApp): opener([] { return makeNetworkMenu(); })
+    template <class F>
+    static Menu::Callback opener(F factory) {
+        return [factory] {
+            openApp(factory());
+        };
+    }
 
 protected:
     void onCreate() override;

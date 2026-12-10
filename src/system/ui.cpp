@@ -10,6 +10,7 @@
 #include <atomic>
 
 #include "appmanager.h"
+#include "feedback.h"
 #include "notify.h"
 #include "statusbar.h"
 
@@ -90,6 +91,7 @@ void encReadCb(lv_indev_t*, lv_indev_data_t* data) {
 void dispatchInput() {
     nilka::Event e;
     while (nilka::input.poll(e)) {
+        feedback::onInput(e);
         if (e.type == nilka::EventType::KeyUp && e.key == nilka::Key::A)
             encEnter = false;
         if (AppManager::dispatch(e))

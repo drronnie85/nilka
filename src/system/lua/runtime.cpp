@@ -317,6 +317,7 @@ lua_State* open(Context* ctx) {
 
     openModules(L);
     openDisplay(L);
+    openSound(L);
     if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
         nilka::os::log("[lua] prelude: %s\n", lua_tostring(L, -1));
         lua_close(L);
@@ -329,8 +330,10 @@ lua_State* open(Context* ctx) {
 }
 
 void close(lua_State* L) {
-    if (L)
+    if (L) {
         lua_close(L);
+        stopSound();
+    }
 }
 
 std::string resolve(lua_State* L, const char* path) {

@@ -1,10 +1,10 @@
 // Модулі nilka для Lua:
 //   sys:  millis(), sleep(ms), version(), board(), info() -> {chip, cores, mhz, flash, psram, heap_free, heap_total, psram_free, mac},
-//         reboot()
+//         reboot(), caps() -> {keys, encoder, touch, round, audio, buzzer, vibro} — що є на пристрої
 //   fs:   list(dir) -> {{name, dir, size}, ...}, exists(p), isdir(p), size(p), mkdir(p), remove(p), rename(a, b),
 //         path(p) -> абсолютний шлях, cwd()
 //   wifi: state() -> "off"|"disconnected"|"connecting"|"connected", ip(), ssid(), rssi()
-//   ui:   alert(title, text), menu(title, {items}) -> index | nil, input(title [, default [, masked]]) -> text | nil
+//   ui:   alert(title, text), menu(title, {items} [, fn]) -> index | nil (з fn — не закривається, fn(i) на вибір), input(title [, default [, masked]]) -> text | nil
 //         (блокують скрипт до відповіді користувача; Back — nil); notify(text [, ms]) — не блокує
 //   statusbar: add(text [, "left"|"center"|"right"]) -> w; w:set(text); w:remove() (і сам — коли скрипт завершився)
 // Помилки Lua — longjmp: C++-об'єкти живуть лише в блоках, що не кидають.
@@ -15,6 +15,7 @@
 #include <memory>
 
 #include <lua.hpp>
+#include <nilka.h>
 
 #include "runtime.h"
 #include "system/appmanager.h"
@@ -62,6 +63,28 @@ int sys_version(lua_State* L) {
 
 int sys_board(lua_State* L) {
     lua_pushstring(L, NILKA_BOARD_NAME);
+    return 1;
+}
+
+int sys_caps(lua_State* L) {
+    const uint8_t c = nilka::input.caps();
+    const struct {
+        const char* name;
+        bool v;
+    } caps[] = {
+        {"keys", (c & nilka::CapKeys) != 0},
+        {"encoder", (c & nilka::CapEncoder) != 0},
+        {"touch", (c & nilka::CapTouch) != 0},
+        {"round", (c & nilka::CapRoundDisplay) != 0},
+        {"audio", nilka::audio::available()},
+        {"buzzer", nilka::buzzer::available()},
+        {"vibro", nilka::vibro::available()},
+    };
+    lua_createtable(L, 0, int(sizeof(caps) / sizeof(caps[0])));
+    for (const auto& k : caps) {
+        lua_pushboolean(L, k.v);
+        lua_setfield(L, -2, k.name);
+    }
     return 1;
 }
 
@@ -211,13 +234,21 @@ struct Wait {
     std::atomic<bool> closed{false}; // застосунок закрито (onClose, синхронно в LVGL-таску)
     std::atomic<bool> done{false}; // результат готовий (для input — після onDone, див. нижче)
     int index = 0;
+    std::atomic<int> pending{0}; // ui.menu з fn: вибраний пункт, ще не оброблений скриптом
     bool ok = false;
     std::string text;
     ui::App* app = nullptr;
 };
 
-// Відкрити застосунок діалогу (під Lock) і чекати. false — скрипт перервали (діалог закриваємо).
-bool runDialog(lua_State* L, const std::shared_ptr<Wait>& w, ui::App* app, bool deferDone) {
+void closeDialog(const std::shared_ptr<Wait>& w) {
+    ui::Lock lock;
+    ui::post([w] {
+        if (!w->closed)
+            w->app->close();
+    });
+}
+
+void openDialog(const std::shared_ptr<Wait>& w, ui::App* app, bool deferDone) {
     {
         ui::Lock lock;
         w->app = app;
@@ -232,13 +263,14 @@ bool runDialog(lua_State* L, const std::shared_ptr<Wait>& w, ui::App* app, bool 
         });
         ui::AppManager::open(app);
     }
+}
+
+// Відкрити застосунок діалогу (під Lock) і чекати. false — скрипт перервали (діалог закриваємо).
+bool runDialog(lua_State* L, const std::shared_ptr<Wait>& w, ui::App* app, bool deferDone) {
+    openDialog(w, app, deferDone);
     while (!w->done) {
         if (aborted(L)) {
-            ui::Lock lock;
-            ui::post([w] {
-                if (!w->closed)
-                    w->app->close();
-            });
+            closeDialog(w);
             return false;
         }
         nilka::os::sleepMs(20);
@@ -282,12 +314,16 @@ int ui_alert(lua_State* L) {
     return 0;
 }
 
+// ui.menu(title, items) -> index | nil — вибір і закриття.
+// ui.menu(title, items, fn) — меню лишається відкритим (і на тому ж пункті): на кожен вибір fn(index);
+// fn повернула true — закрити. Back закриває. Помилка у fn закриває меню і йде далі.
 int ui_menu(lua_State* L) {
     const char* title = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);
+    const bool keep = lua_isfunction(L, 3);
     const lua_Integer n = luaL_len(L, 2);
-    bool ok;
-    int index;
+    bool ok = true, failed = false;
+    int index = 0;
     {
         auto w = std::make_shared<Wait>();
         auto* app = new ui::MenuApp(title);
@@ -295,17 +331,55 @@ int ui_menu(lua_State* L) {
         for (lua_Integer i = 1; i <= n; i++) {
             lua_geti(L, 2, i);
             const char* s = lua_tostring(L, -1); // без метаметодів — не кидає
-            app->add(nullptr, s ? s : "?", [a, w, i] {
-                w->index = int(i);
-                a->close();
+            app->add(nullptr, s ? s : "?", [a, w, i, keep] {
+                if (keep) {
+                    w->pending = int(i);
+                } else {
+                    w->index = int(i);
+                    a->close();
+                }
             });
             lua_pop(L, 1);
         }
-        ok = runDialog(L, w, app, false);
-        index = w->index;
+        if (!keep) {
+            ok = runDialog(L, w, app, false);
+            index = w->index;
+        } else {
+            openDialog(w, app, false);
+            while (!w->done) {
+                if (aborted(L)) {
+                    closeDialog(w);
+                    ok = false;
+                    break;
+                }
+                const int i = w->pending.exchange(0);
+                if (!i) {
+                    nilka::os::sleepMs(20);
+                    continue;
+                }
+                lua_pushvalue(L, 3);
+                lua_pushinteger(L, i);
+                if (lua_pcall(L, 1, 1, 0) != LUA_OK) { // повідомлення лишається на стеку
+                    closeDialog(w);
+                    failed = true;
+                    break;
+                }
+                const bool stop = lua_toboolean(L, -1);
+                lua_pop(L, 1);
+                context(L)->lastYield = nilka::os::millis();
+                if (stop) {
+                    closeDialog(w);
+                    break;
+                }
+            }
+        }
     }
+    if (failed)
+        return lua_error(L);
     if (!ok)
         return luaL_error(L, "interrupted");
+    if (keep)
+        return 0;
     if (index > 0)
         lua_pushinteger(L, index);
     else
@@ -414,6 +488,7 @@ void openModules(lua_State* L) {
         {"version", sys_version},
         {"board", sys_board},
         {"info", sys_info},
+        {"caps", sys_caps},
         {"reboot", sys_reboot},
         {nullptr, nullptr},
     };

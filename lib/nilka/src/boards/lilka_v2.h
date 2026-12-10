@@ -40,3 +40,17 @@
 #define NILKA_BATTERY_PIN 3
 #define NILKA_BATTERY_MUL 133
 #define NILKA_BATTERY_DIV 100
+
+// Звук: I2S -> підсилювач з динаміком
+#ifndef NILKA_HAS_AUDIO
+#define NILKA_HAS_AUDIO 1
+#endif
+#define NILKA_I2S_BCLK 42
+#define NILKA_I2S_LRCK 1
+#define NILKA_I2S_DOUT 2
+
+// П'єзобаззер (LEDC)
+#ifndef NILKA_HAS_BUZZER
+#define NILKA_HAS_BUZZER 1
+#endif
+#define NILKA_BUZZER_PIN 11
