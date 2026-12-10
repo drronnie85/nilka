@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "audio_backend.h"
+#include "btaudio.h"
 #include "config.h"
 #include "filesystem.h"
 #include "os.h"
@@ -216,6 +217,29 @@ void task(void*) {
     bool paused = false;
     for (;;) {
         bool active;
+#if NILKA_HAS_BTAUDIO
+        // Звук іде на BT-колонку: I2S вимкнено, темп задають кредити мосту. Тиша не передається (міст доповнить сам).
+        if (btaudio::state() == btaudio::State::Streaming) {
+            if (!paused) {
+                backend::pause(true);
+                paused = true;
+            }
+            if (btaudio::credit() < CHUNK * 4) {
+                os::sleepMs(2);
+                continue;
+            }
+            {
+                Guard g;
+                active = mix(buf);
+            }
+            if (active)
+                btaudio::writePcm(buf, CHUNK);
+            else
+                os::sleepMs(5);
+            lastActive = os::millis() - IDLE_MS; // після відключення колонки — одразу на I2S, якщо щось грає
+            continue;
+        }
+#endif
         {
             Guard g;
             active = mix(buf);

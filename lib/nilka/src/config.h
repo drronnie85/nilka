@@ -20,6 +20,9 @@
 #ifndef NILKA_HAS_VIBRO
 #define NILKA_HAS_VIBRO 0
 #endif
+#ifndef NILKA_HAS_BTAUDIO
+#define NILKA_HAS_BTAUDIO 0
+#endif
 #ifndef NILKA_VIBRO_LRA_HZ
 #define NILKA_VIBRO_LRA_HZ 205
 #endif

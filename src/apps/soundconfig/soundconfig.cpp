@@ -4,7 +4,9 @@
 
 #include <string>
 
+#include "apps/btspeaker/btspeaker.h"
 #include "system/feedback.h"
+#include "system/menuapp.h"
 
 namespace {
 void testMelody() {
@@ -38,6 +40,8 @@ void SoundConfigApp::onCreate() {
             refresh();
         });
     }
+    if (nilka::btaudio::available())
+        menu->add(LV_SYMBOL_BLUETOOTH, "Bluetooth speaker", ui::MenuApp::opener<BtSpeakerApp>());
     if (nilka::buzzer::available())
         menu->add(LV_SYMBOL_AUDIO, nilka::buzzer::hardware() ? "Test buzzer" : "Test sound", testMelody);
     refresh();

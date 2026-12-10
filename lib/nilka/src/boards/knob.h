@@ -83,4 +83,13 @@
 #define NILKA_VIBRO_SCL NILKA_TOUCH_SCL
 #define NILKA_VIBRO_LRA_HZ 205 // LRA без зворотного зв'язку (калібрування не проходить); підібрано на дотик
 
+// BT-колонка через співпроцесор ESP32 з прошивкою btbridge/ (UART: S3 GPIO38 -> ESP32 IO18, GPIO48 <- IO23).
+// Із заводською прошивкою співпроцесора міст просто не озветься (btaudio::available() == false).
+#ifndef NILKA_HAS_BTAUDIO
+#define NILKA_HAS_BTAUDIO 1
+#endif
+#define NILKA_BTLINK_TX 38
+#define NILKA_BTLINK_RX 48
+#define NILKA_BTLINK_BAUD 3000000
+
 // Мікрофон PDM: CLK 45, DATA 46 (поки не використовується)

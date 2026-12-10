@@ -179,7 +179,16 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `notes.*`, `sys.caps()`; кінець скрипта — `stopSound()`. Keira: resources.load_audio -> WAV, audio.set_volume/... .
   `ui.menu(title, items, fn)` — меню не закривається, fn(i) на вибір (true — закрити). 
   `system/feedback.*` — prefs "sound" (vol, vibro) і віброклац на Rotate/Tap/A; Settings -> Sound. Тест — `data/lua/sound.lua`.
-  BT-аудіо: S3 має лише BLE (A2DP нема); можливо лише через співпроцесор ESP32 (Classic BT) з власною прошивкою + UART.
+  BT-колонка (`nilka::btaudio`, `NILKA_HAS_BTAUDIO`): S3 має лише BLE, тож через співпроцесор ESP32 з прошивкою
+  `btbridge/` (окремий PlatformIO-проєкт: `pio run -d btbridge -t upload --upload-port COMx`; USB-C навиворіт —
+  CH340 на співпроцесор). Заводська прошивка співпроцесора (`TAIJI_KNOB_32`, IDF 5.4) — A2DP *sink* + AVRCP (трек/
+  обкладинка по UART) + BLE HID, колонку не вміє. btbridge: A2DP source через legacy PCM-колбек
+  (`esp_a2dp_legacy_api.h`; новий API IDF 6 хоче закодований SBC), XSMT IO32 = 1, пошук лише COD audio, PIN 0000/SSP,
+  адреса в NVS, автопідключення 8 с. Канал UART 3 Мбод (S3 TX38/RX48 <-> ESP32 IO18/IO23), кадри `A5 5A тип len16 дані сума`:
+  'C' команда (scan/connect/disconnect/forget/tone/status), 'P' PCM, 'E' подія, 'G' кредит; міст тримає наперед ~12 КБ (~70 мс).
+  Поки Streaming — мікшер audio шле на колонку (I2S вимкнено, темп — кредити), тишу не шле. Без btbridge `available()` false.
+  sim: вигаданий міст (`sim/sim_btaudio.cpp`), PCM грає на колонки ПК. UI: Settings -> Sound -> Bluetooth speaker
+  (`apps/btspeaker`). На залізі НЕ перевірено.
 - TextInput — fullscreen (статусбар закривав символи).
 - `ui::MenuApp` (`system/menuapp.*`) — застосунок-меню: title + add(icon, text, cb) до відкриття, «назад» автоматично;
   пункти без cb — рядки інформації. `opener<T>()` — колбек «відкрити T». Версія ОС — `system/version.h`.

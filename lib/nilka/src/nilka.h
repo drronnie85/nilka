@@ -2,6 +2,7 @@
 // nilka SDK — апаратний шар (аналог lilka SDK). Без LVGL.
 #include "audio.h"
 #include "battery.h"
+#include "btaudio.h"
 #include "buzzer.h"
 #include "config.h"
 #include "display.h"
