@@ -19,6 +19,7 @@
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/menuapp.h"
+#include "system/notify.h"
 #include "system/ui.h"
 #include "system/version.h"
 
@@ -243,6 +244,14 @@ bool runDialog(lua_State* L, const std::shared_ptr<Wait>& w, ui::App* app, bool 
     return true;
 }
 
+// ui.notify(text [, ms]) — коротке повідомлення поверх усього, не блокує
+int ui_notify(lua_State* L) {
+    const char* t = luaL_checkstring(L, 1);
+    const lua_Integer ms = luaL_optinteger(L, 2, 2500);
+    ui::notify(t, uint32_t(ms < 300 ? 300 : ms));
+    return 0;
+}
+
 int ui_alert(lua_State* L) {
     const char* title = luaL_checkstring(L, 1);
     const char* text = luaL_optstring(L, 2, "");
@@ -363,6 +372,7 @@ void openModules(lua_State* L) {
     };
     static const luaL_Reg uil[] = {
         {"alert", ui_alert},
+        {"notify", ui_notify},
         {"menu", ui_menu},
         {"input", ui_input},
         {nullptr, nullptr},

@@ -48,3 +48,9 @@
 #define NILKA_SD_D1   6
 #define NILKA_SD_D2   42
 #define NILKA_SD_D3   2
+
+// Батарея: BATT_ADC = GPIO1, дільник 10k/10k від лінії «5V» (батарея або USB) -> V = Vadc * 2.
+// Понад ~4.4 В — живлення від USB.
+#define NILKA_BATTERY_PIN 1
+#define NILKA_BATTERY_MUL 2
+#define NILKA_BATTERY_DIV 1

@@ -13,6 +13,19 @@
 //   display.text_size(str [, size]) -> w, h
 //   display.render()                               — показати кадр (задній буфер -> екран)
 //
+// controller — ввід (опитування раз на кадр; сумісно з Keira):
+//   controller.get_state() -> s   — стан з попереднього виклику (перший виклик відкриває полотно):
+//     s.up/down/left/right/a/b/c/d/select/start = {pressed, just_pressed, just_released}
+//     s.rotate   — кроки енкодера (+ за годинниковою)
+//     s.touch    = {pressed, just_pressed, just_released, x, y}
+//     s.gesture  — "tap", "long_press", "swipe_up", ..., "from_top", ..., "to_left" або nil (останній за кадр)
+//     s.swipe    — напрямок свайпу: "up"/"down"/"left"/"right" або nil
+//     s.next/prev — кроки «далі/назад» (енкодер; стрілки з автоповтором), s.activate/back/menu — true, якщо були:
+//                   семантика ОС — та сама гра на Knob і Лілці
+//   controller.caps() -> {keys, encoder, touch, round}
+//   nilka.capture_back = true     — Back (B на Лілці, свайп від верху на Knob) іде грі, а не закриває полотно;
+//                                   тоді гра виходить сама (os.exit())
+//
 // Перший виклик відкриває застосунок-полотно поверх поточного. Два буфери кадру в PSRAM (os::allocFrame) у форматі
 // RGB565_SWAPPED — порядок байт панелі (передача — лише memcpy). Скрипт малює в задній; render() міняє буфери
 // місцями, і таск-відправник передає передній (ui::pushFrame), поки скрипт малює наступний кадр; якщо полотно не на
@@ -34,6 +47,7 @@
 #include <utility>
 
 #include <lua.hpp>
+#include <nilka.h>
 
 #include "runtime.h"
 #include "system/appmanager.h"
@@ -46,6 +60,75 @@ namespace {
 char KEY; // реєстр: userdata зі станом полотна
 
 constexpr lv_area_t NONE = {0, 0, -1, -1}; // порожня рамка
+
+constexpr int KEY_COUNT = int(nilka::Key::Count);
+const char* const KEY_NAMES[KEY_COUNT] = {"up", "down", "left", "right", "a", "b", "c", "d", "select", "start"};
+const char* const GESTURE_NAMES[] =
+    {"tap", "long_press", "swipe_up", "swipe_down", "swipe_left", "swipe_right", "from_top", "from_bottom", "from_left", "from_right", "to_top", "to_bottom", "to_left", "to_right"};
+const char* const ACTION_NAMES[] = {nullptr, "next", "prev", "activate", "back", "menu"};
+
+struct Button {
+    bool pressed = false, down = false, up = false; // down/up — just_pressed/just_released з останнього знімка
+    void set(bool p) {
+        if (p && !pressed)
+            down = true;
+        if (!p && pressed)
+            up = true;
+        pressed = p;
+    }
+};
+
+// Ввід між двома get_state(): стан + що сталося
+struct InputState {
+    Button keys[KEY_COUNT];
+    Button touch;
+    int16_t tx = 0, ty = 0;
+    int32_t rotate = 0;
+    int gesture = -1;
+    uint8_t actions = 0; // біт на nilka::Action
+    int32_t next = 0, prev = 0; // кроки Next/Prev (енкодер, стрілки з автоповтором)
+
+    void record(const nilka::Event& e) {
+        if (e.action != nilka::Action::None)
+            actions |= uint8_t(1u << int(e.action));
+        if (e.action == nilka::Action::Next)
+            next += e.count();
+        else if (e.action == nilka::Action::Prev)
+            prev += e.count();
+        switch (e.type) {
+            case nilka::EventType::KeyDown:
+            case nilka::EventType::KeyUp:
+                if (int(e.key) < KEY_COUNT)
+                    keys[int(e.key)].set(e.type == nilka::EventType::KeyDown);
+                break;
+            case nilka::EventType::Rotate:
+                rotate += e.delta;
+                break;
+            case nilka::EventType::TouchDown:
+            case nilka::EventType::TouchMove:
+            case nilka::EventType::TouchUp:
+                touch.set(e.type != nilka::EventType::TouchUp);
+                tx = e.pt.x;
+                ty = e.pt.y;
+                break;
+            case nilka::EventType::Gesture:
+                gesture = int(e.gesture);
+                break;
+            default:
+                break;
+        }
+    }
+    // Після знімка: «що сталося» скидається, «що натиснуто» лишається
+    void consume() {
+        for (Button& b : keys)
+            b.down = b.up = false;
+        touch.down = touch.up = false;
+        rotate = 0;
+        gesture = -1;
+        actions = 0;
+        next = prev = 0;
+    }
+};
 
 bool isEmpty(const lv_area_t& a) {
     return a.x1 > a.x2 || a.y1 > a.y2;
@@ -85,6 +168,8 @@ struct Canvas {
     lv_area_t backInk = NONE, frontInk = NONE, shownInk = NONE; // рамки чорнила; shown — кадр на екрані
     lv_area_t pushArea{}; // що передати
     std::atomic<bool> forceFull{true}; // наступна передача — повний кадр (перша, або після невдалої)
+    std::atomic<bool> captureBack{false}; // nilka.capture_back
+    InputState input; // накопичується в CanvasApp::onEvent — лише під ui::Lock
     // Поля нижче — лише під ui::Lock
     lv_obj_t* back = nullptr;
     lv_obj_t* front = nullptr;
@@ -105,6 +190,7 @@ struct Canvas {
 class CanvasApp : public ui::App {
 public:
     explicit CanvasApp(std::shared_ptr<Canvas> c) : App("lua display"), c(std::move(c)) {
+        setFullscreen(true);
     }
 
 protected:
@@ -132,8 +218,11 @@ protected:
             c->owner->killed = true; // закрили (Back) — зупиняємо скрипт
     }
 
-    bool onEvent(const nilka::Event&) override {
-        return false; // поки що лише Back (закрити) — ввід для скриптів буде окремим модулем
+    bool onEvent(const nilka::Event& e) override {
+        if (e.action == nilka::Action::Back && !c->captureBack)
+            return false; // AppManager закриє полотно -> скрипт зупиниться
+        c->input.record(e); // ми в LVGL-таску під Lock
+        return true;
     }
 
 private:
@@ -521,8 +610,11 @@ int d_push_ms(lua_State* L) {
     return 1;
 }
 
+void syncCapture(lua_State* L, Canvas* c);
+
 int d_render(lua_State* L) {
     Canvas* c = canvas(L);
+    syncCapture(L, c);
     // Попередній кадр ще передається — чекаємо (зазвичай передача встигає, поки скрипт малює)
     while (c->pushing) {
         if (aborted(L))
@@ -563,6 +655,85 @@ int d_render(lua_State* L) {
     return 0;
 }
 
+// nilka.capture_back -> прапорець для CanvasApp (Lua-стан читаємо лише з потоку скрипта)
+void syncCapture(lua_State* L, Canvas* c) {
+    bool v = false;
+    if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
+        lua_getfield(L, -1, "capture_back");
+        v = lua_toboolean(L, -1);
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    c->captureBack = v;
+}
+
+void pushButton(lua_State* L, const Button& b) {
+    lua_createtable(L, 0, 3);
+    lua_pushboolean(L, b.pressed);
+    lua_setfield(L, -2, "pressed");
+    lua_pushboolean(L, b.down);
+    lua_setfield(L, -2, "just_pressed");
+    lua_pushboolean(L, b.up);
+    lua_setfield(L, -2, "just_released");
+}
+
+int c_get_state(lua_State* L) {
+    Canvas* c = canvas(L);
+    syncCapture(L, c);
+    InputState st;
+    {
+        ui::Lock lock;
+        st = c->input;
+        c->input.consume();
+    }
+    lua_createtable(L, 0, KEY_COUNT + 10);
+    for (int i = 0; i < KEY_COUNT; i++) {
+        pushButton(L, st.keys[i]);
+        lua_setfield(L, -2, KEY_NAMES[i]);
+    }
+    lua_pushinteger(L, st.rotate);
+    lua_setfield(L, -2, "rotate");
+    pushButton(L, st.touch);
+    lua_pushinteger(L, st.tx);
+    lua_setfield(L, -2, "x");
+    lua_pushinteger(L, st.ty);
+    lua_setfield(L, -2, "y");
+    lua_setfield(L, -2, "touch");
+    if (st.gesture >= 0) {
+        lua_pushstring(L, GESTURE_NAMES[st.gesture]);
+        lua_setfield(L, -2, "gesture");
+        const nilka::Gesture d = nilka::swipeDirection(nilka::Gesture(st.gesture));
+        if (d >= nilka::Gesture::SwipeUp && d <= nilka::Gesture::SwipeRight) {
+            static const char* const dirs[] = {"up", "down", "left", "right"};
+            lua_pushstring(L, dirs[int(d) - int(nilka::Gesture::SwipeUp)]);
+            lua_setfield(L, -2, "swipe");
+        }
+    }
+    lua_pushinteger(L, st.next);
+    lua_setfield(L, -2, "next");
+    lua_pushinteger(L, st.prev);
+    lua_setfield(L, -2, "prev");
+    for (int a = int(nilka::Action::Activate); a < int(sizeof(ACTION_NAMES) / sizeof(ACTION_NAMES[0])); a++) {
+        lua_pushboolean(L, (st.actions >> a) & 1);
+        lua_setfield(L, -2, ACTION_NAMES[a]);
+    }
+    return 1;
+}
+
+int c_caps(lua_State* L) {
+    const uint8_t caps = nilka::input.caps();
+    lua_createtable(L, 0, 4);
+    lua_pushboolean(L, caps & nilka::CapKeys);
+    lua_setfield(L, -2, "keys");
+    lua_pushboolean(L, caps & nilka::CapEncoder);
+    lua_setfield(L, -2, "encoder");
+    lua_pushboolean(L, caps & nilka::CapTouch);
+    lua_setfield(L, -2, "touch");
+    lua_pushboolean(L, caps & nilka::CapRoundDisplay);
+    lua_setfield(L, -2, "round");
+    return 1;
+}
+
 } // namespace
 
 void openDisplay(lua_State* L) {
@@ -591,6 +762,15 @@ void openDisplay(lua_State* L) {
     lua_pushboolean(L, ui::screen().round);
     lua_setfield(L, -2, "round");
     lua_setglobal(L, "display");
+
+    static const luaL_Reg ctl[] = {
+        {"get_state", c_get_state},
+        {"caps", c_caps},
+        {nullptr, nullptr},
+    };
+    lua_newtable(L);
+    luaL_setfuncs(L, ctl, 0);
+    lua_setglobal(L, "controller");
 }
 
 } // namespace luart

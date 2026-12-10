@@ -84,6 +84,17 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `native()` для fopen/LVGL. ESP — POSIX/VFS; sim — std::filesystem у `nilka_fs/{flash,sd}`.
 - `src/services/network` — сервіс: пам'ятає enabled і паролі (prefs "wifi": `p<FNV-хеш SSID>`, `last`), зберігає пароль
   після успішного підключення, автопідключення до last з backoff 5..60 с; `holdAutoConnect()` — поки відкриті налаштування.
+- Оверлеї на `lv_layer_top()` (над усіма екранами, переживають анімації): `system/statusbar.*` — круглий: віджети
+  по дузі вгорі кола (зліва направо mem, годинник, WiFi, батарея; кожен повернутий по дотичній, r = R-17, сховані не
+  займають місця); прямокутний — смужка `statusbar::HEIGHT` = 20 зверху (AppManager ставить екрану pad_top і зменшує
+  content()). Оновлення lv_timer 1 с (батарея — раз на 10 с). WiFi — 4 смужки (Connecting — біжать), Off — сховано.
+  `App::setFullscreen(true)` у конструкторі — без статусбару (Lua-полотно, dial). `system/notify.*` — `ui::notify(text, ms)`
+  з будь-якого таску: пігулка знизу, черга; Lua `ui.notify(text [, ms])`. pushFrame не передає кадр, поки показано
+  оверлей (тоді канвас малює LVGL). Сервіс network при підключенні: `timesync::start()` + notify.
+- `nilka::timesync` — POSIX TZ у prefs "clock"/"tz" (за замовч. Київ), SNTP (configTzTime) після підключення; до синхронізації
+  часу нема (годинник сховано). sim — час ПК. `nilka::battery` — `NILKA_BATTERY_PIN/MUL/DIV` (Лілка: GPIO3, 33k/100k; Knob: GPIO1 = BATT_ADC,
+  10k/10k від лінії 5V — понад 4.4 В `external()` = USB, статусбар показує блискавку), 3.2..4.1 В, -1 — немає. `sys::freeHeap()` — внутрішня RAM.
+- LVGL 9.3 баг: `LONG_DOT` до першого set_text — перші байти тексту підміняються «Text». Спершу текст, потім режим.
 - `ui::post(fn)` (`ui.h`) — виконати наступним циклом LVGL; для open/close з колбеків віджетів екрана, що видаляється.
 - `src/system/dialogs/textinput.*` — `ui::TextInput` (App): круглий — кільце символів (енкодер + тап, сторінки abc/ABC/123/#+=),
   прямокутний — lv_buttonmatrix з 2D-навігацією стрілками (A — натиснути, B — стерти, Select — сторінка, Start — OK).
@@ -123,6 +134,11 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   RGB565_SWAPPED + memcpy (без swap): fps=30 -> 30 d15 r2 p17; fps=60 -> 39 d23 r2 p20. Тепер межа — малювання (d). API: width/height/round, rgb, clear, pixel, line, rect/fill_rect, circle/fill_circle, arc, text
   (size 14/20/28/48, align), text_size, render. Back закриває полотно -> `Context::killed` (тихе завершення);
   кінець скрипта закриває полотно (__gc).
+  `controller` (теж у display.cpp, бо події отримує CanvasApp::onEvent -> InputState під ui::Lock): лише опитування, як у
+  Keira — get_state() (відкриває полотно) -> up..start {pressed, just_pressed, just_released} з попереднього виклику,
+  rotate, touch {.., x, y}, gesture ("tap", "from_top"...), swipe (напрямок), next/prev (кроки, числа),
+  activate/back/menu (bool); caps(). Back закриває полотно, якщо не `nilka.capture_back = true` (читається в get_state/render;
+  тоді гра виходить сама). Демо `data/lua/input.lua`.
   Прелюдія на Lua (PRELUDE у runtime.cpp): `nilka.init/update(dt)/draw` — якщо визначені, після основного коду цикл кадрів
   (`nilka.fps` = 30, `nilka.show_fps`), після draw — display.render(); `state` — з `<скрипт>.state` (Lua-таблиця
   "return {...}"), зберігається при виході (навіть після помилки, без хука), `state.save()/reset()` через метатаблицю.

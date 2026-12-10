@@ -9,3 +9,9 @@
 #else
 #error "Плата не вибрана: додай -DNILKA_BOARD_KNOB або -DNILKA_BOARD_LILKA_V2 у build_flags"
 #endif
+
+#ifndef NILKA_BATTERY_PIN
+#define NILKA_BATTERY_PIN -1 // батареї немає
+#define NILKA_BATTERY_MUL 1
+#define NILKA_BATTERY_DIV 1
+#endif

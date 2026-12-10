@@ -5,6 +5,7 @@
 class DialApp : public ui::App {
 public:
     DialApp() : App("dial") {
+        setFullscreen(true);
     }
 
 protected:

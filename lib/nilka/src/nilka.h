@@ -1,5 +1,6 @@
 #pragma once
 // nilka SDK — апаратний шар (аналог lilka SDK). Без LVGL.
+#include "battery.h"
 #include "config.h"
 #include "display.h"
 #include "touch.h"
@@ -11,6 +12,7 @@
 #include "os.h"
 #include "prefs.h"
 #include "sysinfo.h"
+#include "timesync.h"
 #include "wifi_sta.h"
 
 namespace nilka {

@@ -17,6 +17,10 @@ Info info() {
     return i;
 }
 
+uint32_t freeHeap() {
+    return 190 * 1024; // вигадане — щоб статусбар у симуляторі виглядав як на залізі
+}
+
 const char* resetReason() {
     return "power on";
 }

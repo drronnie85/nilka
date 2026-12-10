@@ -35,3 +35,8 @@
 // SD-картка: SPI на спільній з дисплеєм шині (SPI2)
 #define NILKA_SD_SPI    1
 #define NILKA_SDCARD_CS 16
+
+// Батарея: ADC через дільник 33k/100k -> Vbat = Vadc * 133 / 100
+#define NILKA_BATTERY_PIN 3
+#define NILKA_BATTERY_MUL 133
+#define NILKA_BATTERY_DIV 100

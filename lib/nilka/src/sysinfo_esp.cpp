@@ -1,6 +1,7 @@
 #ifndef NILKA_SIM
 #include <Arduino.h>
 #include <esp_mac.h>
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 
 #include "config.h"
@@ -8,6 +9,10 @@
 
 namespace nilka {
 namespace sys {
+
+uint32_t freeHeap() {
+    return heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+}
 
 Info info() {
     Info i;
@@ -20,7 +25,7 @@ Info info() {
     i.cpuMhz = ESP.getCpuFreqMHz();
     i.flash = ESP.getFlashChipSize();
     i.psram = ESP.getPsramSize();
-    i.freeHeap = ESP.getFreeHeap();
+    i.freeHeap = freeHeap();
     i.freePsram = ESP.getFreePsram();
     uint8_t m[6];
     if (esp_read_mac(m, ESP_MAC_WIFI_STA) == ESP_OK) {

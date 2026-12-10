@@ -69,8 +69,9 @@ void LuaRunnerApp::onCreate() {
     lv_obj_set_style_text_font(status, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(status, COLOR_DIM, 0);
     lv_obj_set_style_text_align(status, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_long_mode(status, LV_LABEL_LONG_DOT);
     lv_label_set_text_fmt(status, LV_SYMBOL_PLAY " %s", nilka::fs::basename(path).c_str());
+    // Режим — ПІСЛЯ першого тексту: LVGL 9.3 з LONG_DOT підміняв перші байти збереженим «Text» (текст за замовчуванням)
+    lv_label_set_long_mode(status, LV_LABEL_LONG_DOT);
 
     box = lv_obj_create(c);
     lv_obj_remove_style_all(box);

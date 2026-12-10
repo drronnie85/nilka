@@ -21,6 +21,7 @@ struct Info {
 };
 
 Info info();
+uint32_t freeHeap(); // вільна внутрішня RAM (швидко — для статусбару)
 const char* resetReason();
 void reboot(); // ESP — esp_restart(), симулятор — вихід
 

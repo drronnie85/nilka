@@ -7,6 +7,8 @@
 #include <atomic>
 
 #include "appmanager.h"
+#include "notify.h"
+#include "statusbar.h"
 
 using nilka::os::RecursiveMutex;
 
@@ -166,6 +168,9 @@ bool pushFrame(lv_obj_t* scr, const void* px, const lv_area_t& area) {
         // Лише коли екран уже показаний і не анімується — інакше LVGL малює щось інше
         if (lv_screen_active() != scr || lv_display_get_screen_prev(disp) != nullptr)
             return false;
+        // Поверх щось показано (повідомлення, статусбар) — хай LVGL складе кадр сам, інакше ми б його затерли
+        if (notifyActive() || statusbar::visible())
+            return false;
         while (lvglFlushing) {
         } // останній шматок LVGL ще передається
         direct = true; // з цього моменту flushCb LVGL чекає; Lock відпускаємо — Lua малює далі
@@ -200,6 +205,8 @@ void begin() {
     encDev = lv_indev_create();
     lv_indev_set_type(encDev, LV_INDEV_TYPE_ENCODER);
     lv_indev_set_read_cb(encDev, encReadCb);
+
+    statusbar::begin(); // таск LVGL ще не запущено — Lock не потрібен
 
     nilka::os::startTask("lvgl", lvglTask, nullptr, 8192, 2, 1);
 }

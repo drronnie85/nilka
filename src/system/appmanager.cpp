@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "statusbar.h"
 #include "ui.h"
 
 namespace ui {
@@ -47,10 +48,14 @@ struct AppAccess {
         lv_obj_remove_flag(app->scr, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_event_cb(app->scr, onScreenDeleted, LV_EVENT_DELETE, app);
 
+        // Прямокутний екран: смужка статусбару зверху — вміст екрана нижче (pad_top зсуває і дочірні з lv_pct)
+        const int32_t bar = (!s.round && !app->fullscreen) ? statusbar::HEIGHT : 0;
+        lv_obj_set_style_pad_top(app->scr, bar, 0);
+
         app->body = lv_obj_create(app->scr);
         lv_obj_remove_style_all(app->body);
         lv_obj_set_pos(app->body, s.safe.x1, s.safe.y1);
-        lv_obj_set_size(app->body, s.safeW(), s.safeH());
+        lv_obj_set_size(app->body, s.safeW(), s.safeH() - bar);
         lv_obj_remove_flag(app->body, LV_OBJ_FLAG_SCROLLABLE);
 
         app->grp = lv_group_create();
@@ -65,6 +70,7 @@ struct AppAccess {
 
     static void show(App* app, lv_screen_load_anim_t anim, bool deletePrev) {
         lv_indev_set_group(encoderIndev(), app->grp);
+        statusbar::setVisible(!app->fullscreen);
         lv_screen_load_anim(app->scr, anim, ANIM_MS, 0, deletePrev);
         app->onShow();
     }

@@ -56,6 +56,10 @@ protected:
     const Screen& display() const {
         return ui::screen();
     }
+    // Повноекранний: без статусбару (і без відступу під нього). Викликати в конструкторі — до відкриття.
+    void setFullscreen(bool on) {
+        fullscreen = on;
+    }
 
 private:
     friend struct AppAccess; // доступ для AppManager (appmanager.cpp)
@@ -64,6 +68,7 @@ private:
     lv_obj_t* body = nullptr;
     lv_group_t* grp = nullptr;
     bool closing = false;
+    bool fullscreen = false;
     std::function<void()> onClose;
 };
 
