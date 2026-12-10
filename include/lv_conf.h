@@ -24,4 +24,8 @@
 #define LV_FONT_MONTSERRAT_48 1
 #define LV_FONT_DEFAULT &lv_font_montserrat_20
 
+// Декодери зображень (system/imagecodec.cpp викликає їх напряму, з пам'яті)
+#define LV_USE_LODEPNG 1
+#define LV_USE_TJPGD 1
+
 #endif

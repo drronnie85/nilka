@@ -36,7 +36,7 @@ constexpr uint32_t RECONNECT_MS = 8000;
 
 // --- кільцевий буфер PCM (один писач — loop, один читач — BT-таск)
 constexpr size_t RING = 32 * 1024; // ~185 мс
-constexpr uint32_t TARGET = 12 * 1024; // скільки наперед тримати (~70 мс): більше — більша затримка звуків
+constexpr uint32_t TARGET = 6 * 1024; // скільки наперед тримати (~35 мс): більше — більша затримка звуків (у іграх помітно)
 uint8_t ring[RING];
 std::atomic<uint32_t> head{0}, tail{0}; // лічильники байтів (переповнення uint32 — не страшно, різниця коректна)
 std::atomic<uint32_t> granted{0}; // дозволено S3, але ще не отримано
@@ -72,6 +72,7 @@ std::atomic<State> state{State::Idle};
 std::atomic<bool> scanning{false};
 esp_bd_addr_t peer = {};
 bool hasPeer = false;
+bool autoOn = true; // автопідключення; disconnect вимикає (у NVS), connect вмикає
 uint32_t lastAttempt = 0;
 std::atomic<uint32_t> toneHz{0};
 uint32_t tonePhase = 0;
@@ -211,6 +212,11 @@ void a2dCb(esp_a2d_cb_event_t ev, esp_a2d_cb_param_t* p) {
     switch (ev) {
         case ESP_A2D_CONNECTION_STATE_EVT:
             if (p->conn_stat.state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
+                if (!autoOn && state != State::Connecting) {
+                    // колонка сама підключилась, а користувач відключив — не приймаємо
+                    esp_a2d_source_disconnect(p->conn_stat.remote_bda);
+                    break;
+                }
                 memcpy(peer, p->conn_stat.remote_bda, sizeof(peer));
                 hasPeer = true;
                 prefs.putBytes("peer", peer, sizeof(peer));
@@ -323,6 +329,10 @@ void command(char* line) {
             event("error no speaker");
             return;
         }
+        if (!autoOn) {
+            autoOn = true;
+            prefs.putBool("auto", true);
+        }
         if (scanning) {
             esp_bt_gap_cancel_discovery();
             scanning = false;
@@ -331,7 +341,8 @@ void command(char* line) {
     } else if (!strcmp(line, "disconnect")) {
         if (hasPeer)
             esp_a2d_source_disconnect(peer);
-        lastAttempt = millis() + 60000; // не перепідключатись одразу
+        autoOn = false; // до наступного connect — без автопідключення (і вхідні від колонки відхиляємо)
+        prefs.putBool("auto", false);
     } else if (!strcmp(line, "forget")) {
         if (hasPeer)
             esp_a2d_source_disconnect(peer);
@@ -428,6 +439,7 @@ void setup() {
     Serial1.begin(LINK_BAUD, SERIAL_8N1, LINK_RX, LINK_TX);
     prefs.begin("btbridge");
     hasPeer = prefs.getBytes("peer", peer, sizeof(peer)) == sizeof(peer);
+    autoOn = prefs.getBool("auto", true);
     btBegin();
     Serial.println("[btbridge] ready, type help");
     event("ready");
@@ -481,7 +493,7 @@ void loop() {
     }
 
     // автопідключення до відомої колонки
-    if (state == State::Idle && hasPeer && !scanning && int32_t(millis() - lastAttempt) > int32_t(RECONNECT_MS))
+    if (state == State::Idle && hasPeer && autoOn && !scanning && int32_t(millis() - lastAttempt) > int32_t(RECONNECT_MS))
         connectPeer();
 
     delay(2);

@@ -19,6 +19,8 @@
 #define NILKA_LCD_RST         21
 #define NILKA_LCD_BL          47
 #define NILKA_LCD_FREQ_HZ     (50 * 1000 * 1000)
+// Повороти 0..3 (x90° за годинниковою): MADCTL
+#define NILKA_LCD_MADCTL_ROT  {0x00, 0x60, 0xC0, 0xA0}
 
 // Ввід
 #define NILKA_HAS_KEYS    0

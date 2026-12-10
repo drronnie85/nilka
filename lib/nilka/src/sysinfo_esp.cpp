@@ -14,6 +14,14 @@ uint32_t totalHeap() {
     return heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
 }
 
+uint32_t totalPsram() {
+    return heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+}
+
+uint32_t freePsram() {
+    return heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+}
+
 uint32_t freeHeap() {
     return heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
 }

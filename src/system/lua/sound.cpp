@@ -1,5 +1,8 @@
 // Lua: звук, баззер, вібромотор. Кожен модуль має поле available — чи є це на пристрої (і sys.caps()).
-//   audio.load(path) -> sound | nil, err     WAV PCM 8/16 біт; sound.seconds/rate/channels, sound:play(opts), sound:free()
+//   audio.load(path) -> sound | nil, err     WAV, MP3, MOD, MIDI — декодується цілком (до 20 с; для коротких звуків);
+//                                            sound.seconds/rate/channels, sound:play(opts), sound:free()
+//   audio.stream(path [, opts]) -> voice | nil, err — музика: декодування на льоту (будь-якої довжини)
+//   audio.pause(voice [, paused=true]), audio.position(voice), audio.duration(voice) — секунди
 //   audio.play(sound [, opts]) -> voice      opts: гучність 0..100 або {volume, loop, speed}
 //   audio.tone(freq, ms [, wave [, volume]]) -> voice   wave: "square" "sine" "triangle" "saw" "noise"; ms 0 — доки не stop
 //   audio.freq(voice, hz), audio.stop([voice]), audio.playing([voice]), audio.volume([v]) — загальна гучність
@@ -62,7 +65,7 @@ void pushVoice(lua_State* L, audio::Voice v) {
 int a_load(lua_State* L) {
     const std::string path = resolve(L, luaL_checkstring(L, 1));
     std::string err;
-    audio::SoundPtr s = audio::loadWav(path, &err);
+    audio::SoundPtr s = audio::load(path, &err);
     if (!s) {
         lua_pushnil(L);
         lua_pushstring(L, err.c_str());
@@ -80,6 +83,41 @@ int a_play(lua_State* L) {
     audio::SoundPtr* s = checkSound(L, 1);
     const audio::PlayOptions o = options(L, 2);
     pushVoice(L, audio::play(*s, o));
+    return 1;
+}
+
+int a_stream(lua_State* L) {
+    const audio::PlayOptions o = options(L, 2);
+    audio::Voice v;
+    char err[96] = "";
+    {
+        const std::string path = resolve(L, luaL_checkstring(L, 1));
+        std::string e;
+        v = audio::playFile(path, o, &e);
+        snprintf(err, sizeof(err), "%s", e.c_str());
+    }
+    if (!v) {
+        lua_pushnil(L);
+        lua_pushstring(L, err);
+        return 2;
+    }
+    pushVoice(L, v);
+    return 1;
+}
+
+int a_pause(lua_State* L) {
+    const audio::Voice v = audio::Voice(luaL_checkinteger(L, 1));
+    audio::setPaused(v, lua_isnone(L, 2) ? true : lua_toboolean(L, 2) != 0);
+    return 0;
+}
+
+int a_position(lua_State* L) {
+    lua_pushnumber(L, audio::position(audio::Voice(luaL_checkinteger(L, 1))));
+    return 1;
+}
+
+int a_duration(lua_State* L) {
+    lua_pushnumber(L, audio::duration(audio::Voice(luaL_checkinteger(L, 1))));
     return 1;
 }
 
@@ -277,7 +315,8 @@ void openSound(lua_State* L) {
 
     static const luaL_Reg al[] = {
         {"load", a_load}, {"play", a_play}, {"tone", a_tone}, {"freq", a_freq}, {"stop", a_stop},
-        {"playing", a_playing}, {"volume", a_volume}, {"_route", a_route}, {nullptr, nullptr},
+        {"playing", a_playing}, {"volume", a_volume}, {"stream", a_stream},
+        {"pause", a_pause}, {"position", a_position}, {"duration", a_duration}, {"_route", a_route}, {nullptr, nullptr},
     };
     lib(L, "audio", al, audio::available());
 

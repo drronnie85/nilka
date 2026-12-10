@@ -345,6 +345,8 @@ void TextInput::onButtonClicked(lv_event_t* e) {
 
 void TextInput::createRect() {
     lv_obj_t* root = screen();
+    // content() — теж дитина екрана і на весь екран: у flex-колонці він виштовхнув би все за край
+    lv_obj_add_flag(content(), lv_obj_flag_t(LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_HIDDEN));
     lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_all(root, 6, 0);
     lv_obj_set_style_pad_row(root, 4, 0);

@@ -29,9 +29,17 @@ Screen make() {
 
 } // namespace
 
-const Screen& screen() {
-    static const Screen s = make();
+Screen& cached() {
+    static Screen s = make();
     return s;
+}
+
+const Screen& screen() {
+    return cached();
+}
+
+void refreshScreen() {
+    cached() = make();
 }
 
 } // namespace ui

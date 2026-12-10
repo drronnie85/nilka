@@ -19,6 +19,8 @@ public:
     explicit MenuApp(std::string title, bool back = true);
 
     MenuApp& add(const char* icon, std::string text, Menu::Callback onActivate = nullptr);
+    // Змінити текст пункту i (порядок add) — напр. значення налаштування після тапу
+    void setText(int i, std::string text);
 
     // Відкрити застосунок T (для колбеку пункту): add(icon, "WiFi", MenuApp::opener<WiFiConfigApp>())
     template <class T>

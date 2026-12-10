@@ -11,10 +11,37 @@ Keys keys;
 Input input;
 
 int Display::width() const {
-    return NILKA_DISPLAY_WIDTH;
+    return rot & 1 ? NILKA_DISPLAY_HEIGHT : NILKA_DISPLAY_WIDTH;
 }
 int Display::height() const {
-    return NILKA_DISPLAY_HEIGHT;
+    return rot & 1 ? NILKA_DISPLAY_WIDTH : NILKA_DISPLAY_HEIGHT;
+}
+
+void Display::setRotation(uint8_t r) {
+    rot = r & 3;
+    if (begun)
+        applyRotation();
+}
+
+void Display::touchToLogical(int16_t& x, int16_t& y) const {
+    constexpr int W = NILKA_DISPLAY_WIDTH, H = NILKA_DISPLAY_HEIGHT;
+    const int16_t tx = x, ty = y;
+    switch (rot) {
+        case 1:
+            x = ty;
+            y = int16_t(W - 1 - tx);
+            break;
+        case 2:
+            x = int16_t(W - 1 - tx);
+            y = int16_t(H - 1 - ty);
+            break;
+        case 3:
+            x = int16_t(H - 1 - ty);
+            y = tx;
+            break;
+        default:
+            break;
+    }
 }
 bool Display::isRound() const {
     return NILKA_DISPLAY_ROUND;
@@ -22,6 +49,7 @@ bool Display::isRound() const {
 
 void begin(size_t maxTransferBytes) {
     backlight.begin();
+    display.setRotation(uint8_t(prefs::getInt("display", "rot", 0))); // ui::setRotation
     display.begin(maxTransferBytes);
 #if NILKA_HAS_TOUCH
     if (!touch.begin())

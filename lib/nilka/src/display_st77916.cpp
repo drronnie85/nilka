@@ -91,6 +91,13 @@ void Display::begin(size_t maxTransferBytes) {
         if (c.delayMs)
             delay(c.delayMs);
     }
+    begun = true;
+    applyRotation();
+}
+
+void Display::applyRotation() {
+    static const uint8_t MADCTL[4] = NILKA_LCD_MADCTL_ROT;
+    writeCmd(0x36, &MADCTL[rot], 1);
 }
 
 void Display::setFlushDoneCallback(FlushDoneCb cb, void* ctx) {

@@ -4,6 +4,7 @@
 #include "keys.h"
 #include "os.h"
 #include "touch.h"
+#include "nilka.h" // display: поворот тачу
 
 #include <stdlib.h>
 
@@ -111,8 +112,9 @@ int norm(int v, int size) {
 
 Gesture classifySwipe(int x0, int y0, int x1, int y1) {
     const int dx = x1 - x0, dy = y1 - y0;
-    const int u0 = norm(x0, NILKA_DISPLAY_WIDTH), v0 = norm(y0, NILKA_DISPLAY_HEIGHT);
-    const int u1 = norm(x1, NILKA_DISPLAY_WIDTH), v1 = norm(y1, NILKA_DISPLAY_HEIGHT);
+    const int W = display.width(), H = display.height();
+    const int u0 = norm(x0, W), v0 = norm(y0, H);
+    const int u1 = norm(x1, W), v1 = norm(y1, H);
     const bool fromCenter = abs(u0) < CENTER_ZONE && abs(v0) < CENTER_ZONE;
 
     if (abs(dx) > abs(dy)) {
@@ -146,6 +148,8 @@ Gesture classifySwipe(int x0, int y0, int x1, int y1) {
 void pollTouch() {
     int16_t x, y;
     const bool pressed = touch.read(x, y);
+    if (pressed)
+        display.touchToLogical(x, y);
     const uint32_t now = os::millis();
 
     if (pressed) {

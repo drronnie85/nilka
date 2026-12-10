@@ -21,6 +21,14 @@ uint32_t totalHeap() {
     return 320 * 1024;
 }
 
+uint32_t totalPsram() {
+    return 8 * 1024 * 1024;
+}
+
+uint32_t freePsram() {
+    return 7 * 1024 * 1024 + 300 * 1024; // вигадане, як і freeHeap
+}
+
 uint32_t freeHeap() {
     return 190 * 1024; // вигадане — щоб статусбар у симуляторі виглядав як на залізі
 }

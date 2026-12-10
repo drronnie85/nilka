@@ -21,15 +21,16 @@ constexpr uint32_t BATTERY_EVERY = 1; // тіків між вимірами ба
 constexpr int32_t GAP = 10; // між віджетами, px
 constexpr float GROUP_GAP = 0.16f; // круглий: між групами, рад
 constexpr const char* NS = "statusbar";
-const char* const KEYS[WidgetCount] = {"mem", "fps", "clock", "net", "bat"}; // ключі prefs
-const char* const NAMES[WidgetCount] = {"Memory", "FPS", "Clock", "Network", "Battery"};
-const Align ALIGN[WidgetCount] = {Align::Left, Align::Left, Align::Center, Align::Right, Align::Right};
-const Config DEFAULTS = {{Mode::Icon, Mode::Off, Mode::Icon, Mode::Icon, Mode::Icon}};
+const char* const KEYS[WidgetCount] = {"mem", "fps", "clock", "net", "bt", "bat"}; // ключі prefs
+const char* const NAMES[WidgetCount] = {"Memory", "FPS", "Clock", "Network", "Bluetooth", "Battery"};
+const Align ALIGN[WidgetCount] = {Align::Left, Align::Left, Align::Center, Align::Right, Align::Right, Align::Right};
+const Config DEFAULTS = {{Mode::Icon, Mode::Off, Mode::Icon, Mode::Icon, Mode::Icon, Mode::Icon}};
 
 const lv_color_t OFF = lv_color_hex(0x46505A);
 const lv_color_t GOOD = lv_color_hex(0x40D060);
 const lv_color_t WARN = lv_color_hex(0xFFC040);
 const lv_color_t BAD = lv_color_hex(0xFF5050);
+const lv_color_t BLUE = lv_color_hex(0x3C8CFF);
 
 // Індикатор-смужка: рамка + заливка (ширина за часткою); у батарейки — ще «носик» справа
 struct Gauge {
@@ -44,9 +45,13 @@ lv_obj_t* root = nullptr;
 lv_obj_t* widgets[WidgetCount] = {}; // контейнер кожного системного віджета
 Gauge memGauge;
 lv_obj_t* memText = nullptr;
+Gauge psramGauge;
+lv_obj_t* psramText = nullptr;
+lv_obj_t* memSep = nullptr; // «/» між внутрішньою RAM і PSRAM
 lv_obj_t* fpsText = nullptr;
 lv_obj_t* clockText = nullptr;
 lv_obj_t* bars[4] = {};
+lv_obj_t* btIcon = nullptr;
 Gauge batGauge;
 lv_obj_t* batCharge = nullptr; // блискавка поверх батарейки (живлення від USB)
 lv_obj_t* batText = nullptr;
@@ -136,26 +141,39 @@ void setLabel(lv_obj_t* l, const char* t) {
         lv_label_set_text(l, t);
 }
 
-void updateMemory() {
-    const Mode m = cfg.modes[Memory];
-    const uint32_t free = nilka::sys::freeHeap(), total = nilka::sys::totalHeap();
-    setShown(widgets[Memory], m != Mode::Off && free > 0);
-    if (m == Mode::Off || free == 0)
+// Частина віджета пам'яті: смужка (заливка — зайнята частина) або число вільної; колір — за запасом (good/warn у КБ)
+void updateMemoryPart(Mode m, Gauge& g, lv_obj_t* text, uint32_t free, uint32_t total, uint32_t goodKb, uint32_t warnKb) {
+    setShown(lv_obj_get_parent(g.body), m == Mode::Icon && total > 0);
+    setShown(text, m == Mode::Value && total > 0);
+    if (total == 0)
         return;
-    // Колір — за запасом вільної внутрішньої RAM
     const uint32_t kb = free / 1024;
-    const lv_color_t c = kb > 64 ? GOOD : kb > 24 ? WARN : BAD;
-    setShown(lv_obj_get_parent(memGauge.body), m == Mode::Icon);
-    setShown(memText, m == Mode::Value);
+    const lv_color_t c = kb > goodKb ? GOOD : kb > warnKb ? WARN : BAD;
     if (m == Mode::Icon) {
-        // Заливка — зайнята частина
-        setGauge(memGauge, total > free ? int((total - free) * 100ull / total) : 0, c);
+        setGauge(g, total > free ? int((total - free) * 100ull / total) : 0, c);
     } else {
         char buf[16];
-        snprintf(buf, sizeof(buf), "%uK", unsigned(kb));
-        setLabel(memText, buf);
-        lv_obj_set_style_text_color(memText, c, 0);
+        if (kb >= 10 * 1024)
+            snprintf(buf, sizeof(buf), "%uM", unsigned(kb / 1024));
+        else if (kb >= 1024)
+            snprintf(buf, sizeof(buf), "%u.%uM", unsigned(kb / 1024), unsigned(kb % 1024 * 10 / 1024));
+        else
+            snprintf(buf, sizeof(buf), "%uK", unsigned(kb));
+        setLabel(text, buf);
+        lv_obj_set_style_text_color(text, c, 0);
     }
+}
+
+// Внутрішня RAM / PSRAM
+void updateMemory() {
+    const Mode m = cfg.modes[Memory];
+    const uint32_t ram = nilka::sys::totalHeap(), psram = nilka::sys::totalPsram();
+    setShown(widgets[Memory], m != Mode::Off && ram > 0);
+    if (m == Mode::Off || ram == 0)
+        return;
+    updateMemoryPart(m, memGauge, memText, nilka::sys::freeHeap(), ram, 64, 24);
+    setShown(memSep, psram > 0);
+    updateMemoryPart(m, psramGauge, psramText, nilka::sys::freePsram(), psram, 1024, 256);
 }
 
 // Кадрів за секунду на екрані: LVGL або pushFrame (Lua) — що більше (під статусбаром полотно складає ще й LVGL)
@@ -197,6 +215,15 @@ void updateNetwork() {
         lit = connectingPhase = (connectingPhase % 4) + 1; // біжить — шукаємо
     for (int i = 0; i < 4; i++)
         lv_obj_set_style_bg_color(bars[i], i < lit ? lv_color_white() : OFF, 0);
+}
+
+// BT-колонка: синя — підключена, сіра — підключається, інакше схована
+void updateBluetooth() {
+    const nilka::btaudio::State st = nilka::btaudio::state();
+    const bool on = nilka::btaudio::available() && st != nilka::btaudio::State::Idle;
+    setShown(widgets[Bluetooth], cfg.modes[Bluetooth] != Mode::Off && on);
+    if (on)
+        lv_obj_set_style_text_color(btIcon, st == nilka::btaudio::State::Connecting ? OFF : BLUE, 0);
 }
 
 void updateBattery(bool measure) {
@@ -290,15 +317,30 @@ int32_t rowWidth(const std::vector<lv_obj_t*>& g) {
     return g.empty() ? 0 : w - GAP;
 }
 
+// Відступ від бічного краю: панель зі скругленими кутами (радіус NILKA_DISPLAY_CORNER) обрізає верх смужки
+int32_t sideInset() {
+#ifdef NILKA_DISPLAY_CORNER
+    const float r = NILKA_DISPLAY_CORNER, y = 4; // верх тексту
+    const float d = r - y;
+    const int32_t inset = int32_t(r - sqrtf(LV_MAX(0.0f, r * r - d * d)) + 0.5f) + 2;
+    return LV_MAX(6, inset);
+#else
+    return 6;
+#endif
+}
+
 void layoutRect() {
     const Screen& s = screen();
     const auto left = group(Align::Left), center = group(Align::Center), right = group(Align::Right);
-    placeRow(left, 6);
+    const int32_t inset = sideInset();
+    placeRow(left, inset);
     placeRow(center, (s.w - rowWidth(center)) / 2);
-    placeRow(right, s.w - 6 - rowWidth(right));
+    placeRow(right, s.w - inset - rowWidth(right));
 }
 
 void relayout() {
+    if (!screen().round)
+        lv_obj_set_width(root, screen().w); // поворот міняє ширину
     lv_obj_update_layout(root);
     if (screen().round)
         layoutRound();
@@ -311,6 +353,7 @@ void tick(lv_timer_t* t) {
     updateFps();
     updateClock();
     updateNetwork();
+    updateBluetooth();
     updateBattery(t == nullptr || ticks % BATTERY_EVERY == 0);
     ticks++;
     relayout();
@@ -356,6 +399,10 @@ void begin() {
     widgets[Memory] = box(root);
     memGauge = gauge(widgets[Memory], 18, 9, false);
     memText = label(widgets[Memory], GOOD);
+    memSep = label(widgets[Memory], lv_color_hex(0x8C96A0));
+    lv_label_set_text(memSep, "/");
+    psramGauge = gauge(widgets[Memory], 18, 9, false);
+    psramText = label(widgets[Memory], GOOD);
 
     widgets[Fps] = box(root);
     fpsText = label(widgets[Fps], lv_color_hex(0x60E060));
@@ -375,6 +422,10 @@ void begin() {
         lv_obj_set_pos(bars[i], i * 4, 12 - h);
     }
 
+    widgets[Bluetooth] = box(root);
+    btIcon = label(widgets[Bluetooth], BLUE);
+    lv_label_set_text(btIcon, LV_SYMBOL_BLUETOOTH);
+
     widgets[Battery] = box(root);
     batGauge = gauge(widgets[Battery], 20, 11, true);
     // Блискавка поверх заливки — темна, по центру корпусу
@@ -389,6 +440,19 @@ void begin() {
 
     tick(nullptr);
     lv_timer_create(tick, TICK_MS, nullptr);
+}
+
+void resize() {
+    if (root)
+        relayout();
+}
+
+bool supported(Widget w) {
+#if !NILKA_HAS_BTAUDIO
+    if (w == Bluetooth)
+        return false;
+#endif
+    return w < WidgetCount;
 }
 
 void setVisible(bool on) {

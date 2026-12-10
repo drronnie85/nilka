@@ -12,6 +12,14 @@ MenuApp& MenuApp::add(const char* icon, std::string text, Menu::Callback onActiv
     return *this;
 }
 
+void MenuApp::setText(int i, std::string text) {
+    if (i < 0 || i >= int(entries.size()))
+        return;
+    entries[size_t(i)].text = std::move(text);
+    if (menu)
+        menu->setText(i, entries[size_t(i)].text.c_str());
+}
+
 void MenuApp::onCreate() {
     menu = std::make_unique<Menu>(screen());
     menu->setTitle(title.c_str());

@@ -41,21 +41,24 @@ void onScreenDeleted(lv_event_t* e) {
 } // namespace
 
 struct AppAccess {
-    static void create(App* app) {
+    // Вміст — у safe-зоні; прямокутний екран: смужка статусбару зверху (pad_top зсуває і дочірні з lv_pct)
+    static void layout(App* app) {
         const Screen& s = screen();
+        const int32_t bar = (!s.round && !app->fullscreen) ? statusbar::HEIGHT : 0;
+        lv_obj_set_style_pad_top(app->scr, bar, 0);
+        lv_obj_set_pos(app->body, s.safe.x1, s.safe.y1);
+        lv_obj_set_size(app->body, s.safeW(), s.safeH() - bar);
+    }
+
+    static void create(App* app) {
 
         app->scr = lv_obj_create(nullptr);
         lv_obj_remove_flag(app->scr, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_event_cb(app->scr, onScreenDeleted, LV_EVENT_DELETE, app);
 
-        // Прямокутний екран: смужка статусбару зверху — вміст екрана нижче (pad_top зсуває і дочірні з lv_pct)
-        const int32_t bar = (!s.round && !app->fullscreen) ? statusbar::HEIGHT : 0;
-        lv_obj_set_style_pad_top(app->scr, bar, 0);
-
         app->body = lv_obj_create(app->scr);
         lv_obj_remove_style_all(app->body);
-        lv_obj_set_pos(app->body, s.safe.x1, s.safe.y1);
-        lv_obj_set_size(app->body, s.safeW(), s.safeH() - bar);
+        layout(app);
         lv_obj_remove_flag(app->body, LV_OBJ_FLAG_SCROLLABLE);
 
         app->grp = lv_group_create();
@@ -160,6 +163,11 @@ lv_screen_load_anim_t closeAnimFor(const nilka::Event& e) {
 }
 
 } // namespace
+
+void AppManager::relayout() {
+    for (App* app : stack)
+        AppAccess::layout(app);
+}
 
 App* AppManager::top() {
     return stack.empty() ? nullptr : stack.back();

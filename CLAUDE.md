@@ -48,7 +48,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `src/system/ui.*` — LVGL-порт: події вводу розбираються в LVGL-таску під Lock → `AppManager::dispatch`;
   необроблені Rotate/стрілки/A -> ENCODER-indev (`ui::encoderIndev()`) для lv_group, POINTER-indev з `input.touchState()`.
   Інше: partial-буфери 360x40 у DMA RAM, byte-swap RGB565 у flush,
-  окремий таск з `lv_timer_handler`, рекурсивний м'ютекс `ui::Lock` — будь-які lv_* ззовні тільки під ним.
+  окремий таск з `lv_timer_handler` (стек 16 КБ: 8 КБ переповнювались — тихо псували купу, падіння в чужих мʼютексах; `os::stackFree()` — запас), рекурсивний м'ютекс `ui::Lock` — будь-які lv_* ззовні тільки під ним.
   Тема — lv_theme_default dark.
 - `src/system/screen.*` — `ui::screen()`: w/h, round, `safe` (на круглому — вписаний квадрат 254x254), caps.
 - `src/system/app.h` + `appmanager.*` — `ui::App`: власний lv-екран, `content()` (контейнер у safe-зоні),
@@ -118,7 +118,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   бо файловий I/O там під цим макросом). `src/system/lua/runtime.*` — `luart::open(Context{out, aborted, cwd})`, хук кожні
   1000 інструкцій (yield 1 мс раз на 100 мс + переривання), print/io.write -> `shell::Output`, os.exit, шляхи пристрою
   в io.open/io.lines/dofile/loadfile/os.remove/os.rename, package.path = cwd, /flash/lua, /sd/lua.
-  `modules.cpp`: sys (millis sleep version board info reboot), fs (list exists isdir size mkdir remove rename path cwd),
+  `modules.cpp`: sys (millis sleep log version board info reboot; `sys.log(...)` — у Serial), fs (list exists isdir size mkdir remove rename path cwd),
   wifi (state ip ssid rssi), ui (alert/menu/input — блокують скрипт; відкривають App, чекають `App::setOnClose`).
   `display.cpp`: полотно — перший виклик display.* відкриває CanvasApp; два буфери кадру в PSRAM (`os::allocFrame`,
   вирівняно на 64) у форматі LV_COLOR_FORMAT_RGB565_SWAPPED (порядок байт панелі; потрібен LVGL >= 9.3): задній —
@@ -185,11 +185,35 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   обкладинка по UART) + BLE HID, колонку не вміє. btbridge: A2DP source через legacy PCM-колбек
   (`esp_a2dp_legacy_api.h`; новий API IDF 6 хоче закодований SBC), XSMT IO32 = 1, пошук лише COD audio, PIN 0000/SSP,
   адреса в NVS, автопідключення 8 с. Канал UART 3 Мбод (S3 TX38/RX48 <-> ESP32 IO18/IO23), кадри `A5 5A тип len16 дані сума`:
-  'C' команда (scan/connect/disconnect/forget/tone/status), 'P' PCM, 'E' подія, 'G' кредит; міст тримає наперед ~12 КБ (~70 мс).
+  'C' команда (scan/connect/disconnect/forget/tone/status), 'P' PCM, 'E' подія, 'G' кредит; міст тримає наперед ~6 КБ (~35 мс; решта затримки — SBC і буфер колонки). disconnect вимикає автопідключення (NVS "auto")
+  і відхиляє вхідні від колонки до наступного connect. UART до мосту: TX 4 КБ, RX 1 КБ.
   Поки Streaming — мікшер audio шле на колонку (I2S вимкнено, темп — кредити), тишу не шле. Без btbridge `available()` false.
   sim: вигаданий міст (`sim/sim_btaudio.cpp`), PCM грає на колонки ПК. UI: Settings -> Sound -> Bluetooth speaker
   (`apps/btspeaker`). На залізі НЕ перевірено.
-- TextInput — fullscreen (статусбар закривав символи).
+- Поворот екрана: `display.setRotation(0..3)` — апаратно (MADCTL; таблиці `NILKA_LCD_MADCTL_ROT`/`XOFF`/`YOFF` у boards/*.h),
+  тач — `touchToLogical` у input; width/height міняються на 90/270. `ui::setRotation` (prefs "display"/"rot", читається в
+  nilka::begin до display.begin), наживо: прямокутний на 90/270 — lv_display_set_resolution + refreshScreen +
+  AppManager::relayout + statusbar::resize (меню — у відсотках; поворот робиться з налаштувань, тож у стеку лише меню). Settings → Display → Rotation. sim — поворот у drawBitmap.
+- Пам'ять: telnet-таск (24 КБ) живе лише коли telnet увімкнено, "audio feed" (12 КБ) — лише поки є потоки (+3 с).
+  Гучність (feedback) зберігається в NVS із затримкою 1 с — запис на кожен клац енкодера рвав звук. Статусбар: пам'ять — «RAM / PSRAM» в одному віджеті; Bluetooth (синій — колонка).
+- TextInput — fullscreen (статусбар закривав символи). На прямокутному — flex-колонка на screen(): content() виключено з розкладки
+  (IGNORE_LAYOUT|HIDDEN), інакше він виштовхував клавіатуру за екран.
+- Зображення: `system/imagecodec.*` — `ui::image::decode(data, n, Sink)` BMP/PNG/JPEG блоками RGBA (Sink::begin/block), `size()`,
+  `readFile()`. PNG/JPEG — lodepng і TJpgDec зі складу LVGL (`LV_USE_LODEPNG/TJPGD` у lv_conf, викликаються напряму):
+  lodepng LVGL повертає `lv_draw_buf_t*` (байти RGBA, stride), TJpgDec LVGL віддає BGR; progressive JPEG — ні; PNG до ~3 Мп.
+  Lua `image.load` і `apps/imageviewer` (fullscreen, декодування в таску зі зменшенням під екран, гортання в папці, тап — інфо).
+- Звукові формати й потоки (`audio.h`): `Stream` (rate, read стерео, rewind, duration, title), `openStream(path)` за розширенням:
+  WAV (`audio.cpp`), MP3 — ESP: Helix (`audio_mp3_esp.cpp`, бібліотека вже в Arduino-ядрі), sim: Media Foundation
+  (`sim/sim_mp3.cpp`; лінк mfplat mfreadwrite mfuuid ole32); MOD — власний програвач (`audio_mod.cpp`, ProTracker 4..32 кан.,
+  основні ефекти, кінець — повтор позиції); MIDI — власний SMF 0/1 + синтезатор (`audio_midi.cpp`, тембри за групами GM, ударні,
+  24 голоси). Тривалість MOD/MIDI — сухим прогоном. `playStream/playFile`: таск "audio feed" (core 0 prio 4, стек 12 КБ)
+  декодує в кільце 16384 кадрів (PSRAM), мікшер читає з інтерполяцією; декодер видаляється у feed-таску. `setPaused`, `position`,
+  `duration`, `setVoiceVolume`, `scope()` (осцилограф). `audio::load` — будь-який формат цілком (до 20 с). AAC/FLAC — немає.
+  Lua: `audio.load` (усі формати), `audio.stream(path, opts)`, `audio.pause(v [, bool])`, `audio.position/duration(v)`.
+- `apps/madplayer` — MadPlayer (ідея Keira; своя реалізація): відкриття треку в таску, осцилограф-веселка, назва, час, прогрес
+  (дуга по краю / смуга), тап/A — пауза, енкодер/↑↓ — гучність (feedback), ←→/свайп — трек у папці, кінець — наступний.
+  Файловий менеджер відкриває аудіо в MadPlayer, зображення — у переглядачі (список сусідніх файлів того ж роду).
+  Демо-файли (згенеровані) — `data/media/`. Скрипт симу: `key N` — номер nilka::Key (Up 0, Down 1, Left 2, Right 3, A 4, B 5).
 - `ui::MenuApp` (`system/menuapp.*`) — застосунок-меню: title + add(icon, text, cb) до відкриття, «назад» автоматично;
   пункти без cb — рядки інформації. `opener<T>()` — колбек «відкрити T». Версія ОС — `system/version.h`.
 - `nilka::sys::info()` (`sysinfo.h`) — причина скидання (`resetReason()`, у лозі старту і About → Board), чип, ядра/МГц, flash/PSRAM, вільна RAM, MAC; `NILKA_BOARD_TITLE` у boards/*.h.
@@ -208,7 +232,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - AppManager: перевірено в симуляторі на обох профілях (відкриття, Back, фокус, свайп лише від краю).
 - Симулятор: збирається (MSVC, VS 2026 C++ workload) і малює обидва профілі коректно. run.ps1 — UTF-8 з BOM (PS 5.1).
 - LVGL оновлено 9.2.2 -> 9.3.0 (заради RGB565_SWAPPED): збирається без змін коду, на залізі не перевірено UI.
-- Лілка: збирається; після додавання env користувач написав «працює» (на залізі не перевіряв сам). Параметри (ST7789 80 МГц mode 3, MADCTL 0xA0, X-офсет 20, INVON).
+- Лілка: на залізі працює (ST7789 80 МГц mode 3, MADCTL 0xA0, X-офсет 20, INVON). GPIO46 (`NILKA_POWER_EN`, LILKA_SLEEP
+  у lilka-sdk) = 1 — живлення периферії, без нього чорний екран. Скруглені кути панелі — `NILKA_DISPLAY_CORNER` 40 (відступ статусбару).
+  Bluetooth у налаштуваннях статусбару — лише з NILKA_HAS_BTAUDIO (`statusbar::supported`). Порт Лілки — COM6, Knob — COM5, міст — COM9.
 
 - Menu: збирається (sim + ESP); користувач бачив «...» замість тексту — виправлено fitLabel, ще не перевірено.
 

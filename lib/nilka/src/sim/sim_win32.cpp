@@ -76,6 +76,10 @@ void* allocDma(size_t bytes) {
     return malloc(bytes);
 }
 
+uint32_t stackFree() {
+    return 0;
+}
+
 void startTask(const char*, TaskFn fn, void* arg, uint32_t, int, int) {
     std::thread(fn, arg).detach();
 }
@@ -316,6 +320,11 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 
 // ---------------------------------------------------------------- залізо
 void Display::begin(size_t) {
+    begun = true;
+}
+
+void Display::applyRotation() {
+    // Поворот — у drawBitmap (вікно лишається в положенні 0, як панель)
 }
 
 void Display::setFlushDoneCallback(FlushDoneCb cb, void* ctx) {
@@ -328,11 +337,24 @@ bool Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
     const auto* src = static_cast<const uint16_t*>(pixels);
     {
         std::lock_guard<std::mutex> l(fbMutex);
+        const uint8_t r = rotation();
         for (int y = y1; y <= y2; y++) {
             for (int x = x1; x <= x2; x++) {
                 const uint16_t v = *src++;
-                if (x >= 0 && y >= 0 && x < W && y < H)
-                    fb[size_t(y) * W + x] = uint16_t((v >> 8) | (v << 8));
+                // логічні (x, y) -> пікселі панелі (як MADCTL; обернене до touchToLogical)
+                int nx = x, ny = y;
+                if (r == 1) {
+                    nx = W - 1 - y;
+                    ny = x;
+                } else if (r == 2) {
+                    nx = W - 1 - x;
+                    ny = H - 1 - y;
+                } else if (r == 3) {
+                    nx = y;
+                    ny = H - 1 - x;
+                }
+                if (nx >= 0 && ny >= 0 && nx < W && ny < H)
+                    fb[size_t(ny) * W + nx] = uint16_t((v >> 8) | (v << 8));
             }
         }
     }

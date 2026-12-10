@@ -43,6 +43,7 @@ bool on = false;
 std::string password;
 std::string peerIp; // під mtx
 bool started = false;
+bool running = false; // таск живий (вимкнений telnet — без таска)
 
 // Вивід у сокет: \n -> \r\n, 0xFF подвоюється (IAC)
 class SocketOutput : public shell::Output {
@@ -315,6 +316,13 @@ void task(void*) {
     };
 
     for (;;) {
+        if (server < 0) {
+            Guard g;
+            if (!on) {
+                running = false; // вимкнено — таск не тримає 24 КБ стека
+                return;
+            }
+        }
         const bool want = wantListen();
         if (!want && server >= 0) {
             if (client >= 0)
@@ -357,6 +365,15 @@ void task(void*) {
     }
 }
 
+void startTask() {
+    // під Guard
+    if (running)
+        return;
+    running = true;
+    // Стек: shell + сесія + fs/форматування + Lua (парсер рекурсивний)
+    nilka::os::startTask("telnet", task, nullptr, 24 * 1024, 1, -1);
+}
+
 } // namespace
 
 void begin() {
@@ -366,14 +383,16 @@ void begin() {
     started = true;
     on = prefs::getInt(NS, "enabled", 0) != 0;
     password = prefs::getString(NS, "pass", "");
-    // Стек: shell + сесія + fs/форматування
-    nilka::os::startTask("telnet", task, nullptr, 24 * 1024, 1, -1); // Lua (парсер рекурсивний)
+    if (on)
+        startTask();
 }
 
 void setEnabled(bool v) {
     Guard g;
     on = v;
     prefs::putInt(NS, "enabled", v ? 1 : 0);
+    if (on && started)
+        startTask();
 }
 
 bool enabled() {

@@ -15,6 +15,9 @@ namespace nilka {
 namespace {
 
 constexpr spi_host_device_t LCD_HOST = SPI2_HOST;
+const uint8_t MADCTL[4] = NILKA_LCD_MADCTL_ROT;
+const int XOFF[4] = NILKA_LCD_XOFF_ROT;
+const int YOFF[4] = NILKA_LCD_YOFF_ROT;
 
 esp_lcd_panel_io_handle_t io = nullptr;
 Display::FlushDoneCb flushDoneCb = nullptr;
@@ -33,6 +36,12 @@ void Display::writeCmd(uint8_t cmd, const uint8_t* data, size_t len) {
 }
 
 void Display::begin(size_t maxTransferBytes) {
+#ifdef NILKA_POWER_EN
+    // Без цього панель без живлення — чорний екран
+    pinMode(NILKA_POWER_EN, OUTPUT);
+    digitalWrite(NILKA_POWER_EN, HIGH);
+    delay(20);
+#endif
     spi_bus_config_t bus = {};
     bus.sclk_io_num = NILKA_LCD_SCK;
     bus.mosi_io_num = NILKA_LCD_MOSI;
@@ -62,7 +71,7 @@ void Display::begin(size_t maxTransferBytes) {
 #endif
 
     const uint8_t colmod = 0x55; // RGB565
-    const uint8_t madctl = NILKA_LCD_MADCTL;
+    const uint8_t madctl = MADCTL[rot];
     writeCmd(0x01, nullptr, 0); // SWRESET
     delay(150);
     writeCmd(0x11, nullptr, 0); // SLPOUT
@@ -73,6 +82,11 @@ void Display::begin(size_t maxTransferBytes) {
     writeCmd(0x13, nullptr, 0); // NORON
     writeCmd(0x29, nullptr, 0); // DISPON
     delay(20);
+    begun = true;
+}
+
+void Display::applyRotation() {
+    writeCmd(0x36, &MADCTL[rot], 1);
 }
 
 void Display::setFlushDoneCallback(FlushDoneCb cb, void* ctx) {
@@ -81,10 +95,10 @@ void Display::setFlushDoneCallback(FlushDoneCb cb, void* ctx) {
 }
 
 bool Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
-    x1 += NILKA_LCD_X_OFFSET;
-    x2 += NILKA_LCD_X_OFFSET;
-    y1 += NILKA_LCD_Y_OFFSET;
-    y2 += NILKA_LCD_Y_OFFSET;
+    x1 += XOFF[rot];
+    x2 += XOFF[rot];
+    y1 += YOFF[rot];
+    y2 += YOFF[rot];
     const uint8_t caset[4] = {uint8_t(x1 >> 8), uint8_t(x1), uint8_t(x2 >> 8), uint8_t(x2)};
     const uint8_t raset[4] = {uint8_t(y1 >> 8), uint8_t(y1), uint8_t(y2 >> 8), uint8_t(y2)};
     writeCmd(0x2A, caset, 4);

@@ -12,6 +12,7 @@
 #include "appmanager.h"
 #include "feedback.h"
 #include "notify.h"
+#include "screen.h"
 #include "statusbar.h"
 
 using nilka::os::RecursiveMutex;
@@ -21,7 +22,7 @@ namespace ui {
 namespace {
 
 constexpr int BUF_LINES = 40;
-constexpr size_t BUF_BYTES = NILKA_DISPLAY_WIDTH * BUF_LINES * 2;
+constexpr size_t BUF_BYTES = LV_MAX(NILKA_DISPLAY_WIDTH, NILKA_DISPLAY_HEIGHT) * BUF_LINES * 2; // з поворотом ширина може бути будь-якою
 
 RecursiveMutex* mtx = nullptr;
 lv_display_t* disp = nullptr;
@@ -150,7 +151,8 @@ bool waitPending(int n) {
 void pushCopy(const void* px, lv_area_t a, int32_t oy) {
     // Парні межі по x — про всяк випадок для контролера (зайві пікселі беремо з того ж кадру)
     a.x1 &= ~1;
-    a.x2 = LV_MIN(a.x2 | 1, NILKA_DISPLAY_WIDTH - 1);
+    const int32_t sw = nilka::display.width();
+    a.x2 = LV_MIN(a.x2 | 1, sw - 1);
     const int32_t w = a.x2 - a.x1 + 1;
     const int32_t perChunk = int32_t(BUF_BYTES / (size_t(w) * 2));
     const auto* src = static_cast<const uint16_t*>(px);
@@ -161,7 +163,7 @@ void pushCopy(const void* px, lv_area_t a, int32_t oy) {
             break;
         auto* dst = static_cast<uint16_t*>(bufs[k & 1]);
         for (int32_t r = 0; r < rows; r++)
-            memcpy(dst + size_t(r) * w, src + size_t(y + r) * NILKA_DISPLAY_WIDTH + a.x1, size_t(w) * 2);
+            memcpy(dst + size_t(r) * w, src + size_t(y + r) * sw + a.x1, size_t(w) * 2);
         pending++;
         if (!nilka::display.drawBitmap(a.x1, y + oy, a.x2, y + oy + rows - 1, dst))
             pending--;
@@ -297,7 +299,7 @@ void begin() {
     lv_tick_set_cb(tickCb);
     lv_log_register_print_cb(logCb);
 
-    disp = lv_display_create(NILKA_DISPLAY_WIDTH, NILKA_DISPLAY_HEIGHT);
+    disp = lv_display_create(nilka::display.width(), nilka::display.height());
     bufs[0] = nilka::os::allocDma(BUF_BYTES);
     bufs[1] = nilka::os::allocDma(BUF_BYTES);
     lv_display_set_buffers(disp, bufs[0], bufs[1], BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
@@ -317,7 +319,8 @@ void begin() {
 
     statusbar::begin(); // таск LVGL ще не запущено — Lock не потрібен
 
-    nilka::os::startTask("lvgl", lvglTask, nullptr, 8192, 2, 1);
+    // 8 КБ переповнювались (рендер + переривання) і псували купу — падіння в чужих мʼютексах
+    nilka::os::startTask("lvgl", lvglTask, nullptr, 16384, 2, 1);
 }
 
 bool lock(uint32_t timeoutMs) {
@@ -348,6 +351,28 @@ void post(std::function<void()> fn) {
         },
         p
     );
+}
+
+int rotation() {
+    return nilka::display.rotation();
+}
+
+void setRotation(int r) {
+    r &= 3;
+    nilka::prefs::putInt("display", "rot", r);
+    Lock l;
+    const int w0 = nilka::display.width();
+    nilka::display.setRotation(uint8_t(r));
+    if (nilka::display.width() != w0) {
+        // Прямокутний, 90/270: нові розміри LVGL (екрани й шари тягнуться самі), перерозкласти застосунки й статусбар.
+        // Меню розкладаються у відсотках; застосунки з піксельною розкладкою в стеку зараз не лежать (поворот — з налаштувань).
+        lv_display_set_resolution(disp, nilka::display.width(), nilka::display.height());
+        refreshScreen();
+        AppManager::relayout();
+        statusbar::resize();
+    }
+    lv_obj_invalidate(lv_screen_active());
+    lv_obj_invalidate(lv_layer_top());
 }
 
 } // namespace ui

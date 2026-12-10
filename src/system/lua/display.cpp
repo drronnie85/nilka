@@ -39,6 +39,7 @@
 //
 // Малювання — через LVGL (lv_canvas_init_layer на прихованому canvas заднього буфера) під ui::Lock;
 // pixel/clear — напряму в буфер (LVGL пише в нього лише всередині наших викликів).
+#include "system/imagecodec.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -803,7 +804,7 @@ int c_caps(lua_State* L) {
 
 // ---------------------------------------------------------------- зображення (спрайти)
 //
-// image.load(path [, transparent]) -> img   — BMP (8/16/24/32 біт; альфа < 128 — прозоро); transparent — колір 0xRRGGBB,
+// image.load(path [, transparent]) -> img   — BMP (8/16/24/32 біт), PNG, JPEG baseline (альфа < 128 — прозоро); transparent — колір 0xRRGGBB,
 //                                            пікселі якого не малюються
 // image.rotate(img, degrees [, blank]) -> img — новий того ж розміру, поворот за годинниковою навколо центру;
 //                                            пусті кути — blank (за замовчуванням — прозорий колір img)
@@ -862,102 +863,58 @@ int img_index(lua_State* L) {
     return 1;
 }
 
-uint32_t le32(const uint8_t* p) {
-    return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
-}
-
-// Компонента за маскою -> 0..255
-uint8_t channel(uint32_t v, uint32_t mask) {
-    if (!mask)
-        return 0;
-    int shift = 0;
-    while (!(mask & (1u << shift)))
-        shift++;
-    const uint32_t m = mask >> shift;
-    return uint8_t(((v & mask) >> shift) * 255 / m);
-}
-
-// Прочитати файл цілком (у PSRAM). nullptr — немає
-uint8_t* readFile(const std::string& path, size_t& n) {
-    FILE* f = fopen(nilka::fs::native(path).c_str(), "rb");
-    if (!f)
-        return nullptr;
-    fseek(f, 0, SEEK_END);
-    n = size_t(ftell(f));
-    fseek(f, 0, SEEK_SET);
-    uint8_t* d = static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, n ? n : 1));
-    if (d && fread(d, 1, n, f) != n) {
-        nilka::os::reallocLarge(d, 0);
-        d = nullptr;
+// Приймач декодера: RGBA -> формат буфера; альфа < 128 — прозорий колір (key)
+struct ImageSink : ui::image::Sink {
+    Image* img;
+    bool alpha = false;
+    explicit ImageSink(Image* i) : img(i) {
     }
-    fclose(f);
-    return d;
-}
-
-// Розібрати BMP у img (уже на стеку). Повертає текст помилки або nullptr
-const char* decodeBmp(lua_State* L, const uint8_t* d, size_t n, int32_t key, Image** out) {
-    if (n < 54 || d[0] != 'B' || d[1] != 'M')
-        return "not a BMP";
-    const uint32_t off = le32(d + 10), hs = le32(d + 14);
-    const int32_t w = int32_t(le32(d + 18));
-    int32_t h = int32_t(le32(d + 22));
-    const int bpp = d[28] | d[29] << 8;
-    const uint32_t comp = le32(d + 30);
-    const bool topDown = h < 0;
-    if (topDown)
-        h = -h;
-    if (w <= 0 || h <= 0 || w > 4096 || h > 4096)
-        return "bad size";
-    if (comp != 0 && comp != 3)
-        return "compressed BMP is not supported";
-    uint32_t rm, gm, bm, am = 0;
-    if (bpp == 16) {
-        rm = 0x7C00, gm = 0x03E0, bm = 0x001F; // 555
-    } else {
-        rm = 0xFF0000, gm = 0xFF00, bm = 0xFF;
+    bool begin(int w, int h) override {
+        return w == img->w && h == img->h;
     }
-    if (comp == 3 && n >= 14 + 40 + 12) {
-        rm = le32(d + 54), gm = le32(d + 58), bm = le32(d + 62);
-        if (hs >= 56 && n >= 70)
-            am = le32(d + 66);
-    }
-    if (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
-        return "unsupported bits per pixel";
-    const size_t stride = (size_t(w) * bpp + 31) / 32 * 4;
-    if (off + stride * h > n)
-        return "truncated BMP";
-    const uint8_t* pal = d + 14 + hs;
-
-    Image* img = newImage(L, w, h);
-    const bool alpha = am != 0;
-    img->key = key >= 0 ? key : alpha ? int32_t(ALPHA_KEY) : NO_KEY;
-    for (int32_t y = 0; y < h; y++) {
-        const uint8_t* row = d + off + stride * size_t(topDown ? y : h - 1 - y);
-        uint16_t* dst = img->px + size_t(y) * w;
-        for (int32_t x = 0; x < w; x++) {
-            uint8_t r, g, b, a = 255;
-            if (bpp == 8) {
-                const uint8_t* e = pal + size_t(row[x]) * 4;
-                b = e[0], g = e[1], r = e[2];
-            } else if (bpp == 24) {
-                const uint8_t* p = row + x * 3;
-                b = p[0], g = p[1], r = p[2];
-            } else {
-                const uint32_t v = bpp == 16 ? uint32_t(row[x * 2] | row[x * 2 + 1] << 8) : le32(row + x * 4);
-                r = channel(v, rm), g = channel(v, gm), b = channel(v, bm);
-                if (alpha)
-                    a = channel(v, am);
+    void block(int x0, int y0, int w, int h, const uint8_t* rgba) override {
+        for (int y = 0; y < h; y++) {
+            if (y0 + y >= img->h)
+                break;
+            uint16_t* dst = img->px + size_t(y0 + y) * img->w + x0;
+            const uint8_t* s = rgba + size_t(y) * w * 4;
+            for (int x = 0; x < w && x0 + x < img->w; x++, s += 4) {
+                if (s[3] < 128) {
+                    if (img->key < 0)
+                        img->key = ALPHA_KEY;
+                    dst[x] = uint16_t(img->key);
+                } else {
+                    dst[x] = px565(lv_color_make(s[0], s[1], s[2]));
+                }
             }
-            const uint16_t v = px565(lv_color_make(r, g, b));
-            dst[x] = alpha && a < 128 ? uint16_t(img->key) : v;
         }
     }
-    *out = img;
-    return nullptr;
-}
+};
 
 int optKey(lua_State* L, int i) {
     return lua_isnoneornil(L, i) ? NO_KEY : int32_t(px565(color(L, i)));
+}
+
+// (d, n, key) -> img; викликається через lua_pcall з img_load
+int imgDecode(lua_State* L) {
+    auto* d = static_cast<const uint8_t*>(lua_touserdata(L, 1));
+    const size_t n = size_t(lua_tointeger(L, 2));
+    int w = 0, h = 0;
+    if (!ui::image::size(d, n, w, h))
+        return luaL_error(L, "unknown image format (BMP, PNG, JPEG)");
+    if (w > 4096 || h > 4096)
+        return luaL_error(L, "image too big (%dx%d)", w, h);
+    Image* img = newImage(L, w, h);
+    img->key = int32_t(lua_tointeger(L, 3));
+    char err[96] = "";
+    {
+        ImageSink sink(img);
+        const std::string e = ui::image::decode(d, n, sink);
+        snprintf(err, sizeof(err), "%s", e.c_str());
+    }
+    if (err[0])
+        return luaL_error(L, "%s", err);
+    return 1;
 }
 
 int img_load(lua_State* L) {
@@ -969,19 +926,11 @@ int img_load(lua_State* L) {
     }
     const char* path = lua_tostring(L, -1);
     size_t n = 0;
-    uint8_t* d = readFile(path, n);
+    uint8_t* d = ui::image::readFile(path, n);
     if (!d)
         return luaL_error(L, "image.load: can't read %s", path);
-    // Помилка Lua (out of memory) не має загубити d — тому newImage викликаємо через захищений шлях нижче
-    lua_pushcfunction(L, [](lua_State* L) -> int {
-        auto* d = static_cast<const uint8_t*>(lua_touserdata(L, 1));
-        const size_t n = size_t(lua_tointeger(L, 2));
-        Image* img = nullptr;
-        const char* err = decodeBmp(L, d, n, int32_t(lua_tointeger(L, 3)), &img);
-        if (err)
-            return luaL_error(L, "%s", err);
-        return 1;
-    });
+    // Помилка Lua (out of memory) не має загубити d — тому newImage викликаємо через захищений шлях
+    lua_pushcfunction(L, imgDecode);
     lua_pushlightuserdata(L, d);
     lua_pushinteger(L, lua_Integer(n));
     lua_pushinteger(L, key);

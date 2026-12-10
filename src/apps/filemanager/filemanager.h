@@ -25,6 +25,7 @@ private:
     void buildRoot();
     void buildDir();
     void openEntry(int i, bool details);
+    void openMedia(int i, bool image);
     void openVolumeInfo(int i);
 
     std::string path; // "" — корінь

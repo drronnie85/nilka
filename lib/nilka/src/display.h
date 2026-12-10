@@ -16,13 +16,26 @@ public:
     // (DMA прямо з PSRAM не встигає за QSPI — "DMA TX underflow")
     bool drawBitmap(int x1, int y1, int x2, int y2, const void* pixels); // false — передачу не поставлено
 
+    // Розміри з урахуванням повороту (90/270 на прямокутному — переставлені)
     int width() const;
     int height() const;
 
     bool isRound() const;
 
+    // Поворот екрана 0..3 (x90° за годинниковою), апаратно (MADCTL панелі). До begin() або наживо — тоді
+    // width/height не мають змінюватись (квадратний екран): LVGL створено з тими розмірами.
+    void setRotation(uint8_t r);
+    uint8_t rotation() const {
+        return rot;
+    }
+    // Координати тачу (у системі повороту 0) -> у поточну
+    void touchToLogical(int16_t& x, int16_t& y) const;
+
 private:
     void writeCmd(uint8_t cmd, const uint8_t* data, size_t len);
+    void applyRotation(); // драйвер: записати поворот у панель
+    uint8_t rot = 0;
+    bool begun = false;
 };
 
 // PWM-підсвітка; на платах без керування (NILKA_LCD_BL < 0) — заглушка.

@@ -40,16 +40,17 @@ void BtSpeakerApp::rebuild() {
         menu->add(LV_SYMBOL_WARNING, "No BT bridge firmware");
         return;
     }
-    // 0: стан поточної колонки; тап — відключити / підключити знову
+    // Стан поточної колонки і явна дія: відключитись (звук — у навушники) / підключитись знову
     const std::string status = peer.empty() ? std::string("No speaker") : bt::peerName() + ": " + bt::stateName(st);
-    menu->add(st == bt::State::Streaming ? LV_SYMBOL_VOLUME_MAX : LV_SYMBOL_BLUETOOTH, status.c_str(), [st, peer] {
-        if (st == bt::State::Idle) {
-            if (!peer.empty())
-                bt::connectLast();
-        } else {
+    menu->add(st == bt::State::Streaming ? LV_SYMBOL_VOLUME_MAX : LV_SYMBOL_BLUETOOTH, status.c_str());
+    if (st != bt::State::Idle)
+        menu->add(LV_SYMBOL_CLOSE, "Disconnect", [] {
             bt::disconnect();
-        }
-    });
+        });
+    else if (!peer.empty())
+        menu->add(LV_SYMBOL_PLAY, "Connect", [] {
+            bt::connectLast();
+        });
     menu->add(LV_SYMBOL_REFRESH, bt::scanning() ? "Scanning..." : "Scan", [] {
         bt::scan();
     });

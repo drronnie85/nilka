@@ -12,6 +12,7 @@ public:
     // Закрити (App::close()). anim — як іде застосунок: за жестом (FromLeft -> OUT_RIGHT), інакше вниз
     static void close(App* app, lv_screen_load_anim_t anim = LV_SCR_LOAD_ANIM_OUT_BOTTOM);
     static App* top();
+    static void relayout(); // змінились розміри екрана (поворот) — перерозкласти вміст усіх застосунків
 
     // Подія вводу -> верхній застосунок. true — оброблено (не віддавати в LVGL-фокус).
     static bool dispatch(const nilka::Event& e);

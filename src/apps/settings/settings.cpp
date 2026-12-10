@@ -5,6 +5,9 @@
 #include "apps/telnetconfig/telnetconfig.h"
 #include "apps/wificonfig/wificonfig.h"
 #include "system/menuapp.h"
+#include "system/ui.h"
+
+#include <string>
 
 #include <nilka.h>
 
@@ -19,6 +22,14 @@ ui::App* makeNetworkMenu() {
 ui::App* makeDisplayMenu() {
     auto* app = new ui::MenuApp("Display");
     app->add(LV_SYMBOL_LIST, "Status bar", ui::MenuApp::opener<StatusBarConfigApp>());
+    // Поворот: тап — наступні 90°
+    auto label = [] {
+        return "Rotation: " + std::to_string(ui::rotation() * 90) + "\xC2\xB0";
+    };
+    app->add(LV_SYMBOL_REFRESH, label(), [app, label] {
+        ui::setRotation((ui::rotation() + 1) % 4);
+        app->setText(1, label());
+    });
     return app;
 }
 } // namespace

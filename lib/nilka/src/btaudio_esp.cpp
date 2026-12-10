@@ -11,8 +11,10 @@ namespace btaudio {
 namespace link {
 
 bool begin() {
-    Serial1.setRxBufferSize(4096);
-    Serial1.setTxBufferSize(16384);
+    // Внутрішня RAM: від мосту — лише короткі події; до мосту PCM іде за кредитами (~1 КБ за раз), 3 Мбод
+    // спорожнюють 4 КБ за ~13 мс — більший буфер лише тримав би RAM
+    Serial1.setRxBufferSize(1024);
+    Serial1.setTxBufferSize(4096);
     Serial1.begin(NILKA_BTLINK_BAUD, SERIAL_8N1, NILKA_BTLINK_RX, NILKA_BTLINK_TX);
     return true;
 }

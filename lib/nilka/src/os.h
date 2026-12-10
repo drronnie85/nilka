@@ -23,6 +23,8 @@ void freeFrame(void* p);
 using TaskFn = void (*)(void*);
 // core: -1 — будь-яке ядро. fn може повернутись — таск завершиться сам.
 void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core);
+// Мінімальний запас стеку поточного таску за весь час (байти); 0 — невідомо (sim)
+uint32_t stackFree();
 
 class RecursiveMutex {
 public:

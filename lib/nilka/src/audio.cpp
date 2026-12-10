@@ -1,10 +1,14 @@
 // Мікшер звуку (спільний для ESP і симулятора). Залізо — audio_backend.h: audio_esp.cpp (I2S) / sim/sim_audio.cpp (waveOut).
+// Потоки: таск "audio feed" декодує джерела (Stream) у кільцеві буфери, мікшер читає з них з інтерполяцією.
 #include "audio.h"
 
+#include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 #include "audio_backend.h"
 #include "btaudio.h"
@@ -19,6 +23,79 @@ Sound::~Sound() {
     free(data);
 }
 
+namespace {
+std::string extOf(const std::string& path) {
+    const size_t dot = path.rfind('.');
+    if (dot == std::string::npos || path.find('/', dot) != std::string::npos)
+        return "";
+    std::string e = path.substr(dot + 1);
+    for (char& c : e)
+        c = char(tolower(static_cast<unsigned char>(c)));
+    return e;
+}
+} // namespace
+
+bool isAudioPath(const std::string& path) {
+    const std::string e = extOf(path);
+    return e == "wav" || e == "mp3" || e == "mod" || e == "mid" || e == "midi";
+}
+
+StreamPtr openStream(const std::string& path, std::string* error) {
+    const std::string e = extOf(path);
+    if (e == "wav")
+        return openWavStream(path, error);
+    if (e == "mp3")
+        return openMp3Stream(path, error);
+    if (e == "mod")
+        return openModStream(path, error);
+    if (e == "mid" || e == "midi")
+        return openMidiStream(path, error);
+    if (error)
+        *error = "unsupported format";
+    return nullptr;
+}
+
+SoundPtr load(const std::string& path, std::string* error) {
+    if (extOf(path) == "wav")
+        return loadWav(path, error);
+    StreamPtr st = openStream(path, error);
+    if (!st)
+        return nullptr;
+    const uint32_t rate = st->rate();
+    const size_t maxFrames = size_t(rate) * LOAD_MAX_SECONDS;
+    size_t cap = size_t(rate), frames = 0; // старт — 1 с, далі подвоюємо
+    int16_t* data = static_cast<int16_t*>(os::reallocLarge(nullptr, cap * 4));
+    while (data) {
+        if (frames == cap) {
+            if (cap >= maxFrames)
+                break;
+            cap = cap * 2 < maxFrames ? cap * 2 : maxFrames;
+            int16_t* n = static_cast<int16_t*>(os::reallocLarge(data, cap * 4));
+            if (!n)
+                break;
+            data = n;
+        }
+        const size_t n = st->read(data + frames * 2, cap - frames);
+        if (!n)
+            break;
+        frames += n;
+    }
+    if (!data || !frames) {
+        os::reallocLarge(data, 0);
+        if (error)
+            *error = data ? "empty" : "out of memory";
+        return nullptr;
+    }
+    auto s = std::make_shared<Sound>();
+    s->data = static_cast<int16_t*>(os::reallocLarge(data, frames * 4));
+    if (!s->data)
+        s->data = data;
+    s->frames = uint32_t(frames);
+    s->rate = rate;
+    s->channels = 2;
+    return s;
+}
+
 #if NILKA_HAS_AUDIO
 
 namespace {
@@ -29,6 +106,26 @@ constexpr int ATTACK_STEP = ENV_MAX / int(RATE * 2 / 1000); // 2 мс
 constexpr int RELEASE_STEP = ENV_MAX / int(RATE * 6 / 1000); // 6 мс
 constexpr int RELEASE_FRAMES = ENV_MAX / RELEASE_STEP;
 constexpr uint32_t IDLE_MS = 1000; // скільки тиші до вимкнення виходу
+constexpr uint32_t RING_FRAMES = 16384; // буфер потоку (~0.37 с), степінь двійки
+constexpr int FEED_FRAMES = 1152; // скільки декодувати за раз
+constexpr int SCOPE = 1024;
+
+// Потік: декодер + кільце. Пише лише feed-таск, читає лише мікшер.
+struct StreamState {
+    StreamPtr src;
+    uint32_t rate = RATE;
+    float dur = 0;
+    bool loop = false;
+    int16_t* ring = nullptr; // RING_FRAMES * 2
+    std::atomic<uint32_t> head{0}, tail{0};
+    std::atomic<bool> ended{false}; // декодер дійшов до кінця
+    std::atomic<bool> dead{false}; // мікшер покинув потік — feed-таск його видалить
+    std::atomic<uint64_t> consumed{0};
+    ~StreamState() {
+        os::reallocLarge(ring, 0);
+    }
+};
+using StreamStatePtr = std::shared_ptr<StreamState>;
 
 struct Slot {
     Voice id = 0;
@@ -37,6 +134,10 @@ struct Slot {
     SoundPtr sound;
     uint64_t pos = 0, step = 0; // кадри, 32.32
     bool loop = false;
+    // потік
+    StreamStatePtr st;
+    uint32_t frac = 0;
+    bool paused = false;
     // тон
     bool isTone = false;
     Wave wave = Wave::Square;
@@ -56,6 +157,13 @@ Voice nextId = 1;
 uint32_t nextOrder = 1;
 int masterVolume = 70;
 int16_t sine[256];
+int16_t scopeBuf[SCOPE];
+int scopePos = 0;
+
+// Feed-таск
+os::RecursiveMutex* feedMtx = nullptr;
+std::vector<StreamStatePtr> feeds;
+bool feedRunning = false; // feed-таск живий лише поки є потоки (стек 12 КБ внутрішньої RAM)
 
 struct Guard {
     Guard() {
@@ -89,6 +197,14 @@ Slot* find(Voice v) {
     return nullptr;
 }
 
+void release(Slot& s) {
+    if (s.st) {
+        s.st->dead = true;
+        s.st.reset();
+    }
+    s.sound.reset();
+}
+
 // Вільний слот або найстаріший (витісняємо)
 Slot& allocSlot() {
     Slot* best = nullptr;
@@ -98,6 +214,7 @@ Slot& allocSlot() {
         if (!best || s.order < best->order)
             best = &s;
     }
+    release(*best);
     return *best;
 }
 
@@ -150,10 +267,16 @@ bool mix(int16_t* out) {
     bool any = false;
     const int master = gainOf(masterVolume);
     for (Slot& s : slots) {
-        if (!s.id)
+        if (!s.id || s.paused)
             continue;
         any = true;
         const Sound* snd = s.sound.get();
+        StreamState* st = s.st.get();
+        uint32_t tail = 0, head = 0, advanced = 0;
+        if (st) {
+            tail = st->tail.load(std::memory_order_relaxed);
+            head = st->head.load(std::memory_order_acquire);
+        }
         for (int i = 0; i < CHUNK; i++) {
             // обвідна: плавний старт і кінець — без клацань
             if (s.releasing) {
@@ -169,7 +292,30 @@ bool mix(int16_t* out) {
             }
             const int32_t g = ((s.gain * s.env) >> 10) * master >> 8; // 0..256
             int32_t l, r;
-            if (s.isTone) {
+            if (st) {
+                if (head - tail < 2) {
+                    head = st->head.load(std::memory_order_acquire);
+                    if (head - tail < 2) {
+                        if (st->ended) {
+                            s.id = 0;
+                            break;
+                        }
+                        continue; // декодер не встиг — тиша, позицію не рухаємо
+                    }
+                }
+                const int16_t* a = st->ring + (tail & (RING_FRAMES - 1)) * 2;
+                const int16_t* b = st->ring + ((tail + 1) & (RING_FRAMES - 1)) * 2;
+                const int32_t f = int32_t(s.frac >> 17);
+                l = a[0] + (((b[0] - a[0]) * f) >> 15);
+                r = a[1] + (((b[1] - a[1]) * f) >> 15);
+                const uint64_t nf = uint64_t(s.frac) + s.step;
+                const uint32_t adv = uint32_t(nf >> 32);
+                s.frac = uint32_t(nf);
+                tail += adv;
+                advanced += adv;
+                if (head - tail > RING_FRAMES) // перескочили за head (дуже швидкий speed) — не читати сміття
+                    tail = head;
+            } else if (s.isTone) {
                 if (s.remaining >= 0 && --s.remaining <= RELEASE_FRAMES)
                     s.releasing = true;
                 l = r = toneSample(s);
@@ -201,13 +347,22 @@ bool mix(int16_t* out) {
             acc[i * 2] += (l * g) >> 8;
             acc[i * 2 + 1] += (r * g) >> 8;
         }
+        if (st) {
+            st->tail.store(tail, std::memory_order_release);
+            st->consumed += advanced;
+        }
         if (!s.id)
-            s.sound.reset();
+            release(s);
     }
     for (int i = 0; i < CHUNK * 2; i++) {
         const int32_t v = acc[i];
         out[i] = int16_t(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
     }
+    if (any)
+        for (int i = 0; i < CHUNK; i++) {
+            scopeBuf[scopePos] = int16_t((out[i * 2] + out[i * 2 + 1]) / 2);
+            scopePos = (scopePos + 1) % SCOPE;
+        }
     return any;
 }
 
@@ -261,6 +416,62 @@ void task(void*) {
     }
 }
 
+// Декодування потоків наперед. Видалення декодерів — теж тут (закриття файлів не в мікшері).
+void feedTask(void*) {
+    static int16_t tmp[FEED_FRAMES * 2];
+    std::vector<StreamStatePtr> list;
+    uint32_t idleSince = os::millis();
+    for (;;) {
+        bool worked = false;
+        feedMtx->lock();
+        if (feeds.empty() && os::millis() - idleSince > 3000) {
+            feedRunning = false;
+            feedMtx->unlock();
+            return;
+        }
+        if (!feeds.empty())
+            idleSince = os::millis();
+        for (size_t i = 0; i < feeds.size();) {
+            StreamStatePtr& f = feeds[i];
+            // ended — мікшер ще дограє залишок з кільця; прибираємо, коли мікшер його покинув
+            if (f->dead || (f->ended && f.use_count() == 1)) {
+                feeds.erase(feeds.begin() + long(i));
+                continue;
+            }
+            if (!f->ended)
+                list.push_back(f);
+            i++;
+        }
+        feedMtx->unlock();
+        for (StreamStatePtr& st : list) {
+            for (int k = 0; k < 4 && !st->dead; k++) { // не більше ~100 мс за раз — щоб інші потоки не чекали
+                const uint32_t used = st->head.load(std::memory_order_relaxed) - st->tail.load(std::memory_order_acquire);
+                if (RING_FRAMES - used < uint32_t(FEED_FRAMES))
+                    break;
+                size_t n = st->src->read(tmp, FEED_FRAMES);
+                if (!n && st->loop && st->src->rewind())
+                    n = st->src->read(tmp, FEED_FRAMES);
+                if (!n) {
+                    st->ended = true;
+                    break;
+                }
+                uint32_t h = st->head.load(std::memory_order_relaxed);
+                for (size_t j = 0; j < n; j++, h++) {
+                    int16_t* d = st->ring + (h & (RING_FRAMES - 1)) * 2;
+                    d[0] = tmp[j * 2];
+                    d[1] = tmp[j * 2 + 1];
+                }
+                st->head.store(h, std::memory_order_release);
+                worked = true;
+            }
+            if (st->ended || st->dead)
+                st->src.reset(); // закрити файл одразу
+        }
+        list.clear(); // останнє посилання може бути тут — декодер видаляється в цьому таску
+        os::sleepMs(worked ? 1 : 5);
+    }
+}
+
 } // namespace
 
 bool available() {
@@ -277,6 +488,7 @@ void begin() {
         return;
     }
     mtx = new os::RecursiveMutex();
+    feedMtx = new os::RecursiveMutex();
     // Ядро 0, вищий пріоритет: тиша під час рендеру LVGL / Lua — «хрипи»
     os::startTask("audio", task, nullptr, 4096, 5, 0);
 }
@@ -301,6 +513,40 @@ Voice play(const SoundPtr& snd, const PlayOptions& o) {
     s.gain = gainOf(o.volume);
     s.env = ENV_MAX; // звуки — без атаки (у них своя форма)
     return start(s);
+}
+
+Voice playStream(StreamPtr src, const PlayOptions& o) {
+    if (!mtx || !src)
+        return 0;
+    auto st = std::make_shared<StreamState>();
+    st->ring = static_cast<int16_t*>(os::reallocLarge(nullptr, RING_FRAMES * 4));
+    if (!st->ring)
+        return 0;
+    st->rate = src->rate() ? src->rate() : RATE;
+    st->dur = src->duration();
+    st->loop = o.loop;
+    st->src = std::move(src);
+    Voice v;
+    {
+        Guard g;
+        Slot& s = allocSlot();
+        s = Slot();
+        s.st = st;
+        const double speed = o.speed > 0.01f ? o.speed : 0.01;
+        s.step = uint64_t(double(st->rate) / RATE * speed * 4294967296.0);
+        s.gain = gainOf(o.volume);
+        s.env = ENV_MAX;
+        v = start(s);
+    }
+    feedMtx->lock();
+    feeds.push_back(std::move(st));
+    if (!feedRunning) {
+        feedRunning = true;
+        // Декодер — нижче за мікшер; стек — під MP3/MIDI
+        os::startTask("audio feed", feedTask, nullptr, 12288, 4, 0);
+    }
+    feedMtx->unlock();
+    return v;
 }
 
 Voice tone(float freq, uint32_t ms, Wave w, int vol) {
@@ -328,12 +574,80 @@ bool setFreq(Voice v, float freq) {
     return true;
 }
 
-void stop(Voice v) {
+void setPaused(Voice v, bool p) {
+    if (!mtx)
+        return;
+    Guard g;
+    if (Slot* s = find(v)) {
+        if (p && !s->paused)
+            s->env = 0; // відновлення — з короткої атаки, без клацання
+        s->paused = p;
+    }
+}
+
+bool paused(Voice v) {
+    if (!mtx)
+        return false;
+    Guard g;
+    Slot* s = find(v);
+    return s && s->paused;
+}
+
+void setVoiceVolume(Voice v, int vol) {
     if (!mtx)
         return;
     Guard g;
     if (Slot* s = find(v))
+        s->gain = gainOf(vol);
+}
+
+float position(Voice v) {
+    if (!mtx)
+        return 0;
+    Guard g;
+    Slot* s = find(v);
+    if (!s)
+        return 0;
+    if (s->st)
+        return float(double(s->st->consumed.load()) / s->st->rate);
+    if (s->sound)
+        return float(double(s->pos >> 32) / s->sound->rate);
+    return 0;
+}
+
+float duration(Voice v) {
+    if (!mtx)
+        return 0;
+    Guard g;
+    Slot* s = find(v);
+    if (!s)
+        return 0;
+    if (s->st)
+        return s->st->dur;
+    if (s->sound)
+        return s->sound->seconds();
+    return 0;
+}
+
+int scope(int16_t* out, int n) {
+    if (!mtx)
+        return 0;
+    if (n > SCOPE)
+        n = SCOPE;
+    Guard g;
+    for (int i = 0; i < n; i++)
+        out[i] = scopeBuf[(scopePos - n + i + SCOPE) % SCOPE];
+    return n;
+}
+
+void stop(Voice v) {
+    if (!mtx)
+        return;
+    Guard g;
+    if (Slot* s = find(v)) {
         s->releasing = true;
+        s->paused = false;
+    }
 }
 
 void stopAll() {
@@ -341,8 +655,10 @@ void stopAll() {
         return;
     Guard g;
     for (Slot& s : slots)
-        if (s.id)
+        if (s.id) {
             s.releasing = true;
+            s.paused = false;
+        }
 }
 
 bool playing(Voice v) {
@@ -382,11 +698,30 @@ void setVolume(int) {
 Voice play(const SoundPtr&, const PlayOptions&) {
     return 0;
 }
+Voice playStream(StreamPtr, const PlayOptions&) {
+    return 0;
+}
 Voice tone(float, uint32_t, Wave, int) {
     return 0;
 }
 bool setFreq(Voice, float) {
     return false;
+}
+void setPaused(Voice, bool) {
+}
+bool paused(Voice) {
+    return false;
+}
+void setVoiceVolume(Voice, int) {
+}
+float position(Voice) {
+    return 0;
+}
+float duration(Voice) {
+    return 0;
+}
+int scope(int16_t*, int) {
+    return 0;
 }
 void stop(Voice) {
 }
@@ -403,6 +738,21 @@ void setRoute(bool) {
 
 #endif
 
+Voice playFile(const std::string& path, const PlayOptions& o, std::string* error) {
+    if (!available()) {
+        if (error)
+            *error = "no audio output";
+        return 0;
+    }
+    StreamPtr s = openStream(path, error);
+    if (!s)
+        return 0;
+    const Voice v = playStream(std::move(s), o);
+    if (!v && error)
+        *error = "out of memory";
+    return v;
+}
+
 // --- WAV (працює й без звуку: файл можна завантажити, просто не буде де грати)
 namespace {
 uint32_t le32(const uint8_t* p) {
@@ -411,7 +761,118 @@ uint32_t le32(const uint8_t* p) {
 uint16_t le16(const uint8_t* p) {
     return uint16_t(p[0] | (p[1] << 8));
 }
+
+struct WavInfo {
+    uint16_t channels = 0, bits = 0;
+    uint32_t rate = 0, frames = 0;
+};
+
+// Розбирає заголовок; файл лишається на початку даних. nullptr — успіх, інакше текст помилки
+const char* wavHeader(FILE* f, WavInfo& w) {
+    uint8_t h[12];
+    if (fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4))
+        return "not a WAV file";
+    uint16_t format = 0;
+    for (;;) {
+        uint8_t c[8];
+        if (fread(c, 1, 8, f) != 8)
+            return "no data chunk";
+        const uint32_t size = le32(c + 4);
+        if (!memcmp(c, "fmt ", 4)) {
+            uint8_t fmt[40] = {};
+            const size_t n = size < sizeof(fmt) ? size : sizeof(fmt);
+            if (n < 16 || fread(fmt, 1, n, f) != n)
+                return "bad fmt chunk";
+            format = le16(fmt);
+            w.channels = le16(fmt + 2);
+            w.rate = le32(fmt + 4);
+            w.bits = le16(fmt + 14);
+            if (format == 0xFFFE && n >= 26) // WAVE_FORMAT_EXTENSIBLE: справжній формат — у SubFormat
+                format = le16(fmt + 24);
+            if (size > n)
+                fseek(f, long(size - n + (size & 1)), SEEK_CUR);
+            else if (size & 1)
+                fseek(f, 1, SEEK_CUR);
+            continue;
+        }
+        if (memcmp(c, "data", 4)) {
+            fseek(f, long(size + (size & 1)), SEEK_CUR);
+            continue;
+        }
+        if (format != 1 || (w.bits != 8 && w.bits != 16) || w.channels < 1 || w.channels > 2 || !w.rate)
+            return "only PCM 8/16 bit mono/stereo";
+        w.frames = size / (w.bits / 8 * w.channels);
+        return w.frames ? nullptr : "empty";
+    }
+}
+
+class WavStream : public Stream {
+public:
+    WavStream(FILE* f, const WavInfo& w) : f(f), w(w), start(ftell(f)) {
+    }
+    ~WavStream() override {
+        fclose(f);
+    }
+    uint32_t rate() const override {
+        return w.rate;
+    }
+    float duration() const override {
+        return float(w.frames) / float(w.rate);
+    }
+    bool rewind() override {
+        pos = 0;
+        return fseek(f, start, SEEK_SET) == 0;
+    }
+    size_t read(int16_t* lr, size_t frames) override {
+        if (frames > w.frames - pos)
+            frames = w.frames - pos;
+        if (!frames)
+            return 0;
+        const size_t bpf = size_t(w.bits / 8 * w.channels);
+        // Сирі дані читаємо в кінець того ж буфера (вони не більші за стерео 16 біт) і розгортаємо вперед
+        uint8_t* raw = reinterpret_cast<uint8_t*>(lr) + frames * 4 - frames * bpf;
+        frames = fread(raw, bpf, frames, f);
+        for (size_t i = 0; i < frames; i++) {
+            const uint8_t* p = raw + i * bpf;
+            int16_t l, r;
+            if (w.bits == 16) {
+                l = int16_t(le16(p));
+                r = w.channels == 2 ? int16_t(le16(p + 2)) : l;
+            } else {
+                l = int16_t((int(p[0]) - 128) << 8);
+                r = w.channels == 2 ? int16_t((int(p[1]) - 128) << 8) : l;
+            }
+            lr[i * 2] = l;
+            lr[i * 2 + 1] = r;
+        }
+        pos += uint32_t(frames);
+        return frames;
+    }
+
+private:
+    FILE* f;
+    WavInfo w;
+    long start;
+    uint32_t pos = 0;
+};
 } // namespace
+
+StreamPtr openWavStream(const std::string& path, std::string* error) {
+    FILE* f = fs::open(path, "rb");
+    if (!f) {
+        if (error)
+            *error = "can't open";
+        return nullptr;
+    }
+    WavInfo w;
+    if (const char* e = wavHeader(f, w)) {
+        fclose(f);
+        if (error)
+            *error = e;
+        return nullptr;
+    }
+    return StreamPtr(new WavStream(f, w));
+}
 
 SoundPtr loadWav(const std::string& path, std::string* error) {
     auto fail = [&](const char* why) {
@@ -428,63 +889,29 @@ SoundPtr loadWav(const std::string& path, std::string* error) {
             fclose(f);
         }
     } closer{f};
-    uint8_t h[12];
-    if (fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4))
-        return fail("not a WAV file");
-    uint16_t format = 0, channels = 0, bits = 0;
-    uint32_t rate = 0;
-    for (;;) {
-        uint8_t c[8];
-        if (fread(c, 1, 8, f) != 8)
-            return fail("no data chunk");
-        const uint32_t size = le32(c + 4);
-        if (!memcmp(c, "fmt ", 4)) {
-            uint8_t fmt[40] = {};
-            const size_t n = size < sizeof(fmt) ? size : sizeof(fmt);
-            if (n < 16 || fread(fmt, 1, n, f) != n)
-                return fail("bad fmt chunk");
-            format = le16(fmt);
-            channels = le16(fmt + 2);
-            rate = le32(fmt + 4);
-            bits = le16(fmt + 14);
-            if (format == 0xFFFE && n >= 26) // WAVE_FORMAT_EXTENSIBLE: справжній формат — у SubFormat
-                format = le16(fmt + 24);
-            if (size > n)
-                fseek(f, long(size - n + (size & 1)), SEEK_CUR);
-            else if (size & 1)
-                fseek(f, 1, SEEK_CUR);
-            continue;
-        }
-        if (memcmp(c, "data", 4)) {
-            fseek(f, long(size + (size & 1)), SEEK_CUR);
-            continue;
-        }
-        if (format != 1 || (bits != 8 && bits != 16) || channels < 1 || channels > 2 || !rate)
-            return fail("only PCM 8/16 bit mono/stereo");
-        const uint32_t bytesPer = bits / 8 * channels;
-        const uint32_t frames = size / bytesPer;
-        if (!frames)
-            return fail("empty");
-        auto s = std::make_shared<Sound>();
-        s->data = static_cast<int16_t*>(os::reallocLarge(nullptr, size_t(frames) * channels * 2));
-        if (!s->data)
-            return fail("out of memory");
-        s->frames = frames;
-        s->rate = rate;
-        s->channels = uint8_t(channels);
-        if (bits == 16) {
-            if (fread(s->data, 2 * channels, frames, f) != frames)
-                return fail("truncated");
-        } else {
-            // 8 біт — беззнакові: читаємо в кінець буфера і розгортаємо вперед
-            uint8_t* raw = reinterpret_cast<uint8_t*>(s->data) + size_t(frames) * channels;
-            if (fread(raw, channels, frames, f) != frames)
-                return fail("truncated");
-            for (uint32_t i = 0; i < frames * channels; i++)
-                s->data[i] = int16_t((int(raw[i]) - 128) << 8);
-        }
-        return s;
+    WavInfo w;
+    if (const char* e = wavHeader(f, w))
+        return fail(e);
+    const uint32_t frames = w.frames, channels = w.channels;
+    auto s = std::make_shared<Sound>();
+    s->data = static_cast<int16_t*>(os::reallocLarge(nullptr, size_t(frames) * channels * 2));
+    if (!s->data)
+        return fail("out of memory");
+    s->frames = frames;
+    s->rate = w.rate;
+    s->channels = uint8_t(channels);
+    if (w.bits == 16) {
+        if (fread(s->data, 2 * channels, frames, f) != frames)
+            return fail("truncated");
+    } else {
+        // 8 біт — беззнакові: читаємо в кінець буфера і розгортаємо вперед
+        uint8_t* raw = reinterpret_cast<uint8_t*>(s->data) + size_t(frames) * channels;
+        if (fread(raw, channels, frames, f) != frames)
+            return fail("truncated");
+        for (uint32_t i = 0; i < frames * channels; i++)
+            s->data[i] = int16_t((int(raw[i]) - 128) << 8);
     }
+    return s;
 }
 
 } // namespace audio

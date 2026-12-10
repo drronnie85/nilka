@@ -3,9 +3,12 @@
 #include <ctype.h>
 #include <string.h>
 
+#include "apps/imageviewer/imageviewer.h"
 #include "apps/luarunner/luarunner.h"
+#include "apps/madplayer/madplayer.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
+#include "system/imagecodec.h"
 #include "system/menuapp.h"
 #include "system/ui.h"
 
@@ -22,7 +25,7 @@ const char* iconFor(const fs::Entry& e) {
         c = char(tolower(uint8_t(c)));
     if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "bmp" || ext == "gif")
         return LV_SYMBOL_IMAGE;
-    if (ext == "mp3" || ext == "wav" || ext == "ogg" || ext == "mod" || ext == "flac")
+    if (ext == "mp3" || ext == "wav" || ext == "ogg" || ext == "mod" || ext == "flac" || ext == "mid" || ext == "midi")
         return LV_SYMBOL_AUDIO;
     if (ext == "lua")
         return LV_SYMBOL_PLAY;
@@ -200,6 +203,26 @@ void FileManagerApp::buildDir() {
     });
 }
 
+// Плеєр / переглядач зі списком сусідніх файлів того ж роду (гортати в папці)
+void FileManagerApp::openMedia(int i, bool image) {
+    std::vector<std::string> files;
+    int index = 0;
+    for (int k = 0; k < int(entries.size()); k++) {
+        if (entries[k].dir)
+            continue;
+        const std::string p = fs::join(path, entries[k].name);
+        if (image ? !ui::image::isImagePath(p) : !nilka::audio::isAudioPath(p))
+            continue;
+        if (k == i)
+            index = int(files.size());
+        files.push_back(p);
+    }
+    if (image)
+        ui::AppManager::open(new ImageViewerApp(std::move(files), index));
+    else
+        ui::AppManager::open(new MadPlayerApp(std::move(files), index));
+}
+
 void FileManagerApp::openEntry(int i, bool details) {
     if (i < 0 || i >= int(entries.size()))
         return;
@@ -208,6 +231,10 @@ void FileManagerApp::openEntry(int i, bool details) {
         ui::AppManager::open(new FileManagerApp(p));
     else if (!details && isLua(entries[i].name))
         ui::AppManager::open(new LuaRunnerApp(p));
+    else if (!details && nilka::audio::isAudioPath(p))
+        openMedia(i, false);
+    else if (!details && ui::image::isImagePath(p))
+        openMedia(i, true);
     else
         ui::AppManager::open(new DetailsApp(p));
 }

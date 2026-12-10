@@ -1,7 +1,11 @@
 #include "feedback.h"
 
+#include <atomic>
+
 #include <lvgl.h>
 #include <nilka.h>
+
+#include "ui.h"
 
 namespace ui {
 namespace feedback {
@@ -9,11 +13,25 @@ namespace feedback {
 namespace {
 const char* NS = "sound";
 bool vibroOn = true;
+// Гучність крутять енкодером: запис у NVS на кожен крок зупиняв кеш flash (обидва ядра) — звук «квакав», UI підвисав.
+// Тому зберігаємо із затримкою, раз після останньої зміни.
+constexpr uint32_t SAVE_DELAY_MS = 1000;
+std::atomic<uint32_t> volChangedAt{0};
+std::atomic<bool> volDirty{false};
+
+void saveTimer(lv_timer_t*) {
+    if (volDirty && nilka::os::millis() - volChangedAt > SAVE_DELAY_MS) {
+        volDirty = false;
+        nilka::prefs::putInt(NS, "vol", nilka::audio::volume());
+    }
+}
 } // namespace
 
 void begin() {
     nilka::audio::setVolume(nilka::prefs::getInt(NS, "vol", 70));
     vibroOn = nilka::prefs::getInt(NS, "vibro", 1) != 0;
+    ui::Lock l;
+    lv_timer_create(saveTimer, 300, nullptr);
 }
 
 int volume() {
@@ -22,7 +40,8 @@ int volume() {
 
 void setVolume(int v) {
     nilka::audio::setVolume(v);
-    nilka::prefs::putInt(NS, "vol", nilka::audio::volume());
+    volChangedAt = nilka::os::millis();
+    volDirty = true;
 }
 
 bool vibro() {

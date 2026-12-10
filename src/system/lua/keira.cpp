@@ -112,8 +112,12 @@ m.avg = m.avg or function(t) return #t > 0 and m.sum(t) / #t or 0 end
 audio.set_volume = function(g) audio.volume(math.floor(g * 100 + 0.5)) end
 audio.get_volume = function() return audio.volume() / 100 end
 audio.is_playing = function() return audio.playing() end
-audio.pause = function() end
-audio.resume = function() end
+-- Keira: pause()/resume() без аргументів (усе, що грає) — ігноруємо; з голосом — як у nilka
+do
+  local pause = audio.pause
+  audio.pause = function(v, p) if v then pause(v, p) end end
+  audio.resume = function(v) if v then pause(v, false) end end
+end
 )lua";
 
 } // namespace

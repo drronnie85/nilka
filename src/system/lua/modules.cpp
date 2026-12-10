@@ -50,6 +50,24 @@ int sys_millis(lua_State* L) {
     return 1;
 }
 
+// sys.log(...) — у системний лог (Serial / консоль симулятора), одразу, без консолі застосунку; аргументи як у print
+int sys_log(lua_State* L) {
+    const int n = lua_gettop(L);
+    luaL_Buffer b;
+    luaL_buffinit(L, &b);
+    luaL_addstring(&b, "[lua] ");
+    for (int i = 1; i <= n; i++) {
+        if (i > 1)
+            luaL_addchar(&b, '\t');
+        luaL_tolstring(L, i, nullptr);
+        luaL_addvalue(&b);
+    }
+    luaL_addchar(&b, '\n');
+    luaL_pushresult(&b);
+    nilka::os::log("%s", lua_tostring(L, -1));
+    return 0;
+}
+
 int sys_sleep(lua_State* L) {
     const lua_Integer ms = luaL_checkinteger(L, 1);
     sleep(L, ms > 0 ? uint32_t(ms) : 0);
@@ -485,6 +503,7 @@ void openModules(lua_State* L) {
     static const luaL_Reg sys[] = {
         {"millis", sys_millis},
         {"sleep", sys_sleep},
+        {"log", sys_log},
         {"version", sys_version},
         {"board", sys_board},
         {"info", sys_info},

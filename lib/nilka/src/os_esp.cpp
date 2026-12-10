@@ -73,6 +73,10 @@ void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int 
     }
 }
 
+uint32_t stackFree() {
+    return uint32_t(uxTaskGetStackHighWaterMark(nullptr));
+}
+
 RecursiveMutex::RecursiveMutex() : h(xSemaphoreCreateRecursiveMutex()) {
 }
 RecursiveMutex::~RecursiveMutex() {

@@ -1,7 +1,8 @@
 #pragma once
 // Звук: I2S-вихід (ЦАП/підсилювач) з мікшером на кілька голосів.
 // Плата вмикає його NILKA_HAS_AUDIO і пінами NILKA_I2S_*; без нього available() == false, решта — no-op.
-// Вихід — 44100 Гц стерео 16 біт. Голоси: звуки (PCM з WAV, у PSRAM) і тони (генератор хвиль).
+// Вихід — 44100 Гц стерео 16 біт. Голоси: звуки (PCM, цілком у PSRAM), потоки (декодуються на льоту окремим таском
+// "audio feed" у кільцевий буфер — музика: MP3, MOD, MIDI, довгі WAV) і тони (генератор хвиль).
 // Потокобезпечно: викликати можна з будь-якого таску.
 #include <cstdint>
 #include <memory>
@@ -44,12 +45,50 @@ void setVolume(int v);
 
 // WAV: PCM 8/16 біт, моно/стерео, будь-яка частота (перераховується при відтворенні)
 SoundPtr loadWav(const std::string& path, std::string* error = nullptr);
+// Будь-який підтримуваний формат, декодований цілком (для коротких звуків; не довше LOAD_MAX_SECONDS)
+constexpr int LOAD_MAX_SECONDS = 20;
+SoundPtr load(const std::string& path, std::string* error = nullptr);
+
+// Потокове джерело (декодер). read() викликається з таску "audio feed" (може читати файл).
+class Stream {
+public:
+    virtual ~Stream() = default;
+    virtual uint32_t rate() const = 0;
+    virtual size_t read(int16_t* lr, size_t frames) = 0; // стерео; 0 — кінець
+    virtual bool rewind() {
+        return false;
+    }
+    virtual float duration() const { // с; 0 — невідомо
+        return 0;
+    }
+    virtual std::string title() const {
+        return "";
+    }
+};
+using StreamPtr = std::unique_ptr<Stream>;
+
+// За розширенням: .wav .mp3 .mod .mid/.midi
+StreamPtr openStream(const std::string& path, std::string* error = nullptr);
+bool isAudioPath(const std::string& path);
+StreamPtr openWavStream(const std::string& path, std::string* error);
+StreamPtr openMp3Stream(const std::string& path, std::string* error);
+StreamPtr openModStream(const std::string& path, std::string* error);
+StreamPtr openMidiStream(const std::string& path, std::string* error);
 
 Voice play(const SoundPtr& s, const PlayOptions& o = {});
 // ms == 0 — доки не зупинять
 Voice tone(float freq, uint32_t ms, Wave w = Wave::Square, int volume = 50);
 // Змінити частоту тону, що грає (без клацання); false — голос уже не грає
 bool setFreq(Voice v, float freq);
+Voice playStream(StreamPtr s, const PlayOptions& o = {});
+Voice playFile(const std::string& path, const PlayOptions& o = {}, std::string* error = nullptr); // openStream + playStream
+void setPaused(Voice v, bool paused);
+bool paused(Voice v);
+void setVoiceVolume(Voice v, int volume);
+float position(Voice v); // с від початку (потоки; для звуків — теж)
+float duration(Voice v); // с; 0 — невідомо
+// Останні n семплів виходу (моно, після гучності) — для осцилографа; повертає скільки скопійовано
+int scope(int16_t* out, int n);
 void stop(Voice v);
 void stopAll();
 bool playing(Voice v);

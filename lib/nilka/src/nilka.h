@@ -30,6 +30,6 @@ extern Input input;
 
 // Ініціалізує все залізо. maxTransferBytes — найбільша SPI-транзакція. Апаратна межа GPSPI на ESP32-S3 — 32 КБ
 // (лічильник бітів 18-розрядний); більші передачі (кадр у ui::pushFrame) esp_lcd ділить сам, тримаючи CS.
-void begin(size_t maxTransferBytes = NILKA_DISPLAY_WIDTH * 40 * 2);
+void begin(size_t maxTransferBytes = (NILKA_DISPLAY_WIDTH > NILKA_DISPLAY_HEIGHT ? NILKA_DISPLAY_WIDTH : NILKA_DISPLAY_HEIGHT) * 40 * 2);
 
 } // namespace nilka

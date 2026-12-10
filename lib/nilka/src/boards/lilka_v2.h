@@ -9,6 +9,7 @@
 #define NILKA_DISPLAY_WIDTH  280
 #define NILKA_DISPLAY_HEIGHT 240
 #define NILKA_DISPLAY_ROUND  0
+#define NILKA_DISPLAY_CORNER 40 // радіус скруглених кутів панелі, px (статусбар відступає)
 
 #define NILKA_LCD_SCK        18
 #define NILKA_LCD_MOSI       17
@@ -17,13 +18,15 @@
 #define NILKA_LCD_DC         15
 #define NILKA_LCD_RST        -1
 #define NILKA_LCD_BL         -1 // підсвітка не керується
+// Живлення периферії (дисплей тощо): 1 — увімкнено, 0 — сон (LILKA_SLEEP у lilka-sdk)
+#define NILKA_POWER_EN       46
 #define NILKA_LCD_FREQ_HZ    (80 * 1000 * 1000)
 #define NILKA_LCD_SPI_MODE   3
-// Видима частина панелі в пам'яті контролера (240x320): зсув 20 рядків, у ландшафті — по X
-#define NILKA_LCD_X_OFFSET 20
-#define NILKA_LCD_Y_OFFSET 0
-// MADCTL: MY | MV (= rotation 3 в Arduino_GFX)
-#define NILKA_LCD_MADCTL 0xA0
+// Повороти 0..3 (x90°): MADCTL і зсув видимої частини панелі в пам'яті контролера (240x320, зсув 20 рядків —
+// у ландшафті по X). Поворот 0 — MY | MV (= rotation 3 в Arduino_GFX), далі за годинниковою.
+#define NILKA_LCD_MADCTL_ROT {0xA0, 0x00, 0x60, 0xC0}
+#define NILKA_LCD_XOFF_ROT   {20, 0, 20, 0}
+#define NILKA_LCD_YOFF_ROT   {0, 20, 0, 20}
 
 // Ввід: тільки кнопки (натиснута = LOW)
 #define NILKA_HAS_KEYS    1

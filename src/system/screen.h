@@ -24,5 +24,6 @@ struct Screen {
 };
 
 const Screen& screen();
+void refreshScreen(); // після зміни розмірів (поворот)
 
 } // namespace ui
