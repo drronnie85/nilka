@@ -6,6 +6,7 @@
 #include "apps/imageviewer/imageviewer.h"
 #include "apps/luarunner/luarunner.h"
 #include "apps/madplayer/madplayer.h"
+#include "apps/usbdrive/usbdriveapp.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/imagecodec.h"
@@ -149,7 +150,7 @@ void FileManagerApp::buildRoot() {
     for (const Root& r : roots) {
         std::string text = r.name;
         if (!fs::mounted(r.path))
-            text += ": none";
+            text += "\tnone";
         const char* p = r.path;
         menu->add(r.icon, text.c_str(), [this, p] {
             if (!fs::mounted(p) && !(strcmp(p, fs::SD) == 0 && fs::mountSd())) {
@@ -161,6 +162,11 @@ void FileManagerApp::buildRoot() {
             ui::AppManager::open(new FileManagerApp(p));
         });
     }
+    // SD як флешка для ПК (лише якщо плата вміє і картка є)
+    if (nilka::usbdrive::available())
+        menu->add(LV_SYMBOL_USB, "USB drive", [] {
+            ui::AppManager::open(new UsbDriveApp());
+        });
 }
 
 // Властивості тому (Flash / SD): обсяг, зайнято, вільно
@@ -172,9 +178,9 @@ void FileManagerApp::openVolumeInfo(int i) {
     auto* app = new ui::MenuApp(names[i]);
     fs::Info inf;
     if (fs::info(paths[i], inf)) {
-        app->add(LV_SYMBOL_DRIVE, "Total: " + fs::formatSize(inf.total));
-        app->add(LV_SYMBOL_FILE, "Used: " + fs::formatSize(inf.used));
-        app->add(LV_SYMBOL_OK, "Free: " + fs::formatSize(inf.total - inf.used));
+        app->add(LV_SYMBOL_DRIVE, "Total\t" + fs::formatSize(inf.total));
+        app->add(LV_SYMBOL_FILE, "Used\t" + fs::formatSize(inf.used));
+        app->add(LV_SYMBOL_OK, "Free\t" + fs::formatSize(inf.total - inf.used));
     } else {
         app->add(LV_SYMBOL_WARNING, fs::mounted(paths[i]) ? "No info" : "Not mounted");
     }

@@ -26,6 +26,43 @@ namespace {
 
 bool flashOk = false;
 sdmmc_card_t* card = nullptr;
+sdmmc_card_t rawCard; // режим USB-флешки
+bool raw = false;
+
+#if NILKA_SD_MMC
+sdmmc_host_t sdHost() {
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
+    return host;
+}
+
+sdmmc_slot_config_t sdSlot() {
+    sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
+    slot.width = 4;
+    slot.clk = gpio_num_t(NILKA_SD_CLK);
+    slot.cmd = gpio_num_t(NILKA_SD_CMD);
+    slot.d0 = gpio_num_t(NILKA_SD_D0);
+    slot.d1 = gpio_num_t(NILKA_SD_D1);
+    slot.d2 = gpio_num_t(NILKA_SD_D2);
+    slot.d3 = gpio_num_t(NILKA_SD_D3);
+    slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+    return slot;
+}
+#elif NILKA_SD_SPI
+// Шину SPI2 вже ініціалізував дисплей — лише додаємо пристрій
+sdmmc_host_t sdHost() {
+    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+    host.slot = SPI2_HOST;
+    return host;
+}
+
+sdspi_device_config_t sdDevice() {
+    sdspi_device_config_t dev = SDSPI_DEVICE_CONFIG_DEFAULT();
+    dev.host_id = SPI2_HOST;
+    dev.gpio_cs = gpio_num_t(NILKA_SDCARD_CS);
+    return dev;
+}
+#endif
 
 os::RecursiveMutex& mtx() {
     static os::RecursiveMutex m;
@@ -56,32 +93,20 @@ bool mountSd() {
     Guard g;
     if (card)
         return true;
+    if (raw)
+        return false; // картка віддана USB
 #if NILKA_SD_MMC || NILKA_SD_SPI
     esp_vfs_fat_sdmmc_mount_config_t mcfg = {};
     mcfg.format_if_mount_failed = false;
     mcfg.max_files = 8;
     mcfg.allocation_unit_size = 16 * 1024;
     esp_err_t err;
+    sdmmc_host_t host = sdHost();
 #if NILKA_SD_MMC
-    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
-    host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
-    sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
-    slot.width = 4;
-    slot.clk = gpio_num_t(NILKA_SD_CLK);
-    slot.cmd = gpio_num_t(NILKA_SD_CMD);
-    slot.d0 = gpio_num_t(NILKA_SD_D0);
-    slot.d1 = gpio_num_t(NILKA_SD_D1);
-    slot.d2 = gpio_num_t(NILKA_SD_D2);
-    slot.d3 = gpio_num_t(NILKA_SD_D3);
-    slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+    sdmmc_slot_config_t slot = sdSlot();
     err = esp_vfs_fat_sdmmc_mount(SD, &host, &slot, &mcfg, &card);
 #else
-    // Шину SPI2 вже ініціалізував дисплей — лише додаємо пристрій
-    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-    host.slot = SPI2_HOST;
-    sdspi_device_config_t dev = SDSPI_DEVICE_CONFIG_DEFAULT();
-    dev.host_id = SPI2_HOST;
-    dev.gpio_cs = gpio_num_t(NILKA_SDCARD_CS);
+    sdspi_device_config_t dev = sdDevice();
     err = esp_vfs_fat_sdspi_mount(SD, &host, &dev, &mcfg, &card);
 #endif
     if (err != ESP_OK) {
@@ -102,6 +127,57 @@ void unmountSd() {
         return;
     esp_vfs_fat_sdcard_unmount(SD, card);
     card = nullptr;
+}
+
+bool sdRawOpen() {
+    Guard g;
+    if (raw)
+        return true;
+#if NILKA_SD_MMC || NILKA_SD_SPI
+    unmountSd(); // FAT і драйвер хоста — геть; далі сирий доступ
+    sdmmc_host_t host = sdHost();
+    esp_err_t err;
+#if NILKA_SD_MMC
+    sdmmc_slot_config_t slot = sdSlot();
+    err = sdmmc_host_init();
+    if (err == ESP_OK)
+        err = sdmmc_host_init_slot(host.slot, &slot);
+#else
+    sdspi_device_config_t dev = sdDevice();
+    sdspi_dev_handle_t h = 0;
+    err = sdspi_host_init();
+    if (err == ESP_OK || err == ESP_ERR_INVALID_STATE)
+        err = sdspi_host_init_device(&dev, &h);
+    host.slot = h;
+#endif
+    if (err == ESP_OK)
+        err = sdmmc_card_init(&host, &rawCard);
+    if (err != ESP_OK) {
+        os::log("[fs] sd raw: %s\n", esp_err_to_name(err));
+        return false;
+    }
+    raw = true;
+    os::log("[fs] sd raw: %u sectors x %u\n", unsigned(rawCard.csd.capacity), unsigned(rawCard.csd.sector_size));
+    return true;
+#else
+    return false;
+#endif
+}
+
+uint32_t sdSectors() {
+    return raw ? uint32_t(rawCard.csd.capacity) : 0;
+}
+
+uint32_t sdSectorSize() {
+    return raw ? uint32_t(rawCard.csd.sector_size) : 0;
+}
+
+bool sdRead(void* buf, uint32_t sector, uint32_t count) {
+    return raw && sdmmc_read_sectors(&rawCard, buf, sector, count) == ESP_OK;
+}
+
+bool sdWrite(const void* buf, uint32_t sector, uint32_t count) {
+    return raw && sdmmc_write_sectors(&rawCard, buf, sector, count) == ESP_OK;
 }
 
 bool mounted(const char* root) {

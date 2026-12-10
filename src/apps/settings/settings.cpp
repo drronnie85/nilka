@@ -24,7 +24,7 @@ ui::App* makeDisplayMenu() {
     app->add(LV_SYMBOL_LIST, "Status bar", ui::MenuApp::opener<StatusBarConfigApp>());
     // Поворот: тап — наступні 90°
     auto label = [] {
-        return "Rotation: " + std::to_string(ui::rotation() * 90) + "\xC2\xB0";
+        return "Rotation\t" + std::to_string(ui::rotation() * 90) + "\xC2\xB0";
     };
     app->add(LV_SYMBOL_REFRESH, label(), [app, label] {
         ui::setRotation((ui::rotation() + 1) % 4);

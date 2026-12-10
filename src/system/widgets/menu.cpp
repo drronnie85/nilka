@@ -309,6 +309,10 @@ void Menu::createItemRect(Item& it) {
 
     it.iconLbl = lv_label_create(it.obj);
     it.textLbl = lv_label_create(it.obj);
+    it.valueLbl = lv_label_create(it.obj);
+    lv_obj_set_flex_grow(it.valueLbl, 1); // решта рядка, текст — праворуч
+    lv_obj_set_style_text_align(it.valueLbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_opa(it.valueLbl, LV_OPA_70, 0);
     refreshItem(it);
 }
 
@@ -350,8 +354,27 @@ void Menu::refreshItem(Item& it) {
     } else {
         lv_obj_add_flag(it.iconLbl, LV_OBJ_FLAG_HIDDEN);
     }
-    setLabelText(it.textLbl, it.text.c_str());
-    fitLabel(it.textLbl, it.text.c_str(), avail, !items.empty() && &it == &items[sel]);
+    // "назва\tзначення": список — значення окремою міткою праворуч, круглий — "назва: значення"
+    std::string name = it.text;
+    const size_t tab = name.find('\t');
+    std::string value;
+    if (tab != std::string::npos) {
+        value = name.substr(tab + 1);
+        name.resize(tab);
+        if (round)
+            name += ": " + value;
+    }
+    if (it.valueLbl) {
+        if (value.empty()) {
+            lv_obj_add_flag(it.valueLbl, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            setLabelText(it.valueLbl, value.c_str());
+            lv_obj_remove_flag(it.valueLbl, LV_OBJ_FLAG_HIDDEN);
+            avail -= textWidth(it.valueLbl, value.c_str()) + gap;
+        }
+    }
+    setLabelText(it.textLbl, name.c_str());
+    fitLabel(it.textLbl, name.c_str(), avail, !items.empty() && &it == &items[sel]);
     // Без тексту — ховаємо мітку, щоб відступ між іконкою і текстом не зсував іконку з центру
     if (it.text.empty())
         lv_obj_add_flag(it.textLbl, LV_OBJ_FLAG_HIDDEN);
@@ -407,6 +430,19 @@ void Menu::setCallback(int index, Callback onActivate) {
     index += off();
     if (index >= off() && index < int(items.size()))
         items[index].cb = std::move(onActivate);
+}
+
+void Menu::remove(int index) {
+    index += off();
+    if (index < off() || index >= int(items.size()))
+        return;
+    lv_anim_delete(this, animExec);
+    lv_obj_delete(items[index].obj);
+    items.erase(items.begin() + index);
+    marquee = -1;
+    if (round && items.size() <= 1)
+        lv_obj_add_flag(indicator, LV_OBJ_FLAG_HIDDEN);
+    selectAt(sel > index ? sel - 1 : sel, false);
 }
 
 void Menu::clear() {

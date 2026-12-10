@@ -1,5 +1,7 @@
 #include "runtime.h"
 
+#include <string.h>
+
 #include <nilka.h>
 
 #include <lua.hpp>
@@ -244,9 +246,11 @@ read_state = function(path)
   return nil
 end
 
+-- Як у Keira: немає файлу стану — state = nil (скрипт пише state = state or {...}); зберігається, якщо став таблицею
 local function load_state(path)
   statePath = path
-  state = setmetatable(read_state(path) or {}, {__index = methods()})
+  local t = read_state(path)
+  state = t and setmetatable(t, {__index = methods()}) or nil
 end
 
 local function loop()
@@ -318,6 +322,7 @@ lua_State* open(Context* ctx) {
     openModules(L);
     openDisplay(L);
     openSound(L);
+    openComm(L);
     if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
         nilka::os::log("[lua] prelude: %s\n", lua_tostring(L, -1));
         lua_close(L);
@@ -337,7 +342,14 @@ void close(lua_State* L) {
 }
 
 std::string resolve(lua_State* L, const char* path) {
-    return shell::resolvePath(context(L)->cwd, path ? path : "");
+    std::string p = shell::resolvePath(context(L)->cwd, path ? path : "");
+    auto under = [&p](const char* root) {
+        const size_t n = strlen(root);
+        return p.compare(0, n, root) == 0 && (p.size() == n || p[n] == '/');
+    };
+    if (p != "/" && !under("/flash") && !under("/sd"))
+        p = "/sd" + p;
+    return p;
 }
 
 bool aborted(lua_State* L) {

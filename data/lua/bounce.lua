@@ -7,6 +7,7 @@ local W, H = display.width, display.height
 local balls = {}
 
 function nilka.init()
+  state = state or {}
   state.runs = (state.runs or 0) + 1
   state.best = state.best or 0
   for i = 1, 6 do

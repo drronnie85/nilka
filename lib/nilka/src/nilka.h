@@ -9,6 +9,7 @@
 #include "touch.h"
 #include "encoder.h"
 #include "filesystem.h"
+#include "http.h"
 #include "input.h"
 #include "keys.h"
 #include "net.h"
@@ -16,6 +17,8 @@
 #include "prefs.h"
 #include "sysinfo.h"
 #include "timesync.h"
+#include "uart.h"
+#include "usbdrive.h"
 #include "vibro.h"
 #include "wifi_sta.h"
 

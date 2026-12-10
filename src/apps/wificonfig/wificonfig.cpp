@@ -275,7 +275,7 @@ void WiFiConfigApp::refresh() {
     if (menu->count() == 0)
         return;
     const bool on = network::enabled();
-    menu->setText(0, on ? "WiFi: On" : "WiFi: Off");
+    menu->setText(0, on ? "WiFi\ton" : "WiFi\toff");
     if (!on)
         return;
     menu->setText(1, scanning ? "Scanning..." : "Scan");

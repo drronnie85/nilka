@@ -9,6 +9,8 @@
 #include "system/screen.h"
 #include "system/version.h"
 
+#include <nilka.h>
+
 namespace {
 
 std::string mb(uint32_t bytes) {
@@ -39,9 +41,6 @@ ui::App* makeProgram() {
     snprintf(buf, sizeof(buf), "LVGL %d.%d.%d", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
     app->add(LV_SYMBOL_IMAGE, buf);
     app->add(LV_SYMBOL_SETTINGS, compiler());
-    const uint32_t s = nilka::os::millis() / 1000;
-    snprintf(buf, sizeof(buf), "Up %uh %02um %02us", unsigned(s / 3600), unsigned(s / 60 % 60), unsigned(s % 60));
-    app->add(LV_SYMBOL_REFRESH, buf);
     return app;
 }
 
@@ -58,13 +57,11 @@ ui::App* makeBoard() {
         snprintf(buf, sizeof(buf), "%d cores", i.cores);
     app->add(LV_SYMBOL_SETTINGS, buf);
     if (i.flash)
-        app->add(LV_SYMBOL_DRIVE, "Flash " + mb(i.flash));
-    if (i.psram) {
-        snprintf(buf, sizeof(buf), "PSRAM %s, %u KB free", mb(i.psram).c_str(), unsigned(i.freePsram / 1024));
-        app->add(LV_SYMBOL_DRIVE, buf);
-    }
-    if (i.freeHeap) {
-        snprintf(buf, sizeof(buf), "RAM %u KB free", unsigned(i.freeHeap / 1024)); // внутрішня
+        app->add(LV_SYMBOL_DRIVE, "Flash\t" + mb(i.flash));
+    if (i.psram)
+        app->add(LV_SYMBOL_DRIVE, "PSRAM\t" + mb(i.psram));
+    if (const uint32_t ram = nilka::sys::totalHeap()) {
+        snprintf(buf, sizeof(buf), "RAM\t%u KB", unsigned(ram / 1024)); // внутрішня, уся купа
         app->add(LV_SYMBOL_LIST, buf);
     }
     snprintf(buf, sizeof(buf), "%dx%d%s", int(scr.w), int(scr.h), scr.round ? " round" : "");
@@ -79,7 +76,7 @@ ui::App* makeBoard() {
     app->add(LV_SYMBOL_KEYBOARD, in);
     if (!i.mac.empty())
         app->add(LV_SYMBOL_WIFI, i.mac);
-    app->add(LV_SYMBOL_REFRESH, std::string("Reset: ") + i.resetReason);
+    // app->add(LV_SYMBOL_REFRESH, std::string("Reset\t") + i.resetReason);
     return app;
 }
 
@@ -87,7 +84,7 @@ ui::App* makeBoard() {
 
 ui::App* makeAboutApp() {
     auto* app = new ui::MenuApp("About");
-    // Сторінки створюються при відкритті — аптайм і вільна пам'ять актуальні
+    // Сторінки створюються при відкритті
     app->add(LV_SYMBOL_HOME, "Program", [] {
         ui::AppManager::open(makeProgram());
     });

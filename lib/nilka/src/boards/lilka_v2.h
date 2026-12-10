@@ -39,6 +39,10 @@
 #define NILKA_SD_SPI    1
 #define NILKA_SDCARD_CS 16
 
+// UART для застосунків (Lua serial) — роз'єм розширення: RX = P4, TX = P3 (як у Keira)
+#define NILKA_EXT_UART_RX 47
+#define NILKA_EXT_UART_TX 48
+
 // Батарея: ADC через дільник 33k/100k -> Vbat = Vadc * 133 / 100
 #define NILKA_BATTERY_PIN 3
 #define NILKA_BATTERY_MUL 133

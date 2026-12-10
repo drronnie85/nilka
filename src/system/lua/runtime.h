@@ -38,7 +38,8 @@ bool runString(lua_State* L, const std::string& code, const char* chunkName = "=
 // REPL: спершу як вираз ("return ..."), результати друкуються
 void replLine(lua_State* L, const std::string& line);
 
-std::string resolve(lua_State* L, const char* path); // шлях пристрою (абсолютний)
+// Шлях пристрою (абсолютний). Абсолютний поза /flash і /sd — від кореня SD, як у Keira ("/gps/x" -> "/sd/gps/x")
+std::string resolve(lua_State* L, const char* path);
 bool aborted(lua_State* L);
 void sleep(lua_State* L, uint32_t ms); // з перевіркою переривання (кидає Lua-помилку)
 
@@ -47,5 +48,6 @@ void openDisplay(lua_State* L); // display.cpp
 void openSound(lua_State* L); // sound.cpp — audio, buzzer, vibro, notes
 void stopSound(); // sound.cpp — тиша наприкінці скрипта
 bool openKeira(lua_State* L); // keira.cpp — імена Lua API KeiraOS поверх nilka
+void openComm(lua_State* L); // comm.cpp — serial, http
 
 } // namespace luart

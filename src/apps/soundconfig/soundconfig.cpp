@@ -13,6 +13,29 @@ void testMelody() {
     using N = nilka::buzzer::Note;
     nilka::buzzer::playMelody({N{523, 8}, N{659, 8}, N{784, 8}, N{1047, 4}}, 160);
 }
+
+// Тест динаміка/навушників (audio): те саме арпеджіо синусом, ноти — з lv_timer
+void testSound() {
+    static const float NOTES[] = {523.25f, 659.25f, 783.99f, 1046.5f};
+    static int next = 0;
+    static lv_timer_t* timer = nullptr;
+    next = 0;
+    if (timer)
+        return; // уже грає
+    timer = lv_timer_create(
+        [](lv_timer_t* t) {
+            const int n = int(sizeof(NOTES) / sizeof(NOTES[0]));
+            nilka::audio::tone(NOTES[next], next == n - 1 ? 400 : 180, nilka::audio::Wave::Sine, 70);
+            if (++next >= n) {
+                lv_timer_delete(t);
+                timer = nullptr;
+            }
+        },
+        190,
+        nullptr
+    );
+    lv_timer_ready(timer);
+}
 } // namespace
 
 void SoundConfigApp::onCreate() {
@@ -42,14 +65,17 @@ void SoundConfigApp::onCreate() {
     }
     if (nilka::btaudio::available())
         menu->add(LV_SYMBOL_BLUETOOTH, "Bluetooth speaker", ui::MenuApp::opener<BtSpeakerApp>());
-    if (nilka::buzzer::available())
-        menu->add(LV_SYMBOL_AUDIO, nilka::buzzer::hardware() ? "Test buzzer" : "Test sound", testMelody);
+    // Динамік/навушники (audio) і справжній баззер — окремо; без баззера buzzer емулюється через audio
+    if (nilka::audio::available())
+        menu->add(LV_SYMBOL_AUDIO, "Test sound", testSound);
+    if (nilka::buzzer::hardware())
+        menu->add(LV_SYMBOL_BELL, "Test buzzer", testMelody);
     refresh();
 }
 
 void SoundConfigApp::refresh() {
     if (volumeItem >= 0)
-        menu->setText(volumeItem, ("Volume: " + std::to_string(ui::feedback::volume()) + "%").c_str());
+        menu->setText(volumeItem, ("Volume\t" + std::to_string(ui::feedback::volume()) + "%").c_str());
     if (vibroItem >= 0)
-        menu->setText(vibroItem, ui::feedback::vibro() ? "Vibration: on" : "Vibration: off");
+        menu->setText(vibroItem, ui::feedback::vibro() ? "Vibration\ton" : "Vibration\toff");
 }

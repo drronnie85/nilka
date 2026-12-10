@@ -21,6 +21,14 @@ void begin();
 
 bool mountSd(); // повторна спроба (картку вставили пізніше); true — змонтовано
 void unmountSd();
+
+// Посекторний доступ до SD (режим USB-флешки): sdRawOpen() відмонтовує FAT (/sd більше недоступна до перезапуску)
+// і готує картку. Секторів — sdSectors() по sdSectorSize() байт. sim — false.
+bool sdRawOpen();
+uint32_t sdSectors();
+uint32_t sdSectorSize();
+bool sdRead(void* buf, uint32_t sector, uint32_t count);
+bool sdWrite(const void* buf, uint32_t sector, uint32_t count);
 bool mounted(const char* root);
 
 struct Info {

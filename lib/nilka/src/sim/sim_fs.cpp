@@ -53,6 +53,23 @@ void unmountSd() {
     sdOn = false;
 }
 
+// Режиму USB-флешки в симуляторі немає (SD — папка на ПК)
+bool sdRawOpen() {
+    return false;
+}
+uint32_t sdSectors() {
+    return 0;
+}
+uint32_t sdSectorSize() {
+    return 0;
+}
+bool sdRead(void*, uint32_t, uint32_t) {
+    return false;
+}
+bool sdWrite(const void*, uint32_t, uint32_t) {
+    return false;
+}
+
 bool mounted(const char* root) {
     if (std::string(root) == SD)
         return sdOn;

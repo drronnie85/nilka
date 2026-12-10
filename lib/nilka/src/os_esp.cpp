@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/idf_additions.h>
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
 #include <stdarg.h>
@@ -54,6 +55,7 @@ namespace {
 struct TaskStart {
     TaskFn fn;
     void* arg;
+    bool caps; // створено з ...WithCaps — видаляти відповідно
 };
 
 // Задача FreeRTOS не може просто повернутись — видаляємо себе
@@ -61,13 +63,21 @@ void taskTrampoline(void* p) {
     TaskStart s = *static_cast<TaskStart*>(p);
     delete static_cast<TaskStart*>(p);
     s.fn(s.arg);
-    vTaskDelete(nullptr);
+    if (s.caps)
+        vTaskDeleteWithCaps(nullptr);
+    else
+        vTaskDelete(nullptr);
 }
 } // namespace
 
-void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core) {
-    auto* s = new TaskStart{fn, arg};
-    if (xTaskCreatePinnedToCore(taskTrampoline, name, stackBytes, s, priority, nullptr, core < 0 ? tskNO_AFFINITY : core) != pdPASS) {
+void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack) {
+    psramStack = psramStack && heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
+    auto* s = new TaskStart{fn, arg, psramStack};
+    const BaseType_t c = core < 0 ? tskNO_AFFINITY : core;
+    const BaseType_t ok = psramStack
+        ? xTaskCreatePinnedToCoreWithCaps(taskTrampoline, name, stackBytes, s, priority, nullptr, c, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+        : xTaskCreatePinnedToCore(taskTrampoline, name, stackBytes, s, priority, nullptr, c);
+    if (ok != pdPASS) {
         log("[os] can't start task %s\n", name);
         delete s;
     }

@@ -2,6 +2,8 @@
 
 #include <atomic>
 
+#include <nilka.h>
+
 #include "system/lua/runtime.h"
 
 namespace {
@@ -39,6 +41,9 @@ struct LuaRun {
         std::shared_ptr<LuaRun> r = *holder;
         delete holder;
 
+        // Пам'ять до/після — у Serial (шукати витоки: різниця має бути ~0 після закриття полотна)
+        const uint32_t ram0 = nilka::sys::freeHeap(), ps0 = nilka::sys::freePsram();
+        nilka::os::log("[lua] start %s: RAM %u KB, PSRAM %u KB free\n", r->path.c_str(), unsigned(ram0 / 1024), unsigned(ps0 / 1024));
         Out out(r.get());
         luart::Context ctx;
         ctx.out = &out;
@@ -54,6 +59,9 @@ struct LuaRun {
         } else {
             out.print("out of memory\n");
         }
+        nilka::os::log("[lua] end: RAM %u KB (%+d), PSRAM %u KB (%+d)\n", unsigned(nilka::sys::freeHeap() / 1024),
+                       int(nilka::sys::freeHeap() / 1024) - int(ram0 / 1024), unsigned(nilka::sys::freePsram() / 1024),
+                       int(nilka::sys::freePsram() / 1024) - int(ps0 / 1024));
         r->finished = true;
     }
 };

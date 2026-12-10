@@ -41,7 +41,7 @@ void BtSpeakerApp::rebuild() {
         return;
     }
     // Стан поточної колонки і явна дія: відключитись (звук — у навушники) / підключитись знову
-    const std::string status = peer.empty() ? std::string("No speaker") : bt::peerName() + ": " + bt::stateName(st);
+    const std::string status = peer.empty() ? std::string("No speaker") : bt::peerName() + "\t" + bt::stateName(st);
     menu->add(st == bt::State::Streaming ? LV_SYMBOL_VOLUME_MAX : LV_SYMBOL_BLUETOOTH, status.c_str());
     if (st != bt::State::Idle)
         menu->add(LV_SYMBOL_CLOSE, "Disconnect", [] {

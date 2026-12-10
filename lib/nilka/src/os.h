@@ -22,7 +22,9 @@ void freeFrame(void* p);
 
 using TaskFn = void (*)(void*);
 // core: -1 — будь-яке ядро. fn може повернутись — таск завершиться сам.
-void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core);
+// psramStack — стек у PSRAM (береже внутрішню RAM); НЕ для тасків, що пишуть у flash (LittleFS, NVS):
+// з вимкненим кешем flash стек у PSRAM недоступний.
+void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack = false);
 // Мінімальний запас стеку поточного таску за весь час (байти); 0 — невідомо (sim)
 uint32_t stackFree();
 

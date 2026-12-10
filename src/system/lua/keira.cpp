@@ -8,6 +8,8 @@
 //   util             — time() (секунди), sleep(s), exit(), free_ram(), total_ram()
 //   math             — clamp, lerp, map, sign, round, norm, len, dist, rotate (градуси, за годинниковою), sum, avg
 //   buzzer           — той самий, що в nilka (play, play_melody, stop), notes.*
+//   console          — print(...) -> системний лог (sys.log)
+//   serial, http     — comm.cpp (ті самі імена й поведінка, що в Keira)
 //   audio            — nilka audio + play(sound) / stop() / set_volume(0..1) / get_volume / is_playing / pause / resume
 // Кольори — 0xRRGGBB, як у nilka (color565 повертає той самий формат).
 #include <lua.hpp>
@@ -35,7 +37,7 @@ d.draw_arc = function(x, y, r1, r2, a1, a2, c) d.arc(x, y, r2, a1, a2, c, math.m
 d.fill_arc = d.draw_arc
 
 -- Текст із курсором (Adafruit GFX): y — базова лінія; шрифти Keira -> найближчий наш розмір
-local cur = {x = 0, y = 0, color = 0xFFFFFF, size = 14, scale = 1}
+local cur = {x = 0, y = 0, color = 0xFFFFFF, size = 20, scale = 1} -- у Keira за замовчуванням 10x20
 local FONTS = {["10x20"] = 20, ["9x18"] = 20, ["9x15"] = 14, ["8x13"] = 14, ["7x13"] = 14, ["6x13"] = 14,
                ["6x12"] = 14, ["5x8"] = 14, ["5x7"] = 14, ["4x6"] = 14}
 d.set_cursor = function(x, y) cur.x, cur.y = x, y end
@@ -79,6 +81,8 @@ resources = {
     f:close()
   end,
 }
+
+console = {print = function(...) sys.log(...) end}
 
 util = {
   time = function() return sys.millis() / 1000 end,

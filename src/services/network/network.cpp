@@ -102,6 +102,7 @@ void task(void*) {
         if (st == wifi::State::Connected && prev != wifi::State::Connected) {
             nilka::timesync::start(); // годинник — щойно з'явилась мережа
             ui::notify(std::string(LV_SYMBOL_WIFI " ") + wifi::ssid());
+            nilka::os::log("[mem] wifi up    RAM %u KB free\n", unsigned(nilka::sys::freeHeap() / 1024));
         }
         prev = st;
         nilka::os::sleepMs(POLL_MS);

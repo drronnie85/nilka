@@ -158,7 +158,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   тоді гра виходить сама). Демо `data/lua/input.lua`.
   Прелюдія на Lua (PRELUDE у runtime.cpp): `nilka.init/update(dt)/draw` — якщо визначені, після основного коду цикл кадрів
   (`nilka.fps` = 30; лічильник FPS — у статусбарі, `show_fps` прибрано), після draw — display.render(); `state` — з `<скрипт>.state` (Lua-таблиця
-  "return {...}"), зберігається при виході (навіть після помилки, без хука), `state.save([path])/load([path])/reset()` через метатаблицю.
+  "return {...}"; немає файлу — nil, як у Keira), зберігається при виході (навіть після помилки, без хука), `state.save([path])/load([path])/reset()` через метатаблицю.
   Перевірка прелюдії без симулятора: хостовий lua.exe з тих самих джерел (CMake, lua.c).
   Скрипти НЕ в LVGL-таску. Помилки Lua — longjmp: C++-об'єкти в обгортках лише в блоках без викликів, що кидають.
   Shell: `lua` (REPL через `Shell::mode`), `lua -e CODE`, `lua FILE ARGS`; ^C у telnet — `Shell::interrupted` (підгляд у сокет),
@@ -190,10 +190,25 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Поки Streaming — мікшер audio шле на колонку (I2S вимкнено, темп — кредити), тишу не шле. Без btbridge `available()` false.
   sim: вигаданий міст (`sim/sim_btaudio.cpp`), PCM грає на колонки ПК. UI: Settings -> Sound -> Bluetooth speaker
   (`apps/btspeaker`). На залізі НЕ перевірено.
+- `nilka::uart` (`uart.h`) — порт для застосунків: ESP UART2 (UART1 — міст BT), піни за замовч. `NILKA_EXT_UART_RX/TX`
+  (Лілка: P4=47 / P3=48, як у Keira); sim — вигаданий GPS ($GPGGA щосекунди біля Києва). `nilka::http` (`http.h`) — синхронний
+  HTTP(S): ESP esp_http_client + esp_crt_bundle (редиректи вручну), sim WinHTTP; file — у файл (папки створює, невдалий видаляє).
+  Lua (`lua/comm.cpp`): serial.* і http.execute{url, method, body, file} як у Keira; console.print -> sys.log.
+  Сумісність з Keira: абсолютні шляхи поза /flash і /sd — від кореня SD ("/gps" -> "/sd/gps"); `state` = nil, якщо файлу стану
+  немає (скрипти пишуть `state = state or {...}`); шрифт print за замовч. 20 (10x20). GPS-трекер користувача (не в репо) —
+  /sd/gps/gps_tracker.lua, тайли OSM у /sd/gps/tiles.
 - Поворот екрана: `display.setRotation(0..3)` — апаратно (MADCTL; таблиці `NILKA_LCD_MADCTL_ROT`/`XOFF`/`YOFF` у boards/*.h),
   тач — `touchToLogical` у input; width/height міняються на 90/270. `ui::setRotation` (prefs "display"/"rot", читається в
   nilka::begin до display.begin), наживо: прямокутний на 90/270 — lv_display_set_resolution + refreshScreen +
   AppManager::relayout + statusbar::resize (меню — у відсотках; поворот робиться з налаштувань, тож у стеку лише меню). Settings → Display → Rotation. sim — поворот у drawBitmap.
+- Внутрішня RAM (Лілка: старт 241 КБ, ui -77, WiFi -46): LVGL виділяє через `src/system/lvmem.cpp` (LV_STDLIB_CUSTOM ->
+  os::reallocLarge, PSRAM) — з CLIB дрібні (<4 КБ) йшли у внутрішню, меню й полотно з'їдали все (на старті Lua лишалось 1-9 КБ,
+  TLS падав abort). mbedTLS -> PSRAM (`mbedtls_platform_set_calloc_free` у http_esp). `os::startTask(..., psramStack)` —
+  стек у PSRAM (WithCaps), лише для тасків без запису у flash ("lua push"). Лог старту `[mem]` (main.cpp), Lua start/end — RAM/PSRAM.
+- Меню: значення пункту — після '\t' ("FPS\ton"): у списку окрема мітка праворуч (без двокрапки, як у Keira), на круглому "FPS: on".
+  `Menu::remove(i)`. Режими статусбару по колу off -> value -> icon.
+- `nilka::usbdrive` — SD як USB-флешка (TinyUSB MSC через USBMSC Arduino поверх `fs::sdRawOpen/sdRead/sdWrite`), Files -> USB drive
+  (`apps/usbdrive`): COM-порт зникає, вихід — Back або «витягти» на ПК -> перезапуск. Лілка — працює; Knob — не перевірено.
 - Пам'ять: telnet-таск (24 КБ) живе лише коли telnet увімкнено, "audio feed" (12 КБ) — лише поки є потоки (+3 с).
   Гучність (feedback) зберігається в NVS із затримкою 1 с — запис на кожен клац енкодера рвав звук. Статусбар: пам'ять — «RAM / PSRAM» в одному віджеті; Bluetooth (синій — колонка).
 - TextInput — fullscreen (статусбар закривав символи). На прямокутному — flex-колонка на screen(): content() виключено з розкладки
@@ -223,7 +238,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   видалити; «New folder»), `apps/wificonfig` (вкл/викл, скан, підключення, деталі/забути — довгий тап / Start), `apps/launcher` (LauncherApp — корінь, таблиця `entries` {icon, name, factory} -> Menu),
   `apps/demos/dial` (дуга на весь екран, ADV_HITTEST), `apps/demos/list` (20 пунктів),
   `apps/tests/screeninfo` (safe-рамка, події вводу).
-  Шрифти Montserrat 14/20/28/48 — лише латиниця (кирилиця — пізніше, свої шрифти).
+  Шрифти Montserrat 14/20/28/48 — свої (`src/system/fonts`, `tools/gen_fonts.sh`, lv_font_conv): латиниця, Latin-1, кирилиця
+  з Ґґ, «»—№€ і символи LVGL; ті самі імена lv_font_montserrat_N, вбудовані вимкнено в lv_conf (LV_FONT_CUSTOM_DECLARE).
+  lv_font_conv 1.5 пише LV_VERSION_CHECK(8,0,0) і cache — скрипт виправляє під LVGL 9; без стиснення.
 - `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
   на Xtensa він не потрібен, а асемблер падає на typedef із C-заголовків.
 
@@ -248,4 +265,4 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 
 ## Далі
 Адаптивні компоненти: заголовок, редактор значення (дуга / слайдер), діалог;
-налаштування (яскравість). Потім кирилиця; Lua — графіка/ввід для ігор.
+налаштування (яскравість). Переклад UI; Lua — графіка/ввід для ігор.

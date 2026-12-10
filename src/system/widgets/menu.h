@@ -10,6 +10,7 @@
 //   menu->setBack([this] { close(); });   // пункт «назад» першим (у кореневому меню — не треба)
 //   menu->add(LV_SYMBOL_SETTINGS, "Settings", [] { ... });
 //
+// Значення пункту — після '\t' у тексті ("FPS\ton"): у списку — окремо, вирівняне праворуч; на круглому — "FPS: on".
 // Індекси (add/select/selected/count/set*) — лише власні пункти; «назад» у них не входить (selected() == -1).
 //   bool onEvent(const nilka::Event& e) override { return menu->handle(e); }
 #include <lvgl.h>
@@ -36,6 +37,7 @@ public:
     void setText(int index, const char* text);
     void setIcon(int index, const char* icon); // nullptr — без іконки
     void setCallback(int index, Callback onActivate);
+    void remove(int index);
     void clear(); // прибрати всі пункти
     void select(int index, bool animate = true);
     int selected() const {
@@ -56,6 +58,7 @@ private:
         lv_obj_t* obj;
         lv_obj_t* iconLbl;
         lv_obj_t* textLbl;
+        lv_obj_t* valueLbl = nullptr; // прямокутний: значення праворуч
     };
 
     // Внутрішні індекси (з урахуванням пункту «назад»)

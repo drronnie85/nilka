@@ -5,7 +5,7 @@
 #define LV_COLOR_DEPTH 16
 
 // Пам'ять: звичайний malloc (великі блоки йдуть у PSRAM)
-#define LV_USE_STDLIB_MALLOC  LV_STDLIB_CLIB
+#define LV_USE_STDLIB_MALLOC  LV_STDLIB_CUSTOM // src/system/lvmem.cpp — у PSRAM
 #define LV_USE_STDLIB_STRING  LV_STDLIB_CLIB
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_CLIB
 
@@ -18,10 +18,14 @@
 #define LV_LOG_LEVEL LV_LOG_LEVEL_WARN
 #define LV_LOG_PRINTF 0
 
-#define LV_FONT_MONTSERRAT_14 1
-#define LV_FONT_MONTSERRAT_20 1
-#define LV_FONT_MONTSERRAT_28 1
-#define LV_FONT_MONTSERRAT_48 1
+// Вбудовані Montserrat LVGL — лише латиниця; свої з тими самими іменами (+ кирилиця): src/system/fonts, tools/gen_fonts.sh
+#define LV_FONT_MONTSERRAT_14 0
+#define LV_FONT_MONTSERRAT_20 0
+#define LV_FONT_MONTSERRAT_28 0
+#define LV_FONT_MONTSERRAT_48 0
+#define LV_FONT_CUSTOM_DECLARE \
+    LV_FONT_DECLARE(lv_font_montserrat_14) LV_FONT_DECLARE(lv_font_montserrat_20) \
+    LV_FONT_DECLARE(lv_font_montserrat_28) LV_FONT_DECLARE(lv_font_montserrat_48)
 #define LV_FONT_DEFAULT &lv_font_montserrat_20
 
 // Декодери зображень (system/imagecodec.cpp викликає їх напряму, з пам'яті)

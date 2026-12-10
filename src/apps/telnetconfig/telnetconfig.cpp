@@ -24,8 +24,7 @@ void TelnetConfigApp::onCreate() {
             telnet::setPassword(p);
         }));
     });
-    menu->add(LV_SYMBOL_WIFI, "");
-    refresh();
+    refresh(); // пункт стану (адреса / клієнт) — лише коли telnet увімкнено
     timer = lv_timer_create(
         [](lv_timer_t* t) {
             static_cast<TelnetConfigApp*>(lv_timer_get_user_data(t))->refresh();
@@ -45,7 +44,13 @@ void TelnetConfigApp::onDestroy() {
 }
 
 void TelnetConfigApp::refresh() {
-    menu->setText(ITEM_TOGGLE, telnet::enabled() ? "Telnet: On" : "Telnet: Off");
-    menu->setText(ITEM_PASSWORD, telnet::hasPassword() ? "Password: set" : "Password: none");
-    menu->setText(ITEM_STATUS, telnet::status().c_str());
+    const bool on = telnet::enabled();
+    menu->setText(ITEM_TOGGLE, on ? "Telnet\ton" : "Telnet\toff");
+    menu->setText(ITEM_PASSWORD, telnet::hasPassword() ? "Password\tset" : "Password\tnone");
+    if (on && menu->count() <= ITEM_STATUS)
+        menu->add(LV_SYMBOL_WIFI, "");
+    else if (!on && menu->count() > ITEM_STATUS)
+        menu->remove(ITEM_STATUS);
+    if (on)
+        menu->setText(ITEM_STATUS, telnet::status().c_str());
 }

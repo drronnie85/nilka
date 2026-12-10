@@ -10,15 +10,27 @@
 
 namespace {
 
+// Внутрішня RAM після кожного кроку старту (шукати, хто її з'їдає)
+void memStep(const char* step) {
+    nilka::os::log("[mem] %-10s RAM %u KB free\n", step, unsigned(nilka::sys::freeHeap() / 1024));
+}
+
 void startOs() {
+    memStep("boot");
     nilka::begin();
+    memStep("nilka");
     ui::begin();
+    memStep("ui");
     ui::feedback::begin();
+    memStep("feedback");
     network::begin();
+    memStep("network");
     telnet::begin();
+    memStep("telnet");
 
     ui::Lock l;
     ui::AppManager::start(new LauncherApp());
+    memStep("launcher");
 }
 
 } // namespace
