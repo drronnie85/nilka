@@ -45,9 +45,12 @@ lv_obj_t* root = nullptr;
 lv_obj_t* widgets[WidgetCount] = {}; // контейнер кожного системного віджета
 Gauge memGauge;
 lv_obj_t* memText = nullptr;
+// PSRAM — окремий контейнер (на круглому кожен повертається по дузі сам, інакше довгий віджет іде по хорді),
+// але режим — спільний з Memory. Прямокутний: «/» на початку контейнера PSRAM.
+lv_obj_t* psramBox = nullptr;
 Gauge psramGauge;
 lv_obj_t* psramText = nullptr;
-lv_obj_t* memSep = nullptr; // «/» між внутрішньою RAM і PSRAM
+lv_obj_t* memSep = nullptr;
 lv_obj_t* fpsText = nullptr;
 lv_obj_t* clockText = nullptr;
 lv_obj_t* bars[4] = {};
@@ -169,10 +172,10 @@ void updateMemory() {
     const Mode m = cfg.modes[Memory];
     const uint32_t ram = nilka::sys::totalHeap(), psram = nilka::sys::totalPsram();
     setShown(widgets[Memory], m != Mode::Off && ram > 0);
+    setShown(psramBox, m != Mode::Off && psram > 0);
     if (m == Mode::Off || ram == 0)
         return;
     updateMemoryPart(m, memGauge, memText, nilka::sys::freeHeap(), ram, 64, 24);
-    setShown(memSep, psram > 0);
     updateMemoryPart(m, psramGauge, psramText, nilka::sys::freePsram(), psram, 1024, 256);
 }
 
@@ -257,9 +260,14 @@ void updateBattery(bool measure) {
 // Видимі віджети групи зліва направо: системні (у порядку Widget), потім застосунків
 std::vector<lv_obj_t*> group(Align a) {
     std::vector<lv_obj_t*> v;
-    for (int w = 0; w < WidgetCount; w++)
-        if (ALIGN[w] == a && !lv_obj_has_flag(widgets[w], LV_OBJ_FLAG_HIDDEN))
+    for (int w = 0; w < WidgetCount; w++) {
+        if (ALIGN[w] != a)
+            continue;
+        if (!lv_obj_has_flag(widgets[w], LV_OBJ_FLAG_HIDDEN))
             v.push_back(widgets[w]);
+        if (w == Memory && !lv_obj_has_flag(psramBox, LV_OBJ_FLAG_HIDDEN))
+            v.push_back(psramBox); // одразу за RAM
+    }
     for (const Custom& c : customs)
         if (c.align == a && !lv_obj_has_flag(c.label, LV_OBJ_FLAG_HIDDEN))
             v.push_back(c.label);
@@ -303,18 +311,23 @@ void layoutRound() {
     placeArc(right, half + gap, r);
 }
 
+// Прямокутний: RAM і «/ PSRAM» — щільно, як один віджет
+int32_t gapAfter(const std::vector<lv_obj_t*>& g, size_t i) {
+    return g[i] == widgets[Memory] && i + 1 < g.size() && g[i + 1] == psramBox ? 3 : GAP;
+}
+
 void placeRow(const std::vector<lv_obj_t*>& g, int32_t x) {
-    for (lv_obj_t* o : g) {
-        lv_obj_align(o, LV_ALIGN_LEFT_MID, x, 0);
-        x += lv_obj_get_width(o) + GAP;
+    for (size_t i = 0; i < g.size(); i++) {
+        lv_obj_align(g[i], LV_ALIGN_LEFT_MID, x, 0);
+        x += lv_obj_get_width(g[i]) + gapAfter(g, i);
     }
 }
 
 int32_t rowWidth(const std::vector<lv_obj_t*>& g) {
     int32_t w = 0;
-    for (lv_obj_t* o : g)
-        w += lv_obj_get_width(o) + GAP;
-    return g.empty() ? 0 : w - GAP;
+    for (size_t i = 0; i < g.size(); i++)
+        w += lv_obj_get_width(g[i]) + (i + 1 < g.size() ? gapAfter(g, i) : 0);
+    return w;
 }
 
 // Відступ від бічного краю: панель зі скругленими кутами (радіус NILKA_DISPLAY_CORNER) обрізає верх смужки
@@ -399,10 +412,12 @@ void begin() {
     widgets[Memory] = box(root);
     memGauge = gauge(widgets[Memory], 18, 9, false);
     memText = label(widgets[Memory], GOOD);
-    memSep = label(widgets[Memory], lv_color_hex(0x8C96A0));
+    psramBox = box(root);
+    memSep = label(psramBox, lv_color_hex(0x8C96A0));
     lv_label_set_text(memSep, "/");
-    psramGauge = gauge(widgets[Memory], 18, 9, false);
-    psramText = label(widgets[Memory], GOOD);
+    setShown(memSep, !s.round);
+    psramGauge = gauge(psramBox, 18, 9, false);
+    psramText = label(psramBox, GOOD);
 
     widgets[Fps] = box(root);
     fpsText = label(widgets[Fps], lv_color_hex(0x60E060));
@@ -488,6 +503,7 @@ void covered(std::vector<lv_area_t>& out) {
     };
     for (lv_obj_t* w : widgets)
         add(w);
+    add(psramBox);
     for (const Custom& c : customs)
         add(c.label);
 }
