@@ -20,28 +20,14 @@ std::string mb(uint32_t bytes) {
     return buf;
 }
 
-std::string compiler() {
-    char buf[32];
-#if defined(__clang__)
-    snprintf(buf, sizeof(buf), "Clang %d.%d", __clang_major__, __clang_minor__);
-#elif defined(__GNUC__)
-    snprintf(buf, sizeof(buf), "GCC %d.%d", __GNUC__, __GNUC_MINOR__);
-#elif defined(_MSC_VER)
-    snprintf(buf, sizeof(buf), "MSVC %d", _MSC_VER);
-#else
-    snprintf(buf, sizeof(buf), "%s", ui::tr("unknown compiler"));
-#endif
-    return buf;
-}
-
 ui::App* makeProgram() {
     auto* app = new ui::MenuApp(ui::tr("Program"));
     char buf[48];
-    app->add(LV_SYMBOL_HOME, NILKA_OS_NAME " " NILKA_OS_VERSION);
-    app->add(LV_SYMBOL_DOWNLOAD, std::string(ui::tr("Built ")) + __DATE__);
+    app->add(LV_SYMBOL_HOME, NILKA_OS_NAME);
+    app->add(LV_SYMBOL_DOWNLOAD, std::string(ui::tr("Version")) + "\t" + nilkaVersion());
     snprintf(buf, sizeof(buf), "LVGL %d.%d.%d", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
     app->add(LV_SYMBOL_IMAGE, buf);
-    app->add(LV_SYMBOL_SETTINGS, compiler());
+    app->add(LV_SYMBOL_SETTINGS, nilkaCompiler());
     return app;
 }
 

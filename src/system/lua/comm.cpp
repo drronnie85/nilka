@@ -5,6 +5,8 @@
 //   serial.write(рядок | байт);  serial.print(...);  serial.println(...);  serial.flush();  serial.end()
 //   http.execute{url = ..., method = "GET", body = ..., file = шлях}
 //     -> {code = статус, size = байт, response = тіло (без file), error = текст (при помилці)}
+//   http.request{...} -> job  — те саме у фоні (скрипт не чекає; запити йдуть по черзі, з'єднання тримається):
+//     job:done() -> bool;  job:result() -> таблиця як у execute | nil (ще не готово);  job:cancel()
 // Порт закривається наприкінці скрипта.
 #include <lua.hpp>
 #include <nilka.h>
@@ -122,47 +124,96 @@ const char* optField(lua_State* L, const char* key) {
     return s;
 }
 
-// Виконання — у блоці з C++-об'єктами без Lua-викликів; результат складаємо після
-int h_execute(lua_State* L) {
+// Запит з таблиці-аргументу (url обов'язковий; file — відносно cwd скрипта)
+nilka::http::Request requestFrom(lua_State* L, const char* fn) {
     luaL_checktype(L, 1, LUA_TTABLE);
     const char* url = optField(L, "url");
     if (!url)
-        return luaL_error(L, "http.execute: url is required");
+        luaL_error(L, "%s: url is required", fn);
     const char* method = optField(L, "method");
     const char* body = optField(L, "body");
     const char* file = optField(L, "file");
-    std::string filePath;
-    if (file) {
-        filePath = resolve(L, file);
+    nilka::http::Request r;
+    r.url = url;
+    if (method)
+        r.method = method;
+    if (body)
+        r.body = body;
+    if (file)
+        r.file = resolve(L, file);
+    return r;
+}
+
+// Таблиця результату (не кидає, крім out of memory — тоді витік рядків, прийнятно)
+void pushResponse(lua_State* L, const nilka::http::Response& res, bool toFile) {
+    lua_newtable(L);
+    lua_pushinteger(L, res.code);
+    lua_setfield(L, -2, "code");
+    lua_pushinteger(L, lua_Integer(res.size));
+    lua_setfield(L, -2, "size");
+    if (!toFile && !res.body.empty()) {
+        lua_pushlstring(L, res.body.data(), res.body.size());
+        lua_setfield(L, -2, "response");
     }
-    int code;
-    size_t size;
-    {
-        nilka::http::Request r;
-        r.url = url;
-        if (method)
-            r.method = method;
-        if (body)
-            r.body = body;
-        r.file = filePath;
-        nilka::http::Response res = nilka::http::execute(r);
-        code = res.code;
-        size = res.size;
-        lua_newtable(L); // не кидає (крім out of memory — тоді витік рядків, прийнятно)
-        lua_pushinteger(L, code);
-        lua_setfield(L, -2, "code");
-        lua_pushinteger(L, lua_Integer(size));
-        lua_setfield(L, -2, "size");
-        if (!file && !res.body.empty()) {
-            lua_pushlstring(L, res.body.data(), res.body.size());
-            lua_setfield(L, -2, "response");
-        }
-        if (!res.error.empty()) {
-            lua_pushstring(L, res.error.c_str());
-            lua_setfield(L, -2, "error");
-        }
+    if (!res.error.empty()) {
+        lua_pushstring(L, res.error.c_str());
+        lua_setfield(L, -2, "error");
     }
+}
+
+// Помилки Lua — longjmp, деструктори не викликаються: кидати може лише requestFrom (до створення запиту) і
+// out of memory у pushResponse (тоді — витік рядків, прийнятно)
+int h_execute(lua_State* L) {
+    nilka::http::Request r = requestFrom(L, "http.execute");
+    const nilka::http::Response res = nilka::http::execute(r);
+    pushResponse(L, res, !r.file.empty());
     return 1;
+}
+
+// --- http.request: job — userdata з shared_ptr<Job>
+const char* const JOB_MT = "nilka.http.job";
+
+std::shared_ptr<nilka::http::Job>& jobOf(lua_State* L) {
+    return *static_cast<std::shared_ptr<nilka::http::Job>*>(luaL_checkudata(L, 1, JOB_MT));
+}
+
+int h_request(lua_State* L) {
+    nilka::http::Request r = requestFrom(L, "http.request");
+    auto* ud = static_cast<std::shared_ptr<nilka::http::Job>*>(lua_newuserdatauv(L, sizeof(std::shared_ptr<nilka::http::Job>), 0));
+    new (ud) std::shared_ptr<nilka::http::Job>(nilka::http::submit(std::move(r)));
+    luaL_setmetatable(L, JOB_MT);
+    return 1;
+}
+
+int j_done(lua_State* L) {
+    auto& j = jobOf(L);
+    lua_pushboolean(L, j && j->done);
+    return 1;
+}
+
+int j_result(lua_State* L) {
+    auto& j = jobOf(L);
+    if (!j || !j->done) {
+        lua_pushnil(L);
+        return 1;
+    }
+    pushResponse(L, j->response, !j->request.file.empty());
+    return 1;
+}
+
+int j_cancel(lua_State* L) {
+    auto& j = jobOf(L);
+    if (j)
+        j->cancelled = true;
+    return 0;
+}
+
+int j_gc(lua_State* L) {
+    auto* p = static_cast<std::shared_ptr<nilka::http::Job>*>(luaL_checkudata(L, 1, JOB_MT));
+    if (*p)
+        (*p)->cancelled = true; // скрипт закінчився / квиток забули — не виконувати
+    p->~shared_ptr();
+    return 0;
 }
 
 } // namespace
@@ -185,8 +236,18 @@ void openComm(lua_State* L) {
     lua_setfield(L, -2, "_guard");
     lua_setglobal(L, "serial");
 
+    static const luaL_Reg job[] = {
+        {"done", j_done}, {"result", j_result}, {"cancel", j_cancel}, {"__gc", j_gc}, {nullptr, nullptr},
+    };
+    luaL_newmetatable(L, JOB_MT);
+    luaL_setfuncs(L, job, 0);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -2, "__index");
+    lua_pop(L, 1);
+
     static const luaL_Reg http[] = {
         {"execute", h_execute},
+        {"request", h_request},
         {nullptr, nullptr},
     };
     luaL_newlib(L, http);

@@ -1,13 +1,41 @@
 # nilka
 
-Прошивка в стилі Lilka/KeiraOS для JC3636K518 (клон Waveshare ESP32-S3-Knob-Touch-LCD-1.8), на LVGL 9.
+Операційна система в стилі Лілки/KeiraOS на LVGL 9 для двох пристроїв:
 
-## Структура
-- `lib/nilka` — SDK, апаратний шар без LVGL (аналог lilka SDK): display (ST77916 QSPI через esp_lcd), backlight, touch (CST816), encoder.
-- `src/system` — ядро ОС (аналог keira/): `ui` — LVGL-порт, власний task + м'ютекс (`ui::Lock`).
-- `src/apps` — застосунки. Зараз `hello` — тест-екран.
+- **JC3636K518 Knob** — круглий екран 360×360, тач, енкодер (клон Waveshare ESP32-S3-Knob-Touch-LCD-1.8);
+- **Лілка v2** — 280×240, 10 кнопок.
 
-## Крок 1 — bring-up
-Дуга + число: енкодер крутить значення, дугу можна тягнути пальцем, внизу координати дотику.
-Якщо один клац енкодера дає 2 (або 0.5) кроки — змінити `NILKA_ENC_STEPS_PER_DETENT` у `lib/nilka/src/config.h`
-або через `build_flags = -DNILKA_ENC_STEPS_PER_DETENT=2`.
+Та сама ОС і ті самі застосунки на обох: меню-карусель на круглому, список на прямокутному.
+
+## Можливості
+
+- Файловий менеджер (flash і SD), переглядач зображень (BMP/PNG/JPEG), MadPlayer (WAV/MP3/MOD/MIDI);
+- WiFi, синхронізація часу, telnet і FTP-сервери, консоль через USB-COM;
+- Lua 5.4: графіка, ввід, звук, HTTP(S), UART; сумісність зі скриптами KeiraOS;
+- статусбар (годинник, WiFi, батарея, пам'ять), сповіщення, українська й англійська мови;
+- SD-картка як USB-флешка, Bluetooth-колонка (Knob, через співпроцесор).
+
+## Документація
+
+- [Lua API](docs/lua-api.md)
+- [Консоль: команди](docs/shell.md)
+- [Залізо](docs/hardware.md)
+- [Бібліотеки, натхнення, подяки](docs/credits.md)
+
+## Збірка
+
+PlatformIO (pioarduino, Arduino-ESP32 3.x):
+
+```
+pio run -e knob -t upload      # Knob
+pio run -e lilka -t upload     # Лілка
+pio run -e knob -t uploadfs    # data/ -> /flash (перезаписує весь розділ)
+```
+
+Версія — `РРРР.ММ.ДД.N`: дата збірки і наскрізний номер (`tools/build_number.txt`).
+
+ПК-симулятор (Windows, MSVC): `powershell -File sim/run.ps1 [knob|lilka|both]`.
+
+## Ліцензія
+
+[GPL-3.0-or-later](LICENSE). Сторонні компоненти — див. [docs/credits.md](docs/credits.md).

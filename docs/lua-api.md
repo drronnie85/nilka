@@ -1,0 +1,143 @@
+# Lua API nilka
+
+Lua 5.4. Скрипт запускається з файлового менеджера (тап на `.lua`), з консолі (`lua FILE [ARG...]`) або
+з REPL (`lua`). Скрипти шукаються в папці скрипта, `/flash/lua`, `/sd/lua` (`require`).
+Шляхи — «пристроєві»: `/flash/...`, `/sd/...`; відносні — від папки скрипта.
+
+Скрипт виконується НЕ в потоці інтерфейсу: можна крутити власний цикл. Back (свайп від верху на Knob,
+B на Лілці) закриває полотно і зупиняє скрипт.
+
+## Структура гри
+
+```lua
+nilka.fps = 30              -- частота кадрів (за замовчуванням 30)
+nilka.fullscreen = true     -- до першого display.*: без статусбару
+nilka.capture_back = true   -- Back іде у гру (controller.get_state().back), вихід — os.exit()
+
+function nilka.init() end         -- один раз
+function nilka.update(dt) end     -- dt — секунди від попереднього кадру
+function nilka.draw() end         -- після draw — display.render() автоматично
+```
+
+Якщо `nilka.update`/`nilka.draw` визначені, після основного коду ОС сама крутить цикл кадрів.
+
+### Збереження стану
+`state` — таблиця з файлу `<скрипт>.state` (`return {...}`), або `nil`, якщо файлу немає
+(пишіть `state = state or {...}`). Зберігається автоматично при виході, навіть після помилки.
+`state.save([path])`, `state.load([path]) -> bool`, `state.reset()`.
+
+## display — полотно
+
+| Функція | Опис |
+|---|---|
+| `display.width`, `display.height`, `display.round` | розмір і форма (поля) |
+| `display.rgb(r, g, b) -> color` | колір `0xRRGGBB` (можна писати й `0xFF8800`) |
+| `display.clear([color])` | залити (чорним) |
+| `display.pixel(x, y, color)` | |
+| `display.line(x1, y1, x2, y2, color [, width])` | |
+| `display.rect(x, y, w, h, color [, radius [, opa]])` | рамка; `opa` 0..255 |
+| `display.fill_rect(x, y, w, h, color [, radius [, opa]])` | напівпрозорі скруглені підкладки |
+| `display.circle(x, y, r, color)`, `display.fill_circle(...)` | |
+| `display.arc(x, y, r, start, end, color [, width [, opa [, rounded]]])` | градуси, 0° — праворуч, за годинниковою; `r` — зовнішній радіус; кути 0..360 |
+| `display.text(str, x, y, color [, size [, align]])` | `size` 14/20/28/48; `align` `"left"`/`"center"`/`"right"` відносно `x`; `y` — верх тексту |
+| `display.text_size(str [, size]) -> w, h` | |
+| `display.text_arc(str, cx, cy, r, angle, color [, size])` | текст по дузі: середина на куті `angle` (-90 — угорі, 90 — унизу), літери по дотичній, читається зліва направо; `r` — радіус середини рядка |
+| `display.image(img, x, y)` | спрайт (лівий верхній кут) |
+| `display.render()` | показати кадр |
+
+Координати — цілі або дробові (відкидається дробова частина). Передається лише змінена область кадру.
+
+### image — спрайти
+- `image.load(path [, transparent]) -> img` — BMP (8/16/24/32), PNG, JPEG baseline; альфа < 128 — прозоро;
+  `transparent` — колір, який не малюється.
+- `image.rotate(img, degrees [, blank]) -> img` — новий того ж розміру, поворот за годинниковою.
+- `img.width`, `img.height`, `img:free()`.
+
+## controller — ввід
+
+`controller.get_state() -> s` — стан з попереднього виклику (опитувати раз на кадр):
+
+- `s.up/down/left/right/a/b/c/d/select/start` = `{pressed, just_pressed, just_released}` (Лілка);
+- `s.rotate` — кроки енкодера (+ за годинниковою);
+- `s.touch` = `{pressed, just_pressed, just_released, x, y}`;
+- `s.gesture` — `"tap"`, `"long_press"`, `"swipe_up"`…, `"from_top"`…, `"to_left"`… або `nil`;
+- `s.swipe` — `"up"`/`"down"`/`"left"`/`"right"` або `nil`;
+- `s.next`, `s.prev` — кроки «далі/назад» (енкодер або стрілки), `s.activate`, `s.back`, `s.menu` — bool.
+  Семантика однакова на Knob і Лілці.
+
+`controller.caps() -> {keys, encoder, touch, round}`.
+
+## sys
+
+`sys.millis()`, `sys.sleep(ms)`, `sys.version()`, `sys.board()`, `sys.log(...)` (у Serial),
+`sys.info() -> {chip, cores, mhz, flash, psram, heap_free, heap_total, psram_free, mac}`,
+`sys.caps() -> {keys, encoder, touch, round, audio, buzzer, vibro}`, `sys.reboot()`.
+
+## fs
+
+`fs.list(dir) -> {{name, dir, size}, ...}`, `fs.exists(p)`, `fs.isdir(p)`, `fs.size(p)`, `fs.mkdir(p)`,
+`fs.remove(p)`, `fs.rename(a, b)`, `fs.path(p)` (абсолютний), `fs.cwd()`.
+Стандартні `io.open`, `io.lines`, `dofile`, `loadfile`, `os.remove`, `os.rename` розуміють шляхи пристрою.
+
+## wifi
+
+`wifi.state()` — `"off"`/`"disconnected"`/`"connecting"`/`"connected"`; `wifi.ip()`, `wifi.ssid()`, `wifi.rssi()`.
+
+## ui — системні діалоги
+
+- `ui.alert(title, text)`;
+- `ui.menu(title, items [, fn]) -> index | nil`; з `fn` меню не закривається, `fn(i)` викликається на вибір
+  (поверне `true` — закрити);
+- `ui.input(title [, default [, masked]]) -> text | nil`;
+- `ui.notify(text [, ms])` — не блокує.
+
+Діалоги блокують скрипт до відповіді; Back — `nil`.
+
+## statusbar
+
+`statusbar.add(text [, "left"|"center"|"right"]) -> w`; `w:set(text)`, `w:remove()`.
+Віджет прибирається сам, коли скрипт завершився.
+
+## audio, buzzer, vibro
+
+Кожен модуль має `available`.
+
+- `audio.load(path) -> sound | nil, err` — WAV, MP3, MOD, MIDI цілком (до 20 с);
+  `sound.seconds/rate/channels`, `sound:play(opts)`, `sound:free()`.
+- `audio.stream(path [, opts]) -> voice` — музика будь-якої довжини.
+- `audio.play(sound [, opts]) -> voice`; `opts` — гучність 0..100 або `{volume, loop, speed}`.
+- `audio.tone(freq, ms [, wave [, volume]]) -> voice`; `wave`: `"square"`, `"sine"`, `"triangle"`, `"saw"`,
+  `"noise"`; `ms = 0` — доки не `stop`.
+- `audio.freq(voice, hz)`, `audio.stop([voice])`, `audio.playing([voice])`, `audio.volume([v])`,
+  `audio.pause(voice [, bool])`, `audio.position(voice)`, `audio.duration(voice)`.
+- `buzzer.play(freq [, ms])`, `buzzer.play_melody({{freq, size}, ...}, tempo)`, `buzzer.stop()`,
+  `buzzer.playing()`, `buzzer.hardware`; ноти `notes.C4`, `notes.AS5`, `notes.REST`…
+- `vibro.play(effect)` — 1..123 (DRV2605) або `"click"`, `"sharp"`, `"bump"`, `"double"`, `"triple"`, `"tick"`,
+  `"buzz"`, `"alert"`; `vibro.pulse(ms [, strength])`, `vibro.stop()`.
+
+Наприкінці скрипта звук і вібро зупиняються.
+
+## serial
+
+`serial.supported` — чи є на платі UART (Knob — ні).
+`serial.begin([baud [, config [, rx [, tx]]]])`, `serial.available()`, `serial.read([n])`, `serial.peek()`,
+`serial.write(s | byte)`, `serial.print(...)`, `serial.println(...)`, `serial.flush()`, `serial.end()`.
+
+## http
+
+- `http.execute{url, method = "GET", body, file} -> {code, size, response, error}` — синхронно;
+  `file` — зберегти тіло у файл (папки створюються).
+- `http.request{...} -> job` — у фоні: `job:done()`, `job:result()` (таблиця як у `execute` або `nil`),
+  `job:cancel()`. Запити йдуть по черзі, з'єднання з хостом тримається відкритим.
+
+HTTPS перевіряється вбудованим набором кореневих сертифікатів.
+
+## Сумісність з KeiraOS
+
+Більшість скриптів для Keira (Лілка) запускаються без змін: `lilka` = `nilka`;
+`display.color565/fill_screen/draw_*/print/set_cursor/...`, `resources.load_image/rotate_image/delete/
+read_file/write_file/load_audio`, `util.time/sleep/exit/free_ram`, `math.clamp/lerp/map/dist/rotate/...`,
+`console.print`, `audio.play/stop/set_volume/...`. Абсолютні шляхи поза `/flash` і `/sd` відраховуються від
+кореня SD (`/gps` → `/sd/gps`).
+
+Приклади — у `data/lua/` (`hello`, `bounce`, `input`, `sound`, `vibro`, `asteroids`).

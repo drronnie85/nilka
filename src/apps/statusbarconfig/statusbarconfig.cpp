@@ -5,6 +5,8 @@
 #include "system/statusbar.h"
 #include "system/i18n.h"
 
+#include <nilka.h>
+
 namespace sb = ui::statusbar;
 
 namespace {
@@ -40,6 +42,15 @@ void StatusBarConfigApp::onCreate() {
             sb::setConfig(c);
             refresh();
         });
+        // PSRAM — одразу під пам'яттю: показувати чи ні (вигляд — як у пам'яті)
+        if (w == sb::Memory && nilka::sys::totalPsram() > 0) {
+            menu->add(LV_SYMBOL_DRIVE, "", [this] {
+                sb::Config c = sb::config();
+                c.psram = !c.psram;
+                sb::setConfig(c);
+                refresh();
+            });
+        }
     }
     refresh();
 }
@@ -51,5 +62,7 @@ void StatusBarConfigApp::refresh() {
             continue;
         const std::string text = ui::trPair(sb::widgetName(sb::Widget(w)), sb::modeName(sb::Widget(w), c.modes[w]));
         menu->setText(i++, text.c_str());
+        if (w == sb::Memory && nilka::sys::totalPsram() > 0)
+            menu->setText(i++, ui::trPair("PSRAM", c.psram ? "on" : "off").c_str());
     }
 }

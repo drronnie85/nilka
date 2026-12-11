@@ -26,6 +26,7 @@ enum Widget : uint8_t { Memory, Fps, Clock, Network, Bluetooth, Battery, WidgetC
 
 struct Config {
     Mode modes[WidgetCount];
+    bool psram = true; // показувати PSRAM поруч із RAM (у тому ж режимі, що й пам'ять)
 };
 
 const char* widgetName(Widget w);

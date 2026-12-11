@@ -11,6 +11,11 @@ uint32_t millis();
 void sleepMs(uint32_t ms);
 void log(const char* fmt, ...);
 
+// Консоль (ESP — Serial, USB COM-порт; sim — нічого не читає, пише в stdout): для shell через COM-порт
+bool consoleAvailable(); // є непрочитане введення (не забирає його)
+size_t consoleRead(uint8_t* buf, size_t n); // неблокуюче; 0 — нічого немає
+void consoleWrite(const char* s, size_t n);
+
 // Буфер для DMA-передачі на дисплей (на ESP — внутрішня DMA-пам'ять)
 void* allocDma(size_t bytes);
 

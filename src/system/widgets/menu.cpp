@@ -142,8 +142,8 @@ void Menu::setBack(Callback onBack) {
         items[0].cb = std::move(onBack);
         return;
     }
-    // Круглий: лише стрілка в кружечку над першим пунктом; прямокутний: «<  Back»
-    items.insert(items.begin(), Item{round ? "" : tr("Back"), LV_SYMBOL_LEFT, std::move(onBack), nullptr, nullptr, nullptr});
+    // «<  Back» на обох; круглий — ще й пігулка-підкладка
+    items.insert(items.begin(), Item{tr("Back"), LV_SYMBOL_LEFT, std::move(onBack), nullptr, nullptr, nullptr});
     hasBack = true;
     if (marquee >= 0)
         marquee++; // індекси зсунулись
@@ -152,7 +152,8 @@ void Menu::setBack(Callback onBack) {
         lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(o, COLOR_ITEM_BG, 0);
         lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_pad_all(o, 14, 0);
+        lv_obj_set_style_pad_hor(o, 22, 0);
+        lv_obj_set_style_pad_ver(o, 8, 0);
         refreshItem(items[0]); // точка масштабу — з урахуванням відступів
     } else {
         lv_obj_move_to_index(o, 0);
@@ -188,6 +189,10 @@ void Menu::createItemRound(Item& it) {
 
     it.iconLbl = lv_label_create(it.obj);
     it.textLbl = lv_label_create(it.obj);
+    // Значення ("назва\tзначення") — праворуч, як у списку; сіре кольором, а не opa (text_opa успадковується
+    // від пункту — сусіди блякнуть разом зі значенням)
+    it.valueLbl = lv_label_create(it.obj);
+    lv_obj_set_style_text_color(it.valueLbl, lv_color_hex(0xB0B0B0), 0);
     refreshItem(it);
 }
 
@@ -347,6 +352,20 @@ void Menu::refreshItem(Item& it) {
         lv_obj_update_layout(list);
         avail = lv_obj_get_content_width(list) - 24; // мінус pad_hor пункту
     }
+    // "назва\tзначення": значення окремою міткою праворуч; круглий — рядок на всю ширину, шрифт менший
+    std::string name = it.text;
+    const size_t tab = name.find('\t');
+    std::string value;
+    if (tab != std::string::npos) {
+        value = name.substr(tab + 1);
+        name.resize(tab);
+    }
+    if (round) {
+        const bool row = !value.empty();
+        lv_obj_set_style_text_font(it.obj, row ? &lv_font_montserrat_20 : &lv_font_montserrat_28, 0);
+        lv_obj_set_width(it.obj, row ? avail : LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(it.textLbl, row ? 1 : 0); // назва займає решту — значення притиснуте праворуч
+    }
     const int32_t gap = lv_obj_get_style_pad_column(it.obj, 0);
     if (it.icon) {
         setLabelText(it.iconLbl, it.icon);
@@ -354,16 +373,6 @@ void Menu::refreshItem(Item& it) {
         avail -= textWidth(it.iconLbl, it.icon) + gap;
     } else {
         lv_obj_add_flag(it.iconLbl, LV_OBJ_FLAG_HIDDEN);
-    }
-    // "назва\tзначення": список — значення окремою міткою праворуч, круглий — "назва: значення"
-    std::string name = it.text;
-    const size_t tab = name.find('\t');
-    std::string value;
-    if (tab != std::string::npos) {
-        value = name.substr(tab + 1);
-        name.resize(tab);
-        if (round)
-            name += ": " + value;
     }
     if (it.valueLbl) {
         if (value.empty()) {

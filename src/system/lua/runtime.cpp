@@ -338,6 +338,7 @@ void close(lua_State* L) {
     if (L) {
         lua_close(L);
         stopSound();
+        nilka::http::closeIdle(); // звільнити TLS збереженого з'єднання
     }
 }
 

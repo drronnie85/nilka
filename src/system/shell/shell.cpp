@@ -88,7 +88,7 @@ std::string Shell::prompt() const {
 }
 
 void Shell::banner() {
-    out->printf("%s %s on %s. Type 'help'.\n", NILKA_OS_NAME, NILKA_OS_VERSION, NILKA_BOARD_TITLE);
+    out->printf("%s %s on %s. Type 'help'.\n", NILKA_OS_NAME, nilkaVersion(), NILKA_BOARD_TITLE);
 }
 
 namespace {

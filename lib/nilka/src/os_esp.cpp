@@ -30,6 +30,21 @@ void log(const char* fmt, ...) {
     Serial.print(buf);
 }
 
+bool consoleAvailable() {
+    return Serial.available() > 0;
+}
+
+size_t consoleRead(uint8_t* buf, size_t n) {
+    const int a = Serial.available();
+    if (a <= 0)
+        return 0;
+    return Serial.read(buf, n < size_t(a) ? n : size_t(a));
+}
+
+void consoleWrite(const char* s, size_t n) {
+    Serial.write(reinterpret_cast<const uint8_t*>(s), n);
+}
+
 void* allocDma(size_t bytes) {
     return heap_caps_malloc(bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 }

@@ -163,14 +163,9 @@ void FileManagerApp::buildRoot() {
             ui::AppManager::open(new FileManagerApp(p));
         });
     }
-    // SD як флешка для ПК (лише якщо плата вміє і картка є)
-    if (nilka::usbdrive::available())
-        menu->add(LV_SYMBOL_USB, ui::tr("USB drive"), [] {
-            ui::AppManager::open(new UsbDriveApp());
-        });
 }
 
-// Властивості тому (Flash / SD): обсяг, зайнято, вільно
+// Властивості тому (Flash / SD): обсяг, зайнято, вільно; для SD — ще «USB drive» (SD як флешка для ПК)
 void FileManagerApp::openVolumeInfo(int i) {
     static const char* const paths[] = {fs::FLASH, fs::SD};
     static const char* const names[] = {"Flash", "SD card"};
@@ -185,6 +180,10 @@ void FileManagerApp::openVolumeInfo(int i) {
     } else {
         app->add(LV_SYMBOL_WARNING, ui::tr(fs::mounted(paths[i]) ? "No info" : "Not mounted"));
     }
+    if (paths[i] == fs::SD && nilka::usbdrive::available())
+        app->add(LV_SYMBOL_USB, ui::tr("USB drive"), [] {
+            ui::AppManager::open(new UsbDriveApp());
+        });
     ui::AppManager::open(app);
 }
 

@@ -56,6 +56,20 @@ void log(const char* fmt, ...) {
     fflush(stdout);
 }
 
+bool consoleAvailable() {
+    return false;
+}
+
+size_t consoleRead(uint8_t*, size_t) {
+    return 0; // у симуляторі консоль — telnet 127.0.0.1
+}
+
+void consoleWrite(const char* s, size_t n) {
+    std::lock_guard<std::mutex> l(logMutex);
+    fwrite(s, 1, n, stdout);
+    fflush(stdout);
+}
+
 void* reallocLarge(void* p, size_t n) {
     if (n == 0) {
         free(p);

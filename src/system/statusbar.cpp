@@ -24,7 +24,7 @@ constexpr const char* NS = "statusbar";
 const char* const KEYS[WidgetCount] = {"mem", "fps", "clock", "net", "bt", "bat"}; // ключі prefs
 const char* const NAMES[WidgetCount] = {"Memory", "FPS", "Clock", "Network", "Bluetooth", "Battery"};
 const Align ALIGN[WidgetCount] = {Align::Left, Align::Left, Align::Center, Align::Right, Align::Right, Align::Right};
-const Config DEFAULTS = {{Mode::Icon, Mode::Off, Mode::Icon, Mode::Icon, Mode::Icon, Mode::Icon}};
+const Config DEFAULTS = {{Mode::Icon, Mode::Off, Mode::Icon, Mode::Icon, Mode::Icon, Mode::Icon}, true};
 
 const lv_color_t OFF = lv_color_hex(0x46505A);
 const lv_color_t GOOD = lv_color_hex(0x40D060);
@@ -81,8 +81,21 @@ lv_obj_t* plain(lv_obj_t* parent) {
     return o;
 }
 
+// Круглий: віджети висять поверх вмісту (мапа, ігри) — напівпрозора чорна «пігулка» під кожним, щоб читались.
+// Лише під віджетом: його рамка й так у covered(), тож pushFrame не передає більше через LVGL.
+void backdrop(lv_obj_t* o) {
+    if (!screen().round)
+        return;
+    lv_obj_set_style_bg_color(o, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_50, 0);
+    lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_pad_hor(o, 7, 0);
+    lv_obj_set_style_pad_ver(o, 3, 0);
+}
+
 lv_obj_t* box(lv_obj_t* parent) {
     lv_obj_t* o = plain(parent);
+    backdrop(o);
     lv_obj_set_size(o, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(o, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(o, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -172,7 +185,7 @@ void updateMemory() {
     const Mode m = cfg.modes[Memory];
     const uint32_t ram = nilka::sys::totalHeap(), psram = nilka::sys::totalPsram();
     setShown(widgets[Memory], m != Mode::Off && ram > 0);
-    setShown(psramBox, m != Mode::Off && psram > 0);
+    setShown(psramBox, m != Mode::Off && psram > 0 && cfg.psram);
     if (m == Mode::Off || ram == 0)
         return;
     updateMemoryPart(m, memGauge, memText, nilka::sys::freeHeap(), ram, 64, 24);
@@ -377,6 +390,7 @@ void loadConfig() {
         const int m = nilka::prefs::getInt(NS, KEYS[w], int(DEFAULTS.modes[w]));
         cfg.modes[w] = Mode(m < 0 ? 0 : LV_MIN(m, modeCount(Widget(w)) - 1)); // зник режим — найближчий
     }
+    cfg.psram = nilka::prefs::getInt(NS, "psram", 1) != 0;
 }
 
 } // namespace
@@ -518,6 +532,7 @@ void setConfig(const Config& c) {
     cfg = c;
     for (int w = 0; w < WidgetCount; w++)
         nilka::prefs::putInt(NS, KEYS[w], int(c.modes[w]));
+    nilka::prefs::putInt(NS, "psram", c.psram ? 1 : 0);
     if (root)
         tick(nullptr);
 }
@@ -526,6 +541,7 @@ int add(const std::string& text, Align align) {
     if (!root)
         return 0;
     Custom c{nextId++, align, label(root, lv_color_white())};
+    backdrop(c.label);
     lv_label_set_text(c.label, text.c_str());
     customs.push_back(c);
     relayout();

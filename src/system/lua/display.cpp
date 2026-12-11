@@ -5,12 +5,17 @@
 //   display.clear([color])                         — залити задній буфер (за замовчуванням чорним)
 //   display.pixel(x, y, color)
 //   display.line(x1, y1, x2, y2, color [, width])
-//   display.rect(x, y, w, h, color [, radius])      display.fill_rect(x, y, w, h, color [, radius])
+//   display.rect(x, y, w, h, color [, radius [, opa]])  display.fill_rect(x, y, w, h, color [, radius [, opa]])
+//                                                   — opa 0..255 (за замовчуванням 255): напівпрозорі підкладки
 //   display.circle(x, y, r, color)                  display.fill_circle(x, y, r, color)
-//   display.arc(x, y, r, start, end, color [, width]) — кути в градусах, 0° — праворуч, за годинниковою
+//   display.arc(x, y, r, start, end, color [, width [, opa [, rounded]]]) — кути в градусах, 0° — праворуч,
+//                                                   за годинниковою; r — зовнішній радіус; rounded — круглі кінці
 //   display.text(str, x, y, color [, size [, align]]) — size: 14/20/28/48 (найближчий), align: "left"|"center"|"right"
 //                                                    (відносно x); y — верх тексту
 //   display.text_size(str [, size]) -> w, h
+//   display.text_arc(str, cx, cy, r, angle, color [, size]) — текст по дузі кола: середина напису на куті angle
+//                                                   (градуси, -90 — угорі, 90 — унизу), літери повернуті по дотичній,
+//                                                   читається зліва направо; r — радіус середини рядка
 //   display.render()                               — показати кадр (задній буфер -> екран)
 //
 // controller — ввід (опитування раз на кадр; сумісно з Keira):
@@ -41,6 +46,7 @@
 // pixel/clear — напряму в буфер (LVGL пише в нього лише всередині наших викликів).
 #include "system/imagecodec.h"
 #include <math.h>
+
 #include <stdio.h>
 #include <string.h>
 
@@ -527,14 +533,17 @@ int rectImpl(lua_State* L, bool fill) {
     lv_draw_rect_dsc_init(&d);
     d.radius = int32_t(optInt(L, 6, 0));
     const lv_color_t col = color(L, 5);
+    const lv_opa_t opa = lv_opa_t(LV_CLAMP(0, optInt(L, 7, 255), 255));
+    if (opa == LV_OPA_TRANSP)
+        return 0;
     if (fill) {
         d.bg_color = col;
-        d.bg_opa = LV_OPA_COVER;
+        d.bg_opa = opa;
     } else {
         d.bg_opa = LV_OPA_TRANSP;
         d.border_color = col;
         d.border_width = 1;
-        d.border_opa = LV_OPA_COVER;
+        d.border_opa = opa;
     }
     Canvas* c = target(L);
     ink(c, a);
@@ -596,6 +605,10 @@ int d_arc(lua_State* L) {
     d.end_angle = lv_value_precise_t(luaL_checknumber(L, 5));
     d.color = color(L, 6);
     d.width = int32_t(optInt(L, 7, 1));
+    d.opa = lv_opa_t(LV_CLAMP(0, optInt(L, 8, 255), 255));
+    d.rounded = lua_toboolean(L, 9);
+    if (d.opa == LV_OPA_TRANSP)
+        return 0;
     Canvas* c = target(L);
     ink(c, area(d.center.x - d.radius, d.center.y - d.radius, 2 * d.radius + 1, 2 * d.radius + 1));
     draw(c, [&](lv_layer_t* l) {
@@ -635,6 +648,80 @@ int d_text(lua_State* L) {
     ink(c, a);
     draw(c, [&](lv_layer_t* l) {
         lv_draw_label(l, &d, &a);
+    });
+    return 0;
+}
+
+// Наступний символ UTF-8 (некоректні байти — як є)
+uint32_t utf8Next(const char* s, uint32_t& i) {
+    const uint8_t c = uint8_t(s[i]);
+    int n = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+    uint32_t cp = n == 3 ? c & 0x07 : n == 2 ? c & 0x0F : n == 1 ? c & 0x1F : c;
+    i++;
+    while (n-- > 0 && (uint8_t(s[i]) & 0xC0) == 0x80)
+        cp = (cp << 6) | (uint8_t(s[i++]) & 0x3F);
+    return cp;
+}
+
+int d_text_arc(lua_State* L) {
+    const char* s = luaL_checkstring(L, 1);
+    const float cx = float(luaL_checknumber(L, 2)), cy = float(luaL_checknumber(L, 3));
+    const float r = float(luaL_checknumber(L, 4));
+    const float angle = float(luaL_checknumber(L, 5));
+    const lv_color_t col = color(L, 6);
+    const lv_font_t* f = font(int(optInt(L, 7, 20)));
+    if (r <= 0)
+        return 0;
+    // Унизу кола (кут 0..180) текст іде проти годинникової (зліва направо), літери головою до центру;
+    // угорі — за годинниковою, головою назовні
+    const bool bottom = sinf(angle * 3.14159265f / 180.0f) > 0;
+    const float dir = bottom ? -1.0f : 1.0f;
+    // Точка літери — середина базової лінії; щоб рядок був по центру радіуса r, базова лінія зсунута на пів висоти
+    // великої літери (~0.7 кегля) — назовні для нижнього напису, до центру для верхнього
+    const float cap = (f->line_height - f->base_line) * 0.72f;
+    const float rb = bottom ? r + cap / 2 : r - cap / 2;
+    float total = 0;
+    for (uint32_t i = 0; s[i];) {
+        const uint32_t ch = utf8Next(s, i);
+        total += lv_font_get_glyph_width(f, ch, 0);
+    }
+    float pos = -total / 2; // дуга від середини напису, px
+    const float size = float(f->line_height);
+    lv_area_t box = {LV_COORD_MAX, LV_COORD_MAX, LV_COORD_MIN, LV_COORD_MIN};
+    struct Letter {
+        uint32_t ch;
+        lv_point_t p;
+        int32_t rot;
+    };
+    Letter letters[64];
+    int n = 0;
+    for (uint32_t i = 0; s[i] && n < 64;) {
+        const uint32_t ch = utf8Next(s, i);
+        const float w = float(lv_font_get_glyph_width(f, ch, 0));
+        const float a = (angle + dir * (pos + w / 2) / r * 180.0f / 3.14159265f) * 3.14159265f / 180.0f;
+        pos += w;
+        const float x = cx + rb * cosf(a), y = cy + rb * sinf(a);
+        const float deg = a * 180.0f / 3.14159265f + (bottom ? -90.0f : 90.0f);
+        letters[n++] = {ch, {int32_t(lroundf(x)), int32_t(lroundf(y))}, int32_t(lroundf(deg * 10.0f))};
+        box.x1 = LV_MIN(box.x1, int32_t(x - size));
+        box.y1 = LV_MIN(box.y1, int32_t(y - size));
+        box.x2 = LV_MAX(box.x2, int32_t(x + size));
+        box.y2 = LV_MAX(box.y2, int32_t(y + size));
+    }
+    if (n == 0)
+        return 0;
+    Canvas* c = target(L);
+    ink(c, box);
+    draw(c, [&](lv_layer_t* l) {
+        for (int k = 0; k < n; k++) {
+            lv_draw_letter_dsc_t d;
+            lv_draw_letter_dsc_init(&d);
+            d.unicode = letters[k].ch;
+            d.font = f;
+            d.color = col;
+            d.rotation = letters[k].rot;
+            lv_draw_letter(l, &d, &letters[k].p);
+        }
     });
     return 0;
 }
@@ -1020,6 +1107,7 @@ void openDisplay(lua_State* L) {
         {"arc", d_arc},
         {"text", d_text},
         {"text_size", d_text_size},
+        {"text_arc", d_text_arc},
         {"image", d_image},
         {"render", d_render},
         {"_push_ms", d_push_ms},

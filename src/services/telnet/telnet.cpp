@@ -2,9 +2,7 @@
 
 #include <nilka.h>
 
-#include <deque>
-
-#include "system/shell/shell.h"
+#include "system/shell/terminal.h"
 
 namespace telnet {
 
@@ -17,9 +15,6 @@ using nilka::os::log;
 const char* NS = "telnet";
 constexpr uint32_t POLL_MS = 20;
 constexpr uint32_t IDLE_TIMEOUT_MS = 15 * 60 * 1000;
-constexpr int MAX_LOGIN_TRIES = 3;
-constexpr size_t MAX_LINE = 256;
-constexpr size_t HISTORY = 16;
 
 // Telnet-протокол
 constexpr uint8_t IAC = 255, DONT = 254, DO = 253, WONT = 252, WILL = 251, SB = 250, SE = 240;
@@ -74,16 +69,19 @@ private:
     int sock;
 };
 
-// Сесія: розбір telnet-команд, редагування рядка з історією, логін, shell
+// Сесія: розбір telnet-команд (IAC), решта — у термінал (редагування рядка, історія, логін, shell)
 class Session {
 public:
-    Session(int sock, const std::string& peer) : sock(sock), out(sock), sh(out), peer(peer) {
+    Session(int sock, const std::string& peer)
+        : sock(sock), out(sock), term(out, [] {
+              Guard g;
+              return password;
+          }, "telnet " + peer) {
         // Сервер сам відлунює символи, клієнт — посимвольний режим
         const uint8_t neg[] = {IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA, IAC, DO, OPT_SGA};
         out.raw(neg, sizeof(neg));
-        sh.banner();
         // ^C під час довгої команди / Lua: підглядаємо в сокет (решту введеного під час виконання відкидаємо)
-        sh.interrupted = [this] {
+        term.shell().interrupted = [this] {
             const uint32_t now = nilka::os::millis();
             if (now - lastPeek < 50)
                 return interruptSeen;
@@ -97,10 +95,8 @@ public:
                     interruptSeen = true;
             return interruptSeen;
         };
-        Guard g;
-        login = !password.empty();
         lastInput = nilka::os::millis();
-        promptNow();
+        term.start();
     }
 
     // false — сесію завершено
@@ -112,180 +108,48 @@ public:
         if (n == 0)
             return !out.broken && nilka::os::millis() - lastInput < IDLE_TIMEOUT_MS;
         lastInput = nilka::os::millis();
-        for (int i = 0; i < n && alive; i++)
-            feed(buf[i]);
-        return alive && !out.broken;
+        for (int i = 0; i < n && term.alive(); i++) {
+            if (feed(buf[i])) {
+                interruptSeen = false;
+                term.key(buf[i]);
+            }
+        }
+        return term.alive() && !out.broken;
     }
 
 private:
     enum class Tn { Data, Iac, Opt, Sb, SbIac };
-    enum class Esc { None, Esc, Csi };
 
-    void promptNow() {
-        out.print(login ? "Password: " : sh.prompt().c_str());
-    }
-
-    void feed(uint8_t c) {
+    // true — байт даних для термінала
+    bool feed(uint8_t c) {
         switch (tn) {
             case Tn::Iac:
-                if (c == IAC) {
-                    tn = Tn::Data;
-                    return; // екранований 0xFF — не символ рядка
-                }
                 tn = (c == SB) ? Tn::Sb : (c >= WILL && c <= DONT) ? Tn::Opt : Tn::Data;
-                return;
+                return false; // у т.ч. екранований 0xFF — не символ рядка
             case Tn::Opt:
                 tn = Tn::Data;
-                return;
+                return false;
             case Tn::Sb:
                 if (c == IAC)
                     tn = Tn::SbIac;
-                return;
+                return false;
             case Tn::SbIac:
                 tn = (c == SE) ? Tn::Data : Tn::Sb;
-                return;
+                return false;
             case Tn::Data:
                 if (c == IAC) {
                     tn = Tn::Iac;
-                    return;
+                    return false;
                 }
-                break;
+                return true;
         }
-        key(c);
-    }
-
-    void key(uint8_t c) {
-        // Стрілки: ESC [ A / B (історія), решту ESC-послідовностей ковтаємо
-        if (esc == Esc::Esc) {
-            esc = c == '[' ? Esc::Csi : Esc::None;
-            return;
-        }
-        if (esc == Esc::Csi) {
-            if (c >= 0x40 && c <= 0x7e) {
-                esc = Esc::None;
-                if (!login && (c == 'A' || c == 'B'))
-                    historyStep(c == 'A' ? -1 : 1);
-            }
-            return;
-        }
-        if (c == 0x1b) {
-            esc = Esc::Esc;
-            return;
-        }
-
-        const bool afterCr = lastCr;
-        lastCr = c == '\r';
-        if (c == '\r' || (c == '\n' && !afterCr)) {
-            submit();
-            return;
-        }
-        if (c == '\n' || c == 0)
-            return; // \r\n або \r\0
-        if (c == 0x7f || c == 0x08) {
-            if (!line.empty()) {
-                line.pop_back();
-                if (!login)
-                    out.print("\b \b");
-            }
-            return;
-        }
-        if (c == 0x03) { // Ctrl-C
-            line.clear();
-            out.print("^C\n");
-            promptNow();
-            return;
-        }
-        if (c == 0x04 && line.empty() && sh.mode) { // Ctrl-D у REPL — вийти з нього
-            sh.mode = nullptr;
-            out.print("\n");
-            promptNow();
-            return;
-        }
-        if (c == 0x04 && line.empty()) { // Ctrl-D
-            out.print("\n");
-            alive = false;
-            return;
-        }
-        if (c < 0x20 || line.size() >= MAX_LINE)
-            return;
-        line += char(c);
-        if (!login)
-            out.write(reinterpret_cast<const char*>(&c), 1);
-    }
-
-    void submit() {
-        out.print("\n");
-        const std::string l = line;
-        line.clear();
-        histPos = -1;
-        if (login) {
-            std::string pass;
-            {
-                Guard g;
-                pass = password;
-            }
-            if (l == pass) {
-                login = false;
-                log("[telnet] %s logged in\n", peer.c_str());
-            } else if (++tries >= MAX_LOGIN_TRIES) {
-                out.print("Login incorrect\n");
-                log("[telnet] %s: wrong password\n", peer.c_str());
-                alive = false;
-                return;
-            } else {
-                nilka::os::sleepMs(1000);
-                out.print("Login incorrect\n");
-            }
-            promptNow();
-            return;
-        }
-        if (!l.empty() && (history.empty() || history.back() != l)) {
-            history.push_back(l);
-            if (history.size() > HISTORY)
-                history.pop_front();
-        }
-        interruptSeen = false;
-        if (!sh.exec(l)) {
-            alive = false;
-            return;
-        }
-        promptNow();
-    }
-
-    void historyStep(int dir) {
-        if (history.empty())
-            return;
-        int p = histPos < 0 ? int(history.size()) : histPos;
-        p += dir;
-        if (p < 0)
-            p = 0;
-        std::string next;
-        if (p >= int(history.size())) {
-            histPos = -1;
-        } else {
-            histPos = p;
-            next = history[p];
-        }
-        // Стерти поточний рядок на екрані і показати новий
-        for (size_t i = 0; i < line.size(); i++)
-            out.print("\b \b");
-        line = next;
-        out.print(line);
+        return false;
     }
 
     int sock;
     SocketOutput out;
-    shell::Shell sh;
-    std::string peer;
-    std::string line;
-    std::deque<std::string> history;
-    int histPos = -1;
+    shell::Terminal term;
     Tn tn = Tn::Data;
-    Esc esc = Esc::None;
-    bool lastCr = false;
-    bool login = false;
-    bool alive = true;
-    int tries = 0;
     uint32_t lastInput = 0;
     uint32_t lastPeek = 0;
     bool interruptSeen = false;

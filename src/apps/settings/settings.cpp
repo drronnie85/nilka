@@ -64,7 +64,7 @@ ui::App* makeSettingsApp() {
     app->add(LV_SYMBOL_IMAGE, ui::tr("Display"), ui::MenuApp::opener(makeDisplayMenu));
     if (nilka::audio::available() || nilka::vibro::available())
         app->add(LV_SYMBOL_VOLUME_MAX, ui::tr("Sound"), ui::MenuApp::opener<SoundConfigApp>());
-    app->add(LV_SYMBOL_KEYBOARD, std::string(ui::tr("Language")) + "\t" + ui::languageName(ui::language()),
+    app->add(LV_SYMBOL_KEYBOARD, std::string(ui::tr("Language")) + "\t" + ui::languageShort(ui::language()),
              ui::MenuApp::opener(makeLanguageMenu));
     return app;
 }

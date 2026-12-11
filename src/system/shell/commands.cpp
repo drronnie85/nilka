@@ -10,8 +10,12 @@
 
 #include <nilka.h>
 
+#include "apps/usbdrive/usbdriveapp.h"
 #include "services/network/network.h"
+#include "system/appmanager.h"
+#include "system/ui.h"
 #include "system/lua/runtime.h"
+#include "system/screen.h"
 #include "system/version.h"
 
 namespace shell {
@@ -376,13 +380,132 @@ void cmdUptime(Shell& sh, const Args&) {
     sh.o().printf("up %u days, %02u:%02u:%02u\n", unsigned(s / 86400), unsigned(s / 3600 % 24), unsigned(s / 60 % 60), unsigned(s % 60));
 }
 
+// Відомості з About (Program / Board) у стилі Linux: uname, lscpu, lshw, neofetch
+std::string inputs() {
+    const ui::Screen& s = ui::screen();
+    std::string in;
+    auto add = [&in](const char* n) {
+        if (!in.empty())
+            in += ", ";
+        in += n;
+    };
+    if (s.has(nilka::CapTouch))
+        add("touch");
+    if (s.has(nilka::CapEncoder))
+        add("encoder");
+    if (s.has(nilka::CapKeys))
+        add("keys");
+    return in;
+}
+
+std::string mib(uint32_t bytes) {
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%u MiB", unsigned(bytes / (1024 * 1024)));
+    return buf;
+}
+
+// uname [-a|-s|-n|-r|-v|-m]: ім'я ОС, вузол (плата), версія (дата.номер збірки), збірка, апаратура (чип)
 void cmdUname(Shell& sh, const Args& a) {
-    if (a.size() > 1 && a[1] == "-a") {
-        const nilka::sys::Info i = nilka::sys::info();
-        sh.o().printf("%s %s %s %s\n", NILKA_OS_NAME, NILKA_OS_VERSION, i.board, i.chip.c_str());
-    } else {
-        sh.o().printf("%s\n", NILKA_OS_NAME);
+    const nilka::sys::Info i = nilka::sys::info();
+    std::string flags = a.size() > 1 && a[1].size() > 1 && a[1][0] == '-' ? a[1].substr(1) : "s";
+    if (flags.find('a') != std::string::npos)
+        flags = "snrvm";
+    std::string out;
+    auto add = [&out](const std::string& v) {
+        if (!out.empty())
+            out += ' ';
+        out += v;
+    };
+    for (char f : flags) {
+        if (f == 's')
+            add(NILKA_OS_NAME);
+        else if (f == 'n')
+            add(i.board);
+        else if (f == 'r')
+            add(nilkaVersion());
+        else if (f == 'v')
+            add(std::string("LVGL ") + std::to_string(LVGL_VERSION_MAJOR) + "." + std::to_string(LVGL_VERSION_MINOR) + "." +
+                std::to_string(LVGL_VERSION_PATCH) + " " + nilkaCompiler());
+        else if (f == 'm')
+            add(i.chip);
+        else {
+            sh.o().printf("uname: unknown option -%c\n", f);
+            return;
+        }
     }
+    sh.o().printf("%s\n", out.c_str());
+}
+
+void cmdLscpu(Shell& sh, const Args&) {
+    const nilka::sys::Info i = nilka::sys::info();
+    sh.o().printf("Model name:   %s\n", i.chip.c_str());
+    sh.o().printf("CPU(s):       %d\n", i.cores);
+    if (i.cpuMhz)
+        sh.o().printf("CPU MHz:      %d\n", i.cpuMhz);
+    if (i.flash)
+        sh.o().printf("Flash:        %s\n", mib(i.flash).c_str());
+    if (i.psram)
+        sh.o().printf("PSRAM:        %s\n", mib(i.psram).c_str());
+    sh.o().printf("RAM:          %u KiB\n", unsigned(nilka::sys::totalHeap() / 1024));
+}
+
+void cmdLshw(Shell& sh, const Args&) {
+    const nilka::sys::Info i = nilka::sys::info();
+    const ui::Screen& s = ui::screen();
+    sh.o().printf("board     %s\n", i.board);
+    sh.o().printf("cpu       %s, %d cores", i.chip.c_str(), i.cores);
+    if (i.cpuMhz)
+        sh.o().printf(", %d MHz", i.cpuMhz);
+    sh.o().printf("\n");
+    sh.o().printf("display   %dx%d%s\n", int(s.w), int(s.h), s.round ? " round" : "");
+    sh.o().printf("input     %s\n", inputs().c_str());
+    sh.o().printf("audio     %s%s%s\n", nilka::audio::available() ? "i2s" : "-", nilka::buzzer::hardware() ? ", buzzer" : "",
+                  nilka::vibro::available() ? ", vibro" : "");
+    if (!i.mac.empty())
+        sh.o().printf("network   wifi %s\n", i.mac.c_str());
+    sh.o().printf("storage   flash%s\n", fs::mounted(fs::SD) ? ", sd" : "");
+    if (i.resetReason && i.resetReason[0])
+        sh.o().printf("reset     %s\n", i.resetReason);
+}
+
+// SD-картка як USB-флешка (як Files -> USB drive): COM-порт і /sd зникнуть; «витягти» на ПК — перезапуск
+void cmdUsbdrive(Shell& sh, const Args&) {
+    if (!nilka::usbdrive::available()) {
+        sh.o().printf("usbdrive: no SD card\n");
+        return;
+    }
+    sh.o().printf("SD card -> USB drive. This console and /sd go away;\n"
+                  "eject the drive on the PC and the device restarts.\n");
+    nilka::os::sleepMs(300); // дати виводу дійти до ПК
+    ui::post([] {
+        ui::AppManager::open(new UsbDriveApp());
+    });
+}
+
+void cmdNeofetch(Shell& sh, const Args&) {
+    const nilka::sys::Info i = nilka::sys::info();
+    const ui::Screen& s = ui::screen();
+    const uint32_t up = nilka::os::millis() / 1000;
+    const nilka::sys::Heap ram = nilka::sys::heapInternal(), ps = nilka::sys::heapPsram();
+    char line[10][72];
+    snprintf(line[0], sizeof(line[0]), "%s@%s", NILKA_OS_NAME, i.board);
+    snprintf(line[1], sizeof(line[1]), "OS:      %s %s", NILKA_OS_NAME, nilkaVersion());
+    snprintf(line[2], sizeof(line[2]), "Host:    %s", i.board);
+    snprintf(line[3], sizeof(line[3]), "Kernel:  LVGL %d.%d.%d, %s", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH,
+             nilkaCompiler());
+    snprintf(line[4], sizeof(line[4]), "Uptime:  %uh %02um %02us", unsigned(up / 3600), unsigned(up / 60 % 60), unsigned(up % 60));
+    snprintf(line[5], sizeof(line[5]), "CPU:     %s x%d", i.chip.c_str(), i.cores);
+    if (i.cpuMhz)
+        snprintf(line[5] + strlen(line[5]), sizeof(line[5]) - strlen(line[5]), " @ %d MHz", i.cpuMhz);
+    snprintf(line[6], sizeof(line[6]), "Memory:  %u / %u KiB", unsigned((ram.total - ram.free) / 1024), unsigned(ram.total / 1024));
+    snprintf(line[7], sizeof(line[7]), "PSRAM:   %u / %u KiB", unsigned((ps.total - ps.free) / 1024), unsigned(ps.total / 1024));
+    snprintf(line[8], sizeof(line[8]), "Display: %dx%d%s", int(s.w), int(s.h), s.round ? " round" : "");
+    snprintf(line[9], sizeof(line[9]), "Input:   %s", inputs().c_str());
+    static const char* const LOGO[] = {"   .-\"\"\"-.  ", "  /  _ _  \\ ", " |  (o o)  |", " |   \\_/   |",
+                                       "  \\       / ", "   '-...-'  ", "            ", "            ",
+                                       "            ", "            "};
+    for (int k = 0; k < 10; k++)
+        sh.o().printf("%s  %s\n", LOGO[k], line[k]);
 }
 
 void cmdIfconfig(Shell& sh, const Args&) {
@@ -525,7 +648,11 @@ const Command COMMANDS[] = {
     {"free", "free", cmdFree},
     {"ps", "ps", cmdPs},
     {"uptime", "uptime", cmdUptime},
-    {"uname", "uname [-a]", cmdUname},
+    {"uname", "uname [-a|-s|-n|-r|-v|-m]", cmdUname},
+    {"lscpu", "lscpu", cmdLscpu},
+    {"lshw", "lshw", cmdLshw},
+    {"neofetch", "neofetch", cmdNeofetch},
+    {"usbdrive", "usbdrive  (SD card as a USB drive until ejected)", cmdUsbdrive},
     {"ifconfig", "ifconfig", cmdIfconfig},
     {"wifi", "wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID]", cmdWifi},
     {"sleep", "sleep SECONDS", cmdSleep},

@@ -30,3 +30,6 @@ Desktop.ini
 # Налаштування симулятора
 nilka_prefs.txt
 nilka_fs/
+
+# Номер збірки (tools/build_number.py)
+src/system/build_info.h

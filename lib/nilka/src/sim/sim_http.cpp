@@ -39,8 +39,11 @@ Response execute(const Request& r) {
         res.error = "bad url";
         return res;
     }
-    const std::wstring ua = widen(USER_AGENT);
-    HINTERNET s = WinHttpOpen(ua.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    // Одна сесія на весь час роботи: WinHTTP сам тримає з'єднання відкритими між запитами (keep-alive)
+    static const HINTERNET s = [] {
+        const std::wstring ua = widen(USER_AGENT);
+        return WinHttpOpen(ua.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    }();
     HINTERNET c = s ? WinHttpConnect(s, host, u.nPort, 0) : nullptr;
     const std::wstring method = widen(r.method.empty() ? "GET" : r.method);
     HINTERNET q = c ? WinHttpOpenRequest(c, method.c_str(), path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
@@ -51,8 +54,6 @@ Response execute(const Request& r) {
             WinHttpCloseHandle(q);
         if (c)
             WinHttpCloseHandle(c);
-        if (s)
-            WinHttpCloseHandle(s);
     };
     if (!q) {
         res.error = lastError("connect");
@@ -113,6 +114,10 @@ Response execute(const Request& r) {
         res.code = -1;
     }
     return res;
+}
+
+void closeIdle() {
+    // з'єднаннями керує сесія WinHTTP
 }
 
 } // namespace http

@@ -11,6 +11,7 @@
 
 lilka.show_fps = true
 lilka.show_ram = true
+nilka.fullscreen = true -- без статусбару (до першого display.*: розміри екрана читає modules/tracker)
 
 GPS = require("libs.GPS")
 Tracker = require("modules.Tracker")
@@ -25,7 +26,6 @@ function lilka.init()
     }
     
     tracker = Tracker:new({
-        root = "/gps",
         gps = GPS:new(),
         zoom = state.zoom,
         latitude = state.latitude,

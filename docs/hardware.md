@@ -1,0 +1,51 @@
+# Підтримуване залізо
+
+Одна ОС на двох платах; застосунки адаптуються під `caps()`, розмір і форму екрана.
+Плата обирається при збірці: `pio run -e knob` або `pio run -e lilka`
+(`lib/nilka/src/boards/{knob,lilka_v2}.h`).
+
+## JC3636K518 Knob (`knob`)
+
+Китайський клон Waveshare ESP32-S3-Knob-Touch-LCD-1.8.
+
+| Вузол | Деталі |
+|---|---|
+| SoC | ESP32-S3R8: 2×240 МГц, 8 МБ OPI PSRAM, 16 МБ flash |
+| Екран | ST77916 QSPI 360×360, круглий (CS14 SCK13 D0..D3 15..18 RST21), підсвітка PWM GPIO47 |
+| Тач | CST816, I2C 0x15 (SDA11 SCL12 INT9 RST10) |
+| Енкодер | без кнопки, «bidi switch» A8/B7 |
+| SD | SDMMC 4-bit: CLK4 CMD3 D0 5 D1 6 D2 42 D3 2 |
+| Звук | I2S → PCM5100 (BCK39 WS40 DIN41), перемикач джерела CH445P на GPIO0 |
+| Вібро | DRV2605 на I2C тачу (0x5A), LRA, open loop 205 Гц |
+| Батарея | GPIO1, дільник 10k/10k; > 4.4 В — живлення від USB |
+| Співпроцесор | ESP32 (UART 3 Мбод, TX38/RX48): міст Bluetooth-колонки (`btbridge/`) |
+| USB | нативний USB-Serial/JTAG; TinyUSB MSC — SD як флешка |
+
+Порт прошивки — USB-C. Навиворіт — CH340 співпроцесора.
+
+## Лілка v2 (`lilka`)
+
+Відкрита українська ігрова консоль: [lilka.dev](https://lilka.dev).
+
+| Вузол | Деталі |
+|---|---|
+| SoC | ESP32-S3: 8 МБ PSRAM, 16 МБ flash |
+| Екран | ST7789 SPI 280×240 (SCK18 MOSI17 MISO8 CS7 DC15), 80 МГц, скруглені кути |
+| Кнопки | ↑↓←→ A B C D Select Start: GPIO 38 41 39 40 5 6 10 9 0 4 |
+| SD | SDSPI на шині дисплея, CS16 |
+| Звук | I2S: BCLK42 LRCK1 DOUT2; баззер — GPIO11 |
+| Розширення | UART P4/P3 = RX47/TX48 |
+| Батарея | GPIO3, дільник 33k/100k |
+| Живлення периферії | GPIO46 = 1 (без нього чорний екран) |
+
+## ПК-симулятор
+
+Windows, Win32 GDI. Обидва профілі: `powershell -File sim/run.ps1 [knob|lilka|both]`.
+Миша — тач, колесо — енкодер, стрілки/Z/X/C/V/Backspace/Space — кнопки. Вигадані WiFi-мережі, GPS-UART і
+Bluetooth-міст; звук — на колонки ПК.
+
+## Що перевірено
+
+- Knob: дисплей, тач, енкодер, звук у навушниках, консоль через COM.
+- Лілка: дисплей, кнопки, SD, USB-флешка.
+- Не перевірено на залізі: Bluetooth-колонка, жести Knob, USB-флешка на Knob.

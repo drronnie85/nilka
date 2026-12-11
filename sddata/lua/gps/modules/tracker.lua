@@ -8,7 +8,7 @@ SCREEN_WIDTH,   SCREEN_HEIGHT  = display.width,    display.height
 CENTER_X,       CENTER_Y       = SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2
 FONT_WIDTH,     FONT_HEIGHT    = 10,               20
 FONT_OFFSSET_X, FONT_OFFSSET_Y = 0,                -4
-FONT_MARGIN_X,  FONT_MARGIN_Y  = 4,                1
+FONT_MARGIN_X,  FONT_MARGIN_Y  = 6,                2
 
 BLACK = display.color565(0, 0, 0)
 WHITE = display.color565(255, 255, 255)
@@ -16,9 +16,14 @@ RED = display.color565(255, 0, 0)
 GREEN = display.color565(0, 255, 0)
 YELLOW = display.color565(255, 255, 0)
 
-Tracker = {
-    root = '',
+ROUND = display.round           -- круглий екран (Knob): написи по дузі
+TEXT_SIZE = 20
+TEXT_ARC_R = SCREEN_WIDTH / 2 - 13 -- радіус середини напису по дузі: під самим краєм
+BACK_OPA = 150                     -- підкладка під написами: напівпрозора
+BACK_RADIUS = 7
+RETRY_AFTER = 10                -- с: повторити невдале завантаження тайлу
 
+Tracker = {
     gps = nil,
     latitude = nil,
     longitude = nil,
@@ -44,6 +49,10 @@ Tracker = {
         offsetY = nil
     },
     tiles = {},
+    needed = {},   -- тайли поточного вигляду (ключ -> true)
+    missing = {},  -- ключ -> true: файлу немає, чекає завантаження
+    failed = {},   -- ключ -> час невдалого завантаження
+    lastTouch = nil,
 }
 
 -- Конвертація градусів у радіани
@@ -94,13 +103,39 @@ function draw_text(text, x, y, color, background)
         background = BLACK
     end
 
-    local textWidth = FONT_WIDTH * string.len(text)
-    x = x - textWidth / 2
-    y = y - FONT_HEIGHT / 2
-    display.fill_rect(x - FONT_MARGIN_X, y - FONT_MARGIN_Y, textWidth + FONT_MARGIN_X * 2, FONT_HEIGHT + FONT_MARGIN_Y * 2, background)
-    display.set_text_color(color)
-    display.set_cursor(x + FONT_OFFSSET_X, y + FONT_HEIGHT + FONT_OFFSSET_Y)
-    display.print(text)
+    local textWidth, textHeight = display.text_size(text, TEXT_SIZE)
+    local left, top = x - textWidth / 2, y - textHeight / 2
+    display.fill_rect(left - FONT_MARGIN_X, top - FONT_MARGIN_Y, textWidth + FONT_MARGIN_X * 2, textHeight + FONT_MARGIN_Y * 2, background, BACK_RADIUS, BACK_OPA)
+    display.text(text, x, top, color, TEXT_SIZE, "center")
+end
+
+-- Напис по дузі біля краю круглого екрана: angle — кут середини (градуси, 0 — праворуч, за годинниковою;
+-- -90 — угорі, 90 — унизу). Читається зліва направо; підкладка — напівпрозора дуга з круглими кінцями,
+-- по центру на тому самому радіусі, що й рядок.
+function draw_text_arc(text, angle, color, background, r)
+    color = color or WHITE
+    background = background or BLACK
+    r = r or TEXT_ARC_R
+    local width = display.text_size(text, TEXT_SIZE)
+    local span = math.deg(width / r)
+    local a0, a1 = angle - span / 2, angle + span / 2
+    if a0 < 0 then a0, a1 = a0 + 360, a1 + 360 end -- LVGL: кути 0..360
+    local thick = FONT_HEIGHT + FONT_MARGIN_Y * 2
+    display.arc(CENTER_X, CENTER_Y, r + thick / 2, a0 - 1, a1 + 1, background, thick, BACK_OPA, true)
+    if display.text_arc ~= nil then
+        display.text_arc(text, CENTER_X, CENTER_Y, r, angle, color, TEXT_SIZE)
+        return
+    end
+    -- стара прошивка: літери рівно, кожна на своєму місці дуги
+    local dir = angle > 0 and -1 or 1
+    local acc = 0
+    for i = 1, #text do
+        local ch = text:sub(i, i)
+        local w, h = display.text_size(ch, TEXT_SIZE)
+        local a = math.rad(angle - dir * span / 2 + dir * math.deg((acc + w / 2) / r))
+        display.text(ch, CENTER_X + r * math.cos(a), CENTER_Y + r * math.sin(a) - h / 2, color, TEXT_SIZE, "center")
+        acc = acc + w
+    end
 end
 
 function Tracker:new(o)
@@ -118,6 +153,9 @@ function Tracker:update(delta)
         end
     end
 
+    -- нові тайли: по одному за кадр, щоб між завантаженнями карта малювалась
+    self:downloadNext()
+
     if self.latitude ~= nil and self.longitude ~= nil then
         local keyboard = controller.get_state()
 
@@ -132,6 +170,9 @@ function Tracker:update(delta)
                 dir_zoom = 1
             elseif keyboard.d.just_pressed then
                 dir_zoom = -1
+            elseif keyboard.rotate and keyboard.rotate ~= 0 then
+                -- енкодер (Knob): за годинниковою — ближче
+                dir_zoom = keyboard.rotate > 0 and 1 or -1
             end
             if dir_zoom ~= 0 then
                 self.zoomChangedAt = util.time()
@@ -162,6 +203,24 @@ function Tracker:update(delta)
             if dir_lon ~= 0 and self.lonDegPerPx ~= null then
                 self.longitude = self.longitude + dir_lon * self.latDegPerPx * 20 * delta
                 self.positionBase = nil
+            end
+
+            -- тач (Knob): карта їде за пальцем 1:1
+            local touch = keyboard.touch
+            if touch and touch.pressed and dir_zoom == 0 then
+                if self.lastTouch ~= nil then
+                    local dx, dy = touch.x - self.lastTouch.x, touch.y - self.lastTouch.y
+                    if dx ~= 0 or dy ~= 0 then
+                        local lonPerPx = 360 / (2 ^ self.zoom * TILE_WIDTH)
+                        local latPerPx = lonPerPx * math.cos(toRadians(self.latitude))
+                        self.longitude = self.longitude - dx * lonPerPx
+                        self.latitude = math.clamp(self.latitude + dy * latPerPx, -85, 85)
+                        self.positionBase = nil
+                    end
+                end
+                self.lastTouch = { x = touch.x, y = touch.y }
+            else
+                self.lastTouch = nil
             end
         end
 
@@ -229,37 +288,101 @@ function Tracker:calculateTiles()
         end
     end
     
-    -- загрузка тайлів
+    -- тайли з картки — одразу; яких немає — у чергу на завантаження (downloadNext)
+    self.needed = tiles
     for key, value in pairs(tiles) do
-        if self.tiles[key] == nil then
-            -- завантаження тайлу
+        if self.tiles[key] == nil and not self.missing[key] then
             local path = string.format("tiles/%s.png", key)
-            console.print("Loading file " .. path .. "...")
-            -- draw_text(string.format("L %s.png", key), SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, GREEN)
-            -- display.queue_draw()
-
             local success, tile = pcall(resources.load_image, path, BLACK)
             if success then
                 self.tiles[key] = tile
             else
-                -- якщо тайлу немає, то завантажуємо його з сервера
-                local url = string.format("https://a.tile.openstreetmap.org/%s.png", key)
-                console.print("Downloading " .. url .. " to " .. path .. "...")
-                draw_text(string.format("DL %s.png", key), SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, YELLOW)
-                display.queue_draw()
-
-                buzzer.play(100, 100)
-                util.sleep(0.1)
-
-                local request = {
-                    url = url,
-                    file = self.root .. "/" .. path
-                }
-                local response = http.execute(request)
-                console.print("Result:", response.code)
-                self.tiles[key] = resources.load_image(path, BLACK)
+                self.missing[key] = true
             end
         end
+    end
+end
+
+-- Скільки тайлів поточного вигляду ще чекає завантаження
+function Tracker:pendingCount()
+    local n = 0
+    for key in pairs(self.missing) do
+        if self.needed[key] then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+-- Відстань (px, у квадраті) від центру тайла до центру екрана
+function Tracker:tileDistance(key)
+    local _, _, x, y = string.find(key, "%d+/(%d+)/(%d+)")
+    local p = self.positionManual
+    if x == nil or p.tileX == nil then
+        return 0
+    end
+    local dx = (tonumber(x) - p.tileX) * TILE_WIDTH + TILE_WIDTH / 2 - p.offsetX
+    local dy = (tonumber(y) - p.tileY) * TILE_HEIGHT + TILE_HEIGHT / 2 - p.offsetY
+    return dx * dx + dy * dy
+end
+
+-- Тайл завантажено (або ні): підхопити файл
+function Tracker:tileDownloaded(key, response)
+    console.print("Result:", response.code, response.error or "")
+    local path = string.format("tiles/%s.png", key)
+    local success, tile = pcall(resources.load_image, path, BLACK)
+    if success then
+        self.missing[key] = nil
+        self.failed[key] = nil
+        if self.needed[key] then
+            self.tiles[key] = tile
+        else
+            resources.delete(tile) -- поки вантажився, карту зсунули
+        end
+    else
+        self.failed[key] = util.time()
+    end
+end
+
+-- Завантаження тайлів з сервера: у фоні (http.request) по одному — карта тим часом малюється і рухається;
+-- з'єднання прошивка тримає відкритим, тож наступний тайл іде без нового TLS-рукостискання.
+-- Стара прошивка без http.request — синхронно (кадр завмирає на час запиту).
+function Tracker:downloadNext()
+    if self.job ~= nil then
+        if not self.job:done() then
+            return
+        end
+        local key, response = self.jobKey, self.job:result()
+        self.job, self.jobKey = nil, nil
+        self:tileDownloaded(key, response)
+    end
+
+    -- найближчий до центру екрана тайл, що чекає
+    local now = util.time()
+    local best, bestDist = nil, nil
+    for key in pairs(self.missing) do
+        if not self.needed[key] then
+            self.missing[key] = nil -- уже не потрібен (зсунули карту / змінили масштаб)
+        elseif self.failed[key] == nil or now - self.failed[key] > RETRY_AFTER then
+            local dist = self:tileDistance(key)
+            if bestDist == nil or dist < bestDist then
+                best, bestDist = key, dist
+            end
+        end
+    end
+    if best == nil then
+        return
+    end
+    local path = string.format("tiles/%s.png", best)
+    local request = {
+        url = string.format("https://a.tile.openstreetmap.org/%s.png", best),
+        file = path -- відносно папки скрипта, як і resources.load_image(path)
+    }
+    console.print("Downloading " .. request.url .. " to " .. path .. "...")
+    if http.request ~= nil then
+        self.job, self.jobKey = http.request(request), best
+    else
+        self:tileDownloaded(best, http.execute(request))
     end
 end
 
@@ -303,23 +426,46 @@ function Tracker:draw()
     end
 
     -- малюємо координати
-    draw_text(string.format("%.5f  %.5f", self.latitude, self.longitude), SCREEN_WIDTH / 2, FONT_HEIGHT / 2, WHITE)
-	--draw_text(string.format("%dkB/%dkB", math.floor(util.free_ram() / 1024), math.floor(util.total_ram() / 1024)), SCREEN_WIDTH / 2, FONT_HEIGHT / 2, WHITE)
+    local coords = string.format("%.5f  %.5f", self.latitude, self.longitude)
+    if ROUND then
+        draw_text_arc(coords, -90, WHITE)
+    else
+        draw_text(coords, SCREEN_WIDTH / 2, FONT_HEIGHT / 2, WHITE)
+    end
     if self.gps.latitude ~= nil and self.gps.longitude ~= nil then
-        draw_text(string.format("%.5f  %.5f  %d", self.gps.latitude, self.gps.longitude, self.gps.sats), SCREEN_WIDTH / 2, SCREEN_HEIGHT - FONT_HEIGHT / 2, YELLOW)
+        local gpsText = string.format("%.5f  %.5f  %d", self.gps.latitude, self.gps.longitude, self.gps.sats)
+        if ROUND then
+            draw_text_arc(gpsText, 90, YELLOW)
+        else
+            draw_text(gpsText, SCREEN_WIDTH / 2, SCREEN_HEIGHT - FONT_HEIGHT / 2, YELLOW)
+        end
+    end
+
+    -- скільки тайлів ще завантажується
+    local pending = self:pendingCount()
+    if pending > 0 then
+        draw_text(string.format("DL %d", pending), CENTER_X, ROUND and SCREEN_HEIGHT - 50 or SCREEN_HEIGHT - FONT_HEIGHT * 2, YELLOW)
     end
 
     -- малюємо zoom
     if self.zoomChangedAt ~= nil and util.time() - self.zoomChangedAt < 5 then
+        -- на круглому — далі від краю і без підписів кнопок (масштаб — енкодером)
+        local zx = ROUND and SCREEN_WIDTH - 30 or SCREEN_WIDTH - 16
+        local _, textHeight = display.text_size("0", TEXT_SIZE)
+        local step = textHeight + FONT_MARGIN_Y * 2 + 4 -- підкладки не перекриваються
         if self.zoomMax > self.zoom then
-            draw_text("C", SCREEN_WIDTH - FONT_WIDTH, SCREEN_HEIGHT / 2 - FONT_HEIGHT * 2, WHITE)
-            draw_text(string.format("%d", self.zoom + 1), SCREEN_WIDTH - FONT_WIDTH, SCREEN_HEIGHT / 2 - FONT_HEIGHT, WHITE)
+            if not ROUND then
+                draw_text("C", zx, SCREEN_HEIGHT / 2 - step * 2, WHITE)
+            end
+            draw_text(string.format("%d", self.zoom + 1), zx, SCREEN_HEIGHT / 2 - step, WHITE)
         end
         if self.zoomMin < self.zoom then
-            draw_text(string.format("%d", self.zoom - 1), SCREEN_WIDTH - FONT_WIDTH, SCREEN_HEIGHT / 2 + FONT_HEIGHT, WHITE)
-            draw_text("D", SCREEN_WIDTH - FONT_WIDTH, SCREEN_HEIGHT / 2 + FONT_HEIGHT * 2, WHITE)
+            draw_text(string.format("%d", self.zoom - 1), zx, SCREEN_HEIGHT / 2 + step, WHITE)
+            if not ROUND then
+                draw_text("D", zx, SCREEN_HEIGHT / 2 + step * 2, WHITE)
+            end
         end
-        draw_text(string.format("%d", self.zoom), SCREEN_WIDTH - FONT_WIDTH, SCREEN_HEIGHT / 2, GREEN)
+        draw_text(string.format("%d", self.zoom), zx, SCREEN_HEIGHT / 2, GREEN)
     end
 end
 

@@ -1,11 +1,61 @@
 #include "http.h"
 #include "filesystem.h"
+#include "os.h"
+
+#include <deque>
 
 
 namespace nilka {
 namespace http {
 
 const char* const USER_AGENT = "nilka/0.1 (ESP32 handheld; Lua)";
+
+namespace {
+os::RecursiveMutex jobsMutex;
+std::deque<std::shared_ptr<Job>> jobs;
+bool workerRunning = false;
+constexpr uint32_t WORKER_IDLE_MS = 15000;
+
+void worker(void*) {
+    uint32_t idleSince = os::millis();
+    for (;;) {
+        std::shared_ptr<Job> j;
+        jobsMutex.lock();
+        if (!jobs.empty()) {
+            j = jobs.front();
+            jobs.pop_front();
+        } else if (os::millis() - idleSince > WORKER_IDLE_MS) {
+            workerRunning = false;
+            jobsMutex.unlock();
+            closeIdle(); // давно без запитів — звільнити TLS
+            return;
+        }
+        jobsMutex.unlock();
+        if (!j) {
+            os::sleepMs(10);
+            continue;
+        }
+        if (!j->cancelled)
+            j->response = execute(j->request);
+        j->done = true;
+        idleSince = os::millis();
+    }
+}
+} // namespace
+
+std::shared_ptr<Job> submit(Request r) {
+    auto j = std::make_shared<Job>();
+    j->request = std::move(r);
+    jobsMutex.lock();
+    jobs.push_back(j);
+    const bool start = !workerRunning;
+    workerRunning = true;
+    jobsMutex.unlock();
+    // Внутрішній стек: тіло може писатись у /flash. TLS-рукостискання — ~5-6 КБ стеку.
+    if (start)
+        os::startTask("http", worker, nullptr, 8192, 2, 0);
+    return j;
+}
 
 void makeParents(const std::string& path) {
     for (size_t i = 1; (i = path.find('/', i)) != std::string::npos; i++)

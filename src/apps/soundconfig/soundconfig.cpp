@@ -65,7 +65,7 @@ void SoundConfigApp::onCreate() {
         });
     }
     if (nilka::btaudio::available())
-        menu->add(LV_SYMBOL_BLUETOOTH, ui::tr("Bluetooth speaker"), ui::MenuApp::opener<BtSpeakerApp>());
+        menu->add(LV_SYMBOL_BLUETOOTH, "Bluetooth", ui::MenuApp::opener<BtSpeakerApp>());
     // Динамік/навушники (audio) і справжній баззер — окремо; без баззера buzzer емулюється через audio
     if (nilka::audio::available())
         menu->add(LV_SYMBOL_AUDIO, ui::tr("Test sound"), testSound);

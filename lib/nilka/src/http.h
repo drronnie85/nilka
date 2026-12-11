@@ -1,10 +1,14 @@
 #pragma once
-// HTTP(S)-запити для застосунків (Lua http.execute). Синхронно — викликати не з LVGL-таску.
+// HTTP(S)-запити для застосунків (Lua http.execute / http.request). execute — синхронно, не з LVGL-таску;
+// submit — у фоновому таску "http" (черга, по одному; таск живе, поки є робота, +15 с).
+// З'єднання тримається відкритим (keep-alive) між запитами до того самого хоста: на ESP найдовше — TLS-рукостискання.
 // ESP: esp_http_client + набір кореневих сертифікатів IDF (перевірка TLS), редиректи; sim: WinHTTP.
 // file — «пристроєвий» шлях: тіло пишеться у файл (батьківські папки створюються), при невдачі файл видаляється.
 #include <stddef.h>
 #include <stdint.h>
 
+#include <atomic>
+#include <memory>
 #include <string>
 
 namespace nilka {
@@ -26,6 +30,16 @@ struct Response {
 };
 
 Response execute(const Request& r);
+
+// Асинхронний запит: поки done == false, response не чіпати
+struct Job {
+    Request request;
+    Response response;
+    std::atomic<bool> done{false};
+    std::atomic<bool> cancelled{false}; // ще не почався — не виконається; уже йде — результат буде відкинуто
+};
+std::shared_ptr<Job> submit(Request r);
+void closeIdle(); // закрити збережене з'єднання (кінець скрипта — звільнити TLS)
 
 // Спільне (http.cpp): створити батьківські папки для файлу
 void makeParents(const std::string& path);

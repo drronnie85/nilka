@@ -63,7 +63,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   центр = activate, сусід = select; анімація ease_out 180 мс); прямокутний — вертикальний список з підсвіткою
   (колір primary теми), scroll_to_view, тап = activate. `handle(e)` — Next/Prev/Activate з енкодера/кнопок
   (жести ігнорує: тач обробляє саме меню). Мітки — `fitLabel()`: ширина за текстом, а якщо не влазить — на вибраному пункті SCROLL (туди-назад, паузи 2 с — шаблон style anim), на інших
-  фіксована ширина + висота в 1 рядок + LONG_DOT. Прозорість сусідів — text_opa (+bg_opa кружечка «назад»), НЕ opa: LVGL 9.3.0 не малює opa<255 разом із transform_scale. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; круглий — стрілка в кружечку, прямокутний — «< Back»);
+  фіксована ширина + висота в 1 рядок + LONG_DOT. Прозорість сусідів — text_opa (+bg_opa кружечка «назад»), НЕ opa: LVGL 9.3.0 не малює opa<255 разом із transform_scale. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; «< Back» на обох; круглий — у пігулці-підкладці);
   публічні індекси його не враховують (selected() == -1 на «назад»), вибір за замовчуванням — перший власний пункт.
   Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
   видаляє анімацію (LVGL-об'єкти видаляє екран).
@@ -193,7 +193,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `nilka::uart` (`uart.h`) — порт для застосунків: ESP UART2 (UART1 — міст BT), піни за замовч. `NILKA_EXT_UART_RX/TX`
   (Лілка: P4=47 / P3=48, як у Keira); sim — вигаданий GPS ($GPGGA щосекунди біля Києва). `nilka::http` (`http.h`) — синхронний
   HTTP(S): ESP esp_http_client + esp_crt_bundle (редиректи вручну), sim WinHTTP; file — у файл (папки створює, невдалий видаляє).
-  Lua (`lua/comm.cpp`): serial.* (`serial.supported` — є UART плати; Knob — ні) і http.execute{url, method, body, file} як у Keira; console.print -> sys.log.
+  Lua (`lua/comm.cpp`): serial.* (`serial.supported` — є UART плати; Knob — ні), http.execute і http.request (у фоні: job:done/result/cancel;
+  таск "http" 8 КБ внутр., черга по одному, живе поки є робота +15 с; keep-alive — одне збережене з'єднання на scheme://host,
+  мертве — повтор на новому; `http::closeIdle` наприкінці скрипта){url, method, body, file} як у Keira; console.print -> sys.log.
   Сумісність з Keira: абсолютні шляхи поза /flash і /sd — від кореня SD ("/gps" -> "/sd/gps"); `state` = nil, якщо файлу стану
   немає (скрипти пишуть `state = state or {...}`); шрифт print за замовч. 20 (10x20). GPS-трекер користувача (не в репо) —
   /sd/gps/gps_tracker.lua, тайли OSM у /sd/gps/tiles.
@@ -218,7 +220,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
       (ESP_WIFI_*_BUFFER_NUM, MGMT_SBUF), стеки sys_evt/ipc — разом ~10-15 КБ. Зараз ядро: TRY_ALLOCATE_WIFI_LWIP=y,
       FATFS_ALLOC_PREFER_EXTRAM=y, SPIRAM_MALLOC_ALWAYSINTERNAL=4096, WiFi useStaticBuffers(false) (Arduino за замовч.).
   (в) рендер LVGL у PSRAM + малі DMA-буфери передачі (~20 КБ на Knob, повільніші анімації).
-- Меню: значення пункту — після '\t' ("FPS\ton"): у списку окрема мітка праворуч (без двокрапки, як у Keira), на круглому "FPS: on".
+- Меню: значення пункту — після '\t' ("FPS\ton"): окрема мітка праворуч (без двокрапки, як у Keira); на круглому такий пункт — рядок на 78% ширини, шрифт 20 (без значення — 28).
   `Menu::remove(i)`. Режими статусбару по колу off -> value -> icon.
 - `services/ftp` — FTP-сервер (порт 21, один клієнт, лише пасивний PASV/EPSV; LIST/NLST/MLSD, RETR+REST, STOR/APPE, DELE,
   MKD/RMD, RNFR/RNTO, SIZE), корінь "/" — flash і sd; prefs "ftp" (enabled, pass; ім'я — будь-яке). Таск 8 КБ (внутрішня —
@@ -229,7 +231,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Мови UI (`system/i18n.*`): `ui::tr("English")` — gettext-подібно, таблиця UK у i18n.cpp (нема — англійський рядок);
   `trPair(name, value)` для "назва\tзначення". prefs "ui"/"lang". Settings -> Language: вибір -> `AppManager::rebuild({...})`
   (заміна всього стеку без анімації; showNow — lv_screen_load, бо screen_load_anim перемикає із затримкою).
-- `nilka::usbdrive` — SD як USB-флешка (TinyUSB MSC через USBMSC Arduino поверх `fs::sdRawOpen/sdRead/sdWrite`), Files -> USB drive
+- `nilka::usbdrive` — SD як USB-флешка (TinyUSB MSC через USBMSC Arduino поверх `fs::sdRawOpen/sdRead/sdWrite`), Files -> SD card (довгий тап / Start — властивості) -> USB drive
   (`apps/usbdrive`): COM-порт зникає, вихід — Back або «витягти» на ПК -> перезапуск. Лілка — працює; Knob — не перевірено.
 - Пам'ять: telnet-таск (24 КБ) живе лише коли telnet увімкнено, "audio feed" (12 КБ) — лише поки є потоки (+3 с).
   Гучність (feedback) зберігається в NVS із затримкою 1 с — запис на кожен клац енкодера рвав звук. Статусбар: пам'ять — «RAM / PSRAM» в одному віджеті; Bluetooth (синій — колонка).
@@ -265,6 +267,20 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   lv_font_conv 1.5 пише LV_VERSION_CHECK(8,0,0) і cache — скрипт виправляє під LVGL 9; без стиснення.
 - `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
   на Xtensa він не потрібен, а асемблер падає на typedef із C-заголовків.
+
+- Документація для людей — `README.md`, `docs/lua-api.md`, `docs/shell.md`, `docs/hardware.md`, `docs/credits.md`,
+  `LICENSE` (GPL-3.0-or-later). ПІДТРИМУВАТИ: нова Lua-функція/команда/плата/бібліотека — одразу правити відповідний docs/*.md.
+- Версія: `tools/build_number.py` (pre-script) при справжній збірці (не при індексації IDE) збільшує `tools/build_number.txt`
+  і пише `src/system/build_info.h` (у .gitignore) -> `nilkaVersion()` = "РРРР.ММ.ДД.N" (`system/version.cpp`), `nilkaCompiler()`.
+  About -> Program, `uname`, банер оболонки, `sys.version()`.
+- `shell::Terminal` (`system/shell/terminal.*`) — спільний редактор рядка (логін, історія, ^C/^D, ESC-стрілки) для telnet і
+  COM-консолі; транспорт лише подає байти в `key()`. telnet лишає собі тільки IAC і тайм-аут.
+  `services/serialconsole` — таск "console watch" (2 КБ PSRAM) чекає байт у Serial (`os::consoleAvailable/Read/Write`) і запускає
+  "console" (24 КБ) з Terminal без пароля; 15 хв — закривається. Команди: uname -a/-s/-n/-r/-v/-m, lscpu, lshw, neofetch,
+  usbdrive (відкриває UsbDriveApp через ui::post).
+- Статусбар: під кожним віджетом на круглому — напівпрозора пігулка (`backdrop()`, pad 7/3); пункт PSRAM (on/off, prefs "psram").
+- Lua display: `fill_rect/rect(..., radius, opa)`, `arc(..., width, opa, rounded)`, `text_arc(str, cx, cy, r, angle, color, size)` —
+  літери через `lv_draw_letter` з rotation (піввисоти великої літери — зсув базової лінії, щоб рядок був по центру r).
 
 ## Статус
 - Knob: дисплей, тач, енкодер (1 клац = 1 крок) перевірені на залізі. Жести — не перевірені.

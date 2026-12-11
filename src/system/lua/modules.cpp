@@ -75,7 +75,7 @@ int sys_sleep(lua_State* L) {
 }
 
 int sys_version(lua_State* L) {
-    lua_pushstring(L, NILKA_OS_NAME " " NILKA_OS_VERSION);
+    lua_pushfstring(L, "%s %s", NILKA_OS_NAME, nilkaVersion());
     return 1;
 }
 

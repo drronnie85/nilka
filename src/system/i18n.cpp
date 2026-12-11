@@ -19,8 +19,8 @@ struct Pair {
 const Pair UK[] = {
     // Загальне
     {"Back", "Назад"},
-    {"on", "увімк."},
-    {"off", "вимк."},
+    {"on", "увімк"},
+    {"off", "вимк"},
     {"none", "немає"},
     {"set", "задано"},
     {"Loading...", "Завантаження..."},
@@ -44,7 +44,7 @@ const Pair UK[] = {
     {"About", "Про систему"},
     {"Program", "Програма"},
     {"Board", "Плата"},
-    {"Built ", "Зібрано "},
+    {"Version", "Версія"},
     {"%d cores, %d MHz", "Ядер: %d, %d МГц"},
     {"%d cores", "Ядер: %d"},
     {" round", " кругл."},
@@ -55,13 +55,12 @@ const Pair UK[] = {
     // Налаштування
     {"Network", "Мережа"},
     {"Display", "Екран"},
-    {"Status bar", "Рядок стану"},
+    {"Status bar", "Статусбар"},
     {"Rotation", "Поворот"},
     {"Sound", "Звук"},
     {"Language", "Мова"},
-    {"Bluetooth speaker", "Bluetooth-колонка"},
-    {"Test sound", "Перевірити звук"},
-    {"Test buzzer", "Перевірити баззер"},
+    {"Test sound", "Тест звуку"},
+    {"Test buzzer", "Тест баззера"},
     {"Volume", "Гучність"},
     {"Vibration", "Вібрація"},
     // Статусбар
@@ -128,6 +127,10 @@ Lang language() {
 void setLanguage(Lang l) {
     current = l;
     nilka::prefs::putInt("ui", "lang", l == Lang::Uk ? 1 : 0);
+}
+
+const char* languageShort(Lang l) {
+    return l == Lang::Uk ? "ua" : "eng";
 }
 
 const char* languageName(Lang l) {

@@ -12,6 +12,7 @@ enum class Lang { En, Uk };
 void loadLanguage(); // при старті
 Lang language();
 void setLanguage(Lang l); // зберігає; вже відкриті екрани не перекладаються самі
+const char* languageShort(Lang l); // для значення пункту меню: "eng", "ua"
 const char* languageName(Lang l); // назва мовою самої мови: "English", "Українська"
 
 const char* tr(const char* en);
