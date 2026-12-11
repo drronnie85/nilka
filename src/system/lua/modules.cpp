@@ -19,6 +19,7 @@
 
 #include "runtime.h"
 #include "system/dialogs/ask.h"
+#include "system/dialogs/colorpicker.h"
 #include "system/dialogs/filepicker.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
@@ -374,6 +375,31 @@ int ui_ask(lua_State* L) {
     return 1;
 }
 
+// ui.pick_color(title [, rgb]) -> 0xRRGGBB | nil (Back)
+int ui_pick_color(lua_State* L) {
+    const char* title = luaL_checkstring(L, 1);
+    const uint32_t init = uint32_t(luaL_optinteger(L, 2, 0x808080)) & 0xFFFFFF;
+    bool ok, picked;
+    uint32_t color = 0;
+    {
+        auto w = std::make_shared<Wait>();
+        ui::App* app = ui::makeColorPicker(title, init, [w](uint32_t c) {
+            w->index = int(c);
+            w->ok = true;
+        });
+        ok = runDialog(L, w, app, true);
+        picked = w->ok;
+        color = uint32_t(w->index);
+    }
+    if (!ok)
+        return luaL_error(L, "interrupted");
+    if (picked)
+        lua_pushinteger(L, lua_Integer(color));
+    else
+        lua_pushnil(L);
+    return 1;
+}
+
 // ui.pick_file(title [, dir] [, exts]) / ui.pick_folder(title [, dir]) -> шлях | nil (скасовано).
 // exts — таблиця розширень ({"png", "jpg"}) або рядок "png,jpg"
 int pickCommon(lua_State* L, bool folder) {
@@ -640,6 +666,7 @@ void openModules(lua_State* L) {
         {"notify", ui_notify},
         {"menu", ui_menu},
         {"input", ui_input},
+        {"pick_color", ui_pick_color},
         {nullptr, nullptr},
     };
     lib(L, "sys", sys);

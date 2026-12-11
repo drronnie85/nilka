@@ -44,6 +44,9 @@ void setRotation(int r);
 // Рендерить LVGL у таску, що викликає (смужка під статусбаром), — стек як у LVGL-таску (8+ КБ).
 // canvas — об'єкт, що показує цей кадр (його місце на екрані — зсув; під статусбаром кадр складає LVGL).
 bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t& area);
+// Кадри pushFrame з накладкою статусбару йдуть просто зараз (останній < 150 мс тому): зміну статусбару покаже
+// наступний кадр сам — LVGL не треба перемальовувати під ним полотно (~40 мс з PSRAM). Під Lock.
+bool overlayStreaming();
 
 // Лічильники показаних кадрів (ростуть): домальованих LVGL і переданих pushFrame — для FPS
 void frameCounters(uint32_t& lvgl, uint32_t& pushed);

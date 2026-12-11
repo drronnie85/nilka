@@ -30,9 +30,7 @@ protected:
     void onCreate() override;
     void onShow() override;
     void onDestroy() override;
-    bool onEvent(const nilka::Event& e) override {
-        return menu->handle(e);
-    }
+    bool onEvent(const nilka::Event& e) override; // довгий тап / Start на паролі — згенерувати новий
 
 private:
     void refresh();

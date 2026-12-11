@@ -65,7 +65,41 @@ void setLabelText(lv_obj_t* l, const char* t) {
 
 } // namespace
 
+namespace {
+std::vector<Menu*> allMenus; // для setBackdrops
+bool backdrops = false;
+} // namespace
+
+void Menu::setBackdrops(bool on) {
+    if (backdrops == on)
+        return;
+    backdrops = on;
+    for (Menu* m : allMenus) {
+        if (!m->round)
+            continue;
+        for (size_t i = m->hasBack ? 1 : 0; i < m->items.size(); i++) {
+            m->styleBackdrop(m->items[i]);
+            m->refreshItem(m->items[i]);
+        }
+        m->layoutRound();
+    }
+}
+
+void Menu::styleBackdrop(Item& it) {
+    if (backdrops) {
+        lv_obj_set_style_bg_color(it.obj, COLOR_ITEM_BG, 0);
+        lv_obj_set_style_radius(it.obj, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_pad_hor(it.obj, 18, 0);
+        lv_obj_set_style_pad_ver(it.obj, 6, 0);
+    } else {
+        lv_obj_set_style_bg_opa(it.obj, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_pad_hor(it.obj, 0, 0);
+        lv_obj_set_style_pad_ver(it.obj, 0, 0);
+    }
+}
+
 Menu::Menu(lv_obj_t* parent) : round(screen().round) {
+    allMenus.push_back(this);
     root = lv_obj_create(parent);
     lv_obj_remove_style_all(root);
     lv_obj_set_size(root, lv_pct(100), lv_pct(100));
@@ -120,6 +154,11 @@ Menu::Menu(lv_obj_t* parent) : round(screen().round) {
 Menu::~Menu() {
     // LVGL-об'єкти належать екрану застосунку і видаляються разом з ним; прибираємо лише анімацію
     lv_anim_delete(this, nullptr);
+    for (size_t i = 0; i < allMenus.size(); i++)
+        if (allMenus[i] == this) {
+            allMenus.erase(allMenus.begin() + long(i));
+            break;
+        }
 }
 
 void Menu::setTitle(const char* text) {
@@ -194,6 +233,8 @@ void Menu::createItemRound(Item& it) {
     // від пункту — сусіди блякнуть разом зі значенням)
     it.valueLbl = lv_label_create(it.obj);
     lv_obj_set_style_text_color(it.valueLbl, lv_color_hex(0xB0B0B0), 0);
+    if (backdrops)
+        styleBackdrop(it);
     refreshItem(it);
 }
 
@@ -215,8 +256,8 @@ void Menu::layoutRound() {
         // text_opa (успадковують мітки), а не opa: LVGL 9.3 не малює opa < 255 разом із transform_scale
         const lv_opa_t a = lv_opa_t(opa < 0 ? 0 : opa);
         lv_obj_set_style_text_opa(o, a, 0);
-        if (hasBack && i == 0)
-            lv_obj_set_style_bg_opa(o, lv_opa_t(a * ITEM_BG_OPA / 255), 0); // кружечок «назад»
+        if ((hasBack && i == 0) || backdrops)
+            lv_obj_set_style_bg_opa(o, lv_opa_t(a * ITEM_BG_OPA / 255), 0); // кружечок «назад» / підкладки під шпалерами
     }
 
     if (items.size() > 1) {

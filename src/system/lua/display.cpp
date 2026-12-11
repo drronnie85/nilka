@@ -209,6 +209,7 @@ class CanvasApp : public ui::App {
 public:
     CanvasApp(std::shared_ptr<Canvas> c, bool fullscreen) : App("lua display"), c(std::move(c)) {
         setFullscreen(fullscreen);
+        setWallpaper(false); // полотно непрозоре — шпалери під ним лише гальмували б
     }
 
 protected:

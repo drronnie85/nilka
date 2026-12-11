@@ -86,8 +86,21 @@ void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
     }
 }
 
+// Дотик, якого LVGL ще не бачив: якщо LVGL довго рендерить (Lua-шпалери ~170 мс), натискання й відпускання
+// встигають статися між двома читаннями — короткий тап губився. dispatchInput запам'ятовує TouchDown, читання
+// віддає його хоч раз.
+bool touchLatched = false;
+int16_t latchX = 0, latchY = 0;
+
 void touchReadCb(lv_indev_t*, lv_indev_data_t* data) {
     int16_t x, y;
+    if (touchLatched) {
+        touchLatched = false;
+        data->point.x = latchX;
+        data->point.y = latchY;
+        data->state = LV_INDEV_STATE_PRESSED;
+        return;
+    }
     if (nilka::input.touchState(x, y)) {
         data->point.x = x;
         data->point.y = y;
@@ -116,8 +129,12 @@ void dispatchInput() {
             screenshotAsync(); // Select+Start, як у Keira
             continue;
         }
-        if (e.type == nilka::EventType::TouchDown)
+        if (e.type == nilka::EventType::TouchDown) {
             touchHeld = true;
+            touchLatched = true;
+            latchX = e.pt.x;
+            latchY = e.pt.y;
+        }
         if (e.type == nilka::EventType::TouchUp) {
             touchHeld = false;
             touchShot = false;
@@ -197,6 +214,8 @@ std::vector<OvRun> ovRuns; // зверху вниз
 std::vector<uint32_t> ovPx; // (alpha << 16) | RGB565
 uint32_t ovVersion = 0;
 bool ovValid = false;
+lv_area_t ovBox = {0, 0, -1, -1}; // рамка всіх відрізків (порожня — x2 < x1)
+uint32_t ovStreamMs = 0; // останній кадр pushFrame з накладкою
 bool ovUse = false; // поточний pushFrame змішує статусбар
 
 bool buildOverlay() {
@@ -228,6 +247,17 @@ bool buildOverlay() {
                 ovRuns.push_back({int16_t(sy), int16_t(start + pc.x), int16_t(x - start), off});
             }
         }
+    }
+    ovBox = {0, 0, -1, -1};
+    for (const OvRun& r : ovRuns) {
+        if (ovBox.x2 < ovBox.x1) {
+            ovBox = {r.x, r.y, r.x + r.n - 1, r.y};
+            continue;
+        }
+        ovBox.x1 = LV_MIN(ovBox.x1, int32_t(r.x));
+        ovBox.x2 = LV_MAX(ovBox.x2, int32_t(r.x + r.n - 1));
+        ovBox.y1 = LV_MIN(ovBox.y1, int32_t(r.y));
+        ovBox.y2 = LV_MAX(ovBox.y2, int32_t(r.y));
     }
     // Відрізки — зверху вниз (blendOverlay обриває перегляд на першому нижчому)
     std::stable_sort(ovRuns.begin(), ovRuns.end(), [](const OvRun& a, const OvRun& b) {
@@ -354,6 +384,10 @@ bool changedUnder(const lv_area_t& b, const uint16_t* frame, int32_t stride, int
     return true;
 }
 
+bool overlayStreaming() {
+    return ovUse && nilka::os::millis() - ovStreamMs < 150;
+}
+
 bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t& area) {
     std::vector<lv_area_t> boxes, direct_, under; // у координатах екрана
     int32_t oy;
@@ -371,16 +405,30 @@ bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t&
         const lv_area_t abs = {area.x1, area.y1 + oy, area.x2, area.y2 + oy};
         // Круглий: статусбар змішуємо самі (знімок) — кадр цілим прямокутником
         ovUse = false;
+        lv_area_t extra = {0, 0, -1, -1}; // статусбар змінився — передати й смугу, де він був / став
         if (screen().round && statusbar::visible()) {
             if (!ovValid || ovVersion != statusbar::version()) {
+                extra = ovValid ? ovBox : extra;
                 ovVersion = statusbar::version();
                 ovValid = buildOverlay();
             }
             ovUse = ovValid;
+            if (ovUse && ovBox.x2 >= ovBox.x1) {
+                if (extra.x2 < extra.x1)
+                    extra = ovBox;
+                else
+                    extra = {LV_MIN(extra.x1, ovBox.x1), LV_MIN(extra.y1, ovBox.y1), LV_MAX(extra.x2, ovBox.x2), LV_MAX(extra.y2, ovBox.y2)};
+            }
         }
         // Інакше під віджетами статусбару кадр складає LVGL (полотно + віджет), решту передаємо напряму
-        if (ovUse)
+        if (ovUse) {
             direct_.push_back(abs);
+            ovStreamMs = nilka::os::millis();
+            // Смуга статусбару в межах полотна, якщо кадр її не покриває
+            const lv_area_t e = {LV_MAX(extra.x1, c.x1), LV_MAX(extra.y1, c.y1), LV_MIN(extra.x2, c.x2), LV_MIN(extra.y2, c.y2)};
+            if (e.x1 <= e.x2 && e.y1 <= e.y2 && !(e.x1 >= abs.x1 && e.y1 >= abs.y1 && e.x2 <= abs.x2 && e.y2 <= abs.y2))
+                direct_.push_back(e);
+        }
         else
             statusbar::covered(boxes);
         if (!ovUse)

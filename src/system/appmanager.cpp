@@ -81,7 +81,7 @@ struct AppAccess {
         app->body = lv_obj_create(app->scr);
         lv_obj_remove_style_all(app->body);
         layout(app);
-        if (!app->fullscreen)
+        if (!app->fullscreen && app->wallpaper)
             wallpaper::attach(app->scr); // шпалери — найнижчий шар кожного звичайного екрана
         lv_obj_remove_flag(app->body, LV_OBJ_FLAG_SCROLLABLE);
 

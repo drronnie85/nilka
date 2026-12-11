@@ -60,6 +60,11 @@ protected:
     void setFullscreen(bool on) {
         fullscreen = on;
     }
+    // Застосунок сам заповнює весь екран (полотно, відео) — шпалер під ним немає: Lua-шпалери не працюють у фоні,
+    // LVGL не перемальовує їх під ним. У конструкторі.
+    void setWallpaper(bool on) {
+        wallpaper = on;
+    }
 
 private:
     friend struct AppAccess; // доступ для AppManager (appmanager.cpp)
@@ -69,6 +74,7 @@ private:
     lv_group_t* grp = nullptr;
     bool closing = false;
     bool fullscreen = false;
+    bool wallpaper = true;
     std::function<void()> onClose;
 };
 

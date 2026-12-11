@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <vector>
@@ -49,7 +50,6 @@ struct Shown {
     lv_obj_t* src;
     lv_obj_t* img;
     lv_draw_buf_t* buf;
-    uint32_t ver; // ver, з яким знято
     int32_t angle; // 0.1°
 };
 std::vector<Shown> shown;
@@ -86,18 +86,46 @@ uint32_t fpsAt = 0, fpsLvgl = 0, fpsPushed = 0; // попередній замі
 // version(): ++ лише коли вигляд справді змінився (текст, видимість, колір, смужка) — знімок для pushFrame дорогий
 // (повернуті віджети, ~60 мс на Knob), а tick оновлює все щосекунди
 uint32_t ver = 0;
+std::vector<lv_obj_t*> dirty; // віджети (діти srcScr), чий вигляд змінився — перезняти лише їх
+
+// Вигляд o змінився: pushFrame перебудує накладку, а круглий — перезніме картинку лише віджета з o
+void changed(lv_obj_t* o) {
+    ver++;
+    if (!srcScr) // прямокутний: картинок немає
+        return;
+    while (o) {
+        lv_obj_t* parent = lv_obj_get_parent(o);
+        if (parent == srcScr) {
+            for (lv_obj_t* x : dirty)
+                if (x == o)
+                    return; // прихований віджет оновлюється щосекунди — без повторів
+            dirty.push_back(o);
+            return;
+        }
+        o = parent;
+    }
+}
+
+bool takeDirty(lv_obj_t* o) {
+    for (size_t i = 0; i < dirty.size(); i++)
+        if (dirty[i] == o) {
+            dirty.erase(dirty.begin() + long(i));
+            return true;
+        }
+    return false;
+}
 
 void setTextColor(lv_obj_t* o, lv_color_t c) {
     if (!lv_color_eq(lv_obj_get_style_text_color(o, 0), c)) {
         lv_obj_set_style_text_color(o, c, 0);
-        ver++;
+        changed(o);
     }
 }
 
 void setBgColor(lv_obj_t* o, lv_color_t c) {
     if (!lv_color_eq(lv_obj_get_style_bg_color(o, 0), c)) {
         lv_obj_set_style_bg_color(o, c, 0);
-        ver++;
+        changed(o);
     }
 }
 
@@ -173,11 +201,11 @@ void setGauge(Gauge& g, int percent, lv_color_t c) {
     const int32_t w = LV_MAX(1, g.inner * LV_CLAMP(0, percent, 100) / 100);
     if (lv_obj_get_style_width(g.fill, 0) != w) {
         lv_obj_set_width(g.fill, w);
-        ver++;
+        changed(g.fill);
     }
     if (!lv_color_eq(lv_obj_get_style_border_color(g.body, 0), c)) {
         lv_obj_set_style_border_color(g.body, c, 0);
-        ver++;
+        changed(g.body);
     }
     setBgColor(g.fill, c);
     if (g.nub)
@@ -187,14 +215,14 @@ void setGauge(Gauge& g, int percent, lv_color_t c) {
 void setShown(lv_obj_t* o, bool on) {
     if (on == lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_set_flag(o, LV_OBJ_FLAG_HIDDEN, !on);
-        ver++;
+        changed(o);
     }
 }
 
 void setLabel(lv_obj_t* l, const char* t) {
     if (strcmp(lv_label_get_text(l), t) != 0) {
         lv_label_set_text(l, t);
-        ver++;
+        changed(l);
     }
 }
 
@@ -345,33 +373,37 @@ lv_draw_buf_t* rotated(const lv_draw_buf_t* s, int32_t angle) {
     if (!d)
         return nullptr;
     auto px = [&](int32_t x, int32_t y) -> lv_color32_t {
-        if (x < 0 || y < 0 || x >= w || y >= h)
+        if (uint32_t(x) >= uint32_t(w) || uint32_t(y) >= uint32_t(h))
             return lv_color32_t{0, 0, 0, 0};
         return reinterpret_cast<const lv_color32_t*>(s->data + size_t(y) * s->header.stride)[x];
     };
+    // Афінне відображення в 16.16: уздовж рядка джерело зсувається на (c, -sn) за піксель
+    const int32_t C = int32_t(lroundf(c * 65536)), SN = int32_t(lroundf(sn * 65536));
     const float scx = w / 2.0f, scy = h / 2.0f, dcx = W / 2.0f, dcy = H / 2.0f;
     for (int32_t y = 0; y < H; y++) {
         auto* row = reinterpret_cast<lv_color32_t*>(d->data + size_t(y) * d->header.stride);
-        for (int32_t x = 0; x < W; x++) {
-            const float dx = x + 0.5f - dcx, dy = y + 0.5f - dcy;
-            const float sx = dx * c + dy * sn + scx - 0.5f, sy = -dx * sn + dy * c + scy - 0.5f;
-            const int32_t x0 = int32_t(floorf(sx)), y0 = int32_t(floorf(sy));
-            const float fx = sx - x0, fy = sy - y0;
+        const float dx = 0.5f - dcx, dy = y + 0.5f - dcy;
+        // +32768 зсуву: floor для від'ємних через зміщення на 1 піксель (x+1, потім -1)
+        int32_t sx = int32_t(lroundf((dx * c + dy * sn + scx - 0.5f + 1) * 65536));
+        int32_t sy = int32_t(lroundf((-dx * sn + dy * c + scy - 0.5f + 1) * 65536));
+        for (int32_t x = 0; x < W; x++, sx += C, sy -= SN) {
+            const int32_t x0 = (sx >> 16) - 1, y0 = (sy >> 16) - 1;
+            const uint32_t fx = (uint32_t(sx) >> 8) & 0xFF, fy = (uint32_t(sy) >> 8) & 0xFF;
             const lv_color32_t p[4] = {px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1)};
-            const float k[4] = {(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy};
-            float A = 0, R = 0, G = 0, B = 0; // альфа-зважено (інакше прозорі краї темнять)
+            const uint32_t k[4] = {(256 - fx) * (256 - fy), fx * (256 - fy), (256 - fx) * fy, fx * fy}; // сума 65536
+            uint32_t A = 0, R = 0, G = 0, B = 0; // альфа-зважено (інакше прозорі краї темнять)
             for (int i = 0; i < 4; i++) {
-                const float wa = k[i] * p[i].alpha;
+                const uint32_t wa = (k[i] >> 8) * p[i].alpha; // до 256*255
                 A += wa;
                 R += wa * p[i].red;
                 G += wa * p[i].green;
                 B += wa * p[i].blue;
             }
-            if (A < 0.5f) {
+            if (A < 128) { // альфа < 0.5
                 row[x] = lv_color32_t{0, 0, 0, 0};
                 continue;
             }
-            row[x] = lv_color32_t{uint8_t(B / A + 0.5f), uint8_t(G / A + 0.5f), uint8_t(R / A + 0.5f), uint8_t(A + 0.5f)};
+            row[x] = lv_color32_t{uint8_t((B + A / 2) / A), uint8_t((G + A / 2) / A), uint8_t((R + A / 2) / A), uint8_t((A + 128) >> 8)};
         }
     }
     return d;
@@ -386,11 +418,11 @@ void show(lv_obj_t* src, float cx, float cy, int32_t angle) {
     if (!e) {
         lv_obj_t* img = lv_image_create(root);
         lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
-        shown.push_back({src, img, nullptr, ver - 1, INT32_MIN});
+        shown.push_back({src, img, nullptr, INT32_MIN});
         e = &shown.back();
     }
-    if (e->ver != ver || e->angle != angle || !e->buf) {
-        e->ver = ver;
+    // Сусід змінив ширину — віджет лише зсунувся по дузі: до 1.5° повороту картинку не перезнімаємо, тільки переносимо
+    if (takeDirty(src) || abs(e->angle - angle) > 15 || !e->buf) {
         e->angle = angle;
         lv_draw_buf_t* snap = lv_snapshot_take(src, LV_COLOR_FORMAT_ARGB8888);
         lv_draw_buf_t* b = snap ? rotated(snap, angle) : nullptr;
@@ -490,10 +522,22 @@ void relayout() {
     if (!screen().round)
         lv_obj_set_width(root, screen().w); // поворот міняє ширину
     lv_obj_update_layout(host());
-    if (screen().round)
+    if (screen().round) {
+        if (lv_obj_has_flag(root, LV_OBJ_FLAG_HIDDEN))
+            return; // повноекранний застосунок: картинки перезнімемо, коли статусбар покажуть (setVisible)
+        // Lua-кадри йдуть з накладкою — нові картинки покаже наступний кадр; LVGL не перемальовує під ними полотно
+        lv_display_t* d = lv_display_get_default();
+        const bool quiet = ui::overlayStreaming();
+        if (quiet)
+            lv_display_enable_invalidation(d, false);
         layoutRound();
-    else
+        if (quiet) {
+            lv_obj_update_layout(root); // позиції / висоту LVGL застосовує в циклі рендеру — інакше інвалідує вже там
+            lv_display_enable_invalidation(d, true);
+        }
+    } else {
         layoutRect();
+    }
 }
 
 void tick(lv_timer_t* t) {
@@ -609,8 +653,11 @@ bool supported(Widget w) {
 }
 
 void setVisible(bool on) {
-    if (root)
+    if (root) {
         setShown(root, on);
+        if (on)
+            relayout(); // поки був схований, картинки не оновлювались
+    }
     ver++;
 }
 
@@ -704,6 +751,7 @@ void remove(int id) {
                     shown.erase(sh);
                     break;
                 }
+            takeDirty(it->label);
             lv_obj_delete(it->label);
             customs.erase(it);
             ver++;

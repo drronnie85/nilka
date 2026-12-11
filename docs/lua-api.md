@@ -108,6 +108,7 @@ function nilka.draw() end         -- після draw — display.render() авт
 - `ui.pick_file(title [, dir] [, exts]) -> path | nil` — вибір файлу (корінь — home/, sd/, flash/, etc/...); `dir` — поточний вибір: файл
   відкриває свою папку з ним підсвіченим, папка — відкривається, `nil` — корінь; `exts` —
   `{"png", "jpg"}` або `"png,jpg"`, без — усі файли; `ui.pick_folder(title [, dir]) -> path | nil` — вибір папки;
+- `ui.pick_color(title [, rgb = 0x808080]) -> rgb | nil` — вибір кольору (відтінок / насиченість / яскравість), 0xRRGGBB;
 - `ui.notify(text [, ms])` — не блокує.
 
 Діалоги блокують скрипт до відповіді; Back — `nil`.

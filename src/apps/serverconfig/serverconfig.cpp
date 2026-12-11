@@ -7,11 +7,23 @@
 #include "services/telnet/telnet.h"
 #include "services/web/web.h"
 #include "system/appmanager.h"
+#include "system/dialogs/ask.h"
 #include "system/dialogs/textinput.h"
 #include "system/i18n.h"
 
 namespace {
-enum { ITEM_TOGGLE, ITEM_PASSWORD, ITEM_GENERATE, ITEM_STATUS };
+enum { ITEM_TOGGLE, ITEM_PASSWORD, ITEM_STATUS };
+
+// Простий пароль (як у Keira): 6 символів без схожих (0/o, 1/l/i), його видно в пункті
+std::string generatePassword() {
+    static const char ABC[] = "abcdefghjkmnpqrstuvwxyz23456789";
+    uint8_t r[6];
+    nilka::crypto::random(r, sizeof(r));
+    std::string p;
+    for (uint8_t b : r)
+        p += ABC[b % (sizeof(ABC) - 1)];
+    return p;
+}
 
 // Стан сервісу англійською ("Off", "Waiting for WiFi", "Client 1.2.3.4", адреса) -> мовою інтерфейсу
 std::string statusText(const std::string& s) {
@@ -53,17 +65,6 @@ void ServerConfigApp::onCreate() {
             set(p);
         }));
     });
-    // Простий пароль (як у Keira): 6 символів без схожих (0/o, 1/l/i), видно в пункті вище
-    menu->add(LV_SYMBOL_REFRESH, ui::tr("Generate password"), [this] {
-        static const char ABC[] = "abcdefghjkmnpqrstuvwxyz23456789";
-        uint8_t r[6];
-        nilka::crypto::random(r, sizeof(r));
-        std::string p;
-        for (uint8_t b : r)
-            p += ABC[b % (sizeof(ABC) - 1)];
-        srv.setPassword(p);
-        refresh();
-    });
     refresh(); // пункт стану (адреса / клієнт) — лише коли сервер увімкнено
     timer = lv_timer_create(
         [](lv_timer_t* t) {
@@ -72,6 +73,20 @@ void ServerConfigApp::onCreate() {
         1000,
         this
     );
+}
+
+bool ServerConfigApp::onEvent(const nilka::Event& e) {
+    if (e.action == nilka::Action::Menu) {
+        if (menu->selected() == ITEM_PASSWORD) {
+            auto set = srv.setPassword;
+            ui::ask(ui::tr("Generate new password?"), "", [set](bool yes) {
+                if (yes)
+                    set(generatePassword()); // пункт оновить onShow
+            });
+        }
+        return true;
+    }
+    return menu->handle(e);
 }
 
 void ServerConfigApp::onShow() {

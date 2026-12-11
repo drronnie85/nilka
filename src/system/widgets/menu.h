@@ -31,6 +31,9 @@ public:
     Menu(const Menu&) = delete;
     Menu& operator=(const Menu&) = delete;
 
+    // Підкладки під пунктами круглого меню (є шпалери — світла картинка інакше «з'їдає» білий текст); усім меню
+    static void setBackdrops(bool on);
+
     void setTitle(const char* title);
     void setBack(Callback onBack); // пункт «назад» на початку списку (круглий — стрілка в кружечку, прямокутний — «< Back»); вибір за замовчуванням — перший після нього
     int add(const char* icon, const char* text, Callback onActivate = nullptr);
@@ -71,6 +74,7 @@ private:
     void createItemRound(Item& it);
     void createItemRect(Item& it);
     void refreshItem(Item& it);
+    void styleBackdrop(Item& it); // круглий: пігулка під пунктом (або без неї)
     void updateMarquee(); // довгий текст прокручується лише на вибраному пункті // тексти, ширина міток (і точка масштабу на круглому)
     void layoutRound(); // розставити пункти каруселі за поточною позицією pos
     void highlightRect();

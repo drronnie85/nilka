@@ -88,6 +88,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   по дузі вгорі кола (зліва направо mem, годинник, WiFi, батарея; кожен повернутий по дотичній, r = R-17, сховані не
   займають місця); прямокутний — смужка `statusbar::HEIGHT` = 20 зверху (AppManager ставить екрану pad_top і зменшує
   content()). Оновлення lv_timer 1 с (батарея — раз на 10 с). WiFi — 4 смужки (Connecting — біжать), Off — сховано.
+  `App::setWallpaper(false)` у конструкторі — без шпалер під екраном (Lua-полотно: інакше Lua-шпалери рендерились би й під грою).
   `App::setFullscreen(true)` у конструкторі — без статусбару (dial; Lua — `nilka.fullscreen = true`). Місця фіксовані: ліворуч пам'ять, FPS («30f»); центр годинник;
   праворуч WiFi, батарея (круглий: центр на вертикалі, бічні — далі по дузі). Режими (prefs "statusbar", Settings → Status bar):
   пам'ять/батарея off/icon (смужка-індикатор, колір зелений/жовтий/червоний)/value (число того ж кольору), годинник,
@@ -104,7 +105,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - LVGL 9.3 баг: `LONG_DOT` до першого set_text — перші байти тексту підміняються «Text». Спершу текст, потім режим.
 - `ui::post(fn)` (`ui.h`) — виконати наступним циклом LVGL; для open/close з колбеків віджетів екрана, що видаляється.
 - `src/system/dialogs/ask.*` — `ui::ask(title, text, cb(bool), defaultYes = true)` / `makeAsk` (не відкриває): заголовок+текст на підкладці, кнопки в ряд Так (зелена) / Ні (червона) у групі застосунку,
-  колбек через ui::post ПІСЛЯ закриття, Back — без колбека. Lua `ui.ask` -> true/false/nil. Підтвердження (за замовч. «Ні»):
+  колбек через ui::post ПІСЛЯ закриття, Back — без колбека. `system/dialogs/colorpicker.*` — `ui::pickColor(title, rgb, cb)`:
+  зразок #RRGGBB + смуги H (веселка з 6 двоточкових градієнтів — LV_GRADIENT_MAX_STOPS 2) / S / V (lv_slider поверх), OK;
+  енкодер і ←→ змінюють вибрану смугу (вибрати — тап), без змін повертає рівно початковий колір; Lua `ui.pick_color`; шпалери —
+  «Колір»/«Тло». Lua `ui.ask` -> true/false/nil. Підтвердження (за замовч. «Ні»):
   видалення файлу/папки (`fs::removeAll` — з усім вмістом), забути мережу, забути колонку.
 - `src/system/dialogs/textinput.*` — `ui::TextInput` (App): круглий — кільце символів (енкодер + тап, сторінки abc/ABC/123/#+=),
   прямокутний — lv_buttonmatrix з 2D-навігацією стрілками (A — натиснути, B — стерти, Select — сторінка, Start — OK).
@@ -234,7 +238,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   MKD/RMD, RNFR/RNTO, SIZE), корінь "/" — flash і sd; prefs "ftp" (enabled, pass; ім'я — будь-яке). Таск 8 КБ (внутрішня —
   пише у flash), буфер 8 КБ у PSRAM. `net::localPort/localIp` — для PASV. Файли — `fs::open` (у sim — UTF-8 імена через _wfopen).
   UI: `apps/serverconfig` (ServerConfigApp::forTelnet/forFtp/forWeb — спільний екран увімк./пароль/стан; пароль видно
-  в пункті, «Згенерувати пароль» — 6 символів без схожих 0/o/1/l/i, `crypto::random`). Перевірено ftplib у sim.
+  в пункті, довгий тап / Start на паролі -> ask «Згенерувати новий пароль?» — 6 символів без схожих 0/o/1/l/i, `crypto::random`). Перевірено ftplib у sim.
 - Shell-скрипти: `sh FILE [ARG]` (підоболонка — cd не виходить назовні), `. FILE` / `source`; `x.sh`, `./x.sh`, `x.lua` —
   запуск напряму. Коментарі #, #!, `$0..$9 $# $@`, `\$`; exit завершує лише скрипт; ^C перериває; вкладеність до 8.
 - Мови UI (`system/i18n.*`): `ui::tr("English")` — gettext-подібно, таблиця UK у i18n.cpp (нема — англійський рядок);
@@ -281,8 +285,12 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (`closed` атомарний — LVGL тримає Lock на весь рендер). pushCopy копіює шматки на всю ширину `os::dmaCopy` (async memcpy
   GDMA + cache msync; sim — false -> memcpy). waitPending чекає `os::Signal` з колбека DMA (не sleepMs(1): шматок ~0.6 мс,
   сон 1-2 мс — повний кадр був ~40 мс, став ~20). Круглий статусбар: віджети живуть на невидимому екрані `srcScr`, на
-  root — `lv_image` з готовою повернутою картинкою (lv_snapshot без повороту + свій білінійний поворот, перезйомка лише коли
-  `ver` змінився — setLabel/setShown/кольори/смужки порівнюють старе значення). pushFrame на круглому не ріже кадр навколо
+  root — `lv_image` з готовою повернутою картинкою (lv_snapshot без повороту + свій білінійний поворот у цілих 16.16; перезйомка
+  лише віджета, що змінився — `changed(o)` кладе його в `dirty`; setLabel/setShown/кольори/смужки порівнюють старе значення;
+  зсув по дузі до 1.5° — лише переносить картинку). Схований статусбар (fullscreen) не перезнімає. Поки йдуть кадри pushFrame з
+  накладкою (`ui::overlayStreaming()`), relayout робиться з `lv_display_enable_invalidation(false)` + lv_obj_update_layout(root)
+  (інакше LVGL ~35-50 мс перемальовував полотно з PSRAM під статусбаром щосекунди — «підвисання»), а pushFrame сам передає
+  смугу старої+нової рамки накладки (`ovBox`). Знімок віджета під навантаженням ~2-5 мс, поворот ~3-5 мс. pushFrame на круглому не ріже кадр навколо
   віджетів і не кличе lv_refr_now: `statusbar::pieces()` -> відрізки ARGB (ovRuns), pushCopy змішує їх у шматок сам.
   (lv_snapshot кореня з ARGB-картинками на прозорий шар у LVGL 9.3 змішує кольори неправильно — тому pieces.)
   wallpaper.lua напряму: 11.7 -> ~22.5 к/с (fullscreen ~24; межа — draw: повне стирання + PSRAM). Під telnet Lua (таск без
@@ -329,7 +337,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   sim — TJpgDec), два буфери + `ui::pushFrame`, ~30 к/с, по колу; тап — пауза.
 - `system/wallpaper.*` — шпалери під УСІМА звичайними екранами: ОДИН lv_image на lv_layer_bottom (+ колір шару), звичайні
   екрани (AppManager::create -> `wallpaper::attach`) прозорі; поки шпалери є, AppManager міняє OVER/OUT-анімації на MOVE
-  (меню не накладаються, шпалери малюються раз на кадр — раніше по картинці на кожен екран лагало). Джерело `src`: декодоване
+  (меню не накладаються, шпалери малюються раз на кадр — раніше по картинці на кожен екран лагало). Поки шпалери є —
+  `Menu::setBackdrops(true)` (усі круглі меню: пігулки під пунктами, бо на світлій картинці білий текст не читався).
+  Тач: `touchLatched` у ui.cpp — TouchDown віддається LVGL хоч раз (LVGL під Lua-шпалерами рендерить ~170 мс, тап губився). Джерело `src`: декодоване
   зображення (lv_draw_buf, mapX/mapY під режим), кадр прихованого lv_gif на lv_layer_bottom (таймер 20 мс дивиться
   `lv_gif_t::last_call` — private header), кадр Lua (`luart::Context::wallpaper` — std::function(void* buf): display.cpp
   малює в прихований canvas на lv_layer_bottom, після render віддає &frontBuf; nullptr у __gc). prefs "wallpaper":

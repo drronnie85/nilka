@@ -13,6 +13,7 @@
 #include "system/screen.h"
 #include "system/statusbar.h"
 #include "system/ui.h"
+#include "system/widgets/menu.h"
 
 #include "src/libs/gif/lv_gif_private.h"
 
@@ -464,6 +465,7 @@ void apply() {
     clear();
     curMode = mode();
     applyLayer();
+    Menu::setBackdrops(curMode != Mode::None); // на картинці білий текст пунктів інакше може не читатись
     for (lv_obj_t* scr : screens)
         applyBg(scr);
     const Mode m = curMode;

@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 
+#include "system/dialogs/colorpicker.h"
 #include "system/dialogs/filepicker.h"
 #include "system/i18n.h"
 #include "system/ui.h"
@@ -11,14 +12,6 @@
 
 namespace wp = ui::wallpaper;
 namespace fs = nilka::fs;
-
-namespace {
-
-const uint32_t COLORS[] = {0x203040, 0x000000, 0x1E3A5F, 0x2E5E3A, 0x5C2A2A, 0x4A2F6B, 0x6B5A1E, 0x808080, 0x008080};
-constexpr int N_COLORS = sizeof(COLORS) / sizeof(COLORS[0]);
-
-
-} // namespace
 
 void WallpaperConfigApp::onCreate() {
     menu = std::make_unique<ui::Menu>(screen());
@@ -40,25 +33,23 @@ void WallpaperConfigApp::rebuild() {
             rebuild();
         });
     });
-    if (m == wp::Mode::Color) {
+    // Колір: тло в режимі «колір», а для картинки — поля навколо (по центру / вписати)
+    if (m == wp::Mode::Color || m == wp::Mode::Image) {
         char b[48];
-        snprintf(b, sizeof(b), "%s\t#%06X", ui::tr("Color"), unsigned(wp::color()));
+        snprintf(b, sizeof(b), "%s\t#%06X", ui::tr(m == wp::Mode::Color ? "Color" : "Background"), unsigned(wp::color()));
         menu->add(LV_SYMBOL_TINT, b, [this] {
-            int i = 0;
-            while (i < N_COLORS && COLORS[i] != wp::color())
-                i++;
-            wp::setColor(COLORS[(i + 1) % N_COLORS]);
-            wp::apply();
-            char t[48];
-            snprintf(t, sizeof(t), "%s\t#%06X", ui::tr("Color"), unsigned(wp::color()));
-            menu->setText(1, t);
+            ui::pickColor(ui::tr("Color"), wp::color(), [this](uint32_t c) {
+                wp::setColor(c);
+                wp::apply();
+                rebuild();
+            });
         });
     }
     if (m == wp::Mode::Image) {
         menu->add(LV_SYMBOL_SHUFFLE, ui::trPair("Placement", ui::tr(wp::fitName(wp::fit()))).c_str(), [this] {
             wp::setFit(wp::Fit((int(wp::fit()) + 1) % 5));
             wp::apply();
-            menu->setText(1, ui::trPair("Placement", ui::tr(wp::fitName(wp::fit()))).c_str());
+            menu->setText(menu->selected(), ui::trPair("Placement", ui::tr(wp::fitName(wp::fit()))).c_str());
         });
     }
     if (m == wp::Mode::Image || m == wp::Mode::Lua) {
