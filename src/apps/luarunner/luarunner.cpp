@@ -100,7 +100,7 @@ void LuaRunnerApp::onCreate() {
     run->path = path;
     // Ядро 1: на ядрі 0 таск-відправник кадрів display (крутиться в очікуванні DMA) і WiFi
     // Ядро 0: ядро 1 зайняте LVGL і передачею кадрів ("lua push") — малювання йде паралельно з передачею
-    nilka::os::startTask("lua", LuaRun::task, new std::shared_ptr<LuaRun>(run), STACK, 1, 0);
+    nilka::os::startTask("lua", LuaRun::task, new std::shared_ptr<LuaRun>(run), STACK, 1, 0, true); // стек у PSRAM: flash — через os::runInternal
     timer = lv_timer_create(onTimer, 100, this);
 }
 

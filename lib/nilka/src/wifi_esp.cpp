@@ -157,11 +157,15 @@ std::string hostname() {
     return customHost.empty() ? defaultHostname() : customHost;
 }
 
-void setTxPower(int q) {
+static void setTxPowerImpl(int q) {
     CtlGuard g;
     txQuarter = q;
     if (st != State::Off && q > 0)
         WiFi.setTxPower(wifi_power_t(q));
+}
+
+void setTxPower(int q) {
+    os::runInternal([&] { setTxPowerImpl(q); });
 }
 
 int txPower() {
@@ -171,7 +175,7 @@ int txPower() {
     return txQuarter;
 }
 
-void setEnabled(bool on) {
+static void setEnabledImpl(bool on) {
     CtlGuard g;
     if (on == (st != State::Off))
         return;
@@ -199,6 +203,10 @@ void setEnabled(bool on) {
         WiFi.disconnect(true);
         WiFi.mode(WIFI_OFF);
     }
+}
+
+void setEnabled(bool on) {
+    os::runInternal([&] { setEnabledImpl(on); }); // esp_wifi_init читає NVS (flash)
 }
 
 bool enabled() {
@@ -238,7 +246,7 @@ int scanResult(std::vector<Network>& out) {
     return int(out.size());
 }
 
-void connect(const std::string& ssid, const std::string& password) {
+static void connectImpl(const std::string& ssid, const std::string& password) {
     if (st == State::Off)
         setEnabled(true);
     CtlGuard g;
@@ -255,7 +263,11 @@ void connect(const std::string& ssid, const std::string& password) {
     os::log("[wifi] connecting to %s\n", ssid.c_str());
 }
 
-void disconnect() {
+void connect(const std::string& ssid, const std::string& password) {
+    os::runInternal([&] { connectImpl(ssid, password); });
+}
+
+static void disconnectImpl() {
     if (st == State::Off)
         return;
     CtlGuard g;
@@ -263,6 +275,10 @@ void disconnect() {
     err = Error::None;
     st = State::Disconnected;
     WiFi.disconnect();
+}
+
+void disconnect() {
+    os::runInternal([&] { disconnectImpl(); });
 }
 
 State state() {

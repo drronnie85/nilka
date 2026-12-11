@@ -118,8 +118,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   UI: Settings → Telnet (`apps/telnetconfig`: вкл/викл, пароль через TextInput, стан/адреса).
 - `nilka::sys::reboot()`. `os::reallocLarge` (PSRAM), `os::startTask` — fn може повернутись (таск видаляється сам).
 - Lua 5.4 (`mischief/lua @0.1.1`, MIT; у sim — бібліотека з `.pio/libdeps/knob/lua`, з `-DARDUINO_ARCH_ESP32` лише для неї,
-  бо файловий I/O там під цим макросом). `src/system/lua/runtime.*` — `luart::open(Context{out, aborted, cwd})`, хук кожні
-  1000 інструкцій (yield 1 мс раз на 100 мс + переривання), print/io.write -> `shell::Output`, os.exit, шляхи пристрою
+  бо файловий I/O там під цим макросом). `src/system/lua/runtime.*` — `luart::open(Context{out, aborted, cwd})`, хук
+  одноразовий: таск "lua watch" (2 КБ PSRAM, prio 5) раз на 100 мс взводить його всім станам (yield 1 мс + переривання;
+  постійний хук LUA_MASKCOUNT робив Lua 5.4 вдвічі повільнішою), print/io.write -> `shell::Output`, os.exit, шляхи пристрою
   в io.open/io.lines/dofile/loadfile/os.remove/os.rename, package.path = cwd, /flash/lua, /sd/lua.
   `modules.cpp`: sys (millis sleep log version board info reboot; `sys.log(...)` — у Serial), fs (list exists isdir size mkdir remove rename path cwd),
   wifi (state ip ssid rssi), ui (alert/menu/input — блокують скрипт; відкривають App, чекають `App::setOnClose`).
@@ -214,10 +215,14 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Діагностика: shell `free` (total/free/min/найбільший блок), `ps` (таски: стек/використано/запас, RAM чи PSRAM; розміри —
   з os::startTask або sdkconfig). Knob після WiFi (12.2026): вільно ~136 КБ, блок 86 КБ; lvgl 16К (викор. 8.6К), esp_timer 8К
   (викор. 0.5К), network/btlink 4К (викор. ~2.3К) — урізати наші стеки нема куди (~2 КБ).
+  Flash-проксі: LittleFS змонтовано в "/lfs", на "/flash" — свій VFS (filesystem_esp.cpp, esp_vfs_t з CONTEXT_PTR, ctx не NULL),
+  кожна операція — `os::runInternal` (стек поточного таску в PSRAM -> виконати таском "flashio", 6 КБ внутр., prio 3; інакше напряму).
+  Так само prefs (NVS), wifi::setEnabled/connect/disconnect/setTxPower (esp_wifi_init читає NVS), fs::info flash, ESP.getFlashChipSize.
+  Тому стеки в PSRAM: telnet, console, lua (luarunner), autorun, wallpaper-Lua, ftp. НЕ в PSRAM: web (OTA пише flash напряму), lvgl,
+  network, btlink. Новий код, що звертається до flash повз fs/prefs/wifi, з таску зі стеком у PSRAM — обгорнути в os::runInternal.
+  Перевірено на Knob: shell/Lua/FTP над /flash, prefs, wifi off/on, HTTPS у файл, полотно; вільно ~105 КБ (було ~63 з консоллю).
   Резерви на потім (якщо знову впремося в RAM):
-  (а) стек LVGL (16 КБ) у PSRAM: усі звернення до flash з LVGL-таску (prefs/NVS, fs над /flash у файловому менеджері,
-      увімкнення WiFi — esp_wifi_init читає NVS) — через допоміжний таск із внутрішнім стеком. Пропущений шлях = assert.
-      Lua/telnet/FTP так не перенести: файли через stdio (fread/fwrite, Lua io) — не перехопити.
+  (а) стек LVGL (16 КБ) у PSRAM — тепер можливо через flash-проксі, але LVGL ще й рендерить і викликає esp_lcd; не пробували.
   (б) перезбирання ядра (pioarduino `custom_sdkconfig` у platformio.ini; перша збірка ~15 хв, далі повільніше):
       CONFIG_ESP_TIMER_TASK_STACK_SIZE 8192 -> 3072, CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y, буфери WiFi
       (ESP_WIFI_*_BUFFER_NUM, MGMT_SBUF), стеки sys_evt/ipc — разом ~10-15 КБ. Зараз ядро: TRY_ALLOCATE_WIFI_LWIP=y,
@@ -228,7 +233,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `services/ftp` — FTP-сервер (порт 21, один клієнт, лише пасивний PASV/EPSV; LIST/NLST/MLSD, RETR+REST, STOR/APPE, DELE,
   MKD/RMD, RNFR/RNTO, SIZE), корінь "/" — flash і sd; prefs "ftp" (enabled, pass; ім'я — будь-яке). Таск 8 КБ (внутрішня —
   пише у flash), буфер 8 КБ у PSRAM. `net::localPort/localIp` — для PASV. Файли — `fs::open` (у sim — UTF-8 імена через _wfopen).
-  UI: `apps/serverconfig` (ServerConfigApp::forTelnet/forFtp — спільний екран увімк./пароль/стан). Перевірено ftplib у sim.
+  UI: `apps/serverconfig` (ServerConfigApp::forTelnet/forFtp/forWeb — спільний екран увімк./пароль/стан; пароль видно
+  в пункті, «Згенерувати пароль» — 6 символів без схожих 0/o/1/l/i, `crypto::random`). Перевірено ftplib у sim.
 - Shell-скрипти: `sh FILE [ARG]` (підоболонка — cd не виходить назовні), `. FILE` / `source`; `x.sh`, `./x.sh`, `x.lua` —
   запуск напряму. Коментарі #, #!, `$0..$9 $# $@`, `\$`; exit завершує лише скрипт; ^C перериває; вкладеність до 8.
 - Мови UI (`system/i18n.*`): `ui::tr("English")` — gettext-подібно, таблиця UK у i18n.cpp (нема — англійський рядок);
@@ -268,6 +274,20 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Шрифти Montserrat 14/20/28/48 — свої (`src/system/fonts`, `tools/gen_fonts.sh`, lv_font_conv): латиниця, Latin-1, кирилиця
   з Ґґ, «»—№€ і символи LVGL; ті самі імена lv_font_montserrat_N, вбудовані вимкнено в lv_conf (LV_FONT_CUSTOM_DECLARE).
   lv_font_conv 1.5 пише LV_VERSION_CHECK(8,0,0) і cache — скрипт виправляє під LVGL 9; без стиснення.
+- `tools/lua_flags.py` — middleware: Lua (будь-який *.c у шляху з `/lua/`; копія бібліотеки в .pio/build/<env>/libXXX/lua)
+  з `-O2 -fjump-tables -ftree-switch-conversion` (ядро — `-Os -fno-jump-tables`, switch у luaV_execute ставав ланцюжком порівнянь).
+  Разом з одноразовим хуком: цикл 300k з 208 до 118 мс, 100k викликів з 245 до ~100 мс.
+- Продуктивність Lua-графіки (Knob): примітиви прямі (лінія ~28 мкс, rect/pixel ~5-9 мкс); `canvas()` не бере ui::Lock
+  (`closed` атомарний — LVGL тримає Lock на весь рендер). pushCopy копіює шматки на всю ширину `os::dmaCopy` (async memcpy
+  GDMA + cache msync; sim — false -> memcpy). waitPending чекає `os::Signal` з колбека DMA (не sleepMs(1): шматок ~0.6 мс,
+  сон 1-2 мс — повний кадр був ~40 мс, став ~20). Круглий статусбар: віджети живуть на невидимому екрані `srcScr`, на
+  root — `lv_image` з готовою повернутою картинкою (lv_snapshot без повороту + свій білінійний поворот, перезйомка лише коли
+  `ver` змінився — setLabel/setShown/кольори/смужки порівнюють старе значення). pushFrame на круглому не ріже кадр навколо
+  віджетів і не кличе lv_refr_now: `statusbar::pieces()` -> відрізки ARGB (ovRuns), pushCopy змішує їх у шматок сам.
+  (lv_snapshot кореня з ARGB-картинками на прозорий шар у LVGL 9.3 змішує кольори неправильно — тому pieces.)
+  wallpaper.lua напряму: 11.7 -> ~22.5 к/с (fullscreen ~24; межа — draw: повне стирання + PSRAM). Під telnet Lua (таск без
+  прив'язки до ядра) може ділити ядро 1 з передачею. Шпалери Lua: render інвалідовує лише змінене (чорнило кадру +
+  показаного, `Context::wallpaper(buf, area)`); зорі ~5.8 к/с (межа — LVGL складає меню над шпалерами), bounce ~10.
 - `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
   на Xtensa він не потрібен, а асемблер падає на typedef із C-заголовків.
 

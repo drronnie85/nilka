@@ -108,7 +108,7 @@ Info info() {
     i.chip = buf;
     i.cores = ESP.getChipCores();
     i.cpuMhz = ESP.getCpuFreqMHz();
-    i.flash = ESP.getFlashChipSize();
+    os::runInternal([&] { i.flash = ESP.getFlashChipSize(); }); // читає flash
     i.psram = ESP.getPsramSize();
     i.freeHeap = freeHeap();
     i.freePsram = ESP.getFreePsram();

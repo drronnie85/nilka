@@ -189,11 +189,12 @@ struct Canvas {
     lv_obj_t* front = nullptr;
     lv_obj_t* scr = nullptr;
     ui::App* app = nullptr;
-    bool closed = false;
+    // Пишеться під ui::Lock; читається й без нього (canvas() на кожен display.* — LVGL тримає Lock на весь рендер)
+    std::atomic<bool> closed{false};
     Context* owner = nullptr; // скрипт, якому сказати «стоп», коли полотно закрили
     bool fullscreen = false;
     bool wallpaper = false; // полотно — шпалери (Context::wallpaper): кадр показує модуль шпалер
-    std::function<bool(void*)> wallpaperHook;
+    std::function<bool(void*, const int32_t*)> wallpaperHook;
 
     ~Canvas() {
         nilka::os::freeFrame(backMem);
@@ -289,7 +290,7 @@ int canvasGc(lua_State* L) {
         c->owner = nullptr;
         c->quit = true;
         if (c->wallpaper && c->wallpaperHook)
-            c->wallpaperHook(nullptr); // буфери зараз звільняться — прибрати їх з екранів
+            c->wallpaperHook(nullptr, nullptr); // буфери зараз звільняться — прибрати їх з екранів
         if (c->wallpaper && c->back) {
             lv_obj_delete(c->back);
             c->back = nullptr;
@@ -331,12 +332,7 @@ Canvas* canvas(lua_State* L) {
     if (lua_rawgetp(L, LUA_REGISTRYINDEX, &KEY) == LUA_TUSERDATA) {
         Canvas* c = static_cast<Handle*>(lua_touserdata(L, -1))->get();
         lua_pop(L, 1);
-        bool closed;
-        {
-            ui::Lock lock;
-            closed = c->closed;
-        }
-        if (closed)
+        if (c->closed)
             luaL_error(L, "interrupted");
         return c;
     }
@@ -539,7 +535,87 @@ int d_pixel(lua_State* L) {
     return 0;
 }
 
+// Швидкі шляхи без LVGL (без згладжування) — для дрібних примітивів: кожен виклик через LVGL — Lock, шар,
+// диспетчер малювання; сотні ліній / точок за кадр давали ~6 к/с.
+
+// Заповнити прямокутник (уже обрізаний) значенням пікселя
+void fillDirect(Canvas* c, const lv_area_t& a, uint16_t v) {
+    for (int32_t y = a.y1; y <= a.y2; y++) {
+        uint16_t* p = c->backMem + size_t(y) * c->w;
+        for (int32_t x = a.x1; x <= a.x2; x++)
+            p[x] = v;
+    }
+}
+
+// Обрізати відрізок до [0, w) x [0, h) (Liang–Barsky); false — повністю поза
+bool clipLine(double& x0, double& y0, double& x1, double& y1, int32_t w, int32_t h) {
+    double t0 = 0, t1 = 1;
+    const double dx = x1 - x0, dy = y1 - y0;
+    const double p[4] = {-dx, dx, -dy, dy};
+    const double q[4] = {x0, w - 1 - x0, y0, h - 1 - y0};
+    for (int i = 0; i < 4; i++) {
+        if (p[i] == 0) {
+            if (q[i] < 0)
+                return false;
+            continue;
+        }
+        const double r = q[i] / p[i];
+        if (p[i] < 0) {
+            if (r > t1)
+                return false;
+            if (r > t0)
+                t0 = r;
+        } else {
+            if (r < t0)
+                return false;
+            if (r < t1)
+                t1 = r;
+        }
+    }
+    const double nx0 = x0 + t0 * dx, ny0 = y0 + t0 * dy;
+    x1 = x0 + t1 * dx;
+    y1 = y0 + t1 * dy;
+    x0 = nx0;
+    y0 = ny0;
+    return true;
+}
+
+// Лінія в 1 піксель (Брезенгем)
+void lineDirect(Canvas* c, double fx0, double fy0, double fx1, double fy1, uint16_t v) {
+    if (!clipLine(fx0, fy0, fx1, fy1, c->w, c->h))
+        return;
+    int32_t x0 = int32_t(floor(fx0)), y0 = int32_t(floor(fy0)), x1 = int32_t(floor(fx1)), y1 = int32_t(floor(fy1));
+    x0 = LV_CLAMP(0, x0, c->w - 1);
+    x1 = LV_CLAMP(0, x1, c->w - 1);
+    y0 = LV_CLAMP(0, y0, c->h - 1);
+    y1 = LV_CLAMP(0, y1, c->h - 1);
+    ink(c, {LV_MIN(x0, x1), LV_MIN(y0, y1), LV_MAX(x0, x1), LV_MAX(y0, y1)}, 0);
+    const int32_t dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    const int32_t dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int32_t err = dx + dy;
+    for (;;) {
+        c->backMem[size_t(y0) * c->w + x0] = v;
+        if (x0 == x1 && y0 == y1)
+            break;
+        const int32_t e2 = 2 * err;
+        if (e2 >= dy) {
+            err += dy;
+            x0 += sx;
+        }
+        if (e2 <= dx) {
+            err += dx;
+            y0 += sy;
+        }
+    }
+}
+
 int d_line(lua_State* L) {
+    if (optInt(L, 6, 1) <= 1) {
+        const double x0 = luaL_checknumber(L, 1), y0 = luaL_checknumber(L, 2), x1 = luaL_checknumber(L, 3), y1 = luaL_checknumber(L, 4);
+        const uint16_t v = px565(color(L, 5));
+        lineDirect(target(L), x0, y0, x1, y1, v);
+        return 0;
+    }
     lv_draw_line_dsc_t d;
     lv_draw_line_dsc_init(&d);
     d.p1.x = lv_value_precise_t(luaL_checknumber(L, 1));
@@ -566,6 +642,27 @@ int rectImpl(lua_State* L, bool fill) {
     const lv_opa_t opa = lv_opa_t(LV_CLAMP(0, optInt(L, 7, 255), 255));
     if (opa == LV_OPA_TRANSP)
         return 0;
+    if (d.radius == 0 && opa == LV_OPA_COVER) { // без LVGL
+        Canvas* c = target(L);
+        const lv_area_t ca = clip(a, c->w, c->h);
+        if (isEmpty(ca))
+            return 0;
+        ink(c, ca, 0);
+        const uint16_t v = px565(col);
+        if (fill) {
+            fillDirect(c, ca, v);
+        } else {
+            if (a.y1 >= 0)
+                fillDirect(c, {ca.x1, a.y1, ca.x2, a.y1}, v);
+            if (a.y2 < c->h && a.y2 != a.y1)
+                fillDirect(c, {ca.x1, a.y2, ca.x2, a.y2}, v);
+            if (a.x1 >= 0)
+                fillDirect(c, {a.x1, ca.y1, a.x1, ca.y2}, v);
+            if (a.x2 < c->w && a.x2 != a.x1)
+                fillDirect(c, {a.x2, ca.y1, a.x2, ca.y2}, v);
+        }
+        return 0;
+    }
     if (fill) {
         d.bg_color = col;
         d.bg_opa = opa;
@@ -828,11 +925,19 @@ int d_render(lua_State* L) {
         c->stale = true;
     }
     if (c->wallpaper) {
-        // Показ — перемалювати полотно засобами LVGL; поки екран шпалер не видно — скрипт чекає
+        // Показ — перемалювати засобами LVGL лише змінене (повний екран шпалер під меню й статусбаром — ~170 мс);
+        // поки екран шпалер не видно — скрипт чекає
+        const bool full = c->forceFull.exchange(false) || c->frontBg < 0 || c->frontBg != c->shownBg;
+        const lv_area_t a = full ? lv_area_t{0, 0, c->w - 1, c->h - 1} : join(c->frontInk, c->shownInk);
+        c->shownBg = c->frontBg;
+        c->shownInk = c->frontInk;
+        if (isEmpty(a))
+            return 0;
+        const int32_t area[4] = {a.x1, a.y1, a.x2, a.y2};
         for (;;) {
             {
                 ui::Lock lock;
-                if (c->wallpaperHook(&c->frontBuf))
+                if (c->wallpaperHook(&c->frontBuf, area))
                     break;
             }
             for (int i = 0; i < 10; i++) {

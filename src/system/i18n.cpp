@@ -153,6 +153,7 @@ const Pair UK[] = {
     {"Insert a card and try again", "Вставте картку й спробуйте ще"},
     {"PC is using the drive - wait", "ПК працює з диском — зачекайте"},
     {"Desktop", "Робочий стіл"},
+    {"Generate password", "Згенерувати пароль"},
     {"To desktop", "На робочий стіл"},
     {"Added to desktop", "Додано на робочий стіл"},
     {"Can't write", "Не вдалося записати"},

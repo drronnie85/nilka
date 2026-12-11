@@ -14,6 +14,7 @@ void setEnabled(bool on); // запам'ятовується
 bool enabled();
 void setPassword(const std::string& pass);
 bool hasPassword();
+std::string password(); // показати в налаштуваннях ("" — без пароля)
 std::string status(); // "Off", "Waiting for WiFi", "http://192.168.1.5", "Updating 42%"
 int port();
 

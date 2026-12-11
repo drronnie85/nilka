@@ -43,7 +43,7 @@ struct Guard {
 bool on = false;
 bool started = false;
 bool running = false;
-std::string password;
+std::string passwd;
 int listenPort = 0; // під mtx
 int progress = -1; // OTA, %
 
@@ -160,7 +160,7 @@ bool authorized(const Request& r) {
     std::string pass;
     {
         Guard g;
-        pass = password;
+        pass = passwd;
     }
     if (pass.empty())
         return true;
@@ -352,7 +352,7 @@ void begin() {
         return;
     started = true;
     on = prefs::getInt(NS, "enabled", 0) != 0;
-    password = prefs::getString(NS, "pass", "");
+    passwd = prefs::getString(NS, "pass", "");
     if (on)
         startTask();
 }
@@ -375,13 +375,18 @@ bool enabled() {
 
 void setPassword(const std::string& pass) {
     Guard g;
-    password = pass;
+    passwd = pass;
     prefs::putString(NS, "pass", pass);
 }
 
 bool hasPassword() {
     Guard g;
-    return !password.empty();
+    return !passwd.empty();
+}
+
+std::string password() {
+    Guard g;
+    return passwd;
 }
 
 int port() {

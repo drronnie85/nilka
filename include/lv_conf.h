@@ -11,6 +11,7 @@
 
 // Потоки: блокування робимо самі (nilka::ui::Lock)
 #define LV_USE_OS LV_OS_NONE
+#define LV_USE_SNAPSHOT 1 // статусбар для pushFrame (ui.cpp)
 
 #define LV_DEF_REFR_PERIOD 16
 

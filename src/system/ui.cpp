@@ -54,9 +54,12 @@ void logCb(lv_log_level_t, const char* msg) {
     nilka::os::log("%s", msg);
 }
 
+nilka::os::Signal* pushDone = nullptr; // передача шматка pushFrame завершилась (з колбека DMA)
+
 void flushDone(void* ctx) {
     if (direct) {
         pending--;
+        pushDone->give();
         return;
     }
     lvglFlushing = false;
@@ -171,14 +174,94 @@ void lvglTask(void*) {
 } // namespace
 
 // Чекати, поки у польоті лишиться не більше n передач; false — тайм-аут (передача зірвалась)
+// Чекати сигналу з колбека DMA, а не sleepMs(1): шматок 20 рядків іде ~0.6 мс, а сон — 1-2 мс (тік),
+// повний кадр займав ~40 мс замість ~11
 bool waitPending(int n) {
     const uint32_t t0 = nilka::os::millis();
     while (pending > n) {
         if (nilka::os::millis() - t0 > 500)
             return false;
-        nilka::os::sleepMs(1);
+        pushDone->wait(10); // сигнал міг лишитись від попереднього шматка — тоді просто перевіримо ще раз
     }
     return true;
+}
+
+// Статусбар для pushFrame (круглий): знімок віджетів, розкладений на відрізки непрозорих пікселів. pushCopy
+// змішує їх у кожен шматок сам — кадр іде суцільними шматками, без нарізки навколо віджетів і без перемальовування
+// під ними засобами LVGL (повернуті віджети — ~40 мс на кадр). Перебудова — коли змінився statusbar::version().
+struct OvRun {
+    int16_t y, x, n; // екран
+    uint32_t off; // перший піксель в ovPx
+};
+std::vector<OvRun> ovRuns; // зверху вниз
+std::vector<uint32_t> ovPx; // (alpha << 16) | RGB565
+uint32_t ovVersion = 0;
+bool ovValid = false;
+bool ovUse = false; // поточний pushFrame змішує статусбар
+
+bool buildOverlay() {
+    ovRuns.clear();
+    ovPx.clear();
+    std::vector<statusbar::Piece> ps;
+    statusbar::pieces(ps);
+    const int32_t sw = nilka::display.width(), sh = nilka::display.height();
+    for (const statusbar::Piece& pc : ps) {
+        const lv_draw_buf_t* b = pc.buf;
+        const int32_t w = b->header.w, h = b->header.h;
+        for (int32_t y = 0; y < h; y++) {
+            const int32_t sy = y + pc.y;
+            if (sy < 0 || sy >= sh)
+                continue;
+            const auto* p = reinterpret_cast<const lv_color32_t*>(b->data + size_t(y) * b->header.stride);
+            for (int32_t x = 0; x < w;) {
+                if (p[x].alpha == 0 || x + pc.x < 0 || x + pc.x >= sw) {
+                    x++;
+                    continue;
+                }
+                const int32_t start = x;
+                const uint32_t off = uint32_t(ovPx.size());
+                for (; x < w && p[x].alpha != 0 && x + pc.x < sw; x++) {
+                    const lv_color32_t c = p[x];
+                    const uint32_t v = uint32_t((c.red & 0xF8) << 8 | (c.green & 0xFC) << 3 | c.blue >> 3);
+                    ovPx.push_back(uint32_t(c.alpha) << 16 | v);
+                }
+                ovRuns.push_back({int16_t(sy), int16_t(start + pc.x), int16_t(x - start), off});
+            }
+        }
+    }
+    // Відрізки — зверху вниз (blendOverlay обриває перегляд на першому нижчому)
+    std::stable_sort(ovRuns.begin(), ovRuns.end(), [](const OvRun& a, const OvRun& b) {
+        return a.y < b.y;
+    });
+    return true;
+}
+
+// Змішати статусбар у шматок dst (w пікселів у рядку від x1; рядки екрана sy..sy+rows-1; RGB565 з переставленими байтами)
+void blendOverlay(uint16_t* dst, int32_t x1, int32_t w, int32_t sy, int32_t rows) {
+    for (const OvRun& r : ovRuns) {
+        if (r.y < sy)
+            continue;
+        if (r.y >= sy + rows)
+            break;
+        const int32_t xs = LV_MAX(int32_t(r.x), x1), xe = LV_MIN(int32_t(r.x) + r.n, x1 + w);
+        if (xs >= xe)
+            continue;
+        uint16_t* d = dst + size_t(r.y - sy) * w + (xs - x1);
+        const uint32_t* s = ovPx.data() + r.off + (xs - r.x);
+        for (int32_t i = 0; i < xe - xs; i++) {
+            const uint32_t a = s[i] >> 16, sv = s[i] & 0xFFFF;
+            if (a >= 255) {
+                d[i] = uint16_t(sv >> 8 | sv << 8);
+                continue;
+            }
+            const uint32_t dv = uint32_t((d[i] >> 8 | d[i] << 8) & 0xFFFF), na = 255 - a; // без маски d << 8 лишає біти 16..23 (int)
+            const uint32_t rr = ((sv >> 11) * a + (dv >> 11) * na) / 255;
+            const uint32_t gg = (((sv >> 5) & 63) * a + ((dv >> 5) & 63) * na) / 255;
+            const uint32_t bb = ((sv & 31) * a + (dv & 31) * na) / 255;
+            const uint32_t v = rr << 11 | gg << 5 | bb;
+            d[i] = uint16_t(v >> 8 | v << 8);
+        }
+    }
 }
 
 // Прямокутник a (у межах екрана) шматками через буфери LVGL (внутрішня DMA-RAM; LVGL зараз стоїть): у буфер
@@ -197,8 +280,12 @@ void pushCopy(const void* px, lv_area_t a, int32_t oy) {
         if (!waitPending(1)) // буфер k&1 звільниться, коли завершиться передача k-2
             break;
         auto* dst = static_cast<uint16_t*>(bufs[k & 1]);
-        for (int32_t r = 0; r < rows; r++)
-            memcpy(dst + size_t(r) * w, src + size_t(y + r) * sw + a.x1, size_t(w) * 2);
+        // На всю ширину рядки суцільні — одна копія DMA (повз кеш: Lua з купою в PSRAM не сповільнюється вчетверо)
+        if (w != sw || !nilka::os::dmaCopy(dst, src + size_t(y) * sw, size_t(rows) * w * 2))
+            for (int32_t r = 0; r < rows; r++)
+                memcpy(dst + size_t(r) * w, src + size_t(y + r) * sw + a.x1, size_t(w) * 2);
+        if (ovUse)
+            blendOverlay(dst, a.x1, w, y + oy, rows);
         pending++;
         if (!nilka::display.drawBitmap(a.x1, y + oy, a.x2, y + oy + rows - 1, dst))
             pending--;
@@ -282,9 +369,22 @@ bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t&
         lv_obj_get_coords(canvas, &c);
         oy = c.y1;
         const lv_area_t abs = {area.x1, area.y1 + oy, area.x2, area.y2 + oy};
-        // Під віджетами статусбару кадр складає LVGL (полотно + віджет), решту передаємо напряму
-        statusbar::covered(boxes);
-        subtract(abs, boxes, direct_);
+        // Круглий: статусбар змішуємо самі (знімок) — кадр цілим прямокутником
+        ovUse = false;
+        if (screen().round && statusbar::visible()) {
+            if (!ovValid || ovVersion != statusbar::version()) {
+                ovVersion = statusbar::version();
+                ovValid = buildOverlay();
+            }
+            ovUse = ovValid;
+        }
+        // Інакше під віджетами статусбару кадр складає LVGL (полотно + віджет), решту передаємо напряму
+        if (ovUse)
+            direct_.push_back(abs);
+        else
+            statusbar::covered(boxes);
+        if (!ovUse)
+            subtract(abs, boxes, direct_);
         if (snapCanvas != canvas || boxes.size() > 16) {
             snaps.clear();
             snapCanvas = canvas;
@@ -340,6 +440,7 @@ void begin() {
     lv_display_set_buffers(disp, bufs[0], bufs[1], BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flushCb);
     lv_display_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x2E9BFF), lv_color_hex(0xFF9F2E), true, LV_FONT_DEFAULT));
+    pushDone = new nilka::os::Signal();
     nilka::display.setFlushDoneCallback(flushDone, disp);
 
     touchDev = lv_indev_create();

@@ -2,7 +2,10 @@
 #include "os.h"
 
 #include <Arduino.h>
+#include <esp_async_memcpy.h>
+#include <esp_cache.h>
 #include <esp_heap_caps.h>
+#include <esp_memory_utils.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/queue.h>
@@ -123,6 +126,105 @@ uint32_t taskStackSize(const char* name) {
     return size;
 }
 
+bool onPsramStack() {
+    int probe;
+    return esp_ptr_external_ram(&probe);
+}
+
+namespace {
+async_memcpy_handle_t dmaHandle = nullptr;
+SemaphoreHandle_t dmaDone = nullptr; // завершення поточної копії
+SemaphoreHandle_t dmaMtx = nullptr; // одна копія за раз
+bool dmaFailed = false;
+
+bool IRAM_ATTR dmaCb(async_memcpy_handle_t, async_memcpy_event_t*, void* arg) {
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(static_cast<SemaphoreHandle_t>(arg), &woken);
+    return woken == pdTRUE;
+}
+} // namespace
+
+bool dmaCopy(void* dst, const void* src, size_t n) {
+    if ((uintptr_t(dst) | uintptr_t(src) | n) & 15)
+        return false;
+    static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+    portENTER_CRITICAL(&mux);
+    const bool first = !dmaMtx;
+    if (first)
+        dmaMtx = xSemaphoreCreateMutex();
+    portEXIT_CRITICAL(&mux);
+    xSemaphoreTake(dmaMtx, portMAX_DELAY);
+    if (!dmaHandle && !dmaFailed) {
+        async_memcpy_config_t cfg = ASYNC_MEMCPY_DEFAULT_CONFIG();
+        cfg.backlog = 4;
+        cfg.dma_burst_size = 16;
+        dmaDone = xSemaphoreCreateBinary();
+        if (esp_async_memcpy_install(&cfg, &dmaHandle) != ESP_OK) {
+            dmaHandle = nullptr;
+            dmaFailed = true;
+            log("[os] async memcpy: unavailable\n");
+        }
+    }
+    bool ok = false;
+    if (dmaHandle) {
+        // DMA читає пам'ять напряму — спершу вивантажити з кешу те, що процесор записав у джерело
+        if (esp_ptr_external_ram(src))
+            esp_cache_msync(const_cast<void*>(src), n, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+        ok = esp_async_memcpy(dmaHandle, dst, const_cast<void*>(src), n, dmaCb, dmaDone) == ESP_OK &&
+             xSemaphoreTake(dmaDone, pdMS_TO_TICKS(200)) == pdTRUE;
+        if (ok && esp_ptr_external_ram(dst))
+            esp_cache_msync(dst, n, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    }
+    xSemaphoreGive(dmaMtx);
+    return ok;
+}
+
+namespace {
+
+struct FlashJob {
+    const std::function<void()>* fn;
+    SemaphoreHandle_t done;
+};
+QueueHandle_t volatile flashJobs = nullptr;
+
+void flashWorker(void* arg) {
+    QueueHandle_t q = static_cast<QueueHandle_t>(arg);
+    FlashJob j;
+    for (;;) {
+        if (xQueueReceive(q, &j, portMAX_DELAY) != pdTRUE)
+            continue;
+        (*j.fn)();
+        xSemaphoreGive(j.done);
+    }
+}
+
+} // namespace
+
+void runInternal(const std::function<void()>& fn) {
+    if (!onPsramStack())
+        return fn();
+    static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+    static bool starting = false;
+    portENTER_CRITICAL(&mux);
+    const bool start = !flashJobs && !starting;
+    if (start)
+        starting = true;
+    portEXIT_CRITICAL(&mux);
+    if (start) {
+        QueueHandle_t q = xQueueCreate(8, sizeof(FlashJob));
+        // Внутрішній стек: LittleFS, NVS, esp_wifi_init
+        xTaskCreatePinnedToCore(flashWorker, "flashio", 6144, q, 3, nullptr, tskNO_AFFINITY);
+        rememberStack("flashio", 6144);
+        flashJobs = q; // інші, хто прийшов одночасно, чекають нижче
+    }
+    while (!flashJobs) // хтось інший саме створює
+        vTaskDelay(1);
+    FlashJob j{&fn, xSemaphoreCreateBinary()};
+    xQueueSend(flashJobs, &j, portMAX_DELAY);
+    xSemaphoreTake(j.done, portMAX_DELAY);
+    vSemaphoreDelete(j.done);
+}
+
 void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack) {
     rememberStack(name, stackBytes);
     psramStack = psramStack && heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
@@ -154,6 +256,25 @@ bool RecursiveMutex::lock(uint32_t timeoutMs) {
 
 void RecursiveMutex::unlock() {
     xSemaphoreGiveRecursive(static_cast<SemaphoreHandle_t>(h));
+}
+
+Signal::Signal() : h(xSemaphoreCreateBinary()) {
+}
+Signal::~Signal() {
+    vSemaphoreDelete(static_cast<SemaphoreHandle_t>(h));
+}
+void IRAM_ATTR Signal::give() {
+    if (xPortInIsrContext()) {
+        BaseType_t woken = pdFALSE;
+        xSemaphoreGiveFromISR(static_cast<SemaphoreHandle_t>(h), &woken);
+        if (woken)
+            portYIELD_FROM_ISR();
+    } else {
+        xSemaphoreGive(static_cast<SemaphoreHandle_t>(h));
+    }
+}
+bool Signal::wait(uint32_t timeoutMs) {
+    return xSemaphoreTake(static_cast<SemaphoreHandle_t>(h), pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
 }
 
 Queue::Queue(size_t itemSize, int length) : h(xQueueCreate(length, itemSize)) {

@@ -14,6 +14,7 @@ public:
         bool (*enabled)();
         void (*setEnabled)(bool);
         bool (*hasPassword)();
+        std::string (*password)();
         void (*setPassword)(const std::string&);
         std::string (*status)();
     };

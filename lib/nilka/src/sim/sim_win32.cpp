@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -98,6 +99,18 @@ uint32_t taskStackSize(const char*) {
     return 0;
 }
 
+void runInternal(const std::function<void()>& fn) {
+    fn();
+}
+
+bool dmaCopy(void*, const void*, size_t) {
+    return false;
+}
+
+bool onPsramStack() {
+    return false;
+}
+
 void startTask(const char*, TaskFn fn, void* arg, uint32_t, int, int, bool) {
     std::thread(fn, arg).detach();
 }
@@ -119,6 +132,36 @@ bool RecursiveMutex::lock(uint32_t timeoutMs) {
 
 void RecursiveMutex::unlock() {
     static_cast<std::recursive_timed_mutex*>(h)->unlock();
+}
+
+namespace {
+struct SignalImpl {
+    std::mutex m;
+    std::condition_variable cv;
+    bool set = false;
+};
+} // namespace
+
+Signal::Signal() : h(new SignalImpl) {
+}
+Signal::~Signal() {
+    delete static_cast<SignalImpl*>(h);
+}
+void Signal::give() {
+    auto* s = static_cast<SignalImpl*>(h);
+    {
+        std::lock_guard<std::mutex> g(s->m);
+        s->set = true;
+    }
+    s->cv.notify_one();
+}
+bool Signal::wait(uint32_t timeoutMs) {
+    auto* s = static_cast<SignalImpl*>(h);
+    std::unique_lock<std::mutex> g(s->m);
+    if (!s->cv.wait_for(g, std::chrono::milliseconds(timeoutMs), [s] { return s->set; }))
+        return false;
+    s->set = false;
+    return true;
 }
 
 namespace {

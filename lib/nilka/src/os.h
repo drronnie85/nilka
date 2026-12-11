@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 // Мінімальний шар ОС, щоб спільний код (input, ui, застосунки) не залежав від Arduino/FreeRTOS.
 // Реалізації: os_esp.cpp (ESP32: Arduino + FreeRTOS) і sim/sim_win32.cpp (ПК-симулятор: std::thread).
 #include <stddef.h>
@@ -27,9 +28,17 @@ void freeFrame(void* p);
 
 using TaskFn = void (*)(void*);
 // core: -1 — будь-яке ядро. fn може повернутись — таск завершиться сам.
-// psramStack — стек у PSRAM (береже внутрішню RAM); НЕ для тасків, що пишуть у flash (LittleFS, NVS):
-// з вимкненим кешем flash стек у PSRAM недоступний.
+// psramStack — стек у PSRAM (береже внутрішню RAM). Під час операцій з flash кеш вимкнено і PSRAM недоступна,
+// тож такий таск сам flash не чіпає: /flash (VFS-проксі), prefs і WiFi передають роботу таску "flashio" (runInternal).
 void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack = false);
+// Виконати fn на таску з внутрішнім стеком ("flashio"), якщо стек поточного — у PSRAM; інакше просто викликати.
+// Для всього, що читає / пише вбудовану flash (LittleFS, NVS, esp_wifi_init) з тасків зі стеком у PSRAM.
+// Блокує до завершення. sim — просто виклик.
+void runInternal(const std::function<void()>& fn);
+bool onPsramStack();
+// Скопіювати DMA-каналом (повз кеш процесора: великі копії з PSRAM не витісняють із кешу дані інших тасків).
+// Чекає завершення. dst, src і n — кратні 16. false — не вийшло (немає DMA, sim) — копіювати самому.
+bool dmaCopy(void* dst, const void* src, size_t n);
 // Мінімальний запас стеку поточного таску за весь час (байти); 0 — невідомо (sim)
 uint32_t stackFree();
 uint32_t taskStackSize(const char* name); // розмір стеку таску, запущеного startTask (0 — невідомо)
@@ -42,6 +51,20 @@ public:
     void unlock();
     RecursiveMutex(const RecursiveMutex&) = delete;
     RecursiveMutex& operator=(const RecursiveMutex&) = delete;
+
+private:
+    void* h;
+};
+
+// Двійковий сигнал: give — з таску або з переривання (колбек DMA), wait — з таску
+class Signal {
+public:
+    Signal();
+    ~Signal();
+    void give();
+    bool wait(uint32_t timeoutMs); // false — тайм-аут
+    Signal(const Signal&) = delete;
+    Signal& operator=(const Signal&) = delete;
 
 private:
     void* h;

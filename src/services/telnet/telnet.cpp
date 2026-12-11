@@ -37,7 +37,7 @@ struct Guard {
 };
 
 bool on = false;
-std::string password;
+std::string passwd;
 std::string peerIp; // під mtx
 bool started = false;
 bool running = false; // таск живий (вимкнений telnet — без таска)
@@ -77,7 +77,7 @@ public:
     Session(int sock, const std::string& peer)
         : sock(sock), out(sock), term(out, [] {
               Guard g;
-              return password;
+              return passwd;
           }, "telnet " + peer) {
         // Сервер сам відлунює символи, клієнт — посимвольний режим
         const uint8_t neg[] = {IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA, IAC, DO, OPT_SGA};
@@ -237,7 +237,7 @@ void startTask() {
         return;
     running = true;
     // Стек: shell + сесія + fs/форматування + Lua (парсер рекурсивний)
-    nilka::os::startTask("telnet", task, nullptr, 24 * 1024, 1, -1);
+    nilka::os::startTask("telnet", task, nullptr, 24 * 1024, 1, -1, true); // стек у PSRAM
 }
 
 } // namespace
@@ -248,7 +248,7 @@ void begin() {
         return;
     started = true;
     on = prefs::getInt(NS, "enabled", 0) != 0;
-    password = prefs::getString(NS, "pass", "");
+    passwd = prefs::getString(NS, "pass", "");
     if (on)
         startTask();
 }
@@ -271,13 +271,18 @@ bool enabled() {
 
 void setPassword(const std::string& pass) {
     Guard g;
-    password = pass;
+    passwd = pass;
     prefs::putString(NS, "pass", pass);
 }
 
 bool hasPassword() {
     Guard g;
-    return !password.empty();
+    return !passwd.empty();
+}
+
+std::string password() {
+    Guard g;
+    return passwd;
 }
 
 std::string status() {

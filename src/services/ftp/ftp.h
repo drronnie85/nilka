@@ -14,6 +14,7 @@ void setEnabled(bool on); // запам'ятовується
 bool enabled();
 void setPassword(const std::string& pass);
 bool hasPassword();
+std::string password(); // показати в налаштуваннях ("" — без пароля)
 std::string status(); // для UI: "Off", "Waiting for WiFi", "ftp://192.168.1.5", "Client 192.168.1.10"
 
 } // namespace ftp

@@ -22,13 +22,15 @@ struct Context {
     std::function<bool()> aborted; // true — перервати (^C у telnet, закриття консолі)
     std::string cwd = "/"; // для відносних шляхів
     uint32_t lastYield = 0;
+    std::atomic<bool> hookOff{false}; // не взводити хук (збереження state наприкінці)
     // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted
     std::atomic<bool> killed{false};
     bool exited = false; // скрипт викликав os.exit()
     bool display = false; // скрипт відкривав полотно (гра) — після завершення консоль не потрібна
     // Скрипт шпалер: полотно display не відкриває застосунок; після кожного render() під ui::Lock викликається
-    // wallpaper(lv_draw_buf_t* кадру) -> true, якщо шпалери зараз видно (інакше скрипт чекає); nullptr — полотно знищується
-    std::function<bool(void*)> wallpaper;
+    // wallpaper(lv_draw_buf_t* кадру, area) -> true, якщо шпалери зараз видно (інакше скрипт чекає); nullptr — полотно знищується
+    // area — що змінилось у кадрі ({x1, y1, x2, y2} у координатах полотна; nullptr — усе)
+    std::function<bool(void*, const int32_t* area)> wallpaper;
 };
 
 lua_State* open(Context* ctx);

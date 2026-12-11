@@ -1,5 +1,6 @@
 #include "serverconfig.h"
 
+#include <nilka.h>
 #include <string.h>
 
 #include "services/ftp/ftp.h"
@@ -10,7 +11,7 @@
 #include "system/i18n.h"
 
 namespace {
-enum { ITEM_TOGGLE, ITEM_PASSWORD, ITEM_STATUS };
+enum { ITEM_TOGGLE, ITEM_PASSWORD, ITEM_GENERATE, ITEM_STATUS };
 
 // Стан сервісу англійською ("Off", "Waiting for WiFi", "Client 1.2.3.4", адреса) -> мовою інтерфейсу
 std::string statusText(const std::string& s) {
@@ -22,17 +23,17 @@ std::string statusText(const std::string& s) {
 } // namespace
 
 ServerConfigApp* ServerConfigApp::forWeb() {
-    return new ServerConfigApp({"Web (OTA)", ::web::enabled, ::web::setEnabled, ::web::hasPassword, ::web::setPassword, ::web::status});
+    return new ServerConfigApp({"Web (OTA)", ::web::enabled, ::web::setEnabled, ::web::hasPassword, ::web::password, ::web::setPassword, ::web::status});
 }
 
 ServerConfigApp* ServerConfigApp::forTelnet() {
     return new ServerConfigApp(
-        {"Telnet", ::telnet::enabled, ::telnet::setEnabled, ::telnet::hasPassword, ::telnet::setPassword, ::telnet::status}
+        {"Telnet", ::telnet::enabled, ::telnet::setEnabled, ::telnet::hasPassword, ::telnet::password, ::telnet::setPassword, ::telnet::status}
     );
 }
 
 ServerConfigApp* ServerConfigApp::forFtp() {
-    return new ServerConfigApp({"FTP", ::ftp::enabled, ::ftp::setEnabled, ::ftp::hasPassword, ::ftp::setPassword, ::ftp::status});
+    return new ServerConfigApp({"FTP", ::ftp::enabled, ::ftp::setEnabled, ::ftp::hasPassword, ::ftp::password, ::ftp::setPassword, ::ftp::status});
 }
 
 void ServerConfigApp::onCreate() {
@@ -48,9 +49,20 @@ void ServerConfigApp::onCreate() {
     menu->add(LV_SYMBOL_EYE_CLOSE, "", [this] {
         // Порожній пароль — вхід без пароля
         auto set = srv.setPassword;
-        ui::AppManager::open(new ui::TextInput(std::string(srv.title) + ": " + ui::tr("Password"), "", true, [set](const std::string& p) {
+        ui::AppManager::open(new ui::TextInput(std::string(srv.title) + ": " + ui::tr("Password"), srv.password(), false, [set](const std::string& p) {
             set(p);
         }));
+    });
+    // Простий пароль (як у Keira): 6 символів без схожих (0/o, 1/l/i), видно в пункті вище
+    menu->add(LV_SYMBOL_REFRESH, ui::tr("Generate password"), [this] {
+        static const char ABC[] = "abcdefghjkmnpqrstuvwxyz23456789";
+        uint8_t r[6];
+        nilka::crypto::random(r, sizeof(r));
+        std::string p;
+        for (uint8_t b : r)
+            p += ABC[b % (sizeof(ABC) - 1)];
+        srv.setPassword(p);
+        refresh();
     });
     refresh(); // пункт стану (адреса / клієнт) — лише коли сервер увімкнено
     timer = lv_timer_create(
@@ -74,7 +86,8 @@ void ServerConfigApp::onDestroy() {
 void ServerConfigApp::refresh() {
     const bool on = srv.enabled();
     menu->setText(ITEM_TOGGLE, ui::trPair(srv.title, on ? "on" : "off").c_str());
-    menu->setText(ITEM_PASSWORD, ui::trPair("Password", srv.hasPassword() ? "set" : "none").c_str());
+    const std::string pw = srv.password();
+    menu->setText(ITEM_PASSWORD, (std::string(ui::tr("Password")) + "\t" + (pw.empty() ? ui::tr("none") : pw)).c_str());
     if (on && menu->count() <= ITEM_STATUS)
         menu->add(LV_SYMBOL_WIFI, "");
     else if (!on && menu->count() > ITEM_STATUS)

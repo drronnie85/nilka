@@ -40,6 +40,14 @@ bool supported(Widget w); // віджет має сенс на цій платі
 bool visible(); // під Lock
 // Області екрана, які займає видимий статусбар (для прямого виводу кадрів повз LVGL: їх складає LVGL). Під Lock.
 void covered(std::vector<lv_area_t>& out);
+// Для pushFrame (круглий): version() змінюється, коли вигляд віджетів змінився; pieces() — їхні картинки ARGB8888
+// (уже повернуті) з позиціями на екрані; дійсні до наступної зміни version() (під Lock)
+struct Piece {
+    const lv_draw_buf_t* buf;
+    int32_t x, y;
+};
+uint32_t version();
+void pieces(std::vector<Piece>& out);
 
 Config config();
 void setConfig(const Config& c); // зберігає в prefs і перебудовує (під Lock)

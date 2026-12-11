@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include <vector>
+
 #include <nilka.h>
 
 #include <lua.hpp>
@@ -16,8 +18,61 @@ void* alloc(void*, void* p, size_t, size_t n) {
     return nilka::os::reallocLarge(p, n);
 }
 
+// Хук переривання — одноразовий: таск "lua watch" раз на WATCH_MS взводить його на наступну інструкцію
+// (lua_sethook можна викликати асинхронно — так робить і lua.c із сигналу). Постійний хук з лічильником
+// інструкцій змушував Lua 5.4 обробляти хук на кожній інструкції — скрипти були вдвічі повільніші.
+constexpr uint32_t WATCH_MS = 100;
+
+nilka::os::RecursiveMutex& statesMtx() {
+    static nilka::os::RecursiveMutex m;
+    return m;
+}
+std::vector<lua_State*>& states() {
+    static std::vector<lua_State*> v;
+    return v;
+}
+
+void hook(lua_State* L, lua_Debug*);
+
+void watchTask(void*) {
+    for (;;) {
+        nilka::os::sleepMs(WATCH_MS);
+        statesMtx().lock();
+        for (lua_State* L : states())
+            if (!context(L)->hookOff)
+                lua_sethook(L, hook, LUA_MASKCOUNT, 1);
+        statesMtx().unlock();
+    }
+}
+
+void watch(lua_State* L) {
+    statesMtx().lock();
+    static bool started = false;
+    if (!started) {
+        started = true;
+        // Лише виставляє прапорці — стек у PSRAM; пріоритет вищий за скрипти, щоб встигав і під важким циклом
+        nilka::os::startTask("lua watch", watchTask, nullptr, 2048, 5, -1, true);
+    }
+    states().push_back(L);
+    statesMtx().unlock();
+}
+
+void unwatch(lua_State* L) {
+    statesMtx().lock();
+    auto& v = states();
+    for (size_t i = 0; i < v.size(); i++)
+        if (v[i] == L) {
+            v.erase(v.begin() + long(i));
+            break;
+        }
+    statesMtx().unlock();
+}
+
 void hook(lua_State* L, lua_Debug*) {
+    lua_sethook(L, nullptr, 0, 0); // одноразовий
     Context* c = context(L);
+    if (c->hookOff)
+        return;
     // Віддати процесор (на ESP інакше голодує idle-таск і спрацьовує watchdog)
     const uint32_t now = nilka::os::millis();
     if (now - c->lastYield > 100) {
@@ -388,12 +443,13 @@ lua_State* open(Context* ctx) {
     lua_setfield(L, -2, "list");
     lua_pop(L, 1);
     openKeira(L); // після прелюдії: lilka = nilka
-    lua_sethook(L, hook, LUA_MASKCOUNT, 1000);
+    watch(L);
     return L;
 }
 
 void close(lua_State* L) {
     if (L) {
+        unwatch(L); // до lua_close: таск "lua watch" більше не чіпає цей стан
         lua_close(L);
         stopSound();
         nilka::http::closeIdle(); // звільнити TLS збереженого з'єднання
@@ -472,9 +528,10 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
         ok = callPrelude(L, "loop"); // nilka.init / update / draw, якщо скрипт їх визначив
 
     // Зберегти state навіть після помилки чи переривання — без хука, щоб його не перервало
+    c->hookOff = true;
     lua_sethook(L, nullptr, 0, 0);
     callPrelude(L, "save_state");
-    lua_sethook(L, hook, LUA_MASKCOUNT, 1000);
+    c->hookOff = false;
     return ok || c->killed; // закриття полотна (Back) — звичайний вихід
 }
 

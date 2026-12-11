@@ -47,7 +47,7 @@ struct Guard {
 };
 
 bool on = false;
-std::string password;
+std::string passwd;
 std::string peerIp; // під mtx
 bool started = false;
 bool running = false; // таск живий (вимкнений ftp — без таска)
@@ -378,7 +378,7 @@ private:
         }
         if (cmd == "USER") {
             Guard g;
-            if (password.empty()) {
+            if (passwd.empty()) {
                 loggedIn = true;
                 reply(230, "Logged in");
             } else {
@@ -390,7 +390,7 @@ private:
             bool ok;
             {
                 Guard g;
-                ok = password.empty() || arg == password;
+                ok = passwd.empty() || arg == passwd;
             }
             if (ok) {
                 loggedIn = true;
@@ -604,8 +604,8 @@ void startTask() {
     if (running)
         return;
     running = true;
-    // Стек у внутрішній RAM: таск пише у flash (LittleFS); буфер передачі — у PSRAM
-    nilka::os::startTask("ftp", task, nullptr, 8 * 1024, 1, -1);
+    // Буфер передачі й стек — у PSRAM; /flash — через VFS-проксі (os::runInternal)
+    nilka::os::startTask("ftp", task, nullptr, 8 * 1024, 1, -1, true);
 }
 
 } // namespace
@@ -616,7 +616,7 @@ void begin() {
         return;
     started = true;
     on = prefs::getInt(NS, "enabled", 0) != 0;
-    password = prefs::getString(NS, "pass", "");
+    passwd = prefs::getString(NS, "pass", "");
     if (on)
         startTask();
 }
@@ -639,13 +639,18 @@ bool enabled() {
 
 void setPassword(const std::string& pass) {
     Guard g;
-    password = pass;
+    passwd = pass;
     prefs::putString(NS, "pass", pass);
 }
 
 bool hasPassword() {
     Guard g;
-    return !password.empty();
+    return !passwd.empty();
+}
+
+std::string password() {
+    Guard g;
+    return passwd;
 }
 
 std::string status() {

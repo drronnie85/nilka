@@ -109,7 +109,7 @@ void start(const std::string& path) {
     r->path = path;
     runs()[path] = r;
     os::log("[autorun] start %s\n", path.c_str());
-    os::startTask("autorun", task, new std::shared_ptr<Run>(r), STACK, 1, 0);
+    os::startTask("autorun", task, new std::shared_ptr<Run>(r), STACK, 1, 0, true); // стек у PSRAM
 }
 
 bool endsWith(const std::string& s, const char* suf) {

@@ -168,7 +168,7 @@ struct LuaStart {
     std::string path;
 };
 
-bool luaFrame(const std::shared_ptr<LuaJob>& j, void* frame);
+bool luaFrame(const std::shared_ptr<LuaJob>& j, void* frame, const int32_t* area);
 
 void luaTask(void* arg) {
     std::unique_ptr<LuaStart> st(static_cast<LuaStart*>(arg));
@@ -177,8 +177,8 @@ void luaTask(void* arg) {
     ctx.out = &out;
     ctx.cwd = nilka::fs::parent(st->path);
     std::shared_ptr<LuaJob> job = st->job;
-    ctx.wallpaper = [job](void* frame) {
-        return luaFrame(job, frame);
+    ctx.wallpaper = [job](void* frame, const int32_t* area) {
+        return luaFrame(job, frame, area);
     };
     LuaJob* j = st->job.get();
     ctx.aborted = [j] {
@@ -227,12 +227,21 @@ void setSource(const void* s, uint32_t sx = 256, uint32_t sy = 256) {
 }
 
 // Шпалери зараз видно (активний — звичайний екран): перемалювати; false — не видно
-bool invalidateActive() {
+// area — {x1, y1, x2, y2} у координатах кадру Lua (розмір кадру = розмір view); nullptr — увесь view
+bool invalidateActive(const int32_t* area = nullptr) {
     lv_obj_t* act = lv_screen_active();
     for (lv_obj_t* scr : screens)
         if (scr == act) {
-            if (view)
-                lv_obj_invalidate(view);
+            if (view) {
+                if (area) {
+                    lv_area_t c;
+                    lv_obj_get_coords(view, &c);
+                    const lv_area_t a = {c.x1 + area[0], c.y1 + area[1], c.x1 + area[2], c.y1 + area[3]};
+                    lv_obj_invalidate_area(lv_layer_bottom(), &a);
+                } else {
+                    lv_obj_invalidate(view);
+                }
+            }
             return true;
         }
     return false;
@@ -325,17 +334,19 @@ void showGif(const std::string& p, int w, int h) {
 }
 
 // Кадр Lua-полотна (під ui::Lock, з таску скрипта)
-bool luaFrame(const std::shared_ptr<LuaJob>& j, void* frame) {
+bool luaFrame(const std::shared_ptr<LuaJob>& j, void* frame, const int32_t* area) {
     if (j != lua)
         return true; // застарілий скрипт — його вже зупинили
     if (!frame) {
         setSource(nullptr);
         return true;
     }
-    if (src != frame)
+    if (src != frame) {
         setSource(frame);
+        area = nullptr; // нове джерело — перемалювати все
+    }
     lv_image_cache_drop(frame);
-    return invalidateActive();
+    return invalidateActive(area);
 }
 
 void onScreenDeleted(lv_event_t* e) {
@@ -465,7 +476,7 @@ void apply() {
         return;
     if (m == Mode::Lua) {
         lua = std::make_shared<LuaJob>();
-        os::startTask("wallpaper", luaTask, new LuaStart{lua, p}, 24 * 1024, 1, 0);
+        os::startTask("wallpaper", luaTask, new LuaStart{lua, p}, 24 * 1024, 1, 0, true); // стек у PSRAM
         return;
     }
     if (image::isGifPath(p)) {
