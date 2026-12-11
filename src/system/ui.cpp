@@ -21,7 +21,7 @@ namespace ui {
 
 namespace {
 
-constexpr int BUF_LINES = 40;
+constexpr int BUF_LINES = 20; // 2 буфери у внутрішній DMA-RAM: 40 рядків — 45..56 КБ, 20 — вдвічі менше
 constexpr size_t BUF_BYTES = LV_MAX(NILKA_DISPLAY_WIDTH, NILKA_DISPLAY_HEIGHT) * BUF_LINES * 2; // з поворотом ширина може бути будь-якою
 
 RecursiveMutex* mtx = nullptr;

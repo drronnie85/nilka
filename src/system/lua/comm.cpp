@@ -1,4 +1,5 @@
 // Lua: serial і http (імена й поведінка — як у KeiraOS, реалізація своя поверх nilka::uart / nilka::http).
+//   serial.supported — чи є на платі UART за замовчуванням (Knob — немає: serial.begin без пінів дає помилку)
 //   serial.begin([baud = 115200 [, config [, rx [, tx]]]])  — піни за замовчуванням — роз'єм розширення плати
 //   serial.available() -> n;  serial.read() -> байт | -1;  serial.read(n) -> рядок (до n байт);  serial.peek()
 //   serial.write(рядок | байт);  serial.print(...);  serial.println(...);  serial.flush();  serial.end()
@@ -173,6 +174,8 @@ void openComm(lua_State* L) {
         {"flush", s_flush},       {"setTimeout", s_noop}, {nullptr, nullptr},
     };
     luaL_newlib(L, serial);
+    lua_pushboolean(L, nilka::uart::supported());
+    lua_setfield(L, -2, "supported");
     // Сторож: збирається при lua_close — закриває порт
     lua_newuserdatauv(L, 0, 0);
     lua_newtable(L);

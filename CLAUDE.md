@@ -47,7 +47,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `services/` — фонові сервіси (з'являться пізніше). Include від кореня `src`: `"system/app.h"`, `"apps/..."`.
 - `src/system/ui.*` — LVGL-порт: події вводу розбираються в LVGL-таску під Lock → `AppManager::dispatch`;
   необроблені Rotate/стрілки/A -> ENCODER-indev (`ui::encoderIndev()`) для lv_group, POINTER-indev з `input.touchState()`.
-  Інше: partial-буфери 360x40 у DMA RAM, byte-swap RGB565 у flush,
+  Інше: partial-буфери 360x20 у DMA RAM, byte-swap RGB565 у flush,
   окремий таск з `lv_timer_handler` (стек 16 КБ: 8 КБ переповнювались — тихо псували купу, падіння в чужих мʼютексах; `os::stackFree()` — запас), рекурсивний м'ютекс `ui::Lock` — будь-які lv_* ззовні тільки під ним.
   Тема — lv_theme_default dark.
 - `src/system/screen.*` — `ui::screen()`: w/h, round, `safe` (на круглому — вписаний квадрат 254x254), caps.
@@ -127,10 +127,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   попередню передачу, МІНЯЄ буфери місцями (лише data-вказівники в lv_draw_buf_t, без invalidate; задній стає stale —
   перша операція не-clear копіює останній кадр) і віддає таску "lua push" (core 1 — разом з LVGL і ISR SPI; з core 0 був panic у spi_bus_lock_bg_exit:
   нова передача стартувала, поки ISR попередньої ще не вийшов; prio 2; скрипт "lua" — core 0) -> `ui::pushFrame`: Lock лише
-  на старті (flushCb LVGL чекає, поки йде передача), кадр шматками по 40 рядків memcpy у буфери LVGL (внутрішня DMA-RAM,
+  на старті (flushCb LVGL чекає, поки йде передача), кадр шматками по 20 рядків (BUF_LINES) memcpy у буфери LVGL (внутрішня DMA-RAM,
   подвійна буферизація; без перестановки байт — кадр уже swapped). DMA прямо з PSRAM (`psram_dma_direct`) ПРОБУВАЛИ:
   "E spi_master: DMA TX underflow" — PSRAM не встигає за QSPI, шина ламається. Не повертатись.
-  Max transfer — 40 рядків (межа GPSPI ~32 КБ). pushFrame — тайм-аут 500 мс.
+  Max transfer — 40 рядків (межа GPSPI ~32 КБ); буфери LVGL — 20 рядків (економія внутрішньої RAM). pushFrame — тайм-аут 500 мс.
   Дельта: кожен буфер пам'ятає фон (останній clear) і рамку «чорнила» (усе поверх фону, з запасом 2 px); clear тим
   самим кольором стирає лише чорнило, лінива копія — лише чорнило обох буферів, render передає join(чорнило кадру,
   чорнило показаного) — `ui::pushFrame(scr, px, area)`. Інший фон / невдала передача (forceFull) — повний кадр.
@@ -193,7 +193,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `nilka::uart` (`uart.h`) — порт для застосунків: ESP UART2 (UART1 — міст BT), піни за замовч. `NILKA_EXT_UART_RX/TX`
   (Лілка: P4=47 / P3=48, як у Keira); sim — вигаданий GPS ($GPGGA щосекунди біля Києва). `nilka::http` (`http.h`) — синхронний
   HTTP(S): ESP esp_http_client + esp_crt_bundle (редиректи вручну), sim WinHTTP; file — у файл (папки створює, невдалий видаляє).
-  Lua (`lua/comm.cpp`): serial.* і http.execute{url, method, body, file} як у Keira; console.print -> sys.log.
+  Lua (`lua/comm.cpp`): serial.* (`serial.supported` — є UART плати; Knob — ні) і http.execute{url, method, body, file} як у Keira; console.print -> sys.log.
   Сумісність з Keira: абсолютні шляхи поза /flash і /sd — від кореня SD ("/gps" -> "/sd/gps"); `state` = nil, якщо файлу стану
   немає (скрипти пишуть `state = state or {...}`); шрифт print за замовч. 20 (10x20). GPS-трекер користувача (не в репо) —
   /sd/gps/gps_tracker.lua, тайли OSM у /sd/gps/tiles.
@@ -204,7 +204,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Внутрішня RAM (Лілка: старт 241 КБ, ui -77, WiFi -46): LVGL виділяє через `src/system/lvmem.cpp` (LV_STDLIB_CUSTOM ->
   os::reallocLarge, PSRAM) — з CLIB дрібні (<4 КБ) йшли у внутрішню, меню й полотно з'їдали все (на старті Lua лишалось 1-9 КБ,
   TLS падав abort). mbedTLS -> PSRAM (`mbedtls_platform_set_calloc_free` у http_esp). `os::startTask(..., psramStack)` —
-  стек у PSRAM (WithCaps), лише для тасків без запису у flash ("lua push"). Лог старту `[mem]` (main.cpp), Lua start/end — RAM/PSRAM.
+  стек у PSRAM (WithCaps), лише для тасків без запису у flash ("lua push"). Лог старту `[mem]` (main.cpp), Lua start/end — RAM/PSRAM. Стеки в PSRAM: input, audio (мікшер), buzzer, "lua push"; btlink — ні (пише NVS). loopTask Arduino видаляється в loop().
+  Після WiFi: Лілка 149 КБ (було 109).
 - Меню: значення пункту — після '\t' ("FPS\ton"): у списку окрема мітка праворуч (без двокрапки, як у Keira), на круглому "FPS: on".
   `Menu::remove(i)`. Режими статусбару по колу off -> value -> icon.
 - `services/ftp` — FTP-сервер (порт 21, один клієнт, лише пасивний PASV/EPSV; LIST/NLST/MLSD, RETR+REST, STOR/APPE, DELE,

@@ -267,7 +267,7 @@ void inputTask(void*) {
 
 void Input::begin() {
     queue = new os::Queue(sizeof(Event), QUEUE_LEN);
-    os::startTask("nilka_input", inputTask, nullptr, 4096, 3, 0);
+    os::startTask("nilka_input", inputTask, nullptr, 4096, 3, 0, true); // стек у PSRAM: flash не пише
 }
 
 uint8_t Input::caps() const {

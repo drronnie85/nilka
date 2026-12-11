@@ -90,7 +90,7 @@ void run(std::vector<Note>&& notes, uint32_t tempo) {
         return;
     auto* job = new Job{++generation, std::move(notes), tempo};
     busy = true;
-    os::startTask("buzzer", task, job, 3072, 3, -1);
+    os::startTask("buzzer", task, job, 3072, 3, -1, true); // стек у PSRAM
 }
 } // namespace
 

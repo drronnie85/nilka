@@ -36,6 +36,14 @@ void end() {
     open = false;
 }
 
+bool supported() {
+#ifdef NILKA_EXT_UART_RX
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool isOpen() {
     return open;
 }

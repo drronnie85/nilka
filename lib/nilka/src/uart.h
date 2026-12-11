@@ -8,6 +8,7 @@
 namespace nilka {
 namespace uart {
 
+bool supported(); // у плати є піни за замовчуванням (роз'єм розширення); інакше begin() — лише зі своїми пінами
 bool begin(uint32_t baud, int rx = -1, int tx = -1); // -1 — піни плати; false — немає пінів / помилка
 void end();
 bool isOpen();

@@ -79,6 +79,10 @@ void end() {
     open = false;
 }
 
+bool supported() {
+    return true; // вигаданий GPS
+}
+
 bool isOpen() {
     std::lock_guard<std::mutex> l(mtx);
     return open;

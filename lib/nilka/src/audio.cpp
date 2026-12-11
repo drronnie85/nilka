@@ -490,7 +490,7 @@ void begin() {
     mtx = new os::RecursiveMutex();
     feedMtx = new os::RecursiveMutex();
     // Ядро 0, вищий пріоритет: тиша під час рендеру LVGL / Lua — «хрипи»
-    os::startTask("audio", task, nullptr, 4096, 5, 0);
+    os::startTask("audio", task, nullptr, 4096, 5, 0, true); // стек у PSRAM: лише мікшує (файли читає "audio feed")
 }
 
 int volume() {

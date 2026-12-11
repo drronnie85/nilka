@@ -12,6 +12,9 @@
 #include <USB.h>
 #include <USBMSC.h>
 #include <atomic>
+#include <esp32-hal-tinyusb.h>
+#include <soc/rtc_cntl_reg.h>
+#include <soc/usb_serial_jtag_reg.h>
 #endif
 
 namespace nilka {
@@ -113,6 +116,24 @@ uint32_t lastActivity() {
 }
 
 void stop() {
+#if CONFIG_TINYUSB_MSC_ENABLED
+    if (msc) {
+        // Вибір PHY (OTG чи USB-Serial/JTAG) — у RTC-регістрі, програмний перезапуск його не скидає:
+        // без цього після reboot лінії лишаються на мертвому OTG і COM-порт не з'являється (лише вимк./увімк.).
+        tud_disconnect();
+        delay(20);
+        CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG,
+                            RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
+        CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_PHY_SEL | USB_SERIAL_JTAG_USB_PAD_ENABLE);
+        // D-/D+ (GPIO19/20) у нуль — ПК бачить від'єднання і потім перелічить пристрій заново
+        pinMode(19, OUTPUT_OPEN_DRAIN);
+        pinMode(20, OUTPUT_OPEN_DRAIN);
+        digitalWrite(19, LOW);
+        digitalWrite(20, LOW);
+        delay(100);
+        SET_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_USB_PAD_ENABLE);
+    }
+#endif
     sys::reboot();
 }
 
