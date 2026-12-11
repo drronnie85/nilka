@@ -8,6 +8,19 @@
 namespace nilka {
 namespace fs {
 
+bool removeAll(const std::string& path) {
+    Entry e;
+    if (!stat(path, e))
+        return false;
+    if (e.dir) {
+        std::vector<Entry> items;
+        list(path, items);
+        for (const Entry& c : items)
+            removeAll(join(path, c.name));
+    }
+    return remove(path);
+}
+
 std::string join(const std::string& dir, const std::string& name) {
     if (dir.empty())
         return name;

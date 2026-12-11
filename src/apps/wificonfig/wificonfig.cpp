@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "services/network/network.h"
+#include "system/dialogs/ask.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/ui.h"
@@ -169,10 +170,13 @@ protected:
         }
         if (network::isSaved(net.ssid)) {
             menu->add(LV_SYMBOL_TRASH, ui::tr("Forget"), [this] {
-                network::forget(net.ssid);
-                ui::post([this] {
+                const std::string ssid = net.ssid;
+                ui::ask(ui::tr("Forget network?"), ssid, [this, ssid](bool yes) {
+                    if (!yes)
+                        return;
+                    network::forget(ssid);
                     close();
-                });
+                }, false);
             });
         }
         char buf[48];

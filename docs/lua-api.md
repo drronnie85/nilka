@@ -86,6 +86,8 @@ function nilka.draw() end         -- після draw — display.render() авт
 ## ui — системні діалоги
 
 - `ui.alert(title, text)`;
+- `ui.ask(title, text [, default_yes = true]) -> true | false | nil` — «Так / Ні»; `default_yes` — який пункт вибрано
+  на старті (для небезпечних дій — `false`);
 - `ui.menu(title, items [, fn]) -> index | nil`; з `fn` меню не закривається, `fn(i)` викликається на вибір
   (поверне `true` — закрити);
 - `ui.input(title [, default [, masked]]) -> text | nil`;

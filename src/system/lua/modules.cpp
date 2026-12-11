@@ -4,7 +4,7 @@
 //   fs:   list(dir) -> {{name, dir, size}, ...}, exists(p), isdir(p), size(p), mkdir(p), remove(p), rename(a, b),
 //         path(p) -> абсолютний шлях, cwd()
 //   wifi: state() -> "off"|"disconnected"|"connecting"|"connected", ip(), ssid(), rssi()
-//   ui:   alert(title, text), menu(title, {items} [, fn]) -> index | nil (з fn — не закривається, fn(i) на вибір), input(title [, default [, masked]]) -> text | nil
+//   ui:   alert(title, text), ask(title, text [, default_yes = true]) -> true | false | nil (Back), menu(title, {items} [, fn]) -> index | nil (з fn — не закривається, fn(i) на вибір), input(title [, default [, masked]]) -> text | nil
 //         (блокують скрипт до відповіді користувача; Back — nil); notify(text [, ms]) — не блокує
 //   statusbar: add(text [, "left"|"center"|"right"]) -> w; w:set(text); w:remove() (і сам — коли скрипт завершився)
 // Помилки Lua — longjmp: C++-об'єкти живуть лише в блоках, що не кидають.
@@ -18,6 +18,7 @@
 #include <nilka.h>
 
 #include "runtime.h"
+#include "system/dialogs/ask.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/menuapp.h"
@@ -332,6 +333,31 @@ int ui_alert(lua_State* L) {
     return 0;
 }
 
+// ui.ask(title, text [, default_yes]) -> true / false; Back — nil
+int ui_ask(lua_State* L) {
+    const char* title = luaL_checkstring(L, 1);
+    const char* text = luaL_optstring(L, 2, "");
+    const bool defYes = lua_isnoneornil(L, 3) ? true : lua_toboolean(L, 3);
+    bool ok;
+    int answer;
+    {
+        auto w = std::make_shared<Wait>();
+        // Колбек ask іде через ui::post раніше, ніж done (deferDone) — відповідь уже записана
+        ui::App* app = ui::makeAsk(title, text, [w](bool yes) {
+            w->index = yes ? 1 : 2;
+        }, defYes);
+        ok = runDialog(L, w, app, true);
+        answer = w->index;
+    }
+    if (!ok)
+        return luaL_error(L, "interrupted");
+    if (answer == 0)
+        lua_pushnil(L);
+    else
+        lua_pushboolean(L, answer == 1);
+    return 1;
+}
+
 // ui.menu(title, items) -> index | nil — вибір і закриття.
 // ui.menu(title, items, fn) — меню лишається відкритим (і на тому ж пункті): на кожен вибір fn(index);
 // fn повернула true — закрити. Back закриває. Помилка у fn закриває меню і йде далі.
@@ -532,6 +558,7 @@ void openModules(lua_State* L) {
     };
     static const luaL_Reg uil[] = {
         {"alert", ui_alert},
+        {"ask", ui_ask},
         {"notify", ui_notify},
         {"menu", ui_menu},
         {"input", ui_input},

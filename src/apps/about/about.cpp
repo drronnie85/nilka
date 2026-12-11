@@ -25,9 +25,13 @@ ui::App* makeProgram() {
     char buf[48];
     app->add(LV_SYMBOL_HOME, NILKA_OS_NAME);
     app->add(LV_SYMBOL_DOWNLOAD, std::string(ui::tr("Version")) + "\t" + nilkaVersion());
-    snprintf(buf, sizeof(buf), "LVGL %d.%d.%d", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
+    snprintf(buf, sizeof(buf), "LVGL\t%d.%d.%d", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
     app->add(LV_SYMBOL_IMAGE, buf);
-    app->add(LV_SYMBOL_SETTINGS, nilkaCompiler());
+    std::string cc = nilkaCompiler(); // "GCC 15.2" -> назва ліворуч, версія праворуч
+    const size_t sp = cc.find(' ');
+    if (sp != std::string::npos)
+        cc[sp] = '\t';
+    app->add(LV_SYMBOL_SETTINGS, cc);
     return app;
 }
 

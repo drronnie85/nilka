@@ -1,0 +1,23 @@
+#pragma once
+// Питання «так / ні»: заголовок, текст (кожен рядок — окремий пункт), пункти «Так» і «Ні».
+//
+//   ui::ask(ui::tr("Delete?"), name, [p](bool yes) { if (yes) fs::removeAll(p); }, false);
+//
+// defaultYes — який пункт вибрано на старті (небезпечні дії — false). Колбек викликається наступним циклом
+// LVGL після закриття діалогу (можна відкривати / закривати застосунки). Back — скасування: колбек не
+// викликається.
+#include <functional>
+#include <string>
+
+#include "system/app.h"
+
+namespace ui {
+
+using AskCallback = std::function<void(bool yes)>;
+
+// Створити, не відкриваючи (напр. щоб поставити setOnClose)
+App* makeAsk(std::string title, std::string text, AskCallback onAnswer, bool defaultYes = true);
+// Створити і відкрити
+void ask(std::string title, std::string text, AskCallback onAnswer, bool defaultYes = true);
+
+} // namespace ui

@@ -103,6 +103,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   10k/10k від лінії 5V — понад 4.4 В `external()` = USB, статусбар показує блискавку), 3.2..4.1 В, -1 — немає. `sys::freeHeap()` — внутрішня RAM.
 - LVGL 9.3 баг: `LONG_DOT` до першого set_text — перші байти тексту підміняються «Text». Спершу текст, потім режим.
 - `ui::post(fn)` (`ui.h`) — виконати наступним циклом LVGL; для open/close з колбеків віджетів екрана, що видаляється.
+- `src/system/dialogs/ask.*` — `ui::ask(title, text, cb(bool), defaultYes = true)` / `makeAsk` (не відкриває): пункти тексту + Так/Ні,
+  колбек через ui::post ПІСЛЯ закриття, Back — без колбека. Lua `ui.ask` -> true/false/nil. Підтвердження (за замовч. «Ні»):
+  видалення файлу/папки (`fs::removeAll` — з усім вмістом), забути мережу, забути колонку.
 - `src/system/dialogs/textinput.*` — `ui::TextInput` (App): круглий — кільце символів (енкодер + тап, сторінки abc/ABC/123/#+=),
   прямокутний — lv_buttonmatrix з 2D-навігацією стрілками (A — натиснути, B — стерти, Select — сторінка, Start — OK).
 - `nilka::net` (`net.h`) — неблокуючі TCP-сокети: ESP lwIP, sim winsock (лише 127.0.0.1, лінкується ws2_32).

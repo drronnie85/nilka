@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "system/dialogs/ask.h"
 #include "system/ui.h"
 #include "system/i18n.h"
 
@@ -66,8 +67,11 @@ void BtSpeakerApp::rebuild() {
         });
     }
     if (!peer.empty())
-        menu->add(LV_SYMBOL_TRASH, ui::tr("Forget speaker"), [] {
-            bt::forget();
+        menu->add(LV_SYMBOL_TRASH, ui::tr("Forget speaker"), [name = bt::peerName()] {
+            ui::ask(ui::tr("Forget speaker?"), name, [](bool yes) {
+                if (yes)
+                    bt::forget();
+            }, false);
         });
     menu->select(sel < menu->count() ? sel : 0, false);
 }

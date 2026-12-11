@@ -78,19 +78,6 @@ FILE* openOrComplain(Shell& sh, const std::string& path, const char* mode) {
     return f;
 }
 
-bool removeTree(const std::string& p) {
-    fs::Entry e;
-    if (!fs::stat(p, e))
-        return false;
-    if (e.dir) {
-        std::vector<fs::Entry> list;
-        fs::list(p, list);
-        for (auto& c : list)
-            removeTree(fs::join(p, c.name));
-    }
-    return fs::remove(p);
-}
-
 bool copyFile(const std::string& from, const std::string& to) {
     FILE* in = fs::open(from, "rb");
     if (!in)
@@ -284,7 +271,7 @@ void cmdRm(Shell& sh, const Args& a) {
             sh.o().printf("rm: %s: no such file\n", r.c_str());
         } else if (e.dir && !has(o, 'r')) {
             sh.o().printf("rm: %s: is a directory (use -r)\n", r.c_str());
-        } else if (!(e.dir ? removeTree(p) : fs::remove(p))) {
+        } else if (!(fs::removeAll(p))) {
             sh.o().printf("rm: can't remove %s\n", r.c_str());
         }
     }

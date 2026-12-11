@@ -48,6 +48,7 @@ bool stat(const std::string& path, Entry& out);
 
 FILE* open(const std::string& path, const char* mode);
 bool remove(const std::string& path); // файл або порожня папка
+bool removeAll(const std::string& path); // файл або папка з усім вмістом
 bool mkdir(const std::string& path);
 bool rename(const std::string& from, const std::string& to);
 

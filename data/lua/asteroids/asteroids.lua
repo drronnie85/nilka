@@ -23,6 +23,7 @@ MAGENTA = display.color565(255, 0, 255)
 
 lilka.show_fps = true
 lilka.show_ram = true
+nilka.fullscreen = true -- nilka: на весь екран, без статусбару
 
 -------------------------------------------------------------------------------
 -- Загальні константи

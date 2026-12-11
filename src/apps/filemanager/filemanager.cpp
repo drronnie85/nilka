@@ -7,6 +7,7 @@
 #include "apps/luarunner/luarunner.h"
 #include "apps/madplayer/madplayer.h"
 #include "apps/usbdrive/usbdriveapp.h"
+#include "system/dialogs/ask.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/imagecodec.h"
@@ -82,12 +83,15 @@ protected:
                 }));
             });
         });
-        menu->add(LV_SYMBOL_TRASH, ui::tr(e.dir ? "Delete (if empty)" : "Delete"), [this] {
-            if (!fs::remove(path))
-                nilka::os::log("[files] can't delete %s\n", path.c_str());
-            ui::post([this] {
-                close();
-            });
+        menu->add(LV_SYMBOL_TRASH, ui::tr("Delete"), [this, dir = e.dir] {
+            const std::string p = path;
+            ui::ask(ui::tr(dir ? "Delete folder?" : "Delete file?"), fs::basename(p), [this, p](bool yes) {
+                if (!yes)
+                    return;
+                if (!fs::removeAll(p))
+                    nilka::os::log("[files] can't delete %s\n", p.c_str());
+                close(); // деталі видаленого — назад до списку
+            }, false);
         });
     }
 
