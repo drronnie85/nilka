@@ -136,6 +136,41 @@ struct CtlGuard {
     }
 };
 
+std::string customHost;
+int txQuarter = 0;
+
+std::string defaultHostname() {
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    char host[20];
+    snprintf(host, sizeof(host), "nilka-%02x%02x%02x", mac[3], mac[4], mac[5]);
+    return host;
+}
+
+void setHostname(const std::string& name) {
+    CtlGuard g;
+    customHost = name;
+}
+
+std::string hostname() {
+    CtlGuard g;
+    return customHost.empty() ? defaultHostname() : customHost;
+}
+
+void setTxPower(int q) {
+    CtlGuard g;
+    txQuarter = q;
+    if (st != State::Off && q > 0)
+        WiFi.setTxPower(wifi_power_t(q));
+}
+
+int txPower() {
+    CtlGuard g;
+    if (st != State::Off)
+        return int(WiFi.getTxPower());
+    return txQuarter;
+}
+
 void setEnabled(bool on) {
     CtlGuard g;
     if (on == (st != State::Off))
@@ -145,14 +180,12 @@ void setEnabled(bool on) {
             WiFi.onEvent(onEvent);
             eventsHooked = true;
         }
-        uint8_t mac[6];
-        esp_read_mac(mac, ESP_MAC_WIFI_STA);
-        char host[20];
-        snprintf(host, sizeof(host), "nilka-%02x%02x%02x", mac[3], mac[4], mac[5]);
-        WiFi.setHostname(host);
+        WiFi.setHostname(hostname().c_str());
         WiFi.persistent(false); // креденшели зберігає ОС, не IDF
         WiFi.setAutoReconnect(false); // перепідключенням керує сервіс мережі
         WiFi.mode(WIFI_STA);
+        if (txQuarter > 0)
+            WiFi.setTxPower(wifi_power_t(txQuarter));
         err = Error::None;
         st = State::Disconnected;
     } else {

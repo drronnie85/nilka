@@ -24,7 +24,7 @@ constexpr const char* NS = "statusbar";
 const char* const KEYS[WidgetCount] = {"mem", "fps", "clock", "net", "bt", "bat"}; // ключі prefs
 const char* const NAMES[WidgetCount] = {"Memory", "FPS", "Clock", "Network", "Bluetooth", "Battery"};
 const Align ALIGN[WidgetCount] = {Align::Left, Align::Left, Align::Center, Align::Right, Align::Right, Align::Right};
-const Config DEFAULTS = {{Mode::Icon, Mode::Off, Mode::Icon, Mode::Icon, Mode::Icon, Mode::Icon}, true};
+const Config DEFAULTS = {{Mode::Value, Mode::Off, Mode::Icon, Mode::Icon, Mode::Icon, Mode::Icon}, false};
 
 const lv_color_t OFF = lv_color_hex(0x46505A);
 const lv_color_t GOOD = lv_color_hex(0x40D060);
@@ -390,7 +390,7 @@ void loadConfig() {
         const int m = nilka::prefs::getInt(NS, KEYS[w], int(DEFAULTS.modes[w]));
         cfg.modes[w] = Mode(m < 0 ? 0 : LV_MIN(m, modeCount(Widget(w)) - 1)); // зник режим — найближчий
     }
-    cfg.psram = nilka::prefs::getInt(NS, "psram", 1) != 0;
+    cfg.psram = nilka::prefs::getInt(NS, "psram", DEFAULTS.psram ? 1 : 0) != 0;
 }
 
 } // namespace

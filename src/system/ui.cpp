@@ -13,6 +13,7 @@
 #include "feedback.h"
 #include "notify.h"
 #include "screen.h"
+#include "screenshot.h"
 #include "statusbar.h"
 #include "system/wallpaper.h"
 
@@ -39,6 +40,10 @@ std::atomic<bool> lvglFlushing{false}; // LVGL віддав буфер у DMA і
 std::atomic<bool> direct{false};
 std::atomic<int> pending{0}; // передач pushFrame у польоті
 std::atomic<uint32_t> lvglFrames{0}; // кадрів, які LVGL домалював до кінця
+uint16_t* captureBuf = nullptr; // captureScreen(): копія кадру (RGB565, порядок CPU) під час повного перемальовування
+bool selectHeld = false; // Select+Start — знімок екрана
+bool touchHeld = false; // палець на екрані + поворот енкодера — знімок (Knob, кнопок нема)
+bool touchShot = false; // знімок цим дотиком уже зроблено: решту поворотів і жестів до відпускання ковтаємо
 std::atomic<uint32_t> directFrames{0}; // кадрів через pushFrame
 
 uint32_t tickCb() {
@@ -59,6 +64,12 @@ void flushDone(void* ctx) {
 }
 
 void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
+    if (captureBuf) {
+        const int32_t w = lv_area_get_width(a), W = lv_display_get_horizontal_resolution(d);
+        const uint16_t* s = reinterpret_cast<const uint16_t*>(px);
+        for (int32_t y = a->y1; y <= a->y2; y++, s += w)
+            memcpy(captureBuf + size_t(y) * W + a->x1, s, size_t(w) * 2);
+    }
     lv_draw_sw_rgb565_swap(px, lv_area_get_size(a));
     while (direct) // pushFrame передає кадр — чекаємо (рідко: лише якщо LVGL щось перемалював під час гри)
         nilka::os::sleepMs(1);
@@ -96,6 +107,29 @@ void dispatchInput() {
         feedback::onInput(e);
         if (e.type == nilka::EventType::KeyUp && e.key == nilka::Key::A)
             encEnter = false;
+        if (e.key == nilka::Key::Select && (e.type == nilka::EventType::KeyDown || e.type == nilka::EventType::KeyUp))
+            selectHeld = e.type == nilka::EventType::KeyDown;
+        if (selectHeld && e.type == nilka::EventType::KeyDown && e.key == nilka::Key::Start) {
+            screenshotAsync(); // Select+Start, як у Keira
+            continue;
+        }
+        if (e.type == nilka::EventType::TouchDown)
+            touchHeld = true;
+        if (e.type == nilka::EventType::TouchUp) {
+            touchHeld = false;
+            touchShot = false;
+        }
+        if (e.type == nilka::EventType::Rotate && touchHeld) {
+            // Lua-полотно (ігри) — ні: там утримання + енкодер — звичайне керування (asteroids: тяга + поворот)
+            App* top = AppManager::top();
+            if (!top || strcmp(top->name(), "lua display") != 0) {
+                if (!touchShot)
+                    screenshotAsync();
+                touchShot = true;
+            }
+        }
+        if (touchShot && (e.type == nilka::EventType::Rotate || e.type == nilka::EventType::Gesture))
+            continue;
         if (AppManager::dispatch(e))
             continue;
         switch (e.type) {
@@ -340,6 +374,18 @@ lv_indev_t* touchIndev() {
 }
 lv_indev_t* encoderIndev() {
     return encDev;
+}
+
+bool captureScreen(uint16_t* buf) {
+    Lock l;
+    lv_display_t* d = lv_display_get_default();
+    if (!d)
+        return false;
+    captureBuf = buf;
+    lv_obj_invalidate(lv_layer_sys()); // шар на весь екран — перемалювати все (з усіма шарами)
+    lv_refr_now(d);
+    captureBuf = nullptr;
+    return true;
 }
 
 void post(std::function<void()> fn) {

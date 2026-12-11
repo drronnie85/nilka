@@ -365,6 +365,7 @@ lua_State* open(Context* ctx) {
     openDisplay(L);
     openSound(L);
     openComm(L);
+    openNet(L);
     if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
         nilka::os::log("[lua] prelude: %s\n", lua_tostring(L, -1));
         lua_close(L);

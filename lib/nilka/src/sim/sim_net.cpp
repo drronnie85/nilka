@@ -3,6 +3,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include <stdio.h>
+
 #include "../net.h"
 #include "../os.h"
 
@@ -27,7 +29,7 @@ void nonBlocking(SOCKET s) {
 
 } // namespace
 
-int listenTcp(uint16_t port) {
+int listenTcp(uint16_t port, int backlog) {
     init();
     const SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET)
@@ -36,12 +38,63 @@ int listenTcp(uint16_t port) {
     a.sin_family = AF_INET;
     a.sin_port = htons(port);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == SOCKET_ERROR || listen(s, 1) == SOCKET_ERROR) {
+    if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == SOCKET_ERROR || listen(s, backlog) == SOCKET_ERROR) {
         closesocket(s);
         return -1;
     }
     nonBlocking(s);
     return int(s);
+}
+
+int connectTcp(const std::string& host, uint16_t port, uint32_t timeoutMs, std::string* err) {
+    auto fail = [err](const char* e) {
+        if (err)
+            *err = e;
+        return -1;
+    };
+    init();
+    addrinfo hints = {};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    char portStr[8];
+    snprintf(portStr, sizeof(portStr), "%u", unsigned(port));
+    if (getaddrinfo(host.c_str(), portStr, &hints, &res) != 0 || !res)
+        return fail("host not found");
+    init();
+    const SOCKET s0 = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    const int s = s0 == INVALID_SOCKET ? -1 : int(s0);
+    if (s < 0) {
+        freeaddrinfo(res);
+        return fail("socket() failed");
+    }
+    nonBlocking(SOCKET(s));
+    const int r = ::connect(SOCKET(s), res->ai_addr, int(res->ai_addrlen));
+    freeaddrinfo(res);
+    if (r != 0 && WSAGetLastError() != WSAEWOULDBLOCK) {
+        closesocket(SOCKET(s));
+        return fail("connect failed");
+    }
+    if (r != 0) {
+        fd_set w;
+        FD_ZERO(&w);
+        FD_SET(SOCKET(s), &w);
+        timeval tv = {long(timeoutMs / 1000), long((timeoutMs % 1000) * 1000)};
+        if (select(s + 1, nullptr, &w, nullptr, &tv) <= 0) {
+            closesocket(SOCKET(s));
+            return fail("timeout");
+        }
+        int so = 0;
+        int sl = sizeof(so);
+        getsockopt(SOCKET(s), SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so), &sl);
+        if (so != 0) {
+            closesocket(SOCKET(s));
+            return fail("connection refused");
+        }
+    }
+    BOOL one = TRUE;
+    setsockopt(SOCKET(s), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof(one));
+    return s;
 }
 
 int accept(int server, std::string* peer) {

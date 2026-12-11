@@ -94,6 +94,10 @@ void begin() {
     }
 }
 
+namespace {
+bool formatOnMount = false; // formatSd(): картку не змонтовано (немає FAT) — форматувати при монтуванні
+}
+
 bool mountSd() {
     Guard g;
     if (card)
@@ -102,7 +106,7 @@ bool mountSd() {
         return false; // картка віддана USB
 #if NILKA_SD_MMC || NILKA_SD_SPI
     esp_vfs_fat_sdmmc_mount_config_t mcfg = {};
-    mcfg.format_if_mount_failed = false;
+    mcfg.format_if_mount_failed = formatOnMount;
     mcfg.max_files = 8;
     mcfg.allocation_unit_size = 16 * 1024;
     esp_err_t err;
@@ -124,6 +128,30 @@ bool mountSd() {
 #else
     return false;
 #endif
+}
+
+bool formatSd() {
+    bool ok;
+    {
+        Guard g;
+        if (raw)
+            return false;
+        if (card) {
+            ok = esp_vfs_fat_sdcard_format(SD, card) == ESP_OK;
+        } else {
+            formatOnMount = true;
+            ok = mountSd();
+            formatOnMount = false;
+        }
+    }
+    os::log("[fs] sd: format %s\n", ok ? "ok" : "failed");
+    if (ok)
+        for (const char* d : {HOME, ETC}) {
+            const std::string r = real(d);
+            if (volumeOf(r) == SD)
+                ::mkdir(r.c_str(), 0777);
+        }
+    return ok;
 }
 
 void unmountSd() {

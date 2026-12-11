@@ -55,7 +55,7 @@ function nilka.draw() end         -- після draw — display.render() авт
 | `display.text(str, x, y, color [, size [, align]])` | `size` 14/20/28/48; `align` `"left"`/`"center"`/`"right"` відносно `x`; `y` — верх тексту |
 | `display.text_size(str [, size]) -> w, h` | |
 | `display.text_arc(str, cx, cy, r, angle, color [, size])` | текст по дузі: середина на куті `angle` (-90 — угорі, 90 — унизу), літери по дотичній, читається зліва направо; `r` — радіус середини рядка |
-| `display.image(img, x, y)` | спрайт (лівий верхній кут) |
+| `display.image(img, x, y [, t])` | спрайт (лівий верхній кут); `t` — `transforms` (поворот/масштаб/дзеркало навколо `(x, y)`) |
 | `display.render()` | показати кадр |
 
 Координати — цілі або дробові (відкидається дробова частина). Передається лише змінена область кадру.
@@ -73,7 +73,7 @@ function nilka.draw() end         -- після draw — display.render() авт
 - `s.up/down/left/right/a/b/c/d/select/start` = `{pressed, just_pressed, just_released}` (Лілка);
 - `s.rotate` — кроки енкодера (+ за годинниковою);
 - `s.touch` = `{pressed, just_pressed, just_released, x, y}`;
-- `s.gesture` — `"tap"`, `"long_press"`, `"swipe_up"`…, `"from_top"`…, `"to_left"`… або `nil`;
+- `s.gesture` — `"tap"`, `"long_press"`, `"swipe_up"`…, `"from_top"`…, `"to_left"`…, повні від краю до краю `"top_to_bottom"`, `"bottom_to_top"`, `"left_to_right"`, `"right_to_left"` або `nil`;
 - `s.swipe` — `"up"`/`"down"`/`"left"`/`"right"` або `nil`;
 - `s.next`, `s.prev` — кроки «далі/назад» (енкодер або стрілки), `s.activate`, `s.back`, `s.menu` — bool.
   Семантика однакова на Knob і Лілці.
@@ -84,7 +84,8 @@ function nilka.draw() end         -- після draw — display.render() авт
 
 `sys.millis()`, `sys.sleep(ms)`, `sys.version()`, `sys.board()`, `sys.log(...)` (у Serial),
 `sys.info() -> {chip, cores, mhz, flash, psram, heap_free, heap_total, psram_free, mac}`,
-`sys.caps() -> {keys, encoder, touch, round, audio, buzzer, vibro}`, `sys.reboot()`.
+`sys.caps() -> {keys, encoder, touch, round, audio, buzzer, vibro}`, `sys.reboot()`,
+`sys.screenshot([path]) -> path | nil, err` — PNG екрана (за замовчуванням `/home/screenshots/ДАТА_ЧАС.png`).
 
 ## fs
 
@@ -149,6 +150,53 @@ function nilka.draw() end         -- після draw — display.render() авт
   `job:cancel()`. Запити йдуть по черзі, з'єднання з хостом тримається відкритим.
 
 HTTPS перевіряється вбудованим набором кореневих сертифікатів.
+
+## net — TCP-сокети
+
+- `net.connect(host, port [, timeout_ms]) -> fd | nil, err`
+- `net.listen(port [, backlog]) -> fd`, `net.accept(server [, timeout_ms]) -> fd, client_ip | nil, "timeout"`
+  (без тайм-ауту — чекає, поки не прийде клієнт або скрипт не перервуть)
+- `net.send(fd, data) -> n | nil, err`
+- `net.receive(fd [, max = 1024 [, timeout_ms]]) -> data | nil, "timeout" | "connection closed"`
+- `net.settimeout(fd, ms)` (за замовчуванням 5000), `net.close(fd)`.
+Сокети, не закриті скриптом, закриваються, коли він завершується.
+
+## httpserver
+
+```lua
+local srv = httpserver.listen(8080)
+while true do
+  local req = httpserver.accept(srv, 1000)   -- {fd, client_ip, method, path, query, headers, body}
+  if req then
+    httpserver.respond(req.fd, 200, {["Content-Type"] = "text/plain"}, "hello " .. req.path)
+  end
+end
+```
+Заголовки запиту — ключі малими літерами. `respond` закриває з'єднання.
+
+## mqtt
+
+MQTT 3.1.1 поверх TCP (без TLS).
+- `mqtt.connect{host, port = 1883, client_id, username, password, keepalive = 60} -> client | nil, err`
+- `mqtt.subscribe(c, topic [, qos])`, `mqtt.unsubscribe(c, topic)`,
+  `mqtt.publish(c, topic, payload [, qos [, retain]])`
+- `mqtt.receive(c) -> {topic, payload} | nil` — не блокує; викликати часто (тут же ping keepalive)
+- `mqtt.connected(c)`, `mqtt.disconnect(c)`.
+
+## crypto
+
+- `crypto.encrypt(text, key) -> hex`, `crypto.decrypt(hex, key) -> text | nil, err` — AES-CBC, PKCS7,
+  випадковий IV на початку (сумісно з Keira); ключ — 16/24/32 байти.
+- `crypto.md5(s)`, `crypto.sha256(s)` -> hex; `crypto.crc32(s)` -> число;
+  `crypto.base64_encode(s)`, `crypto.base64_decode(s)`; `crypto.random(n)` — n випадкових байтів.
+
+## transforms, geometry
+
+- `transforms.new()` — одинична матриця 2x2; `t:scale(x [, y])`, `t:rotate(deg)` (за годинниковою),
+  `t:multiply(o)`, `t:inverse()` — повертають нову; `t:vtransform(x, y) -> x, y`, `t:get()`, `t:set(m)`.
+  Малювати: `display.image(img, x, y, t)` (Keira: `display.draw_image_transformed`).
+- `geometry.intersect_lines(ax, ay, bx, by, cx, cy, dx, dy)` — чи перетинаються відрізки;
+  `geometry.intersect_aabb(ax, ay, aw, ah, bx, by, bw, bh)`, `point_in_rect`, `point_in_circle`, `intersect_circles`.
 
 ## Сумісність з KeiraOS
 

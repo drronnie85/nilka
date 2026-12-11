@@ -23,7 +23,7 @@
 //     s.up/down/left/right/a/b/c/d/select/start = {pressed, just_pressed, just_released}
 //     s.rotate   — кроки енкодера (+ за годинниковою)
 //     s.touch    = {pressed, just_pressed, just_released, x, y}
-//     s.gesture  — "tap", "long_press", "swipe_up", ..., "from_top", ..., "to_left" або nil (останній за кадр)
+//     s.gesture  — "tap", "long_press", "swipe_up", ..., "from_top", ..., "to_left", "top_to_bottom", ... або nil (останній за кадр)
 //     s.swipe    — напрямок свайпу: "up"/"down"/"left"/"right" або nil
 //     s.next/prev — кроки «далі/назад» (енкодер; стрілки з автоповтором), s.activate/back/menu — true, якщо були:
 //                   семантика ОС — та сама гра на Knob і Лілці
@@ -46,6 +46,8 @@
 // pixel/clear — напряму в буфер (LVGL пише в нього лише всередині наших викликів).
 #include "system/imagecodec.h"
 #include <math.h>
+
+#include <algorithm>
 
 #include <stdio.h>
 #include <string.h>
@@ -75,7 +77,8 @@ constexpr lv_area_t NONE = {0, 0, -1, -1}; // порожня рамка
 constexpr int KEY_COUNT = int(nilka::Key::Count);
 const char* const KEY_NAMES[KEY_COUNT] = {"up", "down", "left", "right", "a", "b", "c", "d", "select", "start"};
 const char* const GESTURE_NAMES[] =
-    {"tap", "long_press", "swipe_up", "swipe_down", "swipe_left", "swipe_right", "from_top", "from_bottom", "from_left", "from_right", "to_top", "to_bottom", "to_left", "to_right"};
+    {"tap", "long_press", "swipe_up", "swipe_down", "swipe_left", "swipe_right", "from_top", "from_bottom", "from_left", "from_right", "to_top", "to_bottom", "to_left", "to_right",
+     "top_to_bottom", "bottom_to_top", "left_to_right", "right_to_left"};
 const char* const ACTION_NAMES[] = {nullptr, "next", "prev", "activate", "back", "menu"};
 
 struct Button {
@@ -939,7 +942,7 @@ int c_caps(lua_State* L) {
 // image.rotate(img, degrees [, blank]) -> img — новий того ж розміру, поворот за годинниковою навколо центру;
 //                                            пусті кути — blank (за замовчуванням — прозорий колір img)
 // img.width, img.height; img:free() — звільнити одразу (інакше — збирач сміття)
-// display.image(img, x, y)                    — намалювати (x, y — лівий верхній кут)
+// display.image(img, x, y [, t])             — намалювати (x, y — лівий верхній кут; t — transforms.new():rotate(..), опора — (x, y))
 
 const char* const IMAGE = "nilka.image";
 constexpr int32_t NO_KEY = -1;
@@ -1095,10 +1098,60 @@ int img_rotate(lua_State* L) {
     return 1;
 }
 
+double field(lua_State* L, int t, const char* k, double def) {
+    lua_getfield(L, t, k);
+    const double v = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : def;
+    lua_pop(L, 1);
+    return v;
+}
+
+// display.image(img, x, y, t): t — transforms (a b / c d); (x, y) — куди потрапляє лівий верхній кут (точка опори)
+int imageTransformed(lua_State* L, Image* img, int32_t x0, int32_t y0, Canvas* c) {
+    const double a = field(L, 4, "a", 1), b = field(L, 4, "b", 0), cc = field(L, 4, "c", 0), d = field(L, 4, "d", 1);
+    const double det = a * d - b * cc;
+    if (det == 0)
+        return 0;
+    const double ia = d / det, ib = -b / det, ic = -cc / det, id = a / det;
+    // Рамка перетворених кутів
+    double minX = 0, maxX = 0, minY = 0, maxY = 0;
+    const double cx[] = {0, double(img->w), 0, double(img->w)}, cy[] = {0, 0, double(img->h), double(img->h)};
+    for (int i = 0; i < 4; i++) {
+        const double tx = a * cx[i] + b * cy[i], ty = cc * cx[i] + d * cy[i];
+        minX = i ? std::min(minX, tx) : tx;
+        maxX = i ? std::max(maxX, tx) : tx;
+        minY = i ? std::min(minY, ty) : ty;
+        maxY = i ? std::max(maxY, ty) : ty;
+    }
+    const lv_area_t box = clip(area(x0 + int32_t(floor(minX)), y0 + int32_t(floor(minY)), int32_t(ceil(maxX - floor(minX))) + 1,
+                                    int32_t(ceil(maxY - floor(minY))) + 1),
+                               c->w, c->h);
+    if (isEmpty(box))
+        return 0;
+    ink(c, box, 0);
+    const bool keyed = img->key >= 0;
+    const uint16_t key = uint16_t(img->key);
+    for (int32_t y = box.y1; y <= box.y2; y++) {
+        const double dy = y - y0 + 0.5;
+        uint16_t* row = c->backMem + size_t(y) * c->w;
+        for (int32_t x = box.x1; x <= box.x2; x++) {
+            const double dx = x - x0 + 0.5;
+            const int32_t sx = int32_t(floor(ia * dx + ib * dy)), sy = int32_t(floor(ic * dx + id * dy));
+            if (sx < 0 || sy < 0 || sx >= img->w || sy >= img->h)
+                continue;
+            const uint16_t p = img->px[size_t(sy) * img->w + sx];
+            if (!keyed || p != key)
+                row[x] = p;
+        }
+    }
+    return 0;
+}
+
 int d_image(lua_State* L) {
     Image* img = checkImage(L, 1);
     const int32_t x0 = int32_t(checkInt(L, 2)), y0 = int32_t(checkInt(L, 3));
     Canvas* c = target(L);
+    if (lua_istable(L, 4))
+        return imageTransformed(L, img, x0, y0, c);
     const lv_area_t a = clip(area(x0, y0, img->w, img->h), c->w, c->h);
     if (isEmpty(a))
         return 0;

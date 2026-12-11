@@ -57,6 +57,33 @@ void update() {
 
 } // namespace
 
+std::string customHost;
+int txQuarter = 0;
+
+std::string defaultHostname() {
+    return "nilka-sim";
+}
+
+void setHostname(const std::string& name) {
+    std::lock_guard<std::recursive_mutex> l(mtx);
+    customHost = name;
+}
+
+std::string hostname() {
+    std::lock_guard<std::recursive_mutex> l(mtx);
+    return customHost.empty() ? defaultHostname() : customHost;
+}
+
+void setTxPower(int q) {
+    std::lock_guard<std::recursive_mutex> l(mtx);
+    txQuarter = q;
+}
+
+int txPower() {
+    std::lock_guard<std::recursive_mutex> l(mtx);
+    return txQuarter ? txQuarter : 78;
+}
+
 void setEnabled(bool on) {
     std::lock_guard<std::recursive_mutex> l(mtx);
     if (on == (st != State::Off))

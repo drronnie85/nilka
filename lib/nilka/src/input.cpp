@@ -61,8 +61,8 @@ Action actionFor(const Event& e) {
             switch (e.gesture) {
                 case Gesture::Tap:
                     return Action::Activate;
-                case Gesture::FromTop:
-                    return Action::Back; // «назад» — від верхнього краю вниз
+                case Gesture::TopToBottom:
+                    return Action::Back; // «назад» — повний свайп від верхнього краю до нижнього
                 case Gesture::LongPress:
                     return Action::Menu;
                 default:
@@ -119,12 +119,16 @@ Gesture classifySwipe(int x0, int y0, int x1, int y1) {
 
     if (abs(dx) > abs(dy)) {
         if (dx > 0) {
+            if (u0 <= -EDGE_ZONE && u1 >= EDGE_ZONE)
+                return Gesture::LeftToRight;
             if (u0 <= -EDGE_ZONE)
                 return Gesture::FromLeft;
             if (fromCenter && u1 >= EDGE_ZONE)
                 return Gesture::ToRight;
             return Gesture::SwipeRight;
         }
+        if (u0 >= EDGE_ZONE && u1 <= -EDGE_ZONE)
+            return Gesture::RightToLeft;
         if (u0 >= EDGE_ZONE)
             return Gesture::FromRight;
         if (fromCenter && u1 <= -EDGE_ZONE)
@@ -132,12 +136,16 @@ Gesture classifySwipe(int x0, int y0, int x1, int y1) {
         return Gesture::SwipeLeft;
     }
     if (dy > 0) {
+        if (v0 <= -EDGE_ZONE && v1 >= EDGE_ZONE)
+            return Gesture::TopToBottom;
         if (v0 <= -EDGE_ZONE)
             return Gesture::FromTop;
         if (fromCenter && v1 >= EDGE_ZONE)
             return Gesture::ToBottom;
         return Gesture::SwipeDown;
     }
+    if (v0 >= EDGE_ZONE && v1 <= -EDGE_ZONE)
+        return Gesture::BottomToTop;
     if (v0 >= EDGE_ZONE)
         return Gesture::FromBottom;
     if (fromCenter && v1 <= -EDGE_ZONE)
@@ -291,7 +299,7 @@ const char* toString(EventType t) {
 }
 
 const char* toString(Gesture g) {
-    static const char* n[] = {"Tap", "LongPress", "SwipeUp", "SwipeDown", "SwipeLeft", "SwipeRight", "FromTop", "FromBottom", "FromLeft", "FromRight", "ToTop", "ToBottom", "ToLeft", "ToRight"};
+    static const char* n[] = {"Tap", "LongPress", "SwipeUp", "SwipeDown", "SwipeLeft", "SwipeRight", "FromTop", "FromBottom", "FromLeft", "FromRight", "ToTop", "ToBottom", "ToLeft", "ToRight", "TopToBottom", "BottomToTop", "LeftToRight", "RightToLeft"};
     return n[int(g)];
 }
 
@@ -299,15 +307,19 @@ Gesture swipeDirection(Gesture g) {
     switch (g) {
         case Gesture::FromTop:
         case Gesture::ToBottom:
+        case Gesture::TopToBottom:
             return Gesture::SwipeDown;
         case Gesture::FromBottom:
         case Gesture::ToTop:
+        case Gesture::BottomToTop:
             return Gesture::SwipeUp;
         case Gesture::FromLeft:
         case Gesture::ToRight:
+        case Gesture::LeftToRight:
             return Gesture::SwipeRight;
         case Gesture::FromRight:
         case Gesture::ToLeft:
+        case Gesture::RightToLeft:
             return Gesture::SwipeLeft;
         default:
             return g;

@@ -257,11 +257,11 @@ bool VideoPlayerApp::onEvent(const nilka::Event& e) {
     }
     if (e.type == nilka::EventType::Gesture) {
         const Gesture g = e.gesture;
-        if (g == Gesture::SwipeLeft || g == Gesture::ToLeft || g == Gesture::FromRight) {
+        if (g == Gesture::SwipeLeft || g == Gesture::ToLeft || g == Gesture::FromRight || g == Gesture::RightToLeft) {
             step(1);
             return true;
         }
-        if (g == Gesture::SwipeRight || g == Gesture::ToRight || g == Gesture::FromLeft) {
+        if (g == Gesture::SwipeRight || g == Gesture::ToRight || g == Gesture::FromLeft || g == Gesture::LeftToRight) {
             step(-1);
             return true;
         }

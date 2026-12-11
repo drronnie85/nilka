@@ -55,6 +55,15 @@ inline int bars(int8_t rssi) {
     return rssi >= -55 ? 3 : rssi >= -67 ? 2 : rssi >= -78 ? 1 : 0;
 }
 
+// Ім'я в мережі (DHCP, mDNS): за замовчуванням "nilka-xxxxxx" (кінець MAC — різне на кожному пристрої).
+// Діє з наступного увімкнення радіо.
+void setHostname(const std::string& name); // "" — за замовчуванням
+std::string hostname();
+std::string defaultHostname();
+// Потужність передавача, чверті дБм (8..84 = 2..21 дБм; 0 — за замовчуванням ядра). Діє одразу.
+void setTxPower(int quarterDbm);
+int txPower();
+
 const char* toString(State s);
 const char* toString(Error e);
 

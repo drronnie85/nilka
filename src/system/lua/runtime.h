@@ -54,5 +54,6 @@ void openSound(lua_State* L); // sound.cpp — audio, buzzer, vibro, notes
 void stopSound(); // sound.cpp — тиша наприкінці скрипта
 bool openKeira(lua_State* L); // keira.cpp — імена Lua API KeiraOS поверх nilka
 void openComm(lua_State* L); // comm.cpp — serial, http
+void openNet(lua_State* L); // netlua.cpp — net, mqtt, crypto, httpserver, transforms, geometry
 
 } // namespace luart

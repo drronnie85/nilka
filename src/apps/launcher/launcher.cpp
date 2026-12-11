@@ -1,6 +1,7 @@
 #include "launcher.h"
 
 #include "apps/about/about.h"
+#include "apps/desktop/desktop.h"
 #include "apps/filemanager/filemanager.h"
 #include "apps/settings/settings.h"
 #include "system/appmanager.h"
@@ -22,9 +23,10 @@ ui::App* make() {
 
 // Застосунки лаунчера (Montserrat — лише латиниця, тож назви поки англійською)
 const Entry entries[] = {
+    {LV_SYMBOL_HOME, "Desktop", make<DesktopApp>},
     {LV_SYMBOL_DIRECTORY, "Files", make<FileManagerApp>},
     {LV_SYMBOL_SETTINGS, "Settings", makeSettingsApp},
-    {LV_SYMBOL_HOME, "About", makeAboutApp},
+    {LV_SYMBOL_LIST, "About", makeAboutApp},
 };
 
 } // namespace

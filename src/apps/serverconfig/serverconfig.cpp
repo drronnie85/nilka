@@ -4,6 +4,7 @@
 
 #include "services/ftp/ftp.h"
 #include "services/telnet/telnet.h"
+#include "services/web/web.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/i18n.h"
@@ -19,6 +20,10 @@ std::string statusText(const std::string& s) {
     return ui::tr(s);
 }
 } // namespace
+
+ServerConfigApp* ServerConfigApp::forWeb() {
+    return new ServerConfigApp({"Web (OTA)", ::web::enabled, ::web::setEnabled, ::web::hasPassword, ::web::setPassword, ::web::status});
+}
 
 ServerConfigApp* ServerConfigApp::forTelnet() {
     return new ServerConfigApp(

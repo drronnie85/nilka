@@ -32,5 +32,5 @@ private:
     std::vector<nilka::wifi::Network> networks;
     lv_timer_t* timer = nullptr;
     bool scanning = false;
-    static constexpr int FIRST_NETWORK = 2; // 0 — вкл/викл, 1 — сканувати
+    static constexpr int FIRST_NETWORK = 4; // 0 — вкл/викл, 1 — потужність, 2 — ім'я, 3 — сканувати
 };

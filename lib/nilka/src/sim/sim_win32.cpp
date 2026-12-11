@@ -496,6 +496,12 @@ void runScript(std::string script) {
             touchDown = true;
             std::this_thread::sleep_for(std::chrono::milliseconds(80));
             touchDown = false;
+        } else if (!strcmp(cmd, "press") && sscanf(line.c_str(), " %*s %d %d", &a, &b) == 2) {
+            touchX = a; // утримувати до release (напр. press X Y; enc 1; release)
+            touchY = b;
+            touchDown = true;
+        } else if (!strcmp(cmd, "release")) {
+            touchDown = false;
         } else if (!strcmp(cmd, "drag") && sscanf(line.c_str(), " %*s %d %d %d %d", &a, &b, &c, &d) == 4) {
             touchX = a;
             touchY = b;

@@ -3,6 +3,7 @@
 
 #include "apps/launcher/launcher.h"
 #include "services/ftp/ftp.h"
+#include "services/web/web.h"
 #include "services/autorun/autorun.h"
 #include "system/wallpaper.h"
 #include "services/serialconsole/serialconsole.h"
@@ -33,6 +34,7 @@ void startOs() {
     telnet::begin();
     memStep("telnet");
     ftp::begin();
+    web::begin();
     serialconsole::begin();
 
     ui::loadLanguage();

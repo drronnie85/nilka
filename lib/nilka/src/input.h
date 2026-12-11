@@ -10,6 +10,7 @@ enum class Key : uint8_t { Up, Down, Left, Right, A, B, C, D, Select, Start, Cou
 // Свайпи класифікуються за тим, звідки і куди (координати відносно центру екрана, -1..+1):
 //   From*  — почався в крайовій зоні і йде всередину (FromTop = від верхнього краю вниз)
 //   To*    — почався в центрі і закінчився в крайовій зоні (ToTop = з центру до верхнього краю)
+//   *To*   — повний: від крайової зони одного боку до крайової зони протилежного (TopToBottom — Back)
 //   Swipe* — усе інше (напрямок руху)
 enum class Gesture : uint8_t {
     Tap,
@@ -26,6 +27,10 @@ enum class Gesture : uint8_t {
     ToBottom,
     ToLeft,
     ToRight,
+    TopToBottom,
+    BottomToTop,
+    LeftToRight,
+    RightToLeft,
 };
 
 // Напрямок руху будь-якого свайпу (FromTop -> SwipeDown, ToTop -> SwipeUp, ...); Tap/LongPress — без змін
@@ -37,7 +42,7 @@ enum class Action : uint8_t {
     Next, // Rotate+ / Down / Right      (count = скільки кроків)
     Prev, // Rotate- / Up / Left
     Activate, // Tap / A
-    Back, // FromTop / B
+    Back, // TopToBottom (повний свайп згори донизу) / B
     Menu, // LongPress / Start
 };
 

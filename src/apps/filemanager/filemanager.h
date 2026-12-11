@@ -15,6 +15,13 @@ public:
     explicit FileManagerApp(std::string path = "") : App("files"), path(std::move(path)) {
     }
 
+    // Відкрити шлях тим, чим відкриває менеджер: папка — список, .lua — запуск, медіа — плеєр/переглядач
+    // (гортання — сусідні файли тієї ж папки), текст — переглядач, ярлик .link — його ціль, інше — деталі.
+    // Для робочого столу й ярликів. false — шляху немає.
+    static bool openPath(const std::string& path);
+    static void openDetails(const std::string& path);
+    static const char* iconOf(const std::string& name, bool dir); // значок LV_SYMBOL_* за типом
+
 protected:
     void onCreate() override;
     void onShow() override;
@@ -25,7 +32,6 @@ private:
     void buildRoot();
     void buildDir();
     void openEntry(int i, bool details);
-    void openMedia(int i, int kind); // 0 аудіо, 1 зображення, 2 відео
     void openVolumeInfo(int i);
 
     std::string path; // "" — корінь

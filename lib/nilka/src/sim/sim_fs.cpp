@@ -51,6 +51,16 @@ bool mountSd() {
     return sdOn;
 }
 
+bool formatSd() {
+    std::error_code ec;
+    for (auto& e : stdfs::directory_iterator(hostPath(SD), ec))
+        stdfs::remove_all(e.path(), ec);
+    sdOn = true;
+    stdfs::create_directories(hostPath(real(HOME)), ec);
+    stdfs::create_directories(hostPath(real(ETC)), ec);
+    return true;
+}
+
 void unmountSd() {
     sdOn = false;
 }

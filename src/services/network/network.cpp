@@ -4,6 +4,9 @@
 
 #include <lvgl.h>
 
+#include "services/ftp/ftp.h"
+#include "services/telnet/telnet.h"
+#include "services/web/web.h"
 #include "system/notify.h"
 
 namespace network {
@@ -99,8 +102,11 @@ void task(void*) {
         tick();
         // Поза Guard (ui::notify бере ui::Lock — не тримати два м'ютекси разом)
         const wifi::State st = wifi::state();
+        if (st != wifi::State::Connected && prev == wifi::State::Connected)
+            nilka::mdns::end();
         if (st == wifi::State::Connected && prev != wifi::State::Connected) {
             nilka::timesync::start(); // годинник — щойно з'явилась мережа
+            announce();
             ui::notify(std::string(LV_SYMBOL_WIFI " ") + wifi::ssid());
             nilka::os::log("[mem] wifi up    RAM %u KB free\n", unsigned(nilka::sys::freeHeap() / 1024));
         }
@@ -116,6 +122,8 @@ void begin() {
     if (started)
         return;
     started = true;
+    wifi::setHostname(prefs::getString(NS, "host", ""));
+    wifi::setTxPower(prefs::getInt(NS, "txpower", 0));
     if (prefs::getInt(NS, "enabled", 0))
         wifi::setEnabled(true);
     nilka::os::startTask("network", task, nullptr, 4096, 1, -1);
@@ -129,6 +137,33 @@ void setEnabled(bool on) {
     userDisconnected = false;
     retryAt = 0;
     retryDelay = RETRY_MIN_MS;
+}
+
+void setHostname(const std::string& name) {
+    prefs::putString(NS, "host", name);
+    wifi::setHostname(name);
+    announce();
+}
+
+void setTxPower(int q) {
+    prefs::putInt(NS, "txpower", q);
+    wifi::setTxPower(q);
+}
+
+int txPower() {
+    return prefs::getInt(NS, "txpower", 0);
+}
+
+void announce() {
+    if (wifi::state() != wifi::State::Connected)
+        return;
+    nilka::mdns::begin(wifi::hostname());
+    if (telnet::enabled())
+        nilka::mdns::addService("_telnet", "_tcp", telnet::PORT);
+    if (ftp::enabled())
+        nilka::mdns::addService("_ftp", "_tcp", ftp::PORT);
+    if (web::enabled() && web::port())
+        nilka::mdns::addService("_http", "_tcp", uint16_t(web::port()));
 }
 
 bool enabled() {

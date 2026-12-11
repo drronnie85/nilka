@@ -25,5 +25,12 @@ void forget(const std::string& ssid);
 
 // Поки true — без автопідключення (напр., поки відкрито сканування в налаштуваннях)
 void holdAutoConnect(bool hold);
+// Ім'я пристрою в мережі (DHCP, mDNS "<ім'я>.local"); prefs "wifi"/"host", "" — nilka-xxxxxx за MAC
+void setHostname(const std::string& name);
+// Потужність передавача, дБм*4 (0 — за замовчуванням); prefs "wifi"/"txpower"
+void setTxPower(int quarterDbm);
+int txPower();
+// Оголосити mDNS заново (ім'я, увімкнені сервіси telnet/ftp/web); викликають сервіси при зміні
+void announce();
 
 } // namespace network

@@ -260,6 +260,38 @@ void addMountPoints(const std::string& dir, std::vector<Entry>& out) {
     }
 }
 
+bool isLink(const std::string& path) {
+    return path.size() > 5 && path.compare(path.size() - 5, 5, ".link") == 0;
+}
+
+std::string readLink(const std::string& linkFile) {
+    std::string t;
+    if (FILE* f = open(linkFile, "r")) {
+        char b[256];
+        if (fgets(b, sizeof(b), f))
+            t = b;
+        fclose(f);
+    }
+    while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' '))
+        t.pop_back();
+    return t;
+}
+
+std::string makeLink(const std::string& dir, const std::string& target) {
+    mkdir(dir);
+    const std::string base = basename(target);
+    std::string p = join(dir, base + ".link");
+    Entry e;
+    for (int n = 2; stat(p, e); n++)
+        p = join(dir, base + "-" + std::to_string(n) + ".link");
+    FILE* f = open(p, "w");
+    if (!f)
+        return "";
+    fprintf(f, "%s\n", target.c_str());
+    fclose(f);
+    return p;
+}
+
 bool removeAll(const std::string& path) {
     Entry e;
     if (!stat(path, e))

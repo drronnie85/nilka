@@ -15,6 +15,11 @@
 #include "system/factoryreset.h"
 #include "system/notify.h"
 #include "system/dialogs/ask.h"
+#include "system/dialogs/textinput.h"
+#include "services/network/network.h"
+
+#include <ctype.h>
+#include <stdio.h>
 
 #include <string>
 
@@ -26,6 +31,7 @@ ui::App* makeNetworkMenu() {
     app->add(LV_SYMBOL_WIFI, "WiFi", ui::MenuApp::opener<WiFiConfigApp>());
     app->add(LV_SYMBOL_KEYBOARD, "Telnet", ui::MenuApp::opener(ServerConfigApp::forTelnet));
     app->add(LV_SYMBOL_DRIVE, "FTP", ui::MenuApp::opener(ServerConfigApp::forFtp));
+    app->add(LV_SYMBOL_UPLOAD, "Web (OTA)", ui::MenuApp::opener(ServerConfigApp::forWeb));
     return app;
 }
 
@@ -48,9 +54,8 @@ ui::App* makeLanguageMenu();
 // Скидання: усе або все, крім WiFi -> підтвердження -> перезавантаження
 ui::App* makeResetMenu() {
     auto* app = new ui::MenuApp(ui::tr("Factory reset"));
-    app->add(nullptr, ui::tr("Settings, wallpaper, mounts, autorun"));
     for (bool keep : {true, false})
-        app->add(keep ? LV_SYMBOL_WIFI : LV_SYMBOL_TRASH, ui::tr(keep ? "Reset all but WiFi" : "Reset everything"), [keep] {
+        app->add(keep ? LV_SYMBOL_WIFI : LV_SYMBOL_TRASH, ui::tr(keep ? "All but WiFi" : "All"), [keep] {
             ui::ask(ui::tr("Reset settings and reboot?"), "", [keep](bool yes) {
                 if (!yes)
                     return;

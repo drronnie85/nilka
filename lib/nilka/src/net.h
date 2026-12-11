@@ -9,7 +9,9 @@
 namespace nilka {
 namespace net {
 
-int listenTcp(uint16_t port); // 0 — будь-який вільний порт (див. localPort)
+int listenTcp(uint16_t port, int backlog = 1); // 0 — будь-який вільний порт (див. localPort)
+// Клієнт: ім'я або IP, чекає підключення до timeoutMs; -1 і err — помилка. Сокет неблокуючий, як і решта.
+int connectTcp(const std::string& host, uint16_t port, uint32_t timeoutMs = 5000, std::string* err = nullptr);
 int accept(int server, std::string* peer = nullptr); // -1 — нікого
 // >0 — прочитано байт, 0 — даних поки немає, -1 — з'єднання закрите або помилка
 int recv(int sock, void* buf, size_t len);

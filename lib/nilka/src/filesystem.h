@@ -53,6 +53,8 @@ void begin();
 
 bool mountSd(); // повторна спроба (картку вставили пізніше); true — змонтовано
 void unmountSd();
+// Форматувати SD у FAT (усе стирається!). Нечитабельну картку — теж. Після — /sd/home і /sd/etc заново.
+bool formatSd();
 
 // Посекторний доступ до SD (режим USB-флешки): sdRawOpen() відмонтовує FAT (/sd більше недоступна до перезапуску)
 // і готує картку. Секторів — sdSectors() по sdSectorSize() байт. sim — false.
@@ -76,6 +78,11 @@ bool stat(const std::string& path, Entry& out);
 FILE* open(const std::string& path, const char* mode);
 bool remove(const std::string& path); // файл або порожня папка
 bool removeAll(const std::string& path); // файл або папка з усім вмістом
+// Ярлик (як у автозапуску й на робочому столі): файл "NAME.link", перший рядок — шлях цілі
+bool isLink(const std::string& path);
+std::string readLink(const std::string& linkFile); // "" — не прочитався
+// Створити ярлик на target у dir: "<ім'я цілі>.link", зайняте — "<ім'я>-2.link"...; повертає шлях або ""
+std::string makeLink(const std::string& dir, const std::string& target);
 bool mkdir(const std::string& path);
 bool rename(const std::string& from, const std::string& to);
 

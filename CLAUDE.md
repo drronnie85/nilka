@@ -24,7 +24,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Після зміни build-прапорців — clean. НЕ редагувати platformio.ini під час збірки (pio чистить build посеред компіляції).
 - ПК-симулятор: `powershell -File sim/run.ps1 [knob|lilka|both] [-Zoom 2]` — CMake + MSVC (VS C++ workload),
   LVGL з `.pio/libdeps/knob/lvgl`. Вивід у `build/sim`.
-  Сценарій без людини: `nilka_sim_knob.exe --zoom 1 --script "wait 1500; enc 1; tap X Y; drag X1 Y1 X2 Y2; key I; shot f.bmp; quit"`
+  Сценарій без людини: `nilka_sim_knob.exe --zoom 1 --script "wait 1500; enc 1; tap X Y; drag X1 Y1 X2 Y2; press X Y; release; key I; shot f.bmp; quit"`
   (кадр у BMP — для налагодження UI Claude-ом).
   Після оновлення LVGL — видалити `build/sim` (у пакета старі дати файлів, MSBuild не перекомпілює -> LNK2019).
 
@@ -39,9 +39,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Плата в `config.h` задає `NILKA_HAS_KEYS/ENCODER/TOUCH` (+ `NILKA_KEY_PINS` для кнопок), `NILKA_DISPLAY_ROUND`.
   Таск 10 мс опитує залізо -> черга `Event`: KeyDown/Up/Repeat, Rotate(delta), TouchDown/Move/Up, Gesture
   (Tap, LongPress, свайпи). Свайпи за зонами (відносно центру, ‰): From{Top,Bottom,Left,Right} — старт у крайовій
-  зоні (>550) і рух усередину; To{...} — старт у центрі (<350), кінець у крайовій; інакше Swipe{Up,...}.
+  зоні (>550) і рух усередину; To{...} — старт у центрі (<350), кінець у крайовій; TopToBottom/BottomToTop/LeftToRight/RightToLeft — від крайової зони до протилежної; інакше Swipe{Up,...}.
   `swipeDirection()` зводить усе до напрямку. Кожна подія має семантичну `Action`: Next/Prev (Rotate±, стрілки),
-  Activate (Tap/A), Back (FromTop / B), Menu (LongPress/Start). `caps()` — що є на пристрої.
+  Activate (Tap/A), Back (TopToBottom — повний свайп згори донизу / B), Menu (LongPress/Start). `caps()` — що є на пристрої.
 - Структура `src/` як у Keira: `system/` — ядро ОС (аналог `src/keira`: app, appmanager, ui, screen,
   `widgets/`), `apps/<name>/` — кожен застосунок у своїй папці (`launcher/`, `demos/<name>/`, `tests/<name>/`),
   `services/` — фонові сервіси (з'являться пізніше). Include від кореня `src`: `"system/app.h"`, `"apps/..."`.
@@ -54,7 +54,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `src/system/app.h` + `appmanager.*` — `ui::App`: власний lv-екран, `content()` (контейнер у safe-зоні),
   `screen()` (весь екран), своя `lv_group` (віджети з onCreate додаються автоматично), колбеки
   onCreate/onShow/onHide/onDestroy/onEvent(→bool). `AppManager`: стек, start(root)/open/close, анімації
-  відкриття OVER_TOP (новий виїжджає знизу поверх), закриття — за жестом (FromTop -> OUT_BOTTOM: застосунок
+  відкриття OVER_TOP (новий виїжджає знизу поверх), закриття — за жестом (TopToBottom -> OUT_BOTTOM: застосунок
   з'їжджає, під ним попередній; інші свайпи — у свій бік), кнопкою/close() — OUT_BOTTOM; подія -> верхній app, необроблений Back закриває його (корінь — ні). App видаляється
   в LV_EVENT_DELETE свого екрана (після анімації), тож close() безпечний з onEvent/колбеків. Доступ до
   приватного — через `struct AppAccess` (friend).
@@ -103,7 +103,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   10k/10k від лінії 5V — понад 4.4 В `external()` = USB, статусбар показує блискавку), 3.2..4.1 В, -1 — немає. `sys::freeHeap()` — внутрішня RAM.
 - LVGL 9.3 баг: `LONG_DOT` до першого set_text — перші байти тексту підміняються «Text». Спершу текст, потім режим.
 - `ui::post(fn)` (`ui.h`) — виконати наступним циклом LVGL; для open/close з колбеків віджетів екрана, що видаляється.
-- `src/system/dialogs/ask.*` — `ui::ask(title, text, cb(bool), defaultYes = true)` / `makeAsk` (не відкриває): пункти тексту + Так/Ні,
+- `src/system/dialogs/ask.*` — `ui::ask(title, text, cb(bool), defaultYes = true)` / `makeAsk` (не відкриває): заголовок+текст на підкладці, кнопки в ряд Так (зелена) / Ні (червона) у групі застосунку,
   колбек через ui::post ПІСЛЯ закриття, Back — без колбека. Lua `ui.ask` -> true/false/nil. Підтвердження (за замовч. «Ні»):
   видалення файлу/папки (`fs::removeAll` — з усім вмістом), забути мережу, забути колонку.
 - `src/system/dialogs/textinput.*` — `ui::TextInput` (App): круглий — кільце символів (енкодер + тап, сторінки abc/ABC/123/#+=),
@@ -237,7 +237,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `nilka::usbdrive` — SD як USB-флешка (TinyUSB MSC через USBMSC Arduino поверх `fs::sdRawOpen/sdRead/sdWrite`), Files -> SD card (довгий тап / Start — властивості) -> USB drive
   (`apps/usbdrive`): COM-порт зникає, вихід — Back або «витягти» на ПК -> перезапуск. Лілка — працює; Knob — не перевірено.
 - Пам'ять: telnet-таск (24 КБ) живе лише коли telnet увімкнено, "audio feed" (12 КБ) — лише поки є потоки (+3 с).
-  Гучність (feedback) зберігається в NVS із затримкою 1 с — запис на кожен клац енкодера рвав звук. Статусбар: пам'ять — «RAM / PSRAM» в одному віджеті; Bluetooth (синій — колонка).
+  Гучність (feedback) зберігається в NVS із затримкою 1 с — запис на кожен клац енкодера рвав звук. Статусбар: пам'ять — «RAM / PSRAM» в одному віджеті (за замовч. mem = value, PSRAM off); Bluetooth (синій — колонка).
 - TextInput — fullscreen (статусбар закривав символи). На прямокутному — flex-колонка на screen(): content() виключено з розкладки
   (IGNORE_LAYOUT|HIDDEN), інакше він виштовхував клавіатуру за екран.
 - Зображення: `system/imagecodec.*` — `ui::image::decode(data, n, Sink)` BMP/PNG/JPEG блоками RGBA (Sink::begin/block), `size()`,
@@ -314,6 +314,23 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `lv_gif_t::last_call` — private header), кадр Lua (`luart::Context::wallpaper` — std::function(void* buf): display.cpp
   малює в прихований canvas на lv_layer_bottom, після render віддає &frontBuf; nullptr у __gc). prefs "wallpaper":
   mode/fit/color/image/script. `apps/wallpaperconfig` — пункти за типом, файл через pickFile. Меню: підкладки ITEM_BG_OPA 190.
+
+- mDNS (`nilka::mdns`, `mdns_svc.h`: ESPmDNS / sim — лог): network при Connected -> `network::announce()` (ім'я + _telnet/_ftp/_http
+  для увімкнених; сервіси викликають announce у setEnabled), при втраті — end. Ім'я — prefs "wifi"/"host" ("" — `nilka-xxyyzz` з MAC,
+  щоб кілька пристроїв не конфліктували), `wifi::setHostname` до увімкнення радіо. Потужність — prefs "wifi"/"txpower" (чверті дБм, 0 — ядро),
+  Settings -> Network (WiFi, Telnet, FTP, Web); у WiFi — Power (до 19.5 дБм, більше S3 не дає) і Name.
+- `services/web` — HTTP 80 (sim: 80, зайнятий — 8080), prefs "web" (enabled, pass — Basic), один клієнт; `/` сторінка (XHR upload), `/info` JSON,
+  `/screenshot.png`, POST `/update` (тіло = firmware.bin, потрібен Content-Length) -> `nilka::ota` (Arduino Update; sim пише nilka_ota.bin) -> reboot.
+  Таск 8 КБ внутр. (пише flash). `ServerConfigApp::forWeb`.
+- Скріншот: `system/screenshot.*` — `ui::captureScreen` (flushCb копіює px у captureBuf до swap, повний lv_refr_now), lodepng
+  (`LODEPNG_NO_COMPILE_CPP`) -> `/home/screenshots/ДАТА_ЧАС.png` (без часу — shot-NNN). Select+Start (Лілка), палець + поворот енкодера (Knob; не в Lua-полотні — там це керування ігор), shell `screenshot`, Lua
+  `sys.screenshot`, web `/screenshot.png`. `fs::formatSd()` (esp_vfs_fat_sdcard_format) — Files -> sd/ властивості -> Format, shell `mkfs /sd`.
+- `nilka::crypto` (md5/sha256/crc32/aesCbc/random/hex/base64; ESP mbedtls, sim BCrypt). `net::connectTcp(host, port, timeout, err)`.
+- Lua `netlua.cpp`: net (fd + тайм-аути в реєстрі, закриваються в __gc), mqtt (власний 3.1.1, QoS 0-2 без повторів, черга 64),
+  crypto (Keira: hex(IV+AES-CBC PKCS7)); на Lua (рядок NETLUA): httpserver, transforms (a b c d), geometry. `display.image(img, x, y, t)` —
+  зворотне відображення по рамці, опора — (x, y); Keira `draw_image_transformed`. Тест mqtt — локальний брокер на python (без зовнішніх).
+- Робочий стіл: `apps/desktop` (перший у лаунчері) — `/home/desktop`, ярлики `.link` (`fs::isLink/readLink/makeLink`), Files -> деталі ->
+  «На робочий стіл»; Menu — прибрати (ask). `FileManagerApp::openPath(path)` — спільне відкриття (папка/lua/медіа з сусідами/текст/.link -> ціль).
 
 ## Статус
 - Knob: дисплей, тач, енкодер (1 клац = 1 крок) перевірені на залізі. Жести — не перевірені.

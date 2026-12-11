@@ -24,6 +24,7 @@
 #include "system/dialogs/textinput.h"
 #include "system/menuapp.h"
 #include "system/notify.h"
+#include "system/screenshot.h"
 #include "system/statusbar.h"
 #include "system/ui.h"
 #include "system/version.h"
@@ -123,6 +124,20 @@ int sys_info(lua_State* L) {
         setField(L, "psram_free", lua_Integer(i.freePsram));
         setField(L, "mac", i.mac.c_str());
     }
+    return 1;
+}
+
+// sys.screenshot([path]) -> шлях | nil, помилка
+int sys_screenshot(lua_State* L) {
+    std::string path = lua_isnoneornil(L, 1) ? std::string() : resolve(L, luaL_checkstring(L, 1));
+    std::string err;
+    const std::string p = ui::screenshot(path, &err);
+    if (p.empty()) {
+        lua_pushnil(L);
+        lua_pushstring(L, err.c_str());
+        return 2;
+    }
+    lua_pushstring(L, p.c_str());
     return 1;
 }
 
@@ -595,6 +610,7 @@ void openModules(lua_State* L) {
         {"info", sys_info},
         {"caps", sys_caps},
         {"reboot", sys_reboot},
+        {"screenshot", sys_screenshot},
         {nullptr, nullptr},
     };
     static const luaL_Reg fsl[] = {

@@ -23,6 +23,7 @@ Busybox-подібна оболонка. Однакова через:
 | `echo [-n] TEXT... [> FILE]` | |
 | `touch`, `mkdir`, `rm [-r]`, `rmdir`, `mv`, `cp` | |
 | `df` | місце на flash/sd |
+| `mkfs /sd` | форматувати SD-картку (FAT), без підтвердження |
 | `mount` | що де змонтовано (flash, sd, усі bind з rw/ro) |
 | `mount /sd`, `umount /sd` | змонтувати / відмонтувати картку (до перезавантаження) |
 | `prefs [list [NS]]`, `prefs get NS KEY`, `prefs set NS KEY VALUE`, `prefs rm NS [KEY]` | налаштування (NVS); простір і ключ — до 15 символів |
@@ -44,10 +45,19 @@ Busybox-подібна оболонка. Однакова через:
 | `uptime` | |
 | `reboot` | |
 | `usbdrive` | SD-картка як USB-флешка (див. нижче) |
+| `screenshot [FILE.png]` | знімок екрана (за замовчуванням `/home/screenshots/ДАТА_ЧАС.png`); на Лілці — Select+Start, на Knob — тримати палець на екрані й крутнути енкодер |
 
 ## Мережа
 
 `ifconfig`; `wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID]`.
+
+Ім'я пристрою (Settings -> Network -> WiFi -> Ім'я; за замовчуванням `nilka-xxxxxx` з MAC — у кожного пристрою своє) —
+mDNS: `telnet nilka-xxxxxx.local`, `ftp://nilka-xxxxxx.local`, `http://nilka-xxxxxx.local`.
+
+Web (Settings -> Network -> Web): сторінка з інформацією й оновленням прошивки — вибрати
+`.pio/build/<env>/firmware.bin` -> Upload; після запису пристрій перезапускається. Або з консолі:
+`curl --data-binary @firmware.bin http://nilka-xxxxxx.local/update` (з паролем — `-u :ПАРОЛЬ`).
+`/info` — JSON, `/screenshot.png` — знімок екрана.
 
 ## Скрипти
 

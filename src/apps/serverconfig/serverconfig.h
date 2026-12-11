@@ -23,6 +23,7 @@ public:
 
     static ServerConfigApp* forTelnet();
     static ServerConfigApp* forFtp();
+    static ServerConfigApp* forWeb();
 
 protected:
     void onCreate() override;

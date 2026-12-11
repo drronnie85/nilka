@@ -2,6 +2,8 @@
 
 #include <nilka.h>
 
+#include "services/network/network.h"
+
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -620,11 +622,14 @@ void begin() {
 }
 
 void setEnabled(bool v) {
-    Guard g;
-    on = v;
-    prefs::putInt(NS, "enabled", v ? 1 : 0);
-    if (on && started)
-        startTask();
+    {
+        Guard g;
+        on = v;
+        prefs::putInt(NS, "enabled", v ? 1 : 0);
+        if (on && started)
+            startTask();
+    }
+    network::announce(); // mDNS: сервіс з'явився / зник
 }
 
 bool enabled() {

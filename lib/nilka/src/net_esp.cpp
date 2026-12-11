@@ -2,7 +2,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <lwip/inet.h>
+#include <lwip/netdb.h>
 #include <lwip/sockets.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "net.h"
@@ -19,7 +21,7 @@ void nonBlocking(int s) {
 
 } // namespace
 
-int listenTcp(uint16_t port) {
+int listenTcp(uint16_t port, int backlog) {
     const int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s < 0)
         return -1;
@@ -29,11 +31,59 @@ int listenTcp(uint16_t port) {
     a.sin_family = AF_INET;
     a.sin_port = htons(port);
     a.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) < 0 || listen(s, 1) < 0) {
+    if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) < 0 || listen(s, backlog) < 0) {
         ::close(s);
         return -1;
     }
     nonBlocking(s);
+    return s;
+}
+
+int connectTcp(const std::string& host, uint16_t port, uint32_t timeoutMs, std::string* err) {
+    auto fail = [err](const char* e) {
+        if (err)
+            *err = e;
+        return -1;
+    };
+    addrinfo hints = {};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    char portStr[8];
+    snprintf(portStr, sizeof(portStr), "%u", unsigned(port));
+    if (getaddrinfo(host.c_str(), portStr, &hints, &res) != 0 || !res)
+        return fail("host not found");
+    const int s = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (s < 0) {
+        freeaddrinfo(res);
+        return fail("socket() failed");
+    }
+    nonBlocking(s);
+    const int r = ::connect(s, res->ai_addr, res->ai_addrlen);
+    freeaddrinfo(res);
+    if (r != 0 && errno != EINPROGRESS) {
+        ::close(s);
+        return fail("connect failed");
+    }
+    if (r != 0) {
+        fd_set w;
+        FD_ZERO(&w);
+        FD_SET(s, &w);
+        timeval tv = {long(timeoutMs / 1000), long((timeoutMs % 1000) * 1000)};
+        if (select(s + 1, nullptr, &w, nullptr, &tv) <= 0) {
+            ::close(s);
+            return fail("timeout");
+        }
+        int so = 0;
+        socklen_t sl = sizeof(so);
+        getsockopt(s, SOL_SOCKET, SO_ERROR, &so, &sl);
+        if (so != 0) {
+            ::close(s);
+            return fail("connection refused");
+        }
+    }
+    int one = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     return s;
 }
 

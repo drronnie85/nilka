@@ -15,6 +15,7 @@
 #include "services/network/network.h"
 #include "system/appmanager.h"
 #include "system/factoryreset.h"
+#include "system/screenshot.h"
 #include "system/ui.h"
 #include "system/lua/runtime.h"
 #include "system/screen.h"
@@ -489,6 +490,24 @@ void cmdPs(Shell& sh, const Args&) {
                   unsigned(internal), unsigned(spare));
 }
 
+// mkfs /sd — форматувати картку (FAT), без питань, як у Linux
+void cmdMkfs(Shell& sh, const Args& a) {
+    if (a.size() != 2 || sh.resolve(a[1]) != fs::SD)
+        return sh.o().printf("usage: mkfs /sd  (erases the SD card)\n");
+    if (fs::volumeOf(sh.cwd) == fs::SD)
+        sh.cwd = "/";
+    sh.o().printf(fs::formatSd() ? "done\n" : "mkfs: failed\n");
+}
+
+void cmdScreenshot(Shell& sh, const Args& a) {
+    std::string err;
+    const std::string p = ui::screenshot(a.size() > 1 ? sh.resolve(a[1]) : std::string(), &err);
+    if (p.empty())
+        sh.o().printf("screenshot: %s\n", err.c_str());
+    else
+        sh.o().printf("%s\n", p.c_str());
+}
+
 void cmdUptime(Shell& sh, const Args&) {
     const uint32_t s = nilka::os::millis() / 1000;
     sh.o().printf("up %u days, %02u:%02u:%02u\n", unsigned(s / 86400), unsigned(s / 3600 % 24), unsigned(s / 60 % 60), unsigned(s % 60));
@@ -765,6 +784,8 @@ const Command COMMANDS[] = {
     {"free", "free", cmdFree},
     {"ps", "ps", cmdPs},
     {"uptime", "uptime", cmdUptime},
+    {"screenshot", "screenshot [file.png]", cmdScreenshot},
+    {"mkfs", "mkfs /sd", cmdMkfs},
     {"uname", "uname [-a|-s|-n|-r|-v|-m]", cmdUname},
     {"lscpu", "lscpu", cmdLscpu},
     {"lshw", "lshw", cmdLshw},

@@ -1,0 +1,107 @@
+#include "screenshot.h"
+
+#include <nilka.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#include <atomic>
+
+#include "notify.h"
+#include "screen.h"
+#define LODEPNG_NO_COMPILE_CPP // інакше C++-перевантаження в extern "C"
+#include "src/libs/lodepng/lodepng.h"
+
+namespace ui {
+
+namespace os = nilka::os;
+namespace fs = nilka::fs;
+
+bool screenshotPng(std::vector<uint8_t>& png) {
+    const int w = screen().w, h = screen().h;
+    uint16_t* px = static_cast<uint16_t*>(os::reallocLarge(nullptr, size_t(w) * h * 2));
+    uint8_t* rgb = static_cast<uint8_t*>(os::reallocLarge(nullptr, size_t(w) * h * 3));
+    bool ok = px && rgb && captureScreen(px);
+    if (ok) {
+        for (size_t i = 0, n = size_t(w) * h; i < n; i++) {
+            const uint16_t c = px[i];
+            rgb[i * 3] = uint8_t((c >> 11) * 255 / 31);
+            rgb[i * 3 + 1] = uint8_t((c >> 5 & 63) * 255 / 63);
+            rgb[i * 3 + 2] = uint8_t((c & 31) * 255 / 31);
+        }
+        os::reallocLarge(px, 0);
+        px = nullptr;
+        unsigned char* out = nullptr;
+        size_t size = 0;
+        ok = lodepng_encode_memory(&out, &size, rgb, unsigned(w), unsigned(h), LCT_RGB, 8) == 0 && out;
+        if (ok)
+            png.assign(out, out + size);
+        lv_free(out);
+    }
+    os::reallocLarge(px, 0);
+    os::reallocLarge(rgb, 0);
+    return ok;
+}
+
+std::string screenshot(const std::string& path, std::string* err) {
+    auto fail = [err](const char* e) {
+        if (err)
+            *err = e;
+        return std::string();
+    };
+    std::string p = path;
+    if (p.empty()) {
+        if (!fs::mounted(fs::HOME))
+            return fail("/home is not mounted");
+        const std::string dir = std::string(fs::HOME) + "/screenshots";
+        fs::mkdir(dir);
+        char name[48];
+        if (nilka::timesync::valid()) {
+            const time_t t = time(nullptr);
+            struct tm tm;
+#ifdef _WIN32
+            localtime_s(&tm, &t);
+#else
+            localtime_r(&t, &tm);
+#endif
+            strftime(name, sizeof(name), "%Y-%m-%d_%H-%M-%S.png", &tm);
+            p = fs::join(dir, name);
+        } else {
+            fs::Entry e;
+            for (int i = 1;; i++) {
+                snprintf(name, sizeof(name), "shot-%03d.png", i);
+                p = fs::join(dir, name);
+                if (!fs::stat(p, e))
+                    break;
+            }
+        }
+    }
+    std::vector<uint8_t> png;
+    if (!screenshotPng(png))
+        return fail("out of memory");
+    FILE* f = fs::open(p, "wb");
+    if (!f)
+        return fail("can't write file");
+    const bool ok = fwrite(png.data(), 1, png.size(), f) == png.size();
+    fclose(f);
+    if (!ok) {
+        fs::remove(p);
+        return fail("write error");
+    }
+    os::log("[screenshot] %s (%u bytes)\n", p.c_str(), unsigned(png.size()));
+    return p;
+}
+
+void screenshotAsync() {
+    static std::atomic<bool> busy{false};
+    if (busy.exchange(true))
+        return;
+    os::startTask("screenshot", [](void*) {
+        std::string err;
+        const std::string p = screenshot("", &err);
+        notify(p.empty() ? "Screenshot: " + err : LV_SYMBOL_IMAGE " " + fs::basename(p), 2000);
+        busy = false;
+    }, nullptr, 6 * 1024, 1, -1);
+}
+
+} // namespace ui

@@ -33,6 +33,7 @@ d.draw_line = d.line
 d.draw_rect = d.rect
 d.draw_circle = d.circle
 d.draw_image = d.image
+d.draw_image_transformed = d.image
 d.draw_arc = function(x, y, r1, r2, a1, a2, c) d.arc(x, y, r2, a1, a2, c, math.max(1, r2 - r1)) end
 d.fill_arc = d.draw_arc
 
