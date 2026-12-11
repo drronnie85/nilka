@@ -78,6 +78,14 @@ struct AppAccess {
         app->onShow();
     }
 
+    // Одразу, без анімації (lv_screen_load_anim навіть з NONE міняє активний екран лише після затримки)
+    static void showNow(App* app) {
+        lv_indev_set_group(encoderIndev(), app->grp);
+        statusbar::setVisible(!app->fullscreen);
+        lv_screen_load(app->scr);
+        app->onShow();
+    }
+
     static void hide(App* app) {
         app->onHide();
     }
@@ -163,6 +171,25 @@ lv_screen_load_anim_t closeAnimFor(const nilka::Event& e) {
 }
 
 } // namespace
+
+void AppManager::rebuild(std::vector<App*> apps) {
+    if (apps.empty())
+        return;
+    // Старі: onHide/onDestroy зараз, екрани (і самі App — onScreenDeleted) — асинхронно, після показу нового
+    if (App* t = top())
+        AppAccess::hide(t);
+    std::vector<App*> old;
+    old.swap(stack);
+    for (auto it = old.rbegin(); it != old.rend(); ++it)
+        AppAccess::destroy(*it);
+    for (App* a : apps) {
+        stack.push_back(a);
+        AppAccess::create(a);
+    }
+    AppAccess::showNow(top());
+    for (App* a : old)
+        lv_obj_delete_async(AppAccess::scr(a));
+}
 
 void AppManager::relayout() {
     for (App* app : stack)

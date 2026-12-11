@@ -207,6 +207,15 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   стек у PSRAM (WithCaps), лише для тасків без запису у flash ("lua push"). Лог старту `[mem]` (main.cpp), Lua start/end — RAM/PSRAM.
 - Меню: значення пункту — після '\t' ("FPS\ton"): у списку окрема мітка праворуч (без двокрапки, як у Keira), на круглому "FPS: on".
   `Menu::remove(i)`. Режими статусбару по колу off -> value -> icon.
+- `services/ftp` — FTP-сервер (порт 21, один клієнт, лише пасивний PASV/EPSV; LIST/NLST/MLSD, RETR+REST, STOR/APPE, DELE,
+  MKD/RMD, RNFR/RNTO, SIZE), корінь "/" — flash і sd; prefs "ftp" (enabled, pass; ім'я — будь-яке). Таск 8 КБ (внутрішня —
+  пише у flash), буфер 8 КБ у PSRAM. `net::localPort/localIp` — для PASV. Файли — `fs::open` (у sim — UTF-8 імена через _wfopen).
+  UI: `apps/serverconfig` (ServerConfigApp::forTelnet/forFtp — спільний екран увімк./пароль/стан). Перевірено ftplib у sim.
+- Shell-скрипти: `sh FILE [ARG]` (підоболонка — cd не виходить назовні), `. FILE` / `source`; `x.sh`, `./x.sh`, `x.lua` —
+  запуск напряму. Коментарі #, #!, `$0..$9 $# $@`, `\$`; exit завершує лише скрипт; ^C перериває; вкладеність до 8.
+- Мови UI (`system/i18n.*`): `ui::tr("English")` — gettext-подібно, таблиця UK у i18n.cpp (нема — англійський рядок);
+  `trPair(name, value)` для "назва\tзначення". prefs "ui"/"lang". Settings -> Language: вибір -> `AppManager::rebuild({...})`
+  (заміна всього стеку без анімації; showNow — lv_screen_load, бо screen_load_anim перемикає із затримкою).
 - `nilka::usbdrive` — SD як USB-флешка (TinyUSB MSC через USBMSC Arduino поверх `fs::sdRawOpen/sdRead/sdWrite`), Files -> USB drive
   (`apps/usbdrive`): COM-порт зникає, вихід — Back або «витягти» на ПК -> перезапуск. Лілка — працює; Knob — не перевірено.
 - Пам'ять: telnet-таск (24 КБ) живе лише коли telnet увімкнено, "audio feed" (12 КБ) — лише поки є потоки (+3 с).

@@ -6,6 +6,7 @@
 
 #include "system/notify.h"
 #include "system/ui.h"
+#include "system/i18n.h"
 
 namespace usb = nilka::usbdrive;
 
@@ -25,7 +26,7 @@ void UsbDriveApp::onCreate() {
     lv_obj_set_style_text_color(icon, lv_theme_get_color_primary(c), 0);
 
     status = lv_label_create(c);
-    lv_label_set_text(status, "Starting...");
+    lv_label_set_text(status, ui::tr("Starting..."));
     lv_obj_set_style_text_font(status, &lv_font_montserrat_20, 0);
 
     hint = lv_label_create(c);
@@ -90,6 +91,8 @@ void UsbDriveApp::refresh() {
             h = "Insert a card and try again";
             break;
     }
+    s = ui::tr(s);
+    h = ui::tr(h);
     if (strcmp(lv_label_get_text(status), s) != 0)
         lv_label_set_text(status, s);
     if (strcmp(lv_label_get_text(hint), h) != 0)
@@ -103,7 +106,7 @@ bool UsbDriveApp::onEvent(const nilka::Event& e) {
     if (st == usb::State::Failed || st == usb::State::Off)
         return false; // звичайне закриття — USB не вмикався
     if (st == usb::State::Connected && nilka::os::millis() - usb::lastActivity() < WRITE_QUIET_MS) {
-        ui::notify("PC is using the drive - wait", 1500);
+        ui::notify(ui::tr("PC is using the drive - wait"), 1500);
         return true;
     }
     usb::stop(); // назад до COM-порту і /sd — лише перезапуском

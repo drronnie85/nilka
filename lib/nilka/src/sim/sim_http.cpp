@@ -74,7 +74,7 @@ Response execute(const Request& r) {
     FILE* f = nullptr;
     if (!r.file.empty()) {
         makeParents(r.file);
-        f = fopen(fs::native(r.file).c_str(), "wb");
+        f = fs::open(r.file, "wb");
         if (!f) {
             res.code = -1;
             res.error = "can't open " + r.file;
@@ -106,7 +106,7 @@ Response execute(const Request& r) {
     if (f) {
         fclose(f);
         if (!ok || res.code < 200 || res.code >= 300)
-            remove(fs::native(r.file).c_str());
+            fs::remove(r.file);
     }
     if (!ok) {
         res.body.clear();

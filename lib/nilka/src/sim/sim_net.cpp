@@ -94,6 +94,24 @@ void close(int sock) {
         closesocket(SOCKET(sock));
 }
 
+uint16_t localPort(int sock) {
+    sockaddr_in a = {};
+    int len = sizeof(a);
+    if (getsockname(SOCKET(sock), reinterpret_cast<sockaddr*>(&a), &len) != 0)
+        return 0;
+    return ntohs(a.sin_port);
+}
+
+std::string localIp(int sock) {
+    sockaddr_in a = {};
+    int len = sizeof(a);
+    if (getsockname(SOCKET(sock), reinterpret_cast<sockaddr*>(&a), &len) != 0)
+        return "";
+    char buf[32];
+    inet_ntop(AF_INET, &a.sin_addr, buf, sizeof(buf));
+    return buf;
+}
+
 } // namespace net
 } // namespace nilka
 

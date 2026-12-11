@@ -83,6 +83,22 @@ void close(int sock) {
     if (sock >= 0)
         ::close(sock);
 }
+uint16_t localPort(int sock) {
+    sockaddr_in a = {};
+    socklen_t len = sizeof(a);
+    if (getsockname(sock, reinterpret_cast<sockaddr*>(&a), &len) != 0)
+        return 0;
+    return ntohs(a.sin_port);
+}
+
+std::string localIp(int sock) {
+    sockaddr_in a = {};
+    socklen_t len = sizeof(a);
+    if (getsockname(sock, reinterpret_cast<sockaddr*>(&a), &len) != 0)
+        return "";
+    return inet_ntoa(a.sin_addr);
+}
+
 
 } // namespace net
 } // namespace nilka

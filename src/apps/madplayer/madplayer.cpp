@@ -7,6 +7,7 @@
 #include "system/feedback.h"
 #include "system/screen.h"
 #include "system/ui.h"
+#include "system/i18n.h"
 
 namespace audio = nilka::audio;
 namespace fs = nilka::fs;
@@ -169,9 +170,9 @@ void MadPlayerApp::refresh() {
     } else if (!error.empty()) {
         line = error;
     } else if (job) {
-        line = "Loading...";
+        line = ui::tr("Loading...");
     } else if (finished) {
-        line = "Finished";
+        line = ui::tr("Finished");
     } else {
         const float pos = voice ? audio::position(voice) : 0;
         line = mmss(pos);
@@ -198,9 +199,9 @@ void MadPlayerApp::onTimer(lv_timer_t* t) {
             self->dur = j->stream->duration();
             self->voice = audio::playStream(std::move(j->stream));
             if (!self->voice)
-                self->error = audio::available() ? "Can't play" : "No audio output";
+                self->error = ui::tr(audio::available() ? "Can't play" : "No audio output");
         } else {
-            self->error = j->error.empty() ? "Can't open" : j->error;
+            self->error = j->error.empty() ? std::string(ui::tr("Can't open")) : j->error;
         }
     }
     // кінець треку — наступний у папці

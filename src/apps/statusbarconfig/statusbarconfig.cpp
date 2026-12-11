@@ -3,6 +3,7 @@
 #include <string>
 
 #include "system/statusbar.h"
+#include "system/i18n.h"
 
 namespace sb = ui::statusbar;
 
@@ -25,7 +26,7 @@ sb::Mode nextMode(sb::Widget w, sb::Mode m) {
 
 void StatusBarConfigApp::onCreate() {
     menu = std::make_unique<ui::Menu>(screen());
-    menu->setTitle("Status bar");
+    menu->setTitle(ui::tr("Status bar"));
     menu->setBack([this] {
         close();
     });
@@ -48,7 +49,7 @@ void StatusBarConfigApp::refresh() {
     for (int w = 0, i = 0; w < sb::WidgetCount; w++) {
         if (!sb::supported(sb::Widget(w)))
             continue;
-        const std::string text = std::string(sb::widgetName(sb::Widget(w))) + "\t" + sb::modeName(sb::Widget(w), c.modes[w]);
+        const std::string text = ui::trPair(sb::widgetName(sb::Widget(w)), sb::modeName(sb::Widget(w), c.modes[w]));
         menu->setText(i++, text.c_str());
     }
 }

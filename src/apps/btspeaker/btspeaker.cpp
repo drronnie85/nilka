@@ -3,6 +3,7 @@
 #include <string>
 
 #include "system/ui.h"
+#include "system/i18n.h"
 
 namespace bt = nilka::btaudio;
 
@@ -37,21 +38,21 @@ void BtSpeakerApp::rebuild() {
     menu->clear();
 
     if (!bt::available()) {
-        menu->add(LV_SYMBOL_WARNING, "No BT bridge firmware");
+        menu->add(LV_SYMBOL_WARNING, ui::tr("No BT bridge firmware"));
         return;
     }
     // Стан поточної колонки і явна дія: відключитись (звук — у навушники) / підключитись знову
-    const std::string status = peer.empty() ? std::string("No speaker") : bt::peerName() + "\t" + bt::stateName(st);
+    const std::string status = peer.empty() ? std::string(ui::tr("No speaker")) : bt::peerName() + "\t" + ui::tr(bt::stateName(st));
     menu->add(st == bt::State::Streaming ? LV_SYMBOL_VOLUME_MAX : LV_SYMBOL_BLUETOOTH, status.c_str());
     if (st != bt::State::Idle)
-        menu->add(LV_SYMBOL_CLOSE, "Disconnect", [] {
+        menu->add(LV_SYMBOL_CLOSE, ui::tr("Disconnect"), [] {
             bt::disconnect();
         });
     else if (!peer.empty())
-        menu->add(LV_SYMBOL_PLAY, "Connect", [] {
+        menu->add(LV_SYMBOL_PLAY, ui::tr("Connect"), [] {
             bt::connectLast();
         });
-    menu->add(LV_SYMBOL_REFRESH, bt::scanning() ? "Scanning..." : "Scan", [] {
+    menu->add(LV_SYMBOL_REFRESH, ui::tr(bt::scanning() ? "Scanning..." : "Scan"), [] {
         bt::scan();
     });
     for (size_t i = 0; i < devices.size(); i++) {
@@ -65,7 +66,7 @@ void BtSpeakerApp::rebuild() {
         });
     }
     if (!peer.empty())
-        menu->add(LV_SYMBOL_TRASH, "Forget speaker", [] {
+        menu->add(LV_SYMBOL_TRASH, ui::tr("Forget speaker"), [] {
             bt::forget();
         });
     menu->select(sel < menu->count() ? sel : 0, false);

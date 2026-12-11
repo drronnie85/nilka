@@ -60,6 +60,11 @@ public:
     std::function<bool(const std::string&)> mode;
     std::string modePrompt;
 
+    // Скрипт: кожен рядок — exec (коментарі #, $0..$9 $# $@). subshell — cd не виходить за межі скрипта (sh),
+    // інакше — як source. exit завершує лише скрипт. false — файл не відкрито.
+    bool runScript(const std::string& path, const Args& args, bool subshell);
+    int depth = 0; // вкладеність скриптів
+
 private:
     Output* out;
 };

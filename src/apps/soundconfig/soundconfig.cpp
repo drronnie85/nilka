@@ -7,6 +7,7 @@
 #include "apps/btspeaker/btspeaker.h"
 #include "system/feedback.h"
 #include "system/menuapp.h"
+#include "system/i18n.h"
 
 namespace {
 void testMelody() {
@@ -40,7 +41,7 @@ void testSound() {
 
 void SoundConfigApp::onCreate() {
     menu = std::make_unique<ui::Menu>(screen());
-    menu->setTitle("Sound");
+    menu->setTitle(ui::tr("Sound"));
     menu->setBack([this] {
         close();
     });
@@ -64,18 +65,18 @@ void SoundConfigApp::onCreate() {
         });
     }
     if (nilka::btaudio::available())
-        menu->add(LV_SYMBOL_BLUETOOTH, "Bluetooth speaker", ui::MenuApp::opener<BtSpeakerApp>());
+        menu->add(LV_SYMBOL_BLUETOOTH, ui::tr("Bluetooth speaker"), ui::MenuApp::opener<BtSpeakerApp>());
     // Динамік/навушники (audio) і справжній баззер — окремо; без баззера buzzer емулюється через audio
     if (nilka::audio::available())
-        menu->add(LV_SYMBOL_AUDIO, "Test sound", testSound);
+        menu->add(LV_SYMBOL_AUDIO, ui::tr("Test sound"), testSound);
     if (nilka::buzzer::hardware())
-        menu->add(LV_SYMBOL_BELL, "Test buzzer", testMelody);
+        menu->add(LV_SYMBOL_BELL, ui::tr("Test buzzer"), testMelody);
     refresh();
 }
 
 void SoundConfigApp::refresh() {
     if (volumeItem >= 0)
-        menu->setText(volumeItem, ("Volume\t" + std::to_string(ui::feedback::volume()) + "%").c_str());
+        menu->setText(volumeItem, (std::string(ui::tr("Volume")) + "\t" + std::to_string(ui::feedback::volume()) + "%").c_str());
     if (vibroItem >= 0)
-        menu->setText(vibroItem, ui::feedback::vibro() ? "Vibration\ton" : "Vibration\toff");
+        menu->setText(vibroItem, ui::trPair("Vibration", ui::feedback::vibro() ? "on" : "off").c_str());
 }

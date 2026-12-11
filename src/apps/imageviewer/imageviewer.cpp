@@ -6,6 +6,7 @@
 #include "system/imagecodec.h"
 #include "system/screen.h"
 #include "system/ui.h"
+#include "system/i18n.h"
 
 namespace fs = nilka::fs;
 
@@ -81,7 +82,7 @@ void decodeTask(void* arg) {
     size_t n = 0;
     uint8_t* d = ui::image::readFile(j->path, n);
     if (!d) {
-        j->error = "Can't read file";
+        j->error = ui::tr("Can't read file");
     } else if (!j->cancel) {
         FitSink sink(j.get());
         j->error = ui::image::decode(d, n, sink);
@@ -132,7 +133,7 @@ void ImageViewerApp::load(int i) {
     if (job && !job->done)
         return; // ще декодує попереднє
     index = i;
-    lv_label_set_text(status, "Loading...");
+    lv_label_set_text(status, ui::tr("Loading..."));
     lv_obj_remove_flag(status, LV_OBJ_FLAG_HIDDEN);
     job = std::make_shared<ImageJob>();
     job->path = files[size_t(i)];
@@ -172,7 +173,7 @@ void ImageViewerApp::onTimer(lv_timer_t* t) {
                 lv_obj_remove_flag(self->status, LV_OBJ_FLAG_HIDDEN);
             }
         } else {
-            lv_label_set_text(self->status, "Out of memory");
+            lv_label_set_text(self->status, ui::tr("Out of memory"));
         }
     }
     const std::string text = fs::basename(j->path) + "\n" + std::to_string(j->srcW) + " x " + std::to_string(j->srcH) +

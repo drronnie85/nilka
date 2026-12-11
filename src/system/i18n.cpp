@@ -1,0 +1,150 @@
+#include "i18n.h"
+
+#include <nilka.h>
+
+#include <string.h>
+
+namespace ui {
+
+namespace {
+
+Lang current = Lang::En;
+
+struct Pair {
+    const char* en;
+    const char* uk;
+};
+
+// Англійський рядок (точно як у коді) -> український
+const Pair UK[] = {
+    // Загальне
+    {"Back", "Назад"},
+    {"on", "увімк."},
+    {"off", "вимк."},
+    {"none", "немає"},
+    {"set", "задано"},
+    {"Loading...", "Завантаження..."},
+    {"Out of memory", "Бракує пам'яті"},
+    {"Can't open", "Не вдалося відкрити"},
+    {"Connect", "Підключити"},
+    {"Disconnect", "Відключити"},
+    {"Connected", "Підключено"},
+    {"Connecting", "Підключення"},
+    {"Not connected", "Не підключено"},
+    {"Scan", "Шукати"},
+    {"Scanning...", "Пошук..."},
+    {"Password", "Пароль"},
+    {"Password: ", "Пароль: "},
+    {"Off", "Вимкнено"},
+    {"Waiting for WiFi", "Чекаю WiFi"},
+    {"Client ", "Клієнт "},
+    // Лаунчер, About
+    {"Files", "Файли"},
+    {"Settings", "Налаштування"},
+    {"About", "Про систему"},
+    {"Program", "Програма"},
+    {"Board", "Плата"},
+    {"Built ", "Зібрано "},
+    {"%d cores, %d MHz", "Ядер: %d, %d МГц"},
+    {"%d cores", "Ядер: %d"},
+    {" round", " кругл."},
+    {"touch", "сенсор"},
+    {"encoder", "енкодер"},
+    {"keys", "кнопки"},
+    {"unknown compiler", "невідомий компілятор"},
+    // Налаштування
+    {"Network", "Мережа"},
+    {"Display", "Екран"},
+    {"Status bar", "Рядок стану"},
+    {"Rotation", "Поворот"},
+    {"Sound", "Звук"},
+    {"Language", "Мова"},
+    {"Bluetooth speaker", "Bluetooth-колонка"},
+    {"Test sound", "Перевірити звук"},
+    {"Test buzzer", "Перевірити баззер"},
+    {"Volume", "Гучність"},
+    {"Vibration", "Вібрація"},
+    // Статусбар
+    {"Memory", "Пам'ять"},
+    {"Clock", "Годинник"},
+    {"Battery", "Батарея"},
+    {"icon", "значок"},
+    {"value", "число"},
+    // Bluetooth
+    {"No BT bridge firmware", "Немає прошивки BT-моста"},
+    {"No speaker", "Колонку не вибрано"},
+    {"Playing", "Грає"},
+    {"Forget speaker", "Забути колонку"},
+    // WiFi
+    {"Connecting to\n%s", "Підключення до\n%s"},
+    {"Connected\n", "Підключено\n"},
+    {"Timeout", "Час вичерпано"},
+    {"A / B - back", "A / B — назад"},
+    {"Tap - back", "Тап — назад"},
+    {"Forget", "Забути"},
+    {"Channel %u", "Канал %u"},
+    // Файли
+    {"Folder", "Папка"},
+    {"Run", "Запустити"},
+    {"Rename", "Перейменувати"},
+    {"Delete", "Видалити"},
+    {"Delete (if empty)", "Видалити (якщо порожня)"},
+    {"SD card", "SD-картка"},
+    {"USB drive", "USB-флешка"},
+    {"Total", "Усього"},
+    {"Used", "Зайнято"},
+    {"Free", "Вільно"},
+    {"No info", "Немає даних"},
+    {"Not mounted", "Не змонтовано"},
+    {"New folder", "Нова папка"},
+    {"Can't read file", "Не вдалося прочитати файл"},
+    // MadPlayer
+    {"Finished", "Кінець"},
+    {"Can't play", "Не вдалося відтворити"},
+    {"No audio output", "Немає аудіовиходу"},
+    // USB-флешка
+    {"Starting...", "Запуск..."},
+    {"Connect to PC", "Підключіть до ПК"},
+    {"SD card will appear as a USB drive.\nBack - finish (restart)", "SD-картка з'явиться як USB-диск.\nНазад — завершити (перезапуск)"},
+    {"Working...", "Обмін даними..."},
+    {"Eject the drive on the PC,\nthen press Back (restart)", "Витягніть диск на ПК,\nпотім Назад (перезапуск)"},
+    {"Ejected", "Витягнуто"},
+    {"Restarting...", "Перезапуск..."},
+    {"No SD card", "Немає SD-картки"},
+    {"Insert a card and try again", "Вставте картку й спробуйте ще"},
+    {"PC is using the drive - wait", "ПК працює з диском — зачекайте"},
+};
+
+} // namespace
+
+void loadLanguage() {
+    current = nilka::prefs::getInt("ui", "lang", 0) == 1 ? Lang::Uk : Lang::En;
+}
+
+Lang language() {
+    return current;
+}
+
+void setLanguage(Lang l) {
+    current = l;
+    nilka::prefs::putInt("ui", "lang", l == Lang::Uk ? 1 : 0);
+}
+
+const char* languageName(Lang l) {
+    return l == Lang::Uk ? "Українська" : "English";
+}
+
+const char* tr(const char* en) {
+    if (!en || current == Lang::En)
+        return en;
+    for (const Pair& p : UK)
+        if (strcmp(p.en, en) == 0)
+            return p.uk;
+    return en;
+}
+
+std::string trPair(const char* name, const char* value) {
+    return std::string(tr(name)) + "\t" + tr(value);
+}
+
+} // namespace ui

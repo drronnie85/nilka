@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "system/screen.h"
+#include "system/i18n.h"
 
 namespace ui {
 
@@ -142,7 +143,7 @@ void Menu::setBack(Callback onBack) {
         return;
     }
     // Круглий: лише стрілка в кружечку над першим пунктом; прямокутний: «<  Back»
-    items.insert(items.begin(), Item{round ? "" : "Back", LV_SYMBOL_LEFT, std::move(onBack), nullptr, nullptr, nullptr});
+    items.insert(items.begin(), Item{round ? "" : tr("Back"), LV_SYMBOL_LEFT, std::move(onBack), nullptr, nullptr, nullptr});
     hasBack = true;
     if (marquee >= 0)
         marquee++; // індекси зсунулись

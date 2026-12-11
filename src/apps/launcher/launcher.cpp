@@ -4,6 +4,7 @@
 #include "apps/filemanager/filemanager.h"
 #include "apps/settings/settings.h"
 #include "system/appmanager.h"
+#include "system/i18n.h"
 
 namespace {
 
@@ -32,7 +33,7 @@ void LauncherApp::onCreate() {
     menu->setTitle("nilka");
     for (const Entry& e : entries) {
         auto create = e.create;
-        menu->add(e.icon, e.name, [create] {
+        menu->add(e.icon, ui::tr(e.name), [create] {
             ui::AppManager::open(create());
         });
     }

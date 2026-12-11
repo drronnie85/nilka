@@ -444,6 +444,22 @@ void cmdLua(Shell& sh, const Args& a) {
     }
 }
 
+void runScriptCmd(Shell& sh, const Args& a, bool subshell) {
+    if (!need(sh, a, 1))
+        return;
+    const std::string path = sh.resolve(a[1]);
+    if (!sh.runScript(path, Args(a.begin() + 1, a.end()), subshell)) // $0 — ім'я скрипта
+        sh.o().printf("%s: can't open %s\n", a[0].c_str(), path.c_str());
+}
+
+void cmdSh(Shell& sh, const Args& a) {
+    runScriptCmd(sh, a, true);
+}
+
+void cmdSource(Shell& sh, const Args& a) {
+    runScriptCmd(sh, a, false);
+}
+
 void cmdExit(Shell& sh, const Args&) {
     sh.quit = true;
 }
@@ -475,6 +491,9 @@ const Command COMMANDS[] = {
     {"clear", "clear", cmdClear},
     {"reboot", "reboot", cmdReboot},
     {"lua", "lua [-e CODE | FILE [ARG...]]", cmdLua},
+    {"sh", "sh FILE [ARG...]  (or ./FILE.sh)", cmdSh},
+    {"source", "source FILE [ARG...]  (or . FILE)", cmdSource},
+    {".", ". FILE [ARG...]", cmdSource},
     {"exit", "exit", cmdExit},
     {"logout", "logout", cmdExit},
 };

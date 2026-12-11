@@ -88,7 +88,7 @@ Response execute(const Request& r) {
     FILE* f = nullptr;
     if (!r.file.empty()) {
         makeParents(r.file);
-        f = fopen(fs::native(r.file).c_str(), "wb");
+        f = fs::open(r.file, "wb");
         if (!f) {
             res.error = "can't open " + r.file;
             res.code = -1;
@@ -130,7 +130,7 @@ Response execute(const Request& r) {
             res.error = "write failed";
         }
         if (!ok || res.code < 200 || res.code >= 300)
-            remove(fs::native(r.file).c_str()); // не лишати обрізаний файл або сторінку помилки під іменем тайла
+            fs::remove(r.file); // не лишати обрізаний файл або сторінку помилки під іменем тайла
     }
     if (!ok) {
         res.body.clear();

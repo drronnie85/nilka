@@ -6,6 +6,7 @@
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/ui.h"
+#include "system/i18n.h"
 
 namespace wifi = nilka::wifi;
 
@@ -44,7 +45,7 @@ protected:
         lv_obj_set_width(label, lv_pct(100));
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
         lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-        lv_label_set_text_fmt(label, "Connecting to\n%s", ssid.c_str());
+        lv_label_set_text_fmt(label, ui::tr("Connecting to\n%s"), ssid.c_str());
 
         hint = lv_label_create(c);
         lv_obj_set_style_text_font(hint, &lv_font_montserrat_14, 0);
@@ -84,12 +85,12 @@ private:
         }
         const wifi::State st = wifi::state();
         if (st == wifi::State::Connected && wifi::ssid() == ssid) {
-            finish(true, LV_SYMBOL_OK, COLOR_OK, ("Connected\n" + wifi::ip()).c_str());
+            finish(true, LV_SYMBOL_OK, COLOR_OK, (ui::tr("Connected\n") + wifi::ip()).c_str());
         } else if (st == wifi::State::Disconnected || st == wifi::State::Off) {
             finish(false, LV_SYMBOL_CLOSE, COLOR_ERR, wifi::toString(wifi::lastError()));
         } else if (nilka::os::millis() - started > 20000) {
             network::disconnect();
-            finish(false, LV_SYMBOL_CLOSE, COLOR_ERR, "Timeout");
+            finish(false, LV_SYMBOL_CLOSE, COLOR_ERR, ui::tr("Timeout"));
         }
     }
 
@@ -103,7 +104,7 @@ private:
         lv_obj_set_style_text_color(icon, color, 0);
         lv_label_set_text(label, text);
         if (!ok)
-            lv_label_set_text(hint, display().has(nilka::CapKeys) ? "A / B - back" : "Tap - back");
+            lv_label_set_text(hint, ui::tr(display().has(nilka::CapKeys) ? "A / B - back" : "Tap - back"));
     }
 
     std::string ssid;
@@ -129,7 +130,7 @@ void connectTo(const wifi::Network& n) {
         openConnect(n.ssid);
     } else {
         const std::string ssid = n.ssid;
-        ui::AppManager::open(new ui::TextInput("Password: " + ssid, "", true, [ssid](const std::string& pass) {
+        ui::AppManager::open(new ui::TextInput(ui::tr("Password: ") + ssid, "", true, [ssid](const std::string& pass) {
             network::connect(ssid, pass);
             openConnect(ssid);
         }));
@@ -151,14 +152,14 @@ protected:
             close();
         });
         if (isCurrent(net.ssid)) {
-            menu->add(LV_SYMBOL_CLOSE, "Disconnect", [this] {
+            menu->add(LV_SYMBOL_CLOSE, ui::tr("Disconnect"), [this] {
                 network::disconnect();
                 ui::post([this] {
                     close();
                 });
             });
         } else {
-            menu->add(LV_SYMBOL_WIFI, "Connect", [this] {
+            menu->add(LV_SYMBOL_WIFI, ui::tr("Connect"), [this] {
                 const wifi::Network n = net;
                 ui::post([this, n] {
                     close();
@@ -167,7 +168,7 @@ protected:
             });
         }
         if (network::isSaved(net.ssid)) {
-            menu->add(LV_SYMBOL_TRASH, "Forget", [this] {
+            menu->add(LV_SYMBOL_TRASH, ui::tr("Forget"), [this] {
                 network::forget(net.ssid);
                 ui::post([this] {
                     close();
@@ -177,7 +178,7 @@ protected:
         char buf[48];
         snprintf(buf, sizeof(buf), "%d dBm", net.rssi);
         menu->add(LV_SYMBOL_GPS, buf);
-        snprintf(buf, sizeof(buf), "Channel %u", net.channel);
+        snprintf(buf, sizeof(buf), ui::tr("Channel %u"), net.channel);
         menu->add(LV_SYMBOL_SETTINGS, buf);
         menu->add(net.secure ? LV_SYMBOL_EYE_CLOSE : LV_SYMBOL_EYE_OPEN, net.security);
         if (isCurrent(net.ssid))
@@ -275,10 +276,10 @@ void WiFiConfigApp::refresh() {
     if (menu->count() == 0)
         return;
     const bool on = network::enabled();
-    menu->setText(0, on ? "WiFi\ton" : "WiFi\toff");
+    menu->setText(0, ui::trPair("WiFi", on ? "on" : "off").c_str());
     if (!on)
         return;
-    menu->setText(1, scanning ? "Scanning..." : "Scan");
+    menu->setText(1, ui::tr(scanning ? "Scanning..." : "Scan"));
     for (int i = 0; i < int(networks.size()) && FIRST_NETWORK + i < menu->count(); i++) {
         const wifi::Network& n = networks[i];
         const char* icon = isCurrent(n.ssid) ? LV_SYMBOL_OK : network::isSaved(n.ssid) ? LV_SYMBOL_SAVE : n.secure ? LV_SYMBOL_WIFI : LV_SYMBOL_EYE_OPEN;

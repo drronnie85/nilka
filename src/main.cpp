@@ -2,10 +2,12 @@
 #include <nilka.h>
 
 #include "apps/launcher/launcher.h"
+#include "services/ftp/ftp.h"
 #include "services/network/network.h"
 #include "services/telnet/telnet.h"
 #include "system/appmanager.h"
 #include "system/feedback.h"
+#include "system/i18n.h"
 #include "system/ui.h"
 
 namespace {
@@ -27,7 +29,9 @@ void startOs() {
     memStep("network");
     telnet::begin();
     memStep("telnet");
+    ftp::begin();
 
+    ui::loadLanguage();
     ui::Lock l;
     ui::AppManager::start(new LauncherApp());
     memStep("launcher");
