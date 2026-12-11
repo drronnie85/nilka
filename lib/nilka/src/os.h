@@ -27,6 +27,7 @@ using TaskFn = void (*)(void*);
 void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack = false);
 // Мінімальний запас стеку поточного таску за весь час (байти); 0 — невідомо (sim)
 uint32_t stackFree();
+uint32_t taskStackSize(const char* name); // розмір стеку таску, запущеного startTask (0 — невідомо)
 
 class RecursiveMutex {
 public:

@@ -80,6 +80,10 @@ uint32_t stackFree() {
     return 0;
 }
 
+uint32_t taskStackSize(const char*) {
+    return 0;
+}
+
 void startTask(const char*, TaskFn fn, void* arg, uint32_t, int, int, bool) {
     std::thread(fn, arg).detach();
 }

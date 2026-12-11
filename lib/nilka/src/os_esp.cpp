@@ -8,6 +8,7 @@
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
 #include <stdarg.h>
+#include <string.h>
 
 namespace nilka {
 namespace os {
@@ -70,7 +71,45 @@ void taskTrampoline(void* p) {
 }
 } // namespace
 
+// Розміри стеків для shell "ps" (FreeRTOS їх не зберігає)
+struct StackRec {
+    char name[configMAX_TASK_NAME_LEN];
+    uint32_t size;
+};
+StackRec stackRecs[32];
+portMUX_TYPE stackRecsMux = portMUX_INITIALIZER_UNLOCKED;
+
+void rememberStack(const char* name, uint32_t size) {
+    portENTER_CRITICAL(&stackRecsMux);
+    StackRec* freeRec = nullptr;
+    for (StackRec& r : stackRecs) {
+        if (!strncmp(r.name, name, sizeof(r.name))) {
+            r.size = size;
+            portEXIT_CRITICAL(&stackRecsMux);
+            return;
+        }
+        if (!r.name[0] && !freeRec)
+            freeRec = &r;
+    }
+    if (freeRec) {
+        strncpy(freeRec->name, name, sizeof(freeRec->name) - 1);
+        freeRec->size = size;
+    }
+    portEXIT_CRITICAL(&stackRecsMux);
+}
+
+uint32_t taskStackSize(const char* name) {
+    uint32_t size = 0;
+    portENTER_CRITICAL(&stackRecsMux);
+    for (const StackRec& r : stackRecs)
+        if (r.name[0] && !strncmp(r.name, name, sizeof(r.name)))
+            size = r.size;
+    portEXIT_CRITICAL(&stackRecsMux);
+    return size;
+}
+
 void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack) {
+    rememberStack(name, stackBytes);
     psramStack = psramStack && heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
     auto* s = new TaskStart{fn, arg, psramStack};
     const BaseType_t c = core < 0 ? tskNO_AFFINITY : core;

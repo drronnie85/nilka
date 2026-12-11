@@ -108,7 +108,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `nilka::net` (`net.h`) — неблокуючі TCP-сокети: ESP lwIP, sim winsock (лише 127.0.0.1, лінкується ws2_32).
 - `src/system/shell/` — busybox-подібна оболонка, незалежна від транспорту (`shell::Output` + `Shell::exec(line)`):
   віртуальний корінь "/" з /flash, /sd; `> >>`; лапки. Аплети в `commands.cpp` (таблиця COMMANDS): ls cd pwd cat head
-  hexdump wc echo touch mkdir rm rmdir mv cp df free uptime uname ifconfig wifi sleep clear reboot exit.
+  hexdump wc echo touch mkdir rm rmdir mv cp df free ps uptime uname ifconfig wifi sleep clear reboot exit.
 - `src/services/telnet` — сервер на 23 (один клієнт; зайвим — «busy»), вимкнений за замовчуванням (prefs "telnet":
   enabled, pass — відкрито). IAC WILL ECHO/SGA, посимвольний режим, ехо сервером, backspace, ^C, ^D, історія ↑↓,
   логін з паролем (3 спроби), idle 15 хв. Слухає при WiFi Connected (у sim — завжди). Таск 8 КБ.
@@ -206,6 +206,18 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   TLS падав abort). mbedTLS -> PSRAM (`mbedtls_platform_set_calloc_free` у http_esp). `os::startTask(..., psramStack)` —
   стек у PSRAM (WithCaps), лише для тасків без запису у flash ("lua push"). Лог старту `[mem]` (main.cpp), Lua start/end — RAM/PSRAM. Стеки в PSRAM: input, audio (мікшер), buzzer, "lua push"; btlink — ні (пише NVS). loopTask Arduino видаляється в loop().
   Після WiFi: Лілка 149 КБ (було 109).
+  Діагностика: shell `free` (total/free/min/найбільший блок), `ps` (таски: стек/використано/запас, RAM чи PSRAM; розміри —
+  з os::startTask або sdkconfig). Knob після WiFi (12.2026): вільно ~136 КБ, блок 86 КБ; lvgl 16К (викор. 8.6К), esp_timer 8К
+  (викор. 0.5К), network/btlink 4К (викор. ~2.3К) — урізати наші стеки нема куди (~2 КБ).
+  Резерви на потім (якщо знову впремося в RAM):
+  (а) стек LVGL (16 КБ) у PSRAM: усі звернення до flash з LVGL-таску (prefs/NVS, fs над /flash у файловому менеджері,
+      увімкнення WiFi — esp_wifi_init читає NVS) — через допоміжний таск із внутрішнім стеком. Пропущений шлях = assert.
+      Lua/telnet/FTP так не перенести: файли через stdio (fread/fwrite, Lua io) — не перехопити.
+  (б) перезбирання ядра (pioarduino `custom_sdkconfig` у platformio.ini; перша збірка ~15 хв, далі повільніше):
+      CONFIG_ESP_TIMER_TASK_STACK_SIZE 8192 -> 3072, CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y, буфери WiFi
+      (ESP_WIFI_*_BUFFER_NUM, MGMT_SBUF), стеки sys_evt/ipc — разом ~10-15 КБ. Зараз ядро: TRY_ALLOCATE_WIFI_LWIP=y,
+      FATFS_ALLOC_PREFER_EXTRAM=y, SPIRAM_MALLOC_ALWAYSINTERNAL=4096, WiFi useStaticBuffers(false) (Arduino за замовч.).
+  (в) рендер LVGL у PSRAM + малі DMA-буфери передачі (~20 КБ на Knob, повільніші анімації).
 - Меню: значення пункту — після '\t' ("FPS\ton"): у списку окрема мітка праворуч (без двокрапки, як у Keira), на круглому "FPS: on".
   `Menu::remove(i)`. Режими статусбару по колу off -> value -> icon.
 - `services/ftp` — FTP-сервер (порт 21, один клієнт, лише пасивний PASV/EPSV; LIST/NLST/MLSD, RETR+REST, STOR/APPE, DELE,

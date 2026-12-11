@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include <string>
+#include <vector>
 
 namespace nilka {
 namespace sys {
@@ -26,6 +27,23 @@ uint32_t totalHeap(); // уся внутрішня RAM купи
 uint32_t freePsram(); // вільна PSRAM (0 — немає)
 uint32_t totalPsram();
 const char* resetReason();
+
+// Діагностика пам'яті (shell: ps, free)
+struct Heap {
+    uint32_t total, free, minFree, largest; // minFree — найменше вільне з моменту старту; largest — найбільший блок
+};
+Heap heapInternal();
+Heap heapPsram(); // нулі — немає PSRAM
+
+struct Task {
+    std::string name;
+    int core; // -1 — будь-яке
+    int priority;
+    uint32_t stack; // розмір стеку, байти (0 — невідомо)
+    uint32_t stackFree; // найменший запас стеку за весь час, байти
+    bool psramStack;
+};
+std::vector<Task> tasks(); // симулятор — порожньо
 void reboot(); // ESP — esp_restart(), симулятор — вихід
 
 } // namespace sys

@@ -33,6 +33,18 @@ uint32_t freeHeap() {
     return 190 * 1024; // вигадане — щоб статусбар у симуляторі виглядав як на залізі
 }
 
+Heap heapInternal() {
+    return {totalHeap(), freeHeap(), freeHeap(), freeHeap()};
+}
+
+Heap heapPsram() {
+    return {totalPsram(), freePsram(), freePsram(), freePsram()};
+}
+
+std::vector<Task> tasks() {
+    return {};
+}
+
 const char* resetReason() {
     return "power on";
 }

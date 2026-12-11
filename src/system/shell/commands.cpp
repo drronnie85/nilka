@@ -1,6 +1,7 @@
 // Аплети оболонки (busybox-подібні). Кожен: void(Shell&, const Args&); args[0] — ім'я команди.
 #include "commands.h"
 
+#include <algorithm>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -324,11 +325,50 @@ void cmdDf(Shell& sh, const Args&) {
 }
 
 void cmdFree(Shell& sh, const Args&) {
-    const nilka::sys::Info i = nilka::sys::info();
-    sh.o().printf("%-6s %10s %10s\n", "", "total", "free");
-    sh.o().printf("%-6s %10s %10s\n", "RAM", "-", fs::formatSize(i.freeHeap).c_str());
-    if (i.psram)
-        sh.o().printf("%-6s %10s %10s\n", "PSRAM", fs::formatSize(i.psram).c_str(), fs::formatSize(i.freePsram).c_str());
+    // min — найменше вільне з моменту старту, block — найбільший суцільний шматок
+    auto row = [&sh](const char* name, const nilka::sys::Heap& h) {
+        sh.o().printf("%-6s %9s %9s %9s %9s\n", name, fs::formatSize(h.total).c_str(), fs::formatSize(h.free).c_str(),
+                      fs::formatSize(h.minFree).c_str(), fs::formatSize(h.largest).c_str());
+    };
+    sh.o().printf("%-6s %9s %9s %9s %9s\n", "", "total", "free", "min", "block");
+    row("RAM", nilka::sys::heapInternal());
+    const nilka::sys::Heap ps = nilka::sys::heapPsram();
+    if (ps.total)
+        row("PSRAM", ps);
+}
+
+// Таски: стек (розмір / найбільше використано / де), ядро, пріоритет. Сума стеків у внутрішній RAM — внизу.
+void cmdPs(Shell& sh, const Args&) {
+    std::vector<nilka::sys::Task> ts = nilka::sys::tasks();
+    if (ts.empty()) {
+        sh.o().printf("ps: no task info here\n");
+        return;
+    }
+    std::sort(ts.begin(), ts.end(), [](const nilka::sys::Task& a, const nilka::sys::Task& b) {
+        if (a.psramStack != b.psramStack)
+            return !a.psramStack;
+        return a.stack > b.stack;
+    });
+    sh.o().printf("%-16s %4s %3s %7s %7s %7s %s\n", "NAME", "CORE", "PRI", "STACK", "USED", "SPARE", "MEM");
+    uint32_t internal = 0, spare = 0;
+    for (const auto& t : ts) {
+        char stack[12] = "?", used[12] = "?";
+        if (t.stack) {
+            snprintf(stack, sizeof(stack), "%u", unsigned(t.stack));
+            snprintf(used, sizeof(used), "%u", unsigned(t.stack > t.stackFree ? t.stack - t.stackFree : 0));
+        }
+        char core[4] = "-";
+        if (t.core >= 0)
+            snprintf(core, sizeof(core), "%d", t.core);
+        sh.o().printf("%-16s %4s %3d %7s %7s %7u %s\n", t.name.c_str(), core, t.priority, stack, used,
+                      unsigned(t.stackFree), t.psramStack ? "psram" : "ram");
+        if (!t.psramStack) {
+            internal += t.stack;
+            spare += t.stackFree;
+        }
+    }
+    sh.o().printf("%u tasks; internal RAM stacks: %u bytes known, %u never used\n", unsigned(ts.size()),
+                  unsigned(internal), unsigned(spare));
 }
 
 void cmdUptime(Shell& sh, const Args&) {
@@ -483,6 +523,7 @@ const Command COMMANDS[] = {
     {"cp", "cp FROM TO", cmdCp},
     {"df", "df", cmdDf},
     {"free", "free", cmdFree},
+    {"ps", "ps", cmdPs},
     {"uptime", "uptime", cmdUptime},
     {"uname", "uname [-a]", cmdUname},
     {"ifconfig", "ifconfig", cmdIfconfig},

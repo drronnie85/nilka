@@ -3,6 +3,12 @@
 #include <esp_mac.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <esp_memory_utils.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <string.h>
+
+#include "os.h"
 
 #include "config.h"
 #include "sysinfo.h"
@@ -24,6 +30,73 @@ uint32_t freePsram() {
 
 uint32_t freeHeap() {
     return heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+}
+
+namespace {
+Heap heapOf(uint32_t caps) {
+    return {uint32_t(heap_caps_get_total_size(caps)), uint32_t(heap_caps_get_free_size(caps)),
+            uint32_t(heap_caps_get_minimum_free_size(caps)), uint32_t(heap_caps_get_largest_free_block(caps))};
+}
+
+// Розміри стеків системних тасків (створені не через os::startTask) — з sdkconfig
+uint32_t systemStack(const char* n) {
+    static const struct {
+        const char* name;
+        uint32_t size;
+    } known[] = {
+        {"IDLE0", CONFIG_FREERTOS_IDLE_TASK_STACKSIZE},
+        {"IDLE1", CONFIG_FREERTOS_IDLE_TASK_STACKSIZE},
+        {"esp_timer", CONFIG_ESP_TIMER_TASK_STACK_SIZE},
+        {"ipc0", CONFIG_ESP_IPC_TASK_STACK_SIZE},
+        {"ipc1", CONFIG_ESP_IPC_TASK_STACK_SIZE},
+        {"sys_evt", CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE},
+        {"tiT", CONFIG_LWIP_TCPIP_TASK_STACK_SIZE},
+        {"Tmr Svc", CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH},
+#ifdef CONFIG_ESP_WIFI_TASK_STACK_SIZE
+        {"wifi", CONFIG_ESP_WIFI_TASK_STACK_SIZE},
+#endif
+#ifdef CONFIG_ARDUINO_EVENT_TASK_STACK_SIZE
+        {"arduino_events", CONFIG_ARDUINO_EVENT_TASK_STACK_SIZE},
+#endif
+    };
+    for (const auto& k : known)
+        if (!strcmp(k.name, n))
+            return k.size;
+    return 0;
+}
+} // namespace
+
+Heap heapInternal() {
+    return heapOf(MALLOC_CAP_INTERNAL);
+}
+
+Heap heapPsram() {
+    return heapOf(MALLOC_CAP_SPIRAM);
+}
+
+std::vector<Task> tasks() {
+    std::vector<Task> out;
+    UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
+    auto* st = static_cast<TaskStatus_t*>(malloc(sizeof(TaskStatus_t) * n));
+    if (!st)
+        return out;
+    n = uxTaskGetSystemState(st, n, nullptr);
+    out.reserve(n);
+    for (UBaseType_t i = 0; i < n; i++) {
+        Task t;
+        t.name = st[i].pcTaskName;
+        const BaseType_t c = xTaskGetCoreID(st[i].xHandle);
+        t.core = c == tskNO_AFFINITY ? -1 : int(c);
+        t.priority = int(st[i].uxCurrentPriority);
+        t.stack = os::taskStackSize(st[i].pcTaskName);
+        if (!t.stack)
+            t.stack = systemStack(st[i].pcTaskName);
+        t.stackFree = uint32_t(st[i].usStackHighWaterMark); // у ESP-IDF — у байтах
+        t.psramStack = esp_ptr_external_ram(st[i].pxStackBase);
+        out.push_back(std::move(t));
+    }
+    free(st);
+    return out;
 }
 
 Info info() {
