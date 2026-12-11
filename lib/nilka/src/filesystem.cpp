@@ -1,12 +1,264 @@
 // Спільне для ESP і симулятора: шляхи, сортування, розміри.
 #include <ctype.h>
+#include <string.h>
 
 #include <algorithm>
 
 #include "filesystem.h"
+#include <stdio.h>
+
+#include <vector>
 
 namespace nilka {
 namespace fs {
+
+namespace {
+
+bool under(const std::string& path, const char* root) {
+    const size_t n = strlen(root);
+    return path.compare(0, n, root) == 0 && (path.size() == n || path[n] == '/');
+}
+
+constexpr const char* FSTAB = "/etc/fstab";
+constexpr const char* OLD_FSTAB = "/flash/etc/fstab"; // до перенесення /etc на SD
+constexpr const char* DEFAULT_HOME = "/sd/home";
+
+// Поля рядка fstab (пробіли/таби); коментар чи порожній — нуль полів
+std::vector<std::string> fields(const std::string& line) {
+    std::vector<std::string> f;
+    size_t i = 0;
+    while (i < line.size()) {
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r'))
+            i++;
+        if (i >= line.size() || line[i] == '#')
+            break;
+        size_t e = i;
+        while (e < line.size() && line[e] != ' ' && line[e] != '\t' && line[e] != '\r')
+            e++;
+        f.push_back(line.substr(i, e - i));
+        i = e;
+    }
+    return f;
+}
+
+std::vector<std::string> readLines(const char* path) {
+    std::vector<std::string> lines;
+    if (FILE* f = open(path, "r")) {
+        char buf[256];
+        while (fgets(buf, sizeof(buf), f)) {
+            std::string l = buf;
+            while (!l.empty() && (l.back() == '\n' || l.back() == '\r'))
+                l.pop_back();
+            lines.push_back(l);
+        }
+        fclose(f);
+    }
+    return lines;
+}
+
+// Таблиця bind-монтувань (з fstab). source — справжній шлях на /flash чи /sd (уже без псевдонімів).
+std::vector<Mount> table;
+bool loaded = false;
+bool loadedSd = false; // з картою чи без — /etc на різних томах, тож при зміні — перечитати
+
+// /etc — вбудований bind: /sd/etc (переживає перезапис flash), без картки — /flash/etc
+const char* etcSource() {
+    return mounted(SD) ? "/sd/etc" : "/flash/etc";
+}
+
+void ensureLoaded() {
+    if (loaded && loadedSd == mounted(SD))
+        return;
+    table.clear();
+    table.push_back({etcSource(), ETC, false});
+    if (!mounted(FLASH) && !mounted(SD)) { // fs::begin ще попереду — лише вбудовані, не кешуємо
+        table.push_back({DEFAULT_HOME, HOME, false});
+        loaded = false;
+        return;
+    }
+    loaded = true;
+    loadedSd = mounted(SD);
+    std::vector<std::string> lines = readLines(FSTAB);
+    if (lines.empty())
+        lines = readLines(OLD_FSTAB);
+    for (const std::string& l : lines) {
+        const auto f = fields(l);
+        // SRC DST TYPE OPTIONS: лише bind
+        if (f.size() < 2 || f[0].empty() || f[0][0] != '/' || f[1].empty() || f[1][0] != '/')
+            continue;
+        const std::string opts = f.size() >= 4 ? "," + f[3] + "," : ",bind,";
+        if (opts.find(",bind,") == std::string::npos || f[1] == ETC)
+            continue;
+        table.push_back({f[0], f[1], opts.find(",ro,") != std::string::npos});
+    }
+    bool home = false;
+    for (const Mount& m : table)
+        home = home || m.target == HOME;
+    if (!home)
+        table.push_back({DEFAULT_HOME, HOME, false});
+}
+
+// Найглибша точка монтування, під якою лежить path; nullptr — жодна
+const Mount* mountFor(const std::string& path) {
+    ensureLoaded();
+    const Mount* best = nullptr;
+    for (const Mount& m : table)
+        if (under(path, m.target.c_str()) && (!best || m.target.size() > best->target.size()))
+            best = &m;
+    return best;
+}
+
+std::string trimSlash(std::string p) {
+    while (p.size() > 1 && p.back() == '/')
+        p.pop_back();
+    return p;
+}
+
+bool saveTable() {
+    std::vector<std::string> lines;
+    lines.push_back("# <source> <mountpoint> <type> <options> — bind: будь-яка папка/файл з /flash чи /sd у будь-який шлях");
+    lines.push_back("# options: bind | bind,ro. Без рядка для /home — /sd/home; /etc — завжди /sd/etc (без картки /flash/etc).");
+    lines.push_back("# Змінюють mount/umount; можна правити руками (діє після перезапуску).");
+    for (const Mount& m : table)
+        if (m.target != ETC)
+            lines.push_back(m.source + " " + m.target + " none " + (m.readOnly ? "bind,ro" : "bind"));
+    mkdir(ETC);
+    FILE* f = open(FSTAB, "w");
+    if (!f)
+        return false;
+    for (const std::string& l : lines)
+        fprintf(f, "%s\n", l.c_str());
+    fclose(f);
+    return true;
+}
+
+} // namespace
+
+const char* volumeOf(const std::string& path) {
+    const std::string p = real(path);
+    if (under(p, FLASH))
+        return FLASH;
+    if (under(p, SD))
+        return SD;
+    return nullptr;
+}
+
+std::string home() {
+    const Mount* m = mountFor(HOME);
+    return m && m->target == HOME ? m->source : std::string(DEFAULT_HOME);
+}
+
+bool setHome(const std::string& target) {
+    return bind(target, HOME, false, nullptr);
+}
+
+std::string real(const std::string& path) {
+    const Mount* m = mountFor(path);
+    return m ? m->source + path.substr(m->target.size()) : path;
+}
+
+std::vector<Mount> mounts() {
+    ensureLoaded();
+    return table;
+}
+
+bool bind(const std::string& source, const std::string& target, bool readOnly, std::string* err) {
+    auto fail = [err](const char* e) {
+        if (err)
+            *err = e;
+        return false;
+    };
+    const std::string dst = trimSlash(target);
+    const std::string src = trimSlash(real(trimSlash(source))); // через інший bind — до справжнього
+    if (src.empty() || src[0] != '/' || dst.empty() || dst[0] != '/')
+        return fail("paths must be absolute");
+    if (!(under(src, FLASH) || under(src, SD)))
+        return fail("source must be on /flash or /sd");
+    if (dst == "/" || dst == FLASH || dst == SD || dst == ETC)
+        return fail("can't mount over /, /flash, /sd or /etc");
+    if (under(dst, src.c_str()) || under(src, dst.c_str()))
+        return fail("source and target overlap");
+    Entry st;
+    const size_t slash = dst.rfind('/');
+    if (slash > 0 && !stat(dst.substr(0, slash), st))
+        return fail("target folder doesn't exist");
+    if (dst == HOME)
+        mkdir(src); // домашня папка — створити, якщо нема
+    if (!stat(src, st))
+        return fail("source not found");
+    ensureLoaded();
+    bool found = false;
+    for (Mount& m : table)
+        if (m.target == dst) {
+            m.source = src;
+            m.readOnly = readOnly;
+            found = true;
+        }
+    if (!found)
+        table.push_back({src, dst, readOnly});
+    if (!saveTable())
+        return fail("can't write /flash/etc/fstab");
+    return true;
+}
+
+bool unbind(const std::string& target) {
+    ensureLoaded();
+    const std::string dst = trimSlash(target);
+    const size_t n = table.size();
+    table.erase(std::remove_if(table.begin(), table.end(), [&](const Mount& m) {
+        return m.target == dst;
+    }), table.end());
+    if (table.size() == n || dst == ETC)
+        return false;
+    if (dst == HOME) // /home є завжди
+        table.push_back({DEFAULT_HOME, HOME, false});
+    return saveTable();
+}
+
+bool readOnly(const std::string& path) {
+    const Mount* m = mountFor(path);
+    return m && m->readOnly;
+}
+
+bool writable(const std::string& path, const char* mode) {
+    if (mode && !strchr(mode, 'w') && !strchr(mode, 'a') && !strchr(mode, '+'))
+        return true;
+    return !readOnly(path);
+}
+
+bool isMountPoint(const std::string& path) {
+    ensureLoaded();
+    for (const Mount& m : table)
+        if (m.target == path)
+            return true;
+    return false;
+}
+
+std::vector<std::string> roots() {
+    ensureLoaded();
+    std::vector<std::string> r = {HOME, SD, FLASH};
+    for (const Mount& m : table)
+        if (m.target.find('/', 1) == std::string::npos && std::find(r.begin(), r.end(), m.target) == r.end())
+            r.push_back(m.target);
+    return r;
+}
+
+void addMountPoints(const std::string& dir, std::vector<Entry>& out) {
+    ensureLoaded();
+    const std::string d = trimSlash(dir);
+    for (const Mount& m : table) {
+        const size_t slash = m.target.rfind('/');
+        if (slash == std::string::npos || (slash == 0 ? std::string("/") : m.target.substr(0, slash)) != d)
+            continue;
+        const std::string name = m.target.substr(slash + 1);
+        bool have = false;
+        for (const Entry& e : out)
+            have = have || e.name == name;
+        Entry st;
+        if (!have && stat(m.source, st))
+            out.push_back({name, st.dir, st.size});
+    }
+}
 
 bool removeAll(const std::string& path) {
     Entry e;

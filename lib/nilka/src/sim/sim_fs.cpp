@@ -28,7 +28,7 @@ bool under(const std::string& path, const char* root) {
 
 stdfs::path hostPath(const std::string& path) {
     stdfs::path p = stdfs::u8path(BASE);
-    std::string rest = path;
+    std::string rest = real(path);
     while (!rest.empty() && rest[0] == '/')
         rest.erase(0, 1);
     return p / stdfs::u8path(rest);
@@ -41,6 +41,8 @@ void begin() {
     stdfs::create_directories(hostPath(FLASH), ec);
     stdfs::create_directories(hostPath(SD), ec);
     sdOn = true;
+    stdfs::create_directories(hostPath(home()), ec);
+    stdfs::create_directories(hostPath(ETC), ec);
     os::log("[sim fs] %s\n", stdfs::absolute(BASE, ec).u8string().c_str());
 }
 
@@ -71,6 +73,12 @@ bool sdWrite(const void*, uint32_t, uint32_t) {
 }
 
 bool mounted(const char* root) {
+    if (std::string(root) != FLASH && std::string(root) != SD) { // ціль bind — том її джерела
+        if (!isMountPoint(root))
+            return false;
+        const char* v = volumeOf(root);
+        return v && mounted(v);
+    }
     if (std::string(root) == SD)
         return sdOn;
     return std::string(root) == FLASH;
@@ -97,7 +105,7 @@ bool info(const char* root, Info& out) {
 
 bool list(const std::string& dir, std::vector<Entry>& out) {
     out.clear();
-    if (under(dir, SD) && !sdOn)
+    if (under(real(dir), SD) && !sdOn)
         return false;
     std::error_code ec;
     stdfs::directory_iterator it(hostPath(dir), ec);
@@ -107,6 +115,7 @@ bool list(const std::string& dir, std::vector<Entry>& out) {
         const bool d = e.is_directory(ec);
         out.push_back({e.path().filename().u8string(), d, d ? 0 : uint64_t(e.file_size(ec))});
     }
+    addMountPoints(dir, out);
     sortEntries(out);
     return true;
 }
@@ -122,20 +131,28 @@ bool stat(const std::string& path, Entry& out) {
 }
 
 FILE* open(const std::string& path, const char* mode) {
+    if (!writable(path, mode))
+        return nullptr; // ro
     return _wfopen(hostPath(path).wstring().c_str(), stdfs::path(mode).wstring().c_str());
 }
 
 bool remove(const std::string& path) {
+    if (!writable(path) || isMountPoint(path))
+        return false;
     std::error_code ec;
     return stdfs::remove(hostPath(path), ec);
 }
 
 bool mkdir(const std::string& path) {
+    if (!writable(path))
+        return false;
     std::error_code ec;
     return stdfs::create_directory(hostPath(path), ec);
 }
 
 bool rename(const std::string& from, const std::string& to) {
+    if (!writable(from) || !writable(to) || isMountPoint(from))
+        return false;
     std::error_code ec;
     stdfs::rename(hostPath(from), hostPath(to), ec);
     return !ec;

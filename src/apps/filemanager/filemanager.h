@@ -25,7 +25,7 @@ private:
     void buildRoot();
     void buildDir();
     void openEntry(int i, bool details);
-    void openMedia(int i, bool image);
+    void openMedia(int i, int kind); // 0 аудіо, 1 зображення, 2 відео
     void openVolumeInfo(int i);
 
     std::string path; // "" — корінь

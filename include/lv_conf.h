@@ -31,5 +31,6 @@
 // Декодери зображень (system/imagecodec.cpp викликає їх напряму, з пам'яті)
 #define LV_USE_LODEPNG 1
 #define LV_USE_TJPGD 1
+#define LV_USE_GIF 1 // apps/imageviewer (lv_gif)
 
 #endif

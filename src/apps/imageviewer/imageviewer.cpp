@@ -122,6 +122,7 @@ void ImageViewerApp::onCreate() {
 
 void ImageViewerApp::onDestroy() {
     lv_timer_delete(timer);
+    dropGif();
     if (job)
         job->cancel = true;
     lv_image_set_src(img, nullptr);
@@ -129,10 +130,65 @@ void ImageViewerApp::onDestroy() {
         lv_draw_buf_destroy(buf);
 }
 
+void ImageViewerApp::dropGif() {
+    if (gif) {
+        lv_obj_delete(gif);
+        gif = nullptr;
+    }
+    nilka::os::reallocLarge(gifData, 0);
+    gifData = nullptr;
+}
+
+bool ImageViewerApp::loadGif(const std::string& path) {
+    size_t n = 0;
+    gifData = ui::image::readFile(path, n);
+    if (!gifData)
+        return false;
+    gifDsc = {};
+    gifDsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    gifDsc.header.cf = LV_COLOR_FORMAT_RAW;
+    gifDsc.data = gifData;
+    gifDsc.data_size = uint32_t(n);
+    gif = lv_gif_create(screen());
+    lv_gif_set_src(gif, &gifDsc);
+    const int32_t w = lv_image_get_src_width(gif), h = lv_image_get_src_height(gif);
+    if (w <= 0 || h <= 0) {
+        dropGif();
+        return false;
+    }
+    // Вписати в екран: зменшити або збільшити (не більше ніж утричі — дрібні GIF розмиваються)
+    const ui::Screen& s = ui::screen();
+    int32_t scale = w * s.h > h * s.w ? s.w * 256 / w : s.h * 256 / h;
+    if (scale > 3 * 256)
+        scale = 3 * 256;
+    lv_image_set_scale(gif, uint32_t(scale));
+    lv_obj_center(gif);
+    lv_obj_move_to_index(gif, 0); // під підписами
+    lv_label_set_text(info, (fs::basename(path) + "\nGIF " + std::to_string(w) + " x " + std::to_string(h) +
+                             (files.size() > 1 ? "   " + std::to_string(index + 1) + "/" + std::to_string(files.size()) : ""))
+                                .c_str());
+    return true;
+}
+
 void ImageViewerApp::load(int i) {
     if (job && !job->done)
         return; // ще декодує попереднє
     index = i;
+    dropGif();
+    if (ui::image::isGifPath(files[size_t(i)])) {
+        lv_image_set_src(img, nullptr);
+        if (buf) {
+            lv_draw_buf_destroy(buf);
+            buf = nullptr;
+        }
+        if (loadGif(files[size_t(i)])) {
+            lv_obj_add_flag(status, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_label_set_text(status, ui::tr("Can't read file"));
+            lv_obj_remove_flag(status, LV_OBJ_FLAG_HIDDEN);
+        }
+        return;
+    }
     lv_label_set_text(status, ui::tr("Loading..."));
     lv_obj_remove_flag(status, LV_OBJ_FLAG_HIDDEN);
     job = std::make_shared<ImageJob>();

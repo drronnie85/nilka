@@ -23,6 +23,8 @@ std::string decode(const uint8_t* data, size_t n, Sink& sink);
 bool size(const uint8_t* data, size_t n, int& w, int& h);
 
 bool isImagePath(const std::string& path); // .bmp .png .jpg .jpeg
+bool isGifPath(const std::string& path); // .gif — лише переглядач (lv_gif), не decode()
+bool isVideoPath(const std::string& path); // .mjpeg .mjpg — apps/videoplayer
 
 // Прочитати файл цілком у PSRAM (звільняти nilka::os::reallocLarge(p, 0)); nullptr — не вдалося
 uint8_t* readFile(const std::string& path, size_t& n);

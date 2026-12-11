@@ -3,6 +3,8 @@
 
 #include "apps/launcher/launcher.h"
 #include "services/ftp/ftp.h"
+#include "services/autorun/autorun.h"
+#include "system/wallpaper.h"
 #include "services/serialconsole/serialconsole.h"
 #include "services/network/network.h"
 #include "services/telnet/telnet.h"
@@ -36,7 +38,9 @@ void startOs() {
     ui::loadLanguage();
     ui::Lock l;
     ui::AppManager::start(new LauncherApp());
+    ui::wallpaper::apply(); // шпалери під усіма звичайними екранами
     memStep("launcher");
+    autorun::begin(); // скрипти зі списку (можуть відкрити полотно — лаунчер уже є)
 }
 
 } // namespace

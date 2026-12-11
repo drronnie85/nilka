@@ -2,6 +2,7 @@
 #include "commands.h"
 
 #include <algorithm>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +14,7 @@
 #include "apps/usbdrive/usbdriveapp.h"
 #include "services/network/network.h"
 #include "system/appmanager.h"
+#include "system/factoryreset.h"
 #include "system/ui.h"
 #include "system/lua/runtime.h"
 #include "system/screen.h"
@@ -112,20 +114,39 @@ void cmdHelp(Shell& sh, const Args&);
 void cmdLs(Shell& sh, const Args& a) {
     const Opts o = parse(a);
     const std::string p = sh.resolve(o.rest.empty() ? "." : o.rest[0]);
-    if (isRoot(p)) {
-        for (const char* r : {fs::FLASH, fs::SD})
-            if (fs::mounted(r))
-                sh.o().printf("%s/\n", r + 1);
-        return;
-    }
     std::vector<fs::Entry> list;
-    if (!fs::list(p, list)) {
+    if (isRoot(p)) {
+        for (const std::string& r : fs::roots())
+            if (fs::mounted(r.c_str())) {
+                fs::Entry e;
+                if (fs::stat(r, e))
+                    list.push_back({r.substr(1), e.dir, e.size});
+            }
+    } else if (!fs::list(p, list)) {
         fs::Entry e;
         if (fs::stat(p, e))
             list.push_back(e);
         else
             return sh.o().printf("ls: %s: no such file or directory\n", p.c_str());
     }
+    // Як у Linux: за іменем (без регістру, папки разом з файлами); -S — за розміром (більші першими), -r — навпаки
+    auto lessName = [](const fs::Entry& x, const fs::Entry& y) {
+        const size_t n = std::min(x.name.size(), y.name.size());
+        for (size_t i = 0; i < n; i++) {
+            const int cx = tolower(uint8_t(x.name[i])), cy = tolower(uint8_t(y.name[i]));
+            if (cx != cy)
+                return cx < cy;
+        }
+        return x.name.size() < y.name.size();
+    };
+    if (has(o, 'S'))
+        std::stable_sort(list.begin(), list.end(), [&](const fs::Entry& x, const fs::Entry& y) {
+            return x.size != y.size ? x.size > y.size : lessName(x, y);
+        });
+    else
+        std::stable_sort(list.begin(), list.end(), lessName);
+    if (has(o, 'r'))
+        std::reverse(list.begin(), list.end());
     for (auto& e : list) {
         if (has(o, 'l'))
             sh.o().printf("%c %10s  %s%s\n", e.dir ? 'd' : '-', e.dir ? "" : fs::formatSize(e.size).c_str(), e.name.c_str(), e.dir ? "/" : "");
@@ -312,6 +333,112 @@ void cmdDf(Shell& sh, const Args&) {
         sh.o().printf(
             "%-8s %10s %10s %10s %3u%%\n", r, fs::formatSize(i.total).c_str(), fs::formatSize(i.used).c_str(), fs::formatSize(i.total - i.used).c_str(), unsigned(i.total ? i.used * 100 / i.total : 0)
         );
+    }
+}
+
+// mount                          — що змонтовано
+// mount /sd                      — змонтувати SD (вставили картку пізніше)
+// mount [--bind] [-r] [-o bind,ro] SRC DST — bind: папка чи файл з /flash або /sd -> будь-який шлях (у /etc/fstab)
+void cmdMount(Shell& sh, const Args& a) {
+    if (a.size() == 1) {
+        if (fs::mounted(fs::FLASH))
+            sh.o().printf("flash on /flash type littlefs (rw)\n");
+        if (fs::mounted(fs::SD))
+            sh.o().printf("sd on /sd type vfat (rw)\n");
+        for (const fs::Mount& m : fs::mounts())
+            sh.o().printf("%s on %s type bind (%s)%s\n", m.source.c_str(), m.target.c_str(), m.readOnly ? "ro" : "rw",
+                          fs::mounted(m.target.c_str()) ? "" : " unavailable");
+        return;
+    }
+    bool ro = false;
+    Args pos;
+    for (size_t i = 1; i < a.size(); i++) {
+        const std::string& x = a[i];
+        if (x == "--bind" || x == "-B" || x == "--rbind")
+            continue;
+        if (x == "-r" || x == "--read-only") {
+            ro = true;
+        } else if (x == "-w" || x == "--rw") {
+            ro = false;
+        } else if (x == "-o" && i + 1 < a.size()) {
+            const std::string o = "," + a[++i] + ",";
+            if (o.find(",ro,") != std::string::npos)
+                ro = true;
+            if (o.find(",rw,") != std::string::npos)
+                ro = false;
+        } else if (!x.empty() && x[0] == '-') {
+            return sh.o().printf("mount: unknown option %s\n", x.c_str());
+        } else {
+            pos.push_back(x);
+        }
+    }
+    if (pos.size() == 1 && sh.resolve(pos[0]) == fs::SD) {
+        if (!fs::mountSd())
+            sh.o().printf("mount: no SD card\n");
+        return;
+    }
+    if (pos.size() != 2)
+        return sh.o().printf("usage: mount | mount /sd | mount [--bind] [-r|-o ro] SRC DST\n");
+    std::string err;
+    if (!fs::bind(sh.resolve(pos[0]), sh.resolve(pos[1]), ro, &err))
+        sh.o().printf("mount: %s\n", err.c_str());
+}
+
+// umount /sd | umount DST (прибрати bind; /home повертається на /sd/home)
+void cmdUmount(Shell& sh, const Args& a) {
+    if (!need(sh, a, 1))
+        return;
+    const std::string p = sh.resolve(a[1]);
+    if (p == fs::SD) {
+        if (fs::volumeOf(sh.cwd) == fs::SD) // cwd на картці (зокрема /home на SD)
+            sh.cwd = "/";
+        fs::unmountSd();
+    } else if (p == fs::ETC) {
+        sh.o().printf("umount: /etc: built in (/sd/etc, without SD /flash/etc)\n");
+    } else if (fs::isMountPoint(p)) {
+        if (sh.cwd == p || sh.cwd.compare(0, p.size() + 1, p + "/") == 0)
+            sh.cwd = "/";
+        if (!fs::unbind(p))
+            sh.o().printf("umount: %s: can't write /etc/fstab\n", a[1].c_str());
+    } else {
+        sh.o().printf("umount: %s: not mounted\n", a[1].c_str());
+    }
+}
+
+// prefs — налаштування (NVS): list [NS] | get NS KEY | set NS KEY VALUE | rm NS [KEY] | reset [--keep-wifi]
+void cmdPrefs(Shell& sh, const Args& a) {
+    namespace prefs = nilka::prefs;
+    const std::string op = a.size() > 1 ? a[1] : "list";
+    if (op == "list" || op == "ls") {
+        for (const prefs::Item& i : prefs::list(a.size() > 2 ? a[2].c_str() : nullptr)) {
+            // Паролі (wifi p<хеш>, telnet/ftp pass) — сховані; prefs get показує
+            const bool secret = i.key == "pass" || (i.ns == "wifi" && i.key.size() > 1 && i.key[0] == 'p' && isxdigit(uint8_t(i.key[1])));
+            sh.o().printf("%s %s = %s\n", i.ns.c_str(), i.key.c_str(), secret ? "******" : i.value.c_str());
+        }
+    } else if (op == "get" && a.size() == 4) {
+        if (!prefs::has(a[2].c_str(), a[3].c_str()))
+            sh.o().printf("prefs: %s %s: not set\n", a[2].c_str(), a[3].c_str());
+        else
+            sh.o().printf("%s\n", prefs::getString(a[2].c_str(), a[3].c_str()).c_str());
+    } else if (op == "set" && a.size() >= 5) {
+        if (a[2].size() > 15 || a[3].size() > 15) {
+            sh.o().print("prefs: namespace and key - up to 15 chars\n");
+            return;
+        }
+        std::string v = a[4];
+        for (size_t i = 5; i < a.size(); i++)
+            v += " " + a[i];
+        if (!prefs::putString(a[2].c_str(), a[3].c_str(), v))
+            sh.o().print("prefs: can't write\n");
+    } else if (op == "rm" && (a.size() == 3 || a.size() == 4)) {
+        const bool ok = a.size() == 4 ? prefs::remove(a[2].c_str(), a[3].c_str()) : prefs::clear(a[2].c_str());
+        if (!ok)
+            sh.o().print("prefs: nothing removed\n");
+    } else if (op == "reset" && (a.size() == 2 || (a.size() == 3 && a[2] == "--keep-wifi"))) {
+        sys::factoryReset(a.size() == 3);
+        sh.o().print("settings reset; reboot to apply\n");
+    } else {
+        sh.o().print("usage: prefs [list [NS]] | get NS KEY | set NS KEY VALUE | rm NS [KEY] | reset [--keep-wifi]\n");
     }
 }
 
@@ -617,7 +744,7 @@ void cmdExit(Shell& sh, const Args&) {
 const Command COMMANDS[] = {
     {"help", "help", cmdHelp},
     {"busybox", "busybox", cmdHelp},
-    {"ls", "ls [-l] [path]", cmdLs},
+    {"ls", "ls [-lSr] [path]", cmdLs},
     {"cd", "cd [dir]", cmdCd},
     {"pwd", "pwd", cmdPwd},
     {"cat", "cat FILE...", cmdCat},
@@ -632,6 +759,9 @@ const Command COMMANDS[] = {
     {"mv", "mv FROM TO", cmdMv},
     {"cp", "cp FROM TO", cmdCp},
     {"df", "df", cmdDf},
+    {"mount", "mount [/sd | [--bind] [-r] SRC DST]", cmdMount},
+    {"umount", "umount /sd | DST", cmdUmount},
+    {"prefs", "prefs [list [NS]] | get NS KEY | set NS KEY VAL | rm NS [KEY] | reset [--keep-wifi]", cmdPrefs},
     {"free", "free", cmdFree},
     {"ps", "ps", cmdPs},
     {"uptime", "uptime", cmdUptime},

@@ -3,6 +3,8 @@
 #include <ctype.h>
 #include <string.h>
 
+#include "apps/textviewer/textviewer.h"
+#include "apps/videoplayer/videoplayer.h"
 #include "apps/imageviewer/imageviewer.h"
 #include "apps/luarunner/luarunner.h"
 #include "apps/madplayer/madplayer.h"
@@ -12,6 +14,7 @@
 #include "system/dialogs/textinput.h"
 #include "system/imagecodec.h"
 #include "system/menuapp.h"
+#include "system/notify.h"
 #include "system/ui.h"
 #include "system/i18n.h"
 
@@ -70,6 +73,15 @@ protected:
                 ui::post([this, p] {
                     close();
                     ui::AppManager::open(new LuaRunnerApp(p));
+                });
+            });
+        }
+        if (!e.dir && TextViewerApp::isTextFile(path)) {
+            menu->add(LV_SYMBOL_FILE, ui::tr("View"), [this] {
+                const std::string p = path;
+                ui::post([this, p] {
+                    close();
+                    ui::AppManager::open(new TextViewerApp(p));
                 });
             });
         }
@@ -146,45 +158,51 @@ void FileManagerApp::reload() {
 
 void FileManagerApp::buildRoot() {
     menu->setTitle(ui::tr("Files"));
-    struct Root {
-        const char* icon;
-        const char* name;
-        const char* path;
-    };
-    static const Root roots[] = {{LV_SYMBOL_DRIVE, "Flash", fs::FLASH}, {LV_SYMBOL_SD_CARD, "SD card", fs::SD}};
-    for (const Root& r : roots) {
-        std::string text = ui::tr(r.name);
-        if (!fs::mounted(r.path))
+    // Як у ФС (ls /): home/, sd/, flash/, etc/ і інші bind-цілі в корені; «/» в кінці — папка (як ls -F)
+    for (const std::string& p : fs::roots()) {
+        fs::Entry st;
+        const bool ok = fs::mounted(p.c_str()) && fs::stat(p, st);
+        const bool dir = !ok || st.dir;
+        std::string text = p.substr(1) + (dir ? "/" : "");
+        if (!ok)
             text += std::string("\t") + ui::tr("none");
-        const char* p = r.path;
-        menu->add(r.icon, text.c_str(), [this, p] {
-            if (!fs::mounted(p) && !(strcmp(p, fs::SD) == 0 && fs::mountSd())) {
+        const char* icon = p == fs::HOME ? LV_SYMBOL_HOME : p == fs::SD ? LV_SYMBOL_SD_CARD : p == fs::FLASH ? LV_SYMBOL_DRIVE
+                         : dir ? LV_SYMBOL_DIRECTORY : LV_SYMBOL_FILE;
+        menu->add(icon, text.c_str(), [this, p, dir] {
+            if (!fs::mounted(p.c_str()) && !(p == fs::SD && fs::mountSd())) {
                 ui::post([this] {
                     reload(); // ще раз не вийшло — лишаємо "none"
                 });
                 return;
             }
-            ui::AppManager::open(new FileManagerApp(p));
+            if (dir)
+                ui::AppManager::open(new FileManagerApp(p));
+            else
+                ui::notify(fs::real(p));
         });
     }
 }
 
 // Властивості тому (Flash / SD): обсяг, зайнято, вільно; для SD — ще «USB drive» (SD як флешка для ПК)
 void FileManagerApp::openVolumeInfo(int i) {
-    static const char* const paths[] = {fs::FLASH, fs::SD};
-    static const char* const names[] = {"Flash", "SD card"};
-    if (i < 0 || i > 1)
+    const std::vector<std::string> roots = fs::roots();
+    if (i < 0 || i >= int(roots.size()))
         return;
-    auto* app = new ui::MenuApp(ui::tr(names[i]));
+    const std::string path = roots[size_t(i)];
+    const char* vol = fs::volumeOf(path);
+    auto* app = new ui::MenuApp(path);
+    for (const fs::Mount& m : fs::mounts())
+        if (m.target == path) // bind: куди вказує, ro
+            app->add(LV_SYMBOL_DIRECTORY, m.readOnly ? m.source + "\tro" : m.source);
     fs::Info inf;
-    if (fs::info(paths[i], inf)) {
+    if (vol && fs::info(vol, inf)) {
         app->add(LV_SYMBOL_DRIVE, std::string(ui::tr("Total")) + "\t" + fs::formatSize(inf.total));
         app->add(LV_SYMBOL_FILE, std::string(ui::tr("Used")) + "\t" + fs::formatSize(inf.used));
         app->add(LV_SYMBOL_OK, std::string(ui::tr("Free")) + "\t" + fs::formatSize(inf.total - inf.used));
     } else {
-        app->add(LV_SYMBOL_WARNING, ui::tr(fs::mounted(paths[i]) ? "No info" : "Not mounted"));
+        app->add(LV_SYMBOL_WARNING, ui::tr(fs::mounted(path.c_str()) ? "No info" : "Not mounted"));
     }
-    if (paths[i] == fs::SD && nilka::usbdrive::available())
+    if (path == fs::SD && nilka::usbdrive::available())
         app->add(LV_SYMBOL_USB, ui::tr("USB drive"), [] {
             ui::AppManager::open(new UsbDriveApp());
         });
@@ -192,15 +210,15 @@ void FileManagerApp::openVolumeInfo(int i) {
 }
 
 void FileManagerApp::buildDir() {
-    const std::string name = path == fs::FLASH ? std::string("Flash") : path == fs::SD ? std::string(ui::tr("SD card")) : fs::basename(path);
-    menu->setTitle(name.c_str());
+    menu->setTitle(path.c_str()); // повний шлях, як у консолі
     if (!fs::list(path, entries)) {
         entries.clear();
         menu->add(LV_SYMBOL_WARNING, ui::tr("Can't open"));
         return;
     }
     for (int i = 0; i < int(entries.size()); i++) {
-        menu->add(iconFor(entries[i]), entries[i].name.c_str(), [this, i] {
+        const std::string text = entries[i].dir ? entries[i].name + "/" : entries[i].name;
+        menu->add(iconFor(entries[i]), text.c_str(), [this, i] {
             openEntry(i, false);
         });
     }
@@ -214,21 +232,27 @@ void FileManagerApp::buildDir() {
 }
 
 // Плеєр / переглядач зі списком сусідніх файлів того ж роду (гортати в папці)
-void FileManagerApp::openMedia(int i, bool image) {
+// Список сусідніх файлів того ж роду (гортання в переглядачах): kind 0 — аудіо, 1 — зображення, 2 — відео
+void FileManagerApp::openMedia(int i, int kind) {
     std::vector<std::string> files;
     int index = 0;
     for (int k = 0; k < int(entries.size()); k++) {
         if (entries[k].dir)
             continue;
         const std::string p = fs::join(path, entries[k].name);
-        if (image ? !ui::image::isImagePath(p) : !nilka::audio::isAudioPath(p))
+        const bool match = kind == 1   ? ui::image::isImagePath(p) || ui::image::isGifPath(p)
+                           : kind == 2 ? ui::image::isVideoPath(p)
+                                       : nilka::audio::isAudioPath(p);
+        if (!match)
             continue;
         if (k == i)
             index = int(files.size());
         files.push_back(p);
     }
-    if (image)
+    if (kind == 1)
         ui::AppManager::open(new ImageViewerApp(std::move(files), index));
+    else if (kind == 2)
+        ui::AppManager::open(new VideoPlayerApp(std::move(files), index));
     else
         ui::AppManager::open(new MadPlayerApp(std::move(files), index));
 }
@@ -242,9 +266,13 @@ void FileManagerApp::openEntry(int i, bool details) {
     else if (!details && isLua(entries[i].name))
         ui::AppManager::open(new LuaRunnerApp(p));
     else if (!details && nilka::audio::isAudioPath(p))
-        openMedia(i, false);
-    else if (!details && ui::image::isImagePath(p))
-        openMedia(i, true);
+        openMedia(i, 0);
+    else if (!details && (ui::image::isImagePath(p) || ui::image::isGifPath(p)))
+        openMedia(i, 1);
+    else if (!details && ui::image::isVideoPath(p))
+        openMedia(i, 2);
+    else if (!details && TextViewerApp::isTextFile(p))
+        ui::AppManager::open(new TextViewerApp(p));
     else
         ui::AppManager::open(new DetailsApp(p));
 }

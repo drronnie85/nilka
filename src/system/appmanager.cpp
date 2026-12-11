@@ -4,6 +4,7 @@
 
 #include "statusbar.h"
 #include "ui.h"
+#include "system/wallpaper.h"
 
 namespace ui {
 
@@ -40,6 +41,27 @@ void onScreenDeleted(lv_event_t* e) {
 
 } // namespace
 
+// Зі шпалерами екрани прозорі: «наїзд» показав би одне меню крізь інше. Тоді — зсув: екрани йдуть поруч,
+// шпалери (нижній шар) стоять і малюються раз на кадр.
+lv_screen_load_anim_t moveAnim(lv_screen_load_anim_t a) {
+    switch (a) {
+    case LV_SCR_LOAD_ANIM_OVER_TOP:
+    case LV_SCR_LOAD_ANIM_OUT_TOP:
+        return LV_SCR_LOAD_ANIM_MOVE_TOP;
+    case LV_SCR_LOAD_ANIM_OVER_BOTTOM:
+    case LV_SCR_LOAD_ANIM_OUT_BOTTOM:
+        return LV_SCR_LOAD_ANIM_MOVE_BOTTOM;
+    case LV_SCR_LOAD_ANIM_OVER_LEFT:
+    case LV_SCR_LOAD_ANIM_OUT_LEFT:
+        return LV_SCR_LOAD_ANIM_MOVE_LEFT;
+    case LV_SCR_LOAD_ANIM_OVER_RIGHT:
+    case LV_SCR_LOAD_ANIM_OUT_RIGHT:
+        return LV_SCR_LOAD_ANIM_MOVE_RIGHT;
+    default:
+        return a;
+    }
+}
+
 struct AppAccess {
     // Вміст — у safe-зоні; прямокутний екран: смужка статусбару зверху (pad_top зсуває і дочірні з lv_pct)
     static void layout(App* app) {
@@ -59,6 +81,8 @@ struct AppAccess {
         app->body = lv_obj_create(app->scr);
         lv_obj_remove_style_all(app->body);
         layout(app);
+        if (!app->fullscreen)
+            wallpaper::attach(app->scr); // шпалери — найнижчий шар кожного звичайного екрана
         lv_obj_remove_flag(app->body, LV_OBJ_FLAG_SCROLLABLE);
 
         app->grp = lv_group_create();
@@ -74,7 +98,7 @@ struct AppAccess {
     static void show(App* app, lv_screen_load_anim_t anim, bool deletePrev) {
         lv_indev_set_group(encoderIndev(), app->grp);
         statusbar::setVisible(!app->fullscreen);
-        lv_screen_load_anim(app->scr, anim, ANIM_MS, 0, deletePrev);
+        lv_screen_load_anim(app->scr, wallpaper::active() ? moveAnim(anim) : anim, ANIM_MS, 0, deletePrev);
         app->onShow();
     }
 

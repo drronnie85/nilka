@@ -155,12 +155,19 @@ void setPackagePath(lua_State* L) {
     lua_pop(L, 1);
 }
 
+std::function<std::vector<std::string>()>& serviceList() {
+    static std::function<std::vector<std::string>()> f;
+    return f;
+}
+
 char PRELUDE_KEY; // реєстр: таблиця службових функцій з PRELUDE
 
 // Службова частина на Lua: таблиця nilka (цикл init/update/draw) і збережуваний state.
 // Повертає {load_state, save_state, loop} для runFile.
 const char PRELUDE[] = R"lua(
 nilka = {fps = 30, fullscreen = false}
+-- Як у Keira: service.name (ім'я скрипта), service.interval (с між update; замість nilka.fps), service.list()
+service = {name = ""}
 
 -- Серіалізація state: рядки, числа, булеві, вкладені таблиці (без циклів); решта пропускається
 local function ser(v, out, depth, seen)
@@ -246,11 +253,22 @@ read_state = function(path)
   return nil
 end
 
--- Як у Keira: немає файлу стану — state = nil (скрипт пише state = state or {...}); зберігається, якщо став таблицею
-local function load_state(path)
+-- Як у Keira: немає файлу стану — state = nil (скрипт пише state = state or {...}); зберігається, якщо став таблицею.
+-- old — де стан лежав раніше (поруч зі скриптом): читається, поки нового файлу ще немає
+local function load_state(path, old)
   statePath = path
-  local t = read_state(path)
+  local t = read_state(path) or (old and read_state(old))
   state = t and setmetatable(t, {__index = methods()}) or nil
+  -- state = state or {...}: нова таблиця теж отримує save/load/reset (глобальний state ще порожній — спрацює __newindex)
+  local mt = getmetatable(_G) or {}
+  local prev = mt.__newindex
+  mt.__newindex = function(g, k, v)
+    if k == "state" and type(v) == "table" and getmetatable(v) == nil then
+      setmetatable(v, {__index = methods()})
+    end
+    if prev then prev(g, k, v) else rawset(g, k, v) end
+  end
+  setmetatable(_G, mt)
 end
 
 local function loop()
@@ -266,7 +284,7 @@ local function loop()
       nilka.draw()
       display.render()
     end
-    local frame = 1000 // math.max(1, nilka.fps or 30)
+    local frame = service.interval and math.floor(service.interval * 1000) or 1000 // math.max(1, nilka.fps or 30)
     local spent = sys.millis() - now
     sys.sleep(spent < frame and frame - spent or 0)
   end
@@ -276,16 +294,40 @@ return {load_state = load_state, save_state = save_state, loop = loop}
 )lua";
 
 // Викликати службову функцію з PRELUDE (через call: помилки друкуються)
-bool callPrelude(lua_State* L, const char* name, const std::string* arg = nullptr) {
+bool callPrelude(lua_State* L, const char* name, const std::string* arg = nullptr, const std::string* arg2 = nullptr) {
     lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
     lua_getfield(L, -1, name);
     lua_remove(L, -2);
-    if (arg)
-        lua_pushlstring(L, arg->data(), arg->size());
-    return call(L, arg ? 1 : 0, 0);
+    int n = 0;
+    for (const std::string* a : {arg, arg2})
+        if (a) {
+            lua_pushlstring(L, a->data(), a->size());
+            n++;
+        }
+    return call(L, n, 0);
+}
+
+// Стан скрипта: /home/state/<шлях скрипта без розширення>.state ("/flash/lua/bounce.lua" ->
+// "/home/state/flash/lua/bounce.state") — переживає перезапис flash. /home недоступна — поруч зі скриптом.
+std::string statePathFor(const std::string& script, std::string& old) {
+    const size_t dot = script.rfind('.');
+    const size_t slash = script.rfind('/');
+    const std::string base = dot != std::string::npos && (slash == std::string::npos || dot > slash) ? script.substr(0, dot) : script;
+    old = base + ".state";
+    if (!nilka::fs::mounted(nilka::fs::HOME))
+        return old;
+    const std::string p = std::string(nilka::fs::HOME) + "/state" + base + ".state";
+    // Папки по дорозі
+    for (size_t i = strlen(nilka::fs::HOME) + 1; (i = p.find('/', i)) != std::string::npos; i++)
+        nilka::fs::mkdir(p.substr(0, i));
+    return p;
 }
 
 } // namespace
+
+void setServiceList(std::function<std::vector<std::string>()> fn) {
+    serviceList() = std::move(fn);
+}
 
 Context* context(lua_State* L) {
     return *static_cast<Context**>(lua_getextraspace(L));
@@ -329,6 +371,21 @@ lua_State* open(Context* ctx) {
         return nullptr;
     }
     lua_rawsetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
+    // service.list() — імена запущених фонових скриптів (autorun)
+    lua_getglobal(L, "service");
+    lua_pushcfunction(L, [](lua_State* L) -> int {
+        lua_newtable(L);
+        if (serviceList()) {
+            int i = 1;
+            for (const std::string& n : serviceList()()) {
+                lua_pushlstring(L, n.data(), n.size());
+                lua_rawseti(L, -2, i++);
+            }
+        }
+        return 1;
+    });
+    lua_setfield(L, -2, "list");
+    lua_pop(L, 1);
     openKeira(L); // після прелюдії: lilka = nilka
     lua_sethook(L, hook, LUA_MASKCOUNT, 1000);
     return L;
@@ -348,7 +405,7 @@ std::string resolve(lua_State* L, const char* path) {
         const size_t n = strlen(root);
         return p.compare(0, n, root) == 0 && (p.size() == n || p[n] == '/');
     };
-    if (p != "/" && !under("/flash") && !under("/sd"))
+    if (p != "/" && !under("/flash") && !under("/sd") && !under("/home"))
         p = "/sd" + p;
     return p;
 }
@@ -383,11 +440,24 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
     }
     lua_setglobal(L, "arg");
 
-    // state: foo.lua -> foo.state поруч
-    const size_t dot = path.rfind('.');
-    const size_t slash = path.rfind('/');
-    const std::string statePath = (dot != std::string::npos && (slash == std::string::npos || dot > slash) ? path.substr(0, dot) : path) + ".state";
-    callPrelude(L, "load_state", &statePath);
+    // service.name — ім'я файлу без розширення
+    {
+        std::string name = nilka::fs::basename(path);
+        const size_t dot = name.rfind('.');
+        if (dot != std::string::npos && dot > 0)
+            name.resize(dot);
+        if (lua_getglobal(L, "service") == LUA_TTABLE) {
+            lua_pushlstring(L, name.data(), name.size());
+            lua_setfield(L, -2, "name");
+        }
+        lua_pop(L, 1);
+    }
+    std::string oldState;
+    const std::string statePath = statePathFor(path, oldState);
+    if (statePath == oldState)
+        callPrelude(L, "load_state", &statePath);
+    else
+        callPrelude(L, "load_state", &statePath, &oldState);
 
     const std::string native = nilka::fs::native(path);
     bool ok = report(L, luaL_loadfile(L, native.c_str()));

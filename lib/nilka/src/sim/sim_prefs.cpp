@@ -89,6 +89,29 @@ bool putString(const char* ns, const char* key, const std::string& value) {
     return true;
 }
 
+std::vector<Item> list(const char* ns) {
+    std::lock_guard<std::mutex> l(mtx);
+    load();
+    std::vector<Item> items;
+    for (auto& kv : data) {
+        const size_t t = kv.first.find('\t');
+        Item i{kv.first.substr(0, t), kv.first.substr(t + 1), kv.second};
+        if (!ns || i.ns == ns)
+            items.push_back(i);
+    }
+    return items;
+}
+
+bool clear(const char* ns) {
+    std::lock_guard<std::mutex> l(mtx);
+    load();
+    const std::string pre = std::string(ns) + '\t';
+    for (auto it = data.begin(); it != data.end();)
+        it = it->first.compare(0, pre.size(), pre) == 0 ? data.erase(it) : std::next(it);
+    save();
+    return true;
+}
+
 bool has(const char* ns, const char* key) {
     std::lock_guard<std::mutex> l(mtx);
     load();

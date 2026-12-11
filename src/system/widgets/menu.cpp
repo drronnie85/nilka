@@ -15,6 +15,7 @@ constexpr int DRAG_THRESHOLD = 8; // px: менше — це тап, а не п�
 constexpr int VISIBLE_RANGE = 2; // скільки сусідів з кожного боку видно в каруселі
 
 const lv_color_t COLOR_ITEM_BG = lv_color_hex(0x1E2228);
+constexpr lv_opa_t ITEM_BG_OPA = 190; // напівпрозорі підкладки — крізь них видно шпалери
 const lv_color_t COLOR_INDICATOR_BG = lv_color_hex(0x2A3038);
 
 int32_t textWidth(lv_obj_t* obj, const char* txt) {
@@ -149,7 +150,7 @@ void Menu::setBack(Callback onBack) {
         marquee++; // індекси зсунулись
     lv_obj_t* o = createItem(items[0]);
     if (round) {
-        lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_opa(o, ITEM_BG_OPA, 0);
         lv_obj_set_style_bg_color(o, COLOR_ITEM_BG, 0);
         lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_pad_hor(o, 22, 0);
@@ -215,7 +216,7 @@ void Menu::layoutRound() {
         const lv_opa_t a = lv_opa_t(opa < 0 ? 0 : opa);
         lv_obj_set_style_text_opa(o, a, 0);
         if (hasBack && i == 0)
-            lv_obj_set_style_bg_opa(o, a, 0); // кружечок «назад»
+            lv_obj_set_style_bg_opa(o, lv_opa_t(a * ITEM_BG_OPA / 255), 0); // кружечок «назад»
     }
 
     if (items.size() > 1) {
@@ -304,7 +305,7 @@ void Menu::createItemRect(Item& it) {
     lv_obj_set_style_pad_ver(it.obj, 10, 0);
     lv_obj_set_style_pad_hor(it.obj, 12, 0);
     lv_obj_set_style_radius(it.obj, 8, 0);
-    lv_obj_set_style_bg_opa(it.obj, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(it.obj, ITEM_BG_OPA, 0);
     lv_obj_set_style_bg_color(it.obj, COLOR_ITEM_BG, 0);
     lv_obj_set_flex_flow(it.obj, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(it.obj, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -505,6 +506,23 @@ void Menu::activate(int index) {
 bool Menu::handle(const nilka::Event& e) {
     if (e.type == nilka::EventType::Gesture)
         return false; // тач — через LVGL-події самого меню
+    // ↑↓ — на рядок, ←→ — на сторінку (прямокутний — скільки пунктів видно, круглий — 5)
+    if ((e.type == nilka::EventType::KeyDown || e.type == nilka::EventType::KeyRepeat) &&
+        (e.key == nilka::Key::Left || e.key == nilka::Key::Right) && !items.empty()) {
+        int page = 5;
+        if (!round && list) {
+            lv_obj_update_layout(list);
+            const int32_t ih = lv_obj_get_height(items[0].obj) + lv_obj_get_style_pad_row(list, 0);
+            if (ih > 0)
+                page = LV_MAX(1, int(lv_obj_get_content_height(list) / ih));
+        }
+        const int last = int(items.size()) - 1;
+        if (e.key == nilka::Key::Right)
+            selectAt(sel == last ? last : LV_MIN(last, sel + page));
+        else
+            selectAt(LV_MAX(0, sel - page));
+        return true;
+    }
     switch (e.action) {
         case nilka::Action::Next:
             selectAt(sel + e.count());

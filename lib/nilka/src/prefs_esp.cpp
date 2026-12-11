@@ -2,6 +2,7 @@
 #include "prefs.h"
 
 #include <Preferences.h>
+#include <nvs.h>
 #include <stdlib.h>
 
 #include "os.h"
@@ -61,6 +62,38 @@ int getInt(const char* ns, const char* key, int def) {
 
 bool putInt(const char* ns, const char* key, int value) {
     return putString(ns, key, std::to_string(value));
+}
+
+std::vector<Item> list(const char* ns) {
+    std::vector<Item> items;
+    std::vector<Item> found;
+    {
+        mtx().lock();
+        nvs_iterator_t it = nullptr;
+        esp_err_t r = nvs_entry_find("nvs", ns, NVS_TYPE_ANY, &it);
+        while (r == ESP_OK) {
+            nvs_entry_info_t info;
+            nvs_entry_info(it, &info);
+            Item i{info.namespace_name, info.key, ""};
+            if (info.type != NVS_TYPE_STR)
+                i.value = "<binary>";
+            found.push_back(i);
+            r = nvs_entry_next(&it);
+        }
+        nvs_release_iterator(it);
+        mtx().unlock();
+    }
+    for (Item& i : found) {
+        if (i.value.empty())
+            i.value = getString(i.ns.c_str(), i.key.c_str(), "");
+        items.push_back(i);
+    }
+    return items;
+}
+
+bool clear(const char* ns) {
+    Session s(ns, false);
+    return s.ok && s.p.clear();
 }
 
 } // namespace prefs

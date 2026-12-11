@@ -63,11 +63,15 @@ bool under(const std::string& p, const char* root) {
 
 // Шлях на змонтованому томі (не сам віртуальний корінь)
 bool onVolume(const std::string& p) {
-    return (under(p, fs::FLASH) && fs::mounted(fs::FLASH)) || (under(p, fs::SD) && fs::mounted(fs::SD));
+    const char* v = fs::volumeOf(p); // через bind (/home, /etc...) — том джерела
+    return v && fs::mounted(v);
 }
 
 bool isVolumeRoot(const std::string& p) {
-    return p == fs::FLASH || p == fs::SD;
+    for (const std::string& r : fs::roots())
+        if (p == r)
+            return true;
+    return false;
 }
 
 bool isDir(const std::string& p) {
@@ -75,8 +79,6 @@ bool isDir(const std::string& p) {
         return true;
     if (!onVolume(p))
         return false;
-    if (isVolumeRoot(p))
-        return true;
     fs::Entry e;
     return fs::stat(p, e) && e.dir;
 }
@@ -224,9 +226,11 @@ private:
     bool entries(const std::string& dir, std::vector<fs::Entry>& out) {
         out.clear();
         if (dir == "/") {
-            for (const char* root : {fs::FLASH, fs::SD})
-                if (fs::mounted(root))
-                    out.push_back({root + 1, true, 0});
+            for (const std::string& r : fs::roots()) {
+                fs::Entry e;
+                if (fs::mounted(r.c_str()) && fs::stat(r, e))
+                    out.push_back({r.substr(1), e.dir, e.size});
+            }
             return true;
         }
         return onVolume(dir) && fs::list(dir, out);
@@ -489,7 +493,8 @@ private:
         } else if (cmd == "RNTO") {
             const std::string p = resolve(arg);
             // Між томами (flash <-> sd) rename не вміє
-            const bool sameVolume = (under(p, fs::FLASH) && under(renameFrom, fs::FLASH)) || (under(p, fs::SD) && under(renameFrom, fs::SD));
+            const char* va = fs::volumeOf(p);
+            const bool sameVolume = va && va == fs::volumeOf(renameFrom);
             if (!renameFrom.empty() && sameVolume && !isVolumeRoot(p) && fs::rename(renameFrom, p))
                 reply(250, "Renamed");
             else

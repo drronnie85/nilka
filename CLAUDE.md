@@ -285,6 +285,35 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Lua display: `fill_rect/rect(..., radius, opa)`, `arc(..., width, opa, rounded)`, `text_arc(str, cx, cy, r, angle, color, size)` —
   літери через `lv_draw_letter` з rotation (піввисоти великої літери — зсув базової лінії, щоб рядок був по центру r).
 
+- Bind-монтування (`fs::bind/unbind/mounts/roots/isMountPoint/readOnly`, filesystem.cpp): будь-яка папка/файл з /flash чи /sd ->
+  будь-який шлях, опційно ro (fs::open з w/a/+, remove, mkdir, rename відмовляють; Lua io.open — ні, бо native()). Таблиця —
+  `/etc/fstab` ("SRC DST none bind[,ro]"); `/etc` — вбудований bind на `/sd/etc` (без картки `/flash/etc`, таблиця перечитується
+  при зміні стану SD); старий `/flash/etc/fstab` — запасне читання. `real()` — найглибша ціль; `list()` додає цілі, що лежать у
+  папці (`addMountPoints`); корені (`fs::roots()`: home, sd, flash, потім цілі в корені — etc, mnt...) — у shell ls, Files, pickFile,
+  FTP. `/home` (`fs::HOME`) є завжди (за замовч. `/sd/home`), `setHome` = bind. Shell `mount [-r|-o bind,ro] SRC DST`, `umount DST`.
+- `apps/textviewer` — текстові файли (до 64 КБ; `isTextFile` — без NUL, мало керівних), Files відкриває невідоме, якщо текст.
+- `services/autorun` — папка `/home/autorun`: `*.lua` і посилання `NAME.link` (текст — шлях цілі), таски 24 КБ при старті.
+  UI: `apps/autorunconfig` (Settings -> Автозапуск: «Додати» через pickFile, Action::Menu — прибрати з ask).
+- `ui::pickFile/pickFolder` (`system/dialogs/filepicker.*`): одне вікно, корінь /home /sd /flash, папки з "/", фільтр розширень;
+  колбек через post після close. Lua `ui.pick_file/pick_folder`. Settings -> Домашня папка — pickFolder.
+- Файли й pickFile: корені `home/ sd/ flash/`, папки з "/" (як ls -F), заголовок — повний шлях; fs::list — папки першими, за
+  іменем без регістру; shell ls — усе разом за іменем (-S розмір, -r навпаки).
+- Lua `service` (Keira): name, interval (замість fps у циклі прелюдії), list() (`luart::setServiceList`, дає autorun).
+  `state = state or {}` — метатаблиця _G.__newindex чіпляє save/load/reset до нової таблиці.
+- `nilka::prefs::list(ns)/clear(ns)` (ESP — nvs_entry_find; всі наші значення — рядки). shell `prefs list/get/set/rm/reset`.
+  `sys::factoryReset(keepWifi)` (`system/factoryreset.*`): наші простори prefs (не з '.', не phy/misc; keepWifi — без "wifi"),
+  /etc/fstab, /home/autorun. Settings -> Скидання налаштувань -> ask -> reboot.
+- GIF — `LV_USE_GIF`, lv_gif у imageviewer (файл цілком у PSRAM, масштаб під екран). MJPEG — `apps/videoplayer`: таск "video"
+  (core 1, як "lua push") шукає SOI/EOI, `ui::JpegFrameDecoder` (`system/jpegframe.*`: ESP — esp_new_jpeg з ядра, RGB565_BE;
+  sim — TJpgDec), два буфери + `ui::pushFrame`, ~30 к/с, по колу; тап — пауза.
+- `system/wallpaper.*` — шпалери під УСІМА звичайними екранами: ОДИН lv_image на lv_layer_bottom (+ колір шару), звичайні
+  екрани (AppManager::create -> `wallpaper::attach`) прозорі; поки шпалери є, AppManager міняє OVER/OUT-анімації на MOVE
+  (меню не накладаються, шпалери малюються раз на кадр — раніше по картинці на кожен екран лагало). Джерело `src`: декодоване
+  зображення (lv_draw_buf, mapX/mapY під режим), кадр прихованого lv_gif на lv_layer_bottom (таймер 20 мс дивиться
+  `lv_gif_t::last_call` — private header), кадр Lua (`luart::Context::wallpaper` — std::function(void* buf): display.cpp
+  малює в прихований canvas на lv_layer_bottom, після render віддає &frontBuf; nullptr у __gc). prefs "wallpaper":
+  mode/fit/color/image/script. `apps/wallpaperconfig` — пункти за типом, файл через pickFile. Меню: підкладки ITEM_BG_OPA 190.
+
 ## Статус
 - Knob: дисплей, тач, енкодер (1 клац = 1 крок) перевірені на залізі. Жести — не перевірені.
 - AppManager: перевірено в симуляторі на обох профілях (відкриття, Back, фокус, свайп лише від краю).

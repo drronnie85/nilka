@@ -87,6 +87,11 @@ void begin() {
     else
         os::log("[fs] flash: LittleFS mount failed\n");
     mountSd();
+    for (const char* d : {HOME, ETC}) { // уже є — помилка, не страшно
+        const std::string r = real(d);
+        if (volumeOf(r) && mounted(volumeOf(r)))
+            ::mkdir(r.c_str(), 0777);
+    }
 }
 
 bool mountSd() {
@@ -181,6 +186,12 @@ bool sdWrite(const void* buf, uint32_t sector, uint32_t count) {
 }
 
 bool mounted(const char* root) {
+    if (std::string(root) != FLASH && std::string(root) != SD) { // ціль bind — том її джерела
+        if (!isMountPoint(root))
+            return false;
+        const char* v = volumeOf(root);
+        return v && mounted(v);
+    }
     if (std::string(root) == FLASH)
         return flashOk;
     if (std::string(root) == SD)
@@ -204,8 +215,9 @@ bool info(const char* root, Info& out) {
     return true;
 }
 
-bool list(const std::string& dir, std::vector<Entry>& out) {
+bool list(const std::string& dirPath, std::vector<Entry>& out) {
     out.clear();
+    const std::string dir = real(dirPath);
     DIR* d = opendir(dir.c_str());
     if (!d)
         return false;
@@ -223,39 +235,49 @@ bool list(const std::string& dir, std::vector<Entry>& out) {
         out.push_back(std::move(en));
     }
     closedir(d);
+    addMountPoints(dirPath, out);
     sortEntries(out);
     return true;
 }
 
 bool stat(const std::string& path, Entry& out) {
     struct stat st;
-    if (::stat(path.c_str(), &st) != 0)
+    if (::stat(real(path).c_str(), &st) != 0)
         return false;
     out = {basename(path), S_ISDIR(st.st_mode), uint64_t(st.st_size)};
     return true;
 }
 
 FILE* open(const std::string& path, const char* mode) {
-    return fopen(path.c_str(), mode);
+    if (!writable(path, mode))
+        return nullptr; // ro
+    return fopen(real(path).c_str(), mode);
 }
 
 bool remove(const std::string& path) {
+    if (!writable(path) || isMountPoint(path))
+        return false;
     Entry e;
     if (!stat(path, e))
         return false;
-    return (e.dir ? rmdir(path.c_str()) : unlink(path.c_str())) == 0;
+    const std::string p = real(path);
+    return (e.dir ? rmdir(p.c_str()) : unlink(p.c_str())) == 0;
 }
 
 bool mkdir(const std::string& path) {
-    return ::mkdir(path.c_str(), 0777) == 0;
+    if (!writable(path))
+        return false;
+    return ::mkdir(real(path).c_str(), 0777) == 0;
 }
 
 bool rename(const std::string& from, const std::string& to) {
-    return ::rename(from.c_str(), to.c_str()) == 0;
+    if (!writable(from) || !writable(to) || isMountPoint(from))
+        return false;
+    return ::rename(real(from).c_str(), real(to).c_str()) == 0;
 }
 
 std::string native(const std::string& path) {
-    return path;
+    return real(path);
 }
 
 } // namespace fs

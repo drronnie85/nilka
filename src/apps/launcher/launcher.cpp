@@ -5,6 +5,7 @@
 #include "apps/settings/settings.h"
 #include "system/appmanager.h"
 #include "system/i18n.h"
+#include "system/wallpaper.h"
 
 namespace {
 

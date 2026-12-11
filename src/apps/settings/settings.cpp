@@ -9,6 +9,12 @@
 #include "system/i18n.h"
 #include "system/menuapp.h"
 #include "system/ui.h"
+#include "apps/autorunconfig/autorunconfig.h"
+#include "apps/wallpaperconfig/wallpaperconfig.h"
+#include "system/dialogs/filepicker.h"
+#include "system/factoryreset.h"
+#include "system/notify.h"
+#include "system/dialogs/ask.h"
 
 #include <string>
 
@@ -26,17 +32,34 @@ ui::App* makeNetworkMenu() {
 ui::App* makeDisplayMenu() {
     auto* app = new ui::MenuApp(ui::tr("Display"));
     app->add(LV_SYMBOL_LIST, ui::tr("Status bar"), ui::MenuApp::opener<StatusBarConfigApp>());
+    app->add(LV_SYMBOL_IMAGE, ui::tr("Wallpaper"), ui::MenuApp::opener<WallpaperConfigApp>());
     // Поворот: тап — наступні 90°
     auto label = [] {
         return std::string(ui::tr("Rotation")) + "\t" + std::to_string(ui::rotation() * 90) + "\xC2\xB0";
     };
     app->add(LV_SYMBOL_REFRESH, label(), [app, label] {
         ui::setRotation((ui::rotation() + 1) % 4);
-        app->setText(1, label());
+        app->setText(2, label());
     });
     return app;
 }
 ui::App* makeLanguageMenu();
+
+// Скидання: усе або все, крім WiFi -> підтвердження -> перезавантаження
+ui::App* makeResetMenu() {
+    auto* app = new ui::MenuApp(ui::tr("Factory reset"));
+    app->add(nullptr, ui::tr("Settings, wallpaper, mounts, autorun"));
+    for (bool keep : {true, false})
+        app->add(keep ? LV_SYMBOL_WIFI : LV_SYMBOL_TRASH, ui::tr(keep ? "Reset all but WiFi" : "Reset everything"), [keep] {
+            ui::ask(ui::tr("Reset settings and reboot?"), "", [keep](bool yes) {
+                if (!yes)
+                    return;
+                sys::factoryReset(keep);
+                nilka::sys::reboot();
+            }, false);
+        });
+    return app;
+}
 
 // Мова: вибір перебудовує всі екрани новою мовою (лаунчер -> Settings -> Language)
 void chooseLanguage(ui::Lang l) {
@@ -64,7 +87,21 @@ ui::App* makeSettingsApp() {
     app->add(LV_SYMBOL_IMAGE, ui::tr("Display"), ui::MenuApp::opener(makeDisplayMenu));
     if (nilka::audio::available() || nilka::vibro::available())
         app->add(LV_SYMBOL_VOLUME_MAX, ui::tr("Sound"), ui::MenuApp::opener<SoundConfigApp>());
+    app->add(LV_SYMBOL_PLAY, ui::tr("Autorun"), ui::MenuApp::opener<AutorunConfigApp>());
+    // Домашня папка (/home — стан Lua, автозапуск): вибір папки на /sd чи /flash; вміст не переноситься
+    auto homeLabel = [] {
+        return std::string(ui::tr("Home folder")) + "\t" + nilka::fs::home();
+    };
+    const int homeItem = app->count();
+    app->add(LV_SYMBOL_HOME, homeLabel(), [app, homeLabel, homeItem] {
+        ui::pickFolder(ui::tr("Home folder"), nilka::fs::home(), [app, homeLabel, homeItem](const std::string& p) {
+            if (!nilka::fs::setHome(p))
+                ui::notify(ui::tr("Only on /sd or /flash"));
+            app->setText(homeItem, homeLabel());
+        });
+    });
     app->add(LV_SYMBOL_KEYBOARD, std::string(ui::tr("Language")) + "\t" + ui::languageShort(ui::language()),
              ui::MenuApp::opener(makeLanguageMenu));
+    app->add(LV_SYMBOL_WARNING, ui::tr("Factory reset"), ui::MenuApp::opener(makeResetMenu));
     return app;
 }

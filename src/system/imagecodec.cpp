@@ -242,14 +242,30 @@ std::string decode(const uint8_t* d, size_t n, Sink& sink) {
     return "unknown image format";
 }
 
-bool isImagePath(const std::string& path) {
+namespace {
+std::string extOf(const std::string& path) {
     const size_t dot = path.rfind('.');
-    if (dot == std::string::npos)
-        return false;
+    if (dot == std::string::npos || path.find('/', dot) != std::string::npos)
+        return "";
     std::string e = path.substr(dot + 1);
     for (char& c : e)
         c = char(tolower(static_cast<unsigned char>(c)));
+    return e;
+}
+} // namespace
+
+bool isImagePath(const std::string& path) {
+    const std::string e = extOf(path);
     return e == "bmp" || e == "png" || e == "jpg" || e == "jpeg";
+}
+
+bool isGifPath(const std::string& path) {
+    return extOf(path) == "gif";
+}
+
+bool isVideoPath(const std::string& path) {
+    const std::string e = extOf(path);
+    return e == "mjpeg" || e == "mjpg";
 }
 
 uint8_t* readFile(const std::string& path, size_t& n) {

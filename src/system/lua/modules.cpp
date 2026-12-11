@@ -19,6 +19,7 @@
 
 #include "runtime.h"
 #include "system/dialogs/ask.h"
+#include "system/dialogs/filepicker.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/menuapp.h"
@@ -358,6 +359,65 @@ int ui_ask(lua_State* L) {
     return 1;
 }
 
+// ui.pick_file(title [, dir] [, exts]) / ui.pick_folder(title [, dir]) -> шлях | nil (скасовано).
+// exts — таблиця розширень ({"png", "jpg"}) або рядок "png,jpg"
+int pickCommon(lua_State* L, bool folder) {
+    const char* title = luaL_checkstring(L, 1);
+    const std::string dir = lua_isnoneornil(L, 2) ? std::string() : resolve(L, luaL_checkstring(L, 2));
+    std::vector<std::string> exts;
+    if (!folder && lua_istable(L, 3)) {
+        const lua_Integer n = luaL_len(L, 3);
+        for (lua_Integer i = 1; i <= n; i++) {
+            lua_geti(L, 3, i);
+            if (const char* e = lua_tostring(L, -1))
+                exts.push_back(*e == '.' ? e + 1 : e);
+            lua_pop(L, 1);
+        }
+    } else if (!folder && lua_isstring(L, 3)) {
+        std::string all = lua_tostring(L, 3);
+        size_t from = 0;
+        while (from <= all.size()) {
+            size_t e = all.find(',', from);
+            if (e == std::string::npos)
+                e = all.size();
+            std::string x = all.substr(from, e - from);
+            while (!x.empty() && (x[0] == ' ' || x[0] == '.'))
+                x.erase(0, 1);
+            if (!x.empty())
+                exts.push_back(x);
+            from = e + 1;
+        }
+    }
+    bool ok;
+    bool got;
+    std::string result;
+    {
+        auto w = std::make_shared<Wait>();
+        ui::App* app = ui::makeFilePicker(title, dir, exts, folder, [w](const std::string& p) {
+            w->text = p;
+            w->ok = true;
+        });
+        ok = runDialog(L, w, app, true);
+        got = w->ok;
+        result = w->text;
+    }
+    if (!ok)
+        return luaL_error(L, "interrupted");
+    if (got)
+        lua_pushlstring(L, result.data(), result.size());
+    else
+        lua_pushnil(L);
+    return 1;
+}
+
+int ui_pick_file(lua_State* L) {
+    return pickCommon(L, false);
+}
+
+int ui_pick_folder(lua_State* L) {
+    return pickCommon(L, true);
+}
+
 // ui.menu(title, items) -> index | nil — вибір і закриття.
 // ui.menu(title, items, fn) — меню лишається відкритим (і на тому ж пункті): на кожен вибір fn(index);
 // fn повернула true — закрити. Back закриває. Помилка у fn закриває меню і йде далі.
@@ -559,6 +619,8 @@ void openModules(lua_State* L) {
     static const luaL_Reg uil[] = {
         {"alert", ui_alert},
         {"ask", ui_ask},
+        {"pick_file", ui_pick_file},
+        {"pick_folder", ui_pick_folder},
         {"notify", ui_notify},
         {"menu", ui_menu},
         {"input", ui_input},

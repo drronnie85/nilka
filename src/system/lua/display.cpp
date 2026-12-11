@@ -51,6 +51,7 @@
 #include <string.h>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <new>
 #include <utility>
@@ -188,6 +189,8 @@ struct Canvas {
     bool closed = false;
     Context* owner = nullptr; // скрипт, якому сказати «стоп», коли полотно закрили
     bool fullscreen = false;
+    bool wallpaper = false; // полотно — шпалери (Context::wallpaper): кадр показує модуль шпалер
+    std::function<bool(void*)> wallpaperHook;
 
     ~Canvas() {
         nilka::os::freeFrame(backMem);
@@ -282,6 +285,13 @@ int canvasGc(lua_State* L) {
         Canvas* c = h->get();
         c->owner = nullptr;
         c->quit = true;
+        if (c->wallpaper && c->wallpaperHook)
+            c->wallpaperHook(nullptr); // буфери зараз звільняться — прибрати їх з екранів
+        if (c->wallpaper && c->back) {
+            lv_obj_delete(c->back);
+            c->back = nullptr;
+            c->closed = true;
+        }
         if (!c->closed && c->app)
             c->app->close();
     }
@@ -291,6 +301,8 @@ int canvasGc(lua_State* L) {
 
 // nilka.fullscreen — полотно на весь екран (без статусбару); за замовчуванням — звичайний застосунок
 bool wantFullscreen(lua_State* L) {
+    if (context(L)->wallpaper)
+        return false; // шпалери — у межах вмісту екрана
     bool v = false;
     if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
         lua_getfield(L, -1, "fullscreen");
@@ -333,6 +345,9 @@ Canvas* canvas(lua_State* L) {
     {
         auto* h = new (mem) Handle(std::make_shared<Canvas>());
         c = h->get();
+        c->wallpaper = bool(context(L)->wallpaper);
+        if (c->wallpaper)
+            c->wallpaperHook = context(L)->wallpaper;
         c->fullscreen = wantFullscreen(L);
         c->w = canvasWidth();
         c->h = canvasHeight(c->fullscreen);
@@ -353,6 +368,18 @@ Canvas* canvas(lua_State* L) {
     memset(c->frontMem, 0, c->bytes());
     lv_draw_buf_init(&c->backBuf, c->w, c->h, LV_COLOR_FORMAT_RGB565_SWAPPED, c->w * 2, c->backMem, c->bytes());
     lv_draw_buf_init(&c->frontBuf, c->w, c->h, LV_COLOR_FORMAT_RGB565_SWAPPED, c->w * 2, c->frontMem, c->bytes());
+    if (c->wallpaper) {
+        // Шпалери: без застосунку й передачі — кадр (frontBuf) показують зображення на екранах (system/wallpaper).
+        // Прихований canvas потрібен для малювання (lv_canvas_init_layer) у задній буфер.
+        {
+            ui::Lock lock;
+            c->back = lv_canvas_create(lv_layer_bottom());
+            lv_canvas_set_draw_buf(c->back, &c->backBuf);
+            lv_obj_add_flag(c->back, LV_OBJ_FLAG_HIDDEN);
+        }
+        c->owner = context(L);
+        return c;
+    }
     {
         ui::Lock lock;
         lua_rawgetp(L, LUA_REGISTRYINDEX, &KEY); // не кидає
@@ -796,6 +823,22 @@ int d_render(lua_State* L) {
         std::swap(c->frontBg, c->backBg);
         std::swap(c->frontInk, c->backInk);
         c->stale = true;
+    }
+    if (c->wallpaper) {
+        // Показ — перемалювати полотно засобами LVGL; поки екран шпалер не видно — скрипт чекає
+        for (;;) {
+            {
+                ui::Lock lock;
+                if (c->wallpaperHook(&c->frontBuf))
+                    break;
+            }
+            for (int i = 0; i < 10; i++) {
+                if (aborted(L))
+                    return luaL_error(L, "interrupted");
+                nilka::os::sleepMs(10);
+            }
+        }
+        return 0;
     }
     // Що змінилось на екрані: чорнило нового кадру і показаного (там, де було старе, тепер фон)
     const bool full = c->forceFull.exchange(false) || c->frontBg < 0 || c->frontBg != c->shownBg;

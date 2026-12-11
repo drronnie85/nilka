@@ -26,9 +26,14 @@ struct Context {
     std::atomic<bool> killed{false};
     bool exited = false; // скрипт викликав os.exit()
     bool display = false; // скрипт відкривав полотно (гра) — після завершення консоль не потрібна
+    // Скрипт шпалер: полотно display не відкриває застосунок; після кожного render() під ui::Lock викликається
+    // wallpaper(lv_draw_buf_t* кадру) -> true, якщо шпалери зараз видно (інакше скрипт чекає); nullptr — полотно знищується
+    std::function<bool(void*)> wallpaper;
 };
 
 lua_State* open(Context* ctx);
+// Хто дає service.list() (автозапуск): імена запущених фонових скриптів
+void setServiceList(std::function<std::vector<std::string>()> fn);
 void close(lua_State* L);
 Context* context(lua_State* L);
 

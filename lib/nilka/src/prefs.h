@@ -3,6 +3,7 @@
 // ESP — NVS (Preferences: простір і ключ до 15 символів), симулятор — файл nilka_prefs.txt у робочій папці.
 // Потокобезпечно.
 #include <string>
+#include <vector>
 
 namespace nilka {
 namespace prefs {
@@ -14,6 +15,12 @@ bool remove(const char* ns, const char* key);
 
 int getInt(const char* ns, const char* key, int def = 0);
 bool putInt(const char* ns, const char* key, int value);
+
+struct Item {
+    std::string ns, key, value; // value — рядок (наші значення всі рядкові); чуже не-рядкове — "<type>"
+};
+std::vector<Item> list(const char* ns = nullptr); // nullptr — усі простори (ESP — і системні, напр. nvs.net80211)
+bool clear(const char* ns); // видалити весь простір
 
 } // namespace prefs
 } // namespace nilka

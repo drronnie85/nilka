@@ -14,6 +14,7 @@
 #include "notify.h"
 #include "screen.h"
 #include "statusbar.h"
+#include "system/wallpaper.h"
 
 using nilka::os::RecursiveMutex;
 
@@ -370,6 +371,7 @@ void setRotation(int r) {
         refreshScreen();
         AppManager::relayout();
         statusbar::resize();
+        wallpaper::apply(); // нова область вмісту
     }
     lv_obj_invalidate(lv_screen_active());
     lv_obj_invalidate(lv_layer_top());
