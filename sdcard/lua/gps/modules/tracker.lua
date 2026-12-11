@@ -4,6 +4,8 @@
 --]]
 
 TILE_WIDTH,     TILE_HEIGHT    = 256,              256
+-- Кеш тайлів OSM — у домашній папці (nilka: /home; у Keira абсолютний шлях — від кореня SD, тобто /sd/home/...)
+TILES_DIR = "/home/gps/tiles"
 SCREEN_WIDTH,   SCREEN_HEIGHT  = display.width,    display.height
 CENTER_X,       CENTER_Y       = SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2
 FONT_WIDTH,     FONT_HEIGHT    = 10,               20
@@ -292,7 +294,7 @@ function Tracker:calculateTiles()
     self.needed = tiles
     for key, value in pairs(tiles) do
         if self.tiles[key] == nil and not self.missing[key] then
-            local path = string.format("tiles/%s.png", key)
+            local path = string.format("%s/%s.png", TILES_DIR, key)
             local success, tile = pcall(resources.load_image, path, BLACK)
             if success then
                 self.tiles[key] = tile
@@ -329,7 +331,7 @@ end
 -- Тайл завантажено (або ні): підхопити файл
 function Tracker:tileDownloaded(key, response)
     console.print("Result:", response.code, response.error or "")
-    local path = string.format("tiles/%s.png", key)
+    local path = string.format("%s/%s.png", TILES_DIR, key)
     local success, tile = pcall(resources.load_image, path, BLACK)
     if success then
         self.missing[key] = nil
@@ -373,10 +375,10 @@ function Tracker:downloadNext()
     if best == nil then
         return
     end
-    local path = string.format("tiles/%s.png", best)
+    local path = string.format("%s/%s.png", TILES_DIR, best)
     local request = {
         url = string.format("https://a.tile.openstreetmap.org/%s.png", best),
-        file = path -- відносно папки скрипта, як і resources.load_image(path)
+        file = path -- папки http створює сам
     }
     console.print("Downloading " .. request.url .. " to " .. path .. "...")
     if http.request ~= nil then

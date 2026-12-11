@@ -1,6 +1,9 @@
 #pragma once
-// Термінал поверх Shell, незалежний від транспорту (telnet, COM-порт): посимвольне введення з редагуванням рядка
-// (backspace), історія ↑↓ (ESC [ A/B), ^C — скинути рядок, ^D — вийти з REPL / завершити сесію, логін паролем.
+// Термінал поверх Shell, незалежний від транспорту (telnet, COM-порт): посимвольне введення з редагуванням рядка.
+// Клавіші (ESC [ x і ESC O x — обидва режими курсора; ESC [ n ~):
+//   ←→ — курсор (по символах UTF-8), Home/End і ^A/^E, Backspace, Del, ^U — стерти до початку, ^K — до кінця,
+//   ^W — слово ліворуч, ↑↓ — історія, Tab — доповнення (команда — перше слово, далі шляхи; кілька — спільна
+//   частина, нема що додати — список варіантів), ^C — скинути рядок, ^D — вийти з REPL / завершити сесію, ^L — clear.
 // Ехо робить термінал (клієнт telnet — у режимі без локального ехо; монітор COM-порту — теж).
 #include <stdint.h>
 
@@ -28,17 +31,30 @@ public:
     }
 
 private:
-    enum class Esc { None, Esc, Csi };
+    enum class Esc { None, Esc, Csi, Ss3 };
 
     void promptNow();
     void submit();
     void historyStep(int dir);
+    void escape(char final, int param);
+    void insert(const std::string& s);
+    void eraseRange(size_t from, size_t to); // байти [from, to) рядка, курсор — на from
+    void moveTo(size_t pos);
+    void replaceLine(const std::string& s);
+    void complete();
+    void redraw(); // запрошення й рядок заново (після списку варіантів)
+    size_t prevChar(size_t pos) const;
+    size_t nextChar(size_t pos) const;
 
     Output& out;
     Shell sh;
     std::function<std::string()> password;
     std::string name;
     std::string line;
+    size_t cur = 0; // курсор (байт у line, на межі символу)
+    std::string utf8; // незавершений символ UTF-8
+    size_t utf8Need = 0;
+    int escParam = 0;
     std::deque<std::string> history;
     int histPos = -1;
     Esc esc = Esc::None;
