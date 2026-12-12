@@ -64,6 +64,10 @@ std::string defaultHostname();
 void setTxPower(int quarterDbm);
 int txPower();
 
+// Тримати радіо увімкненим (ESP-NOW модуля розширення): навіть із вимкненим WiFi лишається режим STA без підключення,
+// сон радіо вимкнено (інакше прийом із затримкою до сотень мс). Лічильник: кожен holdRadio(true) — свій holdRadio(false).
+void holdRadio(bool on);
+
 const char* toString(State s);
 const char* toString(Error e);
 

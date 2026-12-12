@@ -420,6 +420,7 @@ lua_State* open(Context* ctx) {
     openDisplay(L);
     openSound(L);
     openComm(L);
+    openExt(L);
     openNet(L);
     openTerm(L);
     if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {

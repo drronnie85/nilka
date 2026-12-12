@@ -34,6 +34,7 @@
 - [Lua API](docs/lua-api.md)
 - [Консоль: команди](docs/shell.md)
 - [Залізо](docs/hardware.md)
+- [Модуль розширення (extbridge): протокол](docs/ext-protocol.md)
 - [Бібліотеки, натхнення, подяки](docs/credits.md)
 
 ## Збірка

@@ -22,10 +22,11 @@ constexpr uint32_t BATTERY_EVERY = 1; // тіків між вимірами ба
 constexpr int32_t GAP = 10; // між віджетами, px
 constexpr float GROUP_GAP = 0.16f; // круглий: між групами, рад
 constexpr const char* NS = "statusbar";
-const char* const KEYS[WidgetCount] = {"mem", "fps", "clock", "net", "bt", "bat"}; // ключі prefs
-const char* const NAMES[WidgetCount] = {"Memory", "FPS", "Clock", "Network", "Bluetooth", "Battery"};
-const Align ALIGN[WidgetCount] = {Align::Left, Align::Left, Align::Center, Align::Right, Align::Right, Align::Right};
-const Config DEFAULTS = {{Mode::Value, Mode::Off, Mode::Icon, Mode::Icon, Mode::Icon, Mode::Icon}, false};
+const char* const KEYS[WidgetCount] = {"mem", "fps", "clock", "ext", "net", "bt", "bat"}; // ключі prefs
+const char* const NAMES[WidgetCount] = {"Memory", "FPS", "Clock", "Extension", "Network", "Bluetooth", "Battery"};
+const Align ALIGN[WidgetCount] = {Align::Left,  Align::Left,  Align::Center, Align::Right,
+                                  Align::Right, Align::Right, Align::Right};
+const Config DEFAULTS = {{Mode::Value, Mode::Off, Mode::Icon, Mode::Icon, Mode::Icon, Mode::Icon, Mode::Icon}, false};
 
 const lv_color_t OFF = lv_color_hex(0x46505A);
 const lv_color_t GOOD = lv_color_hex(0x40D060);
@@ -66,6 +67,7 @@ lv_obj_t* fpsText = nullptr;
 lv_obj_t* clockText = nullptr;
 lv_obj_t* bars[4] = {};
 lv_obj_t* btIcon = nullptr;
+lv_obj_t* extIcon = nullptr;
 Gauge batGauge;
 lv_obj_t* batCharge = nullptr; // блискавка поверх батарейки (живлення від USB)
 lv_obj_t* batText = nullptr;
@@ -311,6 +313,21 @@ void updateBluetooth() {
         setTextColor(btIcon, st == nilka::btaudio::State::Connecting ? OFF : BLUE);
 }
 
+// Модуль розширення: зелений — на зв'язку, сірий — шукаємо, синій — сполучення; вимкнено / не сполучено — сховано
+void updateExtension() {
+#if NILKA_STATUSBAR_EXT
+    const nilka::ext::State st = nilka::ext::state();
+    const bool on = nilka::ext::source() == nilka::ext::Source::Module && st != nilka::ext::State::Off;
+    setShown(widgets[Extension], cfg.modes[Extension] != Mode::Off && on);
+    if (on)
+        setTextColor(extIcon, st == nilka::ext::State::Connected ? GOOD
+                              : st == nilka::ext::State::Pairing ? BLUE
+                                                                  : OFF);
+#else
+    setShown(widgets[Extension], false);
+#endif
+}
+
 void updateBattery(bool measure) {
     if (measure) {
         batteryLevel = nilka::battery::level();
@@ -544,6 +561,7 @@ void tick(lv_timer_t* t) {
     updateMemory();
     updateFps();
     updateClock();
+    updateExtension();
     updateNetwork();
     updateBluetooth();
     updateBattery(t == nullptr || ticks % BATTERY_EVERY == 0);
@@ -606,6 +624,10 @@ void begin() {
     widgets[Clock] = box(host());
     clockText = label(widgets[Clock], lv_color_white());
 
+    widgets[Extension] = box(host());
+    extIcon = label(widgets[Extension], OFF);
+    lv_label_set_text(extIcon, LV_SYMBOL_USB);
+
     widgets[Network] = box(host());
     lv_obj_t* w = plain(widgets[Network]);
     lv_obj_set_size(w, 14, 12);
@@ -647,6 +669,10 @@ void resize() {
 bool supported(Widget w) {
 #if !NILKA_HAS_BTAUDIO
     if (w == Bluetooth)
+        return false;
+#endif
+#if !NILKA_STATUSBAR_EXT
+    if (w == Extension)
         return false;
 #endif
     return w < WidgetCount;

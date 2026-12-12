@@ -43,6 +43,10 @@
 #define NILKA_EXT_UART_RX 47
 #define NILKA_EXT_UART_TX 48
 
+// Роз'єм розширення як піни nilka::ext ({GPIO, можливості extp::CAP_*, підпис}): 11 = вхід|вихід|ШІМ, 15 = ще й АЦП.
+// P6-P8 — ADC2: АЦП лише з вимкненим WiFi (і без модуля ESP-NOW).
+#define NILKA_EXT_PINS {{48, 11, "P3"}, {47, 11, "P4"}, {21, 11, "P5"}, {14, 15, "P6"}, {13, 15, "P7"}, {12, 15, "P8"}}
+
 // Батарея: ADC через дільник 33k/100k -> Vbat = Vadc * 133 / 100
 #define NILKA_BATTERY_PIN 3
 #define NILKA_BATTERY_MUL 133

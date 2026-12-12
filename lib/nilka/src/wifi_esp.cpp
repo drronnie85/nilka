@@ -138,6 +138,7 @@ struct CtlGuard {
 
 std::string customHost;
 int txQuarter = 0;
+int holds = 0; // holdRadio: радіо потрібне ESP-NOW
 
 std::string defaultHostname() {
     uint8_t mac[6];
@@ -190,6 +191,8 @@ static void setEnabledImpl(bool on) {
         WiFi.mode(WIFI_STA);
         if (txQuarter > 0)
             WiFi.setTxPower(wifi_power_t(txQuarter));
+        if (holds > 0)
+            WiFi.setSleep(false);
         err = Error::None;
         st = State::Disconnected;
     } else {
@@ -200,9 +203,38 @@ static void setEnabledImpl(bool on) {
             curIp.clear();
         }
         WiFi.scanDelete();
-        WiFi.disconnect(true);
-        WiFi.mode(WIFI_OFF);
+        if (holds > 0) {
+            WiFi.disconnect(false); // радіо лишається для ESP-NOW
+        } else {
+            WiFi.disconnect(true);
+            WiFi.mode(WIFI_OFF);
+        }
     }
+}
+
+static void holdRadioImpl(bool on) {
+    CtlGuard g;
+    holds += on ? 1 : -1;
+    if (holds < 0)
+        holds = 0;
+    if (holds > 0) {
+        if (st == State::Off) {
+            WiFi.persistent(false);
+            WiFi.setAutoReconnect(false);
+            WiFi.mode(WIFI_STA);
+            if (txQuarter > 0)
+                WiFi.setTxPower(wifi_power_t(txQuarter));
+        }
+        WiFi.setSleep(false);
+    } else if (st == State::Off) {
+        WiFi.mode(WIFI_OFF);
+    } else {
+        WiFi.setSleep(true);
+    }
+}
+
+void holdRadio(bool on) {
+    os::runInternal([&] { holdRadioImpl(on); });
 }
 
 void setEnabled(bool on) {

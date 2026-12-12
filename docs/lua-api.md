@@ -195,6 +195,29 @@ function nilka.draw() end         -- після draw — display.render() авт
 `serial.begin([baud [, config [, rx [, tx]]]])`, `serial.available()`, `serial.read([n])`, `serial.peek()`,
 `serial.write(s | byte)`, `serial.print(...)`, `serial.println(...)`, `serial.flush()`, `serial.end()`.
 
+## ext — піни розширення
+
+GPIO, ШІМ, АЦП, I2C, UART — однаково, звідки б не були піни: модуль extbridge по ESP-NOW (Knob) чи роз'єм
+розширення Лілки ([протокол](ext-protocol.md), Settings -> Розширення). Номер піна — GPIO пристрою (`ext.info().pins`).
+
+| Функція | Опис |
+|---|---|
+| `ext.available` | є джерело пінів |
+| `ext.ready()`, `ext.state()`, `ext.wait([сек])` | на зв'язку; `"off"`/`"searching"`/`"connected"`/`"pairing"`; дочекатися (5 с) |
+| `ext.info()` | `{chip, firmware, mac, i2c, uart, pins = {{gpio, name, input, output, adc, pwm}}}` або nil |
+| `ext.find(name)` | GPIO за підписом (`"LED"` на C3, `"P3"` на Лілці) |
+| `ext.mode(pin, "in"\|"out"\|"pullup"\|"pulldown"\|"od" [, рівень])` | режим піна |
+| `ext.write(pin, 0\|1\|bool [, at])`, `ext.read(pin)` | рівень; `at` — `ext.micros()`, коли перемкнути (точно, за годинником модуля) |
+| `ext.pwm(pin, hz, duty)` | ШІМ, duty 0..1 (hz 0 — вимкнути) |
+| `ext.adc(pin)` | мВ |
+| `ext.watch(pin [, ms])`, `ext.stream(pin, ms)`, `ext.event()` | події зміни піна (антидребезг) / потік АЦП; `{type = "pin"\|"adc", pin, value, time}` або nil |
+| `ext.i2c_begin(bus, sda, scl [, hz])`, `ext.i2c_scan(bus)`, `ext.i2c(bus, addr, wr, n)` | I2C: транзакція -> статус (0 — ок), прочитане |
+| `ext.uart_begin(port, rx, tx, baud)`, `ext.uart_write`, `ext.uart_available`, `ext.uart_read(port [, n])` | UART |
+| `ext.error()`, `ext.shutdown()` | остання помилка; усі піни — входи |
+
+Помилка — `false`/`nil` і текст у `ext.error()`. Налаштування пінів живуть і після скрипта; після обриву зв'язку модуль
+повторює їх сам. Приклад — `data/lua/c3led.lua` (світлодіод на C3: тап — увімк./вимк.).
+
 ## http
 
 - `http.execute{url, method = "GET", body, file} -> {code, size, response, error}` — синхронно;

@@ -22,7 +22,7 @@ enum class Align : uint8_t { Left, Center, Right };
 // Годинник / FPS / мережа: Icon — показано.
 enum class Mode : uint8_t { Off, Icon, Value };
 
-enum Widget : uint8_t { Memory, Fps, Clock, Network, Bluetooth, Battery, WidgetCount };
+enum Widget : uint8_t { Memory, Fps, Clock, Extension, Network, Bluetooth, Battery, WidgetCount };
 
 struct Config {
     Mode modes[WidgetCount];
@@ -36,7 +36,8 @@ const char* modeName(Widget w, Mode m);
 void begin(); // під Lock, після lv_init
 void setVisible(bool on); // під Lock
 void resize(); // змінилась ширина екрана (поворот), під Lock
-bool supported(Widget w); // віджет має сенс на цій платі (Bluetooth — лише з NILKA_HAS_BTAUDIO)
+bool supported(Widget w); // віджет має сенс на цій платі (Bluetooth — лише з NILKA_HAS_BTAUDIO,
+                          // Extension — з NILKA_STATUSBAR_EXT)
 bool visible(); // під Lock
 // Області екрана, які займає видимий статусбар (для прямого виводу кадрів повз LVGL: їх складає LVGL). Під Lock.
 void covered(std::vector<lv_area_t>& out);

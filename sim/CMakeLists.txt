@@ -49,11 +49,13 @@ endif()
 
 # --- nilka + застосунки
 file(GLOB NILKA_SOURCES CONFIGURE_DEPENDS "${ROOT}/lib/nilka/src/*.cpp" "${ROOT}/lib/nilka/src/sim/*.cpp")
+# протокол модуля розширення (extexec — лише Arduino, extcrypto — лише ESP)
+list(APPEND NILKA_SOURCES "${ROOT}/lib/nilkaext/src/extlink.cpp")
 file(GLOB_RECURSE APP_SOURCES CONFIGURE_DEPENDS "${ROOT}/src/*.cpp" "${ROOT}/src/*.c")
 
 function(nilka_sim target board)
     add_executable(${target} ${NILKA_SOURCES} ${APP_SOURCES})
-    target_include_directories(${target} PRIVATE "${ROOT}/lib/nilka/src" "${ROOT}/src")
+    target_include_directories(${target} PRIVATE "${ROOT}/lib/nilka/src" "${ROOT}/lib/nilkaext/src" "${ROOT}/src")
     target_compile_definitions(${target} PRIVATE NILKA_SIM ${board})
     target_link_libraries(${target} PRIVATE lvgl lua user32 gdi32 ws2_32 iphlpapi winmm winhttp bcrypt mfplat mfreadwrite mfuuid ole32)
 endfunction()

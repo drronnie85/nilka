@@ -84,6 +84,8 @@ int txPower() {
     return txQuarter ? txQuarter : 78;
 }
 
+void holdRadio(bool) {} // у симуляторі «радіо» модуля розширення — вигадане (sim_ext.cpp)
+
 void setEnabled(bool on) {
     std::lock_guard<std::recursive_mutex> l(mtx);
     if (on == (st != State::Off))

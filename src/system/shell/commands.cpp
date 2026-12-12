@@ -832,6 +832,8 @@ extern const Command PROC_COMMANDS[];
 extern const size_t PROC_COMMANDS_COUNT;
 extern const Command NET_COMMANDS[];
 extern const size_t NET_COMMANDS_COUNT;
+extern const Command EXT_COMMANDS[];
+extern const size_t EXT_COMMANDS_COUNT;
 
 const Command* commands(size_t& count) {
     static std::vector<Command> all = [] {
@@ -839,6 +841,7 @@ const Command* commands(size_t& count) {
         v.insert(v.begin() + 2, TEXT_COMMANDS, TEXT_COMMANDS + TEXT_COMMANDS_COUNT);
         v.insert(v.end() - 2, PROC_COMMANDS, PROC_COMMANDS + PROC_COMMANDS_COUNT); // перед exit/logout
         v.insert(v.end() - 2, NET_COMMANDS, NET_COMMANDS + NET_COMMANDS_COUNT);
+        v.insert(v.end() - 2, EXT_COMMANDS, EXT_COMMANDS + EXT_COMMANDS_COUNT);
         return v;
     }();
     count = all.size();

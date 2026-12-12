@@ -71,6 +71,7 @@ void begin(size_t maxTransferBytes) {
     btaudio::begin();
     buzzer::begin(); // після audio: без справжнього баззера грає через нього
     timesync::begin();
+    ext::begin(); // модуль розширення / власні піни
     os::log("[nilka] ready: %s %dx%d%s, reset: %s\n", NILKA_BOARD_NAME, NILKA_DISPLAY_WIDTH, NILKA_DISPLAY_HEIGHT, NILKA_DISPLAY_ROUND ? " round" : "", sys::resetReason());
 }
 

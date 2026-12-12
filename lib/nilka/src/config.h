@@ -23,6 +23,9 @@
 #ifndef NILKA_HAS_BTAUDIO
 #define NILKA_HAS_BTAUDIO 0
 #endif
+#ifndef NILKA_STATUSBAR_EXT
+#define NILKA_STATUSBAR_EXT 0 // значок модуля розширення в статусбарі
+#endif
 #ifndef NILKA_VIBRO_LRA_HZ
 #define NILKA_VIBRO_LRA_HZ 205
 #endif

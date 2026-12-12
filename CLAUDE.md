@@ -314,6 +314,30 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
   на Xtensa він не потрібен, а асемблер падає на typedef із C-заголовків.
 
+- Модуль розширення (`extbridge/`, окремий PlatformIO-проєкт, envs c3/s3; протокол — docs/ext-protocol.md): GPIO/ШІМ/АЦП/I2C/UART
+  для Knob (пінів назовні немає) і будь-якого хоста, як у Klipper — модуль виконавець з годинником мкс, `M_AT` — команда в момент,
+  стеження за пінами/АЦП-потік — на модулі. Спільний код без залежностей — `lib/nilkaext` (extproto.h — повідомлення, Writer/Reader,
+  Deframer A5 5A+CRC16; extlink — go-back-N, вікно 8, RTO 40..640 мс; extcrypto — X25519+SHA256 через PSA, бо IDF 6/mbedtls 4
+  ховає mbedtls_ecdh). extbridge підключає її `lib_deps = symlink://../lib/nilkaext`. Транспорти модуля: ESP-NOW (шифрований LMK
+  після сполучення: BOOT 2 с -> S/O -> шифрований H) і USB CDC (кадри A5 5A, інші байти — консоль). Хост мовчить 2 с — піни
+  у безпечний стан. Модуль без хоста 3 с перебирає канали 1-13 за маяком B. Перевірка з ПК — `extbridge/tools/exttool.py COMx`.
+  C3 SuperMini користувача — COM7 (USB-JTAG). Відкривати порт з dtr=rts=False: зміна DTR/RTS скидає C3 і може лишити
+  в завантажувачі (тоді `esptool --before no_reset --after watchdog_reset chip_id`). По USB на залізі перевірено (exttool).
+  Knob <-> C3 по ESP-NOW на залізі працює (12.2026): сполучення, RTT ~3.5 мс, GPIO/АЦП/blink, перезапуск модуля -> replay.
+  Час у циклах — лише знакова різниця (int32_t(now - t)): мітку часто ставлять пізніше за `now` проходу (це ламало сполучення).
+  Тест Link на ПК (втрати 0-50%) — проходив. Зібрано c3+s3; на залізі НЕ перевірено.
+  Виконавець повідомлень — `extp::Executor` (lib/nilkaext/extexec, лише Arduino): спільний для extbridge і власних пінів Лілки.
+  Хост: `nilka::ext` (ext.h/ext.cpp спільне; ext_esp.cpp — ESP-NOW + Executor на `NILKA_EXT_PINS` (Лілка P3-P8: 48 47 21 14 13 12,
+  Wire1 / Serial2 — той самий UART2, що nilka::uart); sim/sim_ext.cpp — вигаданий модуль з власним Link). Таск "ext" (6 КБ PSRAM,
+  core 0, prio 4) під Guard: маяк B 200 мс, H 300 мс, CLOCK 500 мс (зсув — мін. RTT з 8 вибірок), тиша 3 с — новий сеанс.
+  Запити з тегом -> Waiter + os::Signal (0.6 с; ERROR з тим самим pin/bus будить одразу). Журнал налаштувань (map id<<8|pin) —
+  replay після W+словника. `wifi::holdRadio` — лічильник: STA без сну навіть із вимкненим WiFi. Сполучення автоматичне (перший O).
+  Shell `ext` (cmd_ext.cpp, EXT_COMMANDS), Settings -> Розширення (`apps/extconfig`). Перевірено в sim (telnet): pair, info, GPIO,
+  перемичка, АЦП, I2C scan/xfer, UART, watch/stream/events, blink (крок 100 мс), off/on -> replay.
+  Lua `ext.*` (lua/extlua.cpp; приклад data/lua/c3led.lua). Світлодіод C3 (GPIO8) — пін "LED": поки є хост — його, інакше стан.
+  Тест UART — data/lua/extuart.lua; консоль модуля `spy` (за замовч. on) друкує UART_WRITE/UART_DATA. Модуль бере канал
+  з маяка B хоста (сидів на сусідньому каналі — чув із втратами ~30%).
+  Статусбар: віджет Extension (значок USB праворуч перед WiFi; зелений/сірий/синій) лише з `NILKA_STATUSBAR_EXT` (Knob).
 - Документація для людей — `README.md`, `docs/lua-api.md`, `docs/shell.md`, `docs/hardware.md`, `docs/credits.md`,
   `LICENSE` (GPL-3.0-or-later). ПІДТРИМУВАТИ: нова Lua-функція/команда/плата/бібліотека — одразу правити відповідний docs/*.md.
 - Версія: `tools/build_number.py` (pre-script) при справжній збірці (не при індексації IDE) збільшує `tools/build_number.txt`
@@ -441,3 +465,17 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 ## Далі
 Адаптивні компоненти: заголовок, редактор значення (дуга / слайдер), діалог;
 налаштування (яскравість). Переклад UI; Lua — графіка/ввід для ігор.
+
+Лінуксове в оболонці (план, 12.2026; порядок — пропозиція: 1, потім sed/awk і редактор):
+1. Мова оболонки: маски `* ? [a-z]`, `$(...)`, `$((...))`, if/then/else/fi, for/while/case, функції `f() {}`, here-doc `<<EOF`.
+2. Утиліти: sed (s///, -n p, d), awk ({print $2}, -F), less/more, diff, md5sum/sha256sum/base64 (є nilka::crypto),
+   du, stat, ln -s (.link), watch, time, yes, rev; nano-подібний редактор у терміналі (стрілки, ^S, ^X).
+3. /sys і /dev: /sys/class/backlight/brightness, батарея, /dev/random, /dev/zero, /dev/ttyS2 (UART);
+   i2cdetect, gpio read/write, beep, vibrate.
+4. Процеси/мережа: ^Z fg bg, nohup; mosquitto_pub/sub (mqtt вже є), ntpdate, iwlist scan, ip addr;
+   `pkg install` — Lua-застосунки з HTTP-індексу.
+5. Кілька telnet-сеансів (2-3), who, wall.
+
+Баг (12.2026): GIF-шпалери гальмують — і сам інтерфейс над ними, і анімації (меню, переходи). Імовірно, кадр GIF
+іде через LVGL (lv_image на lv_layer_bottom, повна перемальовка з PSRAM). Ідея: той самий шлях, що в Lua-шпалер —
+кадр напряму (pushWallpaper + знімок екрана накладкою, Menu::setAnimations(false) / переходи NONE, wallpaper::animated()).

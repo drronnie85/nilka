@@ -9,6 +9,7 @@
 #include "display.h"
 #include "touch.h"
 #include "encoder.h"
+#include "ext.h"
 #include "filesystem.h"
 #include "http.h"
 #include "input.h"

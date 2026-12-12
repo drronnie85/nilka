@@ -91,6 +91,10 @@
 #define NILKA_HAS_BTAUDIO 1
 #endif
 #define NILKA_BTLINK_TX 38
+// Статусбар: значок модуля розширення (extbridge по ESP-NOW) — на Knob інших пінів немає
+#ifndef NILKA_STATUSBAR_EXT
+#define NILKA_STATUSBAR_EXT 1
+#endif
 #define NILKA_BTLINK_RX 48
 #define NILKA_BTLINK_BAUD 3000000
 
