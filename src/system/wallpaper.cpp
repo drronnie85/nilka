@@ -229,11 +229,11 @@ void setSource(const void* s, uint32_t sx = 256, uint32_t sy = 256) {
 
 // Шпалери зараз видно (активний — звичайний екран): перемалювати; false — не видно
 // area — {x1, y1, x2, y2} у координатах кадру Lua (розмір кадру = розмір view); nullptr — увесь view
-bool invalidateActive(const int32_t* area = nullptr) {
+bool invalidateActive(const int32_t* area = nullptr, bool invalidate = true) {
     lv_obj_t* act = lv_screen_active();
     for (lv_obj_t* scr : screens)
         if (scr == act) {
-            if (view) {
+            if (view && invalidate) {
                 if (area) {
                     lv_area_t c;
                     lv_obj_get_coords(view, &c);
@@ -335,19 +335,42 @@ void showGif(const std::string& p, int w, int h) {
 }
 
 // Кадр Lua-полотна (під ui::Lock, з таску скрипта)
+// Кадр Lua-полотна (з таску скрипта, без Lock): поки меню нерухоме — напряму (ui::pushWallpaper), інакше — LVGL
 bool luaFrame(const std::shared_ptr<LuaJob>& j, void* frame, const int32_t* area) {
-    if (j != lua)
-        return true; // застарілий скрипт — його вже зупинили
-    if (!frame) {
-        setSource(nullptr);
+    lv_obj_t* v = nullptr;
+    lv_area_t a;
+    {
+        Lock lock;
+        if (j != lua)
+            return true; // застарілий скрипт — його вже зупинили
+        if (!frame) {
+            setSource(nullptr);
+            return true;
+        }
+        bool fresh = false;
+        if (src != frame) {
+            setSource(frame);
+            fresh = true; // нове джерело — перемалювати все засобами LVGL
+        }
+        lv_image_cache_drop(frame);
+        if (!fresh && view && scaleX == 256 && scaleY == 256) {
+            if (!invalidateActive(nullptr, false))
+                return false; // шпалер не видно — скрипт чекає
+            v = view;
+            a = area ? lv_area_t{area[0], area[1], area[2], area[3]} : lv_area_t{0, 0, lv_obj_get_width(view) - 1, lv_obj_get_height(view) - 1};
+        } else {
+            OwnInvalidation own;
+            return invalidateActive(fresh ? nullptr : area);
+        }
+    }
+    if (pushWallpaper(v, static_cast<lv_draw_buf_t*>(frame)->data, a))
         return true;
-    }
-    if (src != frame) {
-        setSource(frame);
-        area = nullptr; // нове джерело — перемалювати все
-    }
-    lv_image_cache_drop(frame);
-    return invalidateActive(area);
+    Lock lock;
+    if (j != lua)
+        return true;
+    OwnInvalidation own;
+    invalidateActive(area);
+    return true;
 }
 
 void onScreenDeleted(lv_event_t* e) {

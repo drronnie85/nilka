@@ -295,7 +295,13 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (lv_snapshot кореня з ARGB-картинками на прозорий шар у LVGL 9.3 змішує кольори неправильно — тому pieces.)
   wallpaper.lua напряму: 11.7 -> ~22.5 к/с (fullscreen ~24; межа — draw: повне стирання + PSRAM). Під telnet Lua (таск без
   прив'язки до ядра) може ділити ядро 1 з передачею. Шпалери Lua: render інвалідовує лише змінене (чорнило кадру +
-  показаного, `Context::wallpaper(buf, area)`); зорі ~5.8 к/с (межа — LVGL складає меню над шпалерами), bounce ~10.
+  показаного, `Context::wallpaper(buf, area)`, хук викликається БЕЗ Lock). Поки звичайний екран нерухомий — `ui::pushWallpaper`:
+  кадр шпалер напряму (pushFrameImpl, withScreen) + накладка екрана (меню): `buildScreenOverlay` знімає екран двічі (lv_snapshot
+  XRGB8888 на чорному й білому тлі, інвалідація вимкнена) -> альфа = 255 - (білий - чорний), колір з чорного (уже помножений) ->
+  scrRuns по рядках (scrRowStart), `blendScreen` у pushCopy перед статусбаром. Змінився екран — подія LV_EVENT_INVALIDATE_AREA
+  дисплея (крім `ui::OwnInvalidation` — кадр шпалер, finish_layer прихованого canvas, домальовування під віджетами; крім смужки
+  статусбару на прямокутному; крім проби LVGL get_max_row — область x1=x2=y1=0 у КОЖНОМУ рендері) -> назад до LVGL, поки
+  не постоїть 300 мс; перезйомка ~230 мс. Зорі під меню: 5.2 -> ~21.5 к/с.
 - `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
   на Xtensa він не потрібен, а асемблер падає на typedef із C-заголовків.
 

@@ -476,6 +476,7 @@ void draw(Canvas* c, Fn fn) {
     lv_layer_t layer;
     lv_canvas_init_layer(c->back, &layer);
     fn(&layer);
+    ui::OwnInvalidation own; // finish_layer інвалідує прихований canvas — це не зміна екрана (знімок меню над шпалерами)
     lv_canvas_finish_layer(c->back, &layer);
 }
 
@@ -926,8 +927,8 @@ int d_render(lua_State* L) {
         c->stale = true;
     }
     if (c->wallpaper) {
-        // Показ — перемалювати засобами LVGL лише змінене (повний екран шпалер під меню й статусбаром — ~170 мс);
-        // поки екран шпалер не видно — скрипт чекає
+        // Показ — лише змінене: напряму з накладеним меню, поки воно нерухоме, інакше засобами LVGL (повний екран шпалер
+        // під меню — ~170 мс); поки екран шпалер не видно — скрипт чекає
         const bool full = c->forceFull.exchange(false) || c->frontBg < 0 || c->frontBg != c->shownBg;
         const lv_area_t a = full ? lv_area_t{0, 0, c->w - 1, c->h - 1} : join(c->frontInk, c->shownInk);
         c->shownBg = c->frontBg;
@@ -936,11 +937,9 @@ int d_render(lua_State* L) {
             return 0;
         const int32_t area[4] = {a.x1, a.y1, a.x2, a.y2};
         for (;;) {
-            {
-                ui::Lock lock;
-                if (c->wallpaperHook(&c->frontBuf, area))
-                    break;
-            }
+            // Без Lock: шпалери беруть його самі, а кадр передають напряму поза ним (ui::pushWallpaper)
+            if (c->wallpaperHook(&c->frontBuf, area))
+                break;
             for (int i = 0; i < 10; i++) {
                 if (aborted(L))
                     return luaL_error(L, "interrupted");

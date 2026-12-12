@@ -294,6 +294,126 @@ void blendOverlay(uint16_t* dst, int32_t x1, int32_t w, int32_t sy, int32_t rows
     }
 }
 
+// ---------------------------------------------------------------- накладка екрана (меню над Lua-шпалерами)
+// Поки звичайний екран нерухомий, кадр Lua-шпалер передаємо напряму, а екран (меню) змішуємо самі — LVGL інакше
+// складав би шпалери з меню щокадру (~170 мс). Екран знімаємо двічі — на чорному й на білому тлі: різниця дає
+// точну альфу кожного пікселя, а знімок на чорному — колір, уже помножений на неї (LVGL 9.3 на прозорий шар
+// змішує напівпрозоре неправильно). Будь-яка інвалідація, крім наших власних, — екран змінився: назад до LVGL,
+// поки він не постоїть SCR_STABLE_MS.
+constexpr uint32_t SCR_STABLE_MS = 300;
+std::vector<OvRun> scrRuns;
+std::vector<uint32_t> scrPx; // alpha << 16 | RGB565 (колір помножений на альфу)
+std::vector<uint32_t> scrRowStart; // відрізки рядка y: scrRuns[scrRowStart[y] .. scrRowStart[y + 1])
+lv_obj_t* scrOvScreen = nullptr;
+bool scrOvValid = false;
+bool scrOvUse = false; // поточна передача змішує екран
+uint32_t scrChangedMs = 0;
+int ownInvalidation = 0; // > 0 — інвалідації наші (кадр шпалер), екран не змінився
+
+void onDisplayInvalidate(lv_event_t* e) {
+    if (ownInvalidation > 0)
+        return;
+    const auto* a = static_cast<const lv_area_t*>(lv_event_get_param(e));
+    if (a && a->x1 == 0 && a->x2 == 0 && a->y1 == 0)
+        return; // не інвалідація: так LVGL у кожному рендері питає округлення висоти буфера (get_max_row)
+    if (a && !screen().round && a->y2 < statusbar::HEIGHT)
+        return; // смужка статусбару — її pushFrame складає окремо
+    scrChangedMs = nilka::os::millis();
+    scrOvValid = false;
+}
+
+bool buildScreenOverlay(lv_obj_t* scr) {
+    scrRuns.clear();
+    scrPx.clear();
+    scrRowStart.clear();
+    lv_display_enable_invalidation(disp, false);
+    const lv_color_t bc = lv_obj_get_style_bg_color(scr, 0);
+    const lv_opa_t bo = lv_obj_get_style_bg_opa(scr, 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
+    lv_draw_buf_t* black = lv_snapshot_take(scr, LV_COLOR_FORMAT_XRGB8888);
+    lv_obj_set_style_bg_color(scr, lv_color_white(), 0);
+    lv_draw_buf_t* white = black ? lv_snapshot_take(scr, LV_COLOR_FORMAT_XRGB8888) : nullptr;
+    lv_obj_set_style_bg_color(scr, bc, 0);
+    lv_obj_set_style_bg_opa(scr, bo, 0);
+    lv_display_enable_invalidation(disp, true);
+    bool ok = black && white && black->header.w == white->header.w && black->header.h == white->header.h;
+    if (ok) {
+        lv_area_t c;
+        lv_obj_get_coords(scr, &c);
+        const int32_t w = black->header.w, h = black->header.h, sh = nilka::display.height();
+        scrRowStart.assign(size_t(sh) + 1, 0);
+        int32_t lastY = -1;
+        for (int32_t y = 0; y < h; y++) {
+            const int32_t sy = y + c.y1;
+            if (sy < 0 || sy >= sh)
+                continue;
+            for (int32_t r = lastY + 1; r <= sy; r++)
+                scrRowStart[size_t(r)] = uint32_t(scrRuns.size());
+            lastY = sy;
+            const auto* pb = reinterpret_cast<const lv_color32_t*>(black->data + size_t(y) * black->header.stride);
+            const auto* pw = reinterpret_cast<const lv_color32_t*>(white->data + size_t(y) * white->header.stride);
+            auto alpha = [&](int32_t x) -> uint32_t {
+                const int32_t d = (pw[x].red - pb[x].red) + (pw[x].green - pb[x].green) + (pw[x].blue - pb[x].blue);
+                const int32_t a = 255 - d / 3;
+                return uint32_t(a < 0 ? 0 : a > 255 ? 255 : a);
+            };
+            for (int32_t x = 0; x < w;) {
+                if (alpha(x) <= 2) {
+                    x++;
+                    continue;
+                }
+                const int32_t start = x;
+                const uint32_t off = uint32_t(scrPx.size());
+                for (uint32_t a; x < w && (a = alpha(x)) > 2; x++) {
+                    const lv_color32_t p = pb[x];
+                    scrPx.push_back(a << 16 | uint32_t((p.red & 0xF8) << 8 | (p.green & 0xFC) << 3 | p.blue >> 3));
+                }
+                scrRuns.push_back({int16_t(sy), int16_t(start + c.x1), int16_t(x - start), off});
+            }
+        }
+        for (int32_t r = lastY + 1; r <= sh; r++)
+            scrRowStart[size_t(r)] = uint32_t(scrRuns.size());
+    }
+    if (black)
+        lv_draw_buf_destroy(black);
+    if (white)
+        lv_draw_buf_destroy(white);
+    scrOvScreen = scr;
+    return ok;
+}
+
+// Змішати екран (колір помножений на альфу) у шматок dst — як blendOverlay
+void blendScreen(uint16_t* dst, int32_t x1, int32_t w, int32_t sy, int32_t rows) {
+    const int32_t sh = int32_t(scrRowStart.size()) - 1;
+    for (int32_t row = 0; row < rows; row++) {
+        const int32_t y = sy + row;
+        if (y < 0 || y >= sh)
+            continue;
+        for (uint32_t k = scrRowStart[size_t(y)]; k < scrRowStart[size_t(y) + 1]; k++) {
+            const OvRun& r = scrRuns[k];
+            const int32_t xs = LV_MAX(int32_t(r.x), x1), xe = LV_MIN(int32_t(r.x) + r.n, x1 + w);
+            if (xs >= xe)
+                continue;
+            uint16_t* d = dst + size_t(row) * w + (xs - x1);
+            const uint32_t* s = scrPx.data() + r.off + (xs - r.x);
+            for (int32_t i = 0; i < xe - xs; i++) {
+                const uint32_t a = s[i] >> 16, sv = s[i] & 0xFFFF;
+                if (a >= 253) {
+                    d[i] = uint16_t(sv >> 8 | sv << 8);
+                    continue;
+                }
+                const uint32_t dv = uint32_t((d[i] >> 8 | d[i] << 8) & 0xFFFF), na = 255 - a;
+                const uint32_t rr = LV_MIN(31u, (sv >> 11) + ((dv >> 11) * na + 127) / 255);
+                const uint32_t gg = LV_MIN(63u, ((sv >> 5) & 63) + (((dv >> 5) & 63) * na + 127) / 255);
+                const uint32_t bb = LV_MIN(31u, (sv & 31) + ((dv & 31) * na + 127) / 255);
+                const uint32_t v = rr << 11 | gg << 5 | bb;
+                d[i] = uint16_t(v >> 8 | v << 8);
+            }
+        }
+    }
+}
+
 // Прямокутник a (у межах екрана) шматками через буфери LVGL (внутрішня DMA-RAM; LVGL зараз стоїть): у буфер
 // вміщається BUF_LINES повних рядків — вужчих більше. Копія шматка перекривається з передачею попереднього.
 void pushCopy(const void* px, lv_area_t a, int32_t oy) {
@@ -314,6 +434,8 @@ void pushCopy(const void* px, lv_area_t a, int32_t oy) {
         if (w != sw || !nilka::os::dmaCopy(dst, src + size_t(y) * sw, size_t(rows) * w * 2))
             for (int32_t r = 0; r < rows; r++)
                 memcpy(dst + size_t(r) * w, src + size_t(y + r) * sw + a.x1, size_t(w) * 2);
+        if (scrOvUse)
+            blendScreen(dst, a.x1, w, y + oy, rows);
         if (ovUse)
             blendOverlay(dst, a.x1, w, y + oy, rows);
         pending++;
@@ -388,7 +510,7 @@ bool overlayStreaming() {
     return ovUse && nilka::os::millis() - ovStreamMs < 150;
 }
 
-bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t& area) {
+bool pushFrameImpl(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t& area, bool withScreen) {
     std::vector<lv_area_t> boxes, direct_, under; // у координатах екрана
     int32_t oy;
     {
@@ -396,6 +518,8 @@ bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t&
         // Лише коли екран уже показаний і не анімується — інакше LVGL малює щось інше
         if (lv_screen_active() != scr || lv_display_get_screen_prev(disp) != nullptr)
             return false;
+        if (withScreen && (!lv_obj_is_valid(canvas) || !scrOvValid || scrOvScreen != scr))
+            return false; // екран змінився, поки ми не тримали Lock
         // Повідомлення поверх — хай LVGL складе кадр сам, інакше ми б його затерли
         if (notifyActive())
             return false;
@@ -450,6 +574,7 @@ bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t&
             while (lvglFlushing) {
             } // останній шматок LVGL ще передається
             direct = true; // з цього моменту flushCb LVGL чекає; Lock відпускаємо — Lua малює далі
+            scrOvUse = withScreen;
         }
     }
     // Не DMA прямо з PSRAM (psram_dma_direct): PSRAM не встигає за QSPI -> "DMA TX underflow" і зламана шина
@@ -459,8 +584,10 @@ bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t&
         pushCopy(px, r, oy);
     }
     direct = false;
+    scrOvUse = false;
     if (!under.empty()) {
         Lock l;
+        OwnInvalidation own;
         for (const lv_area_t& u : under)
             lv_obj_invalidate_area(canvas, &u);
         // Домалювати одразу, а не наступним циклом LVGL (до ~33 мс) — інакше під віджетами кадр запізнюється
@@ -468,6 +595,36 @@ bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t&
     }
     directFrames++;
     return true;
+}
+
+bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t& area) {
+    return pushFrameImpl(scr, canvas, px, area, false);
+}
+
+bool pushWallpaper(lv_obj_t* view, const void* px, const lv_area_t& area) {
+    lv_obj_t* scr;
+    {
+        Lock l;
+        scr = lv_screen_active();
+        if (lv_display_get_screen_prev(disp) != nullptr || notifyActive() || !lv_obj_is_valid(view))
+            return false;
+        if (!scrOvValid || scrOvScreen != scr) {
+            if (nilka::os::millis() - scrChangedMs < SCR_STABLE_MS)
+                return false; // екран ще рухається — хай складає LVGL
+            scrOvValid = buildScreenOverlay(scr); // ~230 мс на Knob — раз, коли меню зупинилось
+            if (!scrOvValid)
+                return false;
+        }
+    }
+    return pushFrameImpl(scr, view, px, area, true);
+}
+
+OwnInvalidation::OwnInvalidation() {
+    ownInvalidation++;
+}
+
+OwnInvalidation::~OwnInvalidation() {
+    ownInvalidation--;
 }
 
 void frameCounters(uint32_t& lvgl, uint32_t& pushed) {
@@ -501,6 +658,7 @@ void begin() {
     lv_indev_set_type(encDev, LV_INDEV_TYPE_ENCODER);
     lv_indev_set_read_cb(encDev, encReadCb);
 
+    lv_display_add_event_cb(disp, onDisplayInvalidate, LV_EVENT_INVALIDATE_AREA, nullptr);
     statusbar::begin(); // таск LVGL ще не запущено — Lock не потрібен
 
     // 8 КБ переповнювались (рендер + переривання) і псували купу — падіння в чужих мʼютексах

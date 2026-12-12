@@ -48,6 +48,19 @@ bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t&
 // наступний кадр сам — LVGL не треба перемальовувати під ним полотно (~40 мс з PSRAM). Під Lock.
 bool overlayStreaming();
 
+// Кадр Lua-шпалер (view на lv_layer_bottom, px — кадр розміру view, RGB565_SWAPPED) напряму, з меню звичайного екрана,
+// змішаним поверх (знімок екрана; перезйомка — коли екран постояв 300 мс). false — екран зараз рухається / анімація /
+// повідомлення: тоді перемалювати засобами LVGL (lv_obj_invalidate під OwnInvalidation). Без ui::Lock.
+bool pushWallpaper(lv_obj_t* view, const void* px, const lv_area_t& area);
+
+// Інвалідації в межах цього об'єкта — наші (кадр шпалер), а не зміна екрана (знімок меню лишається чинним). Під Lock.
+struct OwnInvalidation {
+    OwnInvalidation();
+    ~OwnInvalidation();
+    OwnInvalidation(const OwnInvalidation&) = delete;
+    OwnInvalidation& operator=(const OwnInvalidation&) = delete;
+};
+
 // Лічильники показаних кадрів (ростуть): домальованих LVGL і переданих pushFrame — для FPS
 void frameCounters(uint32_t& lvgl, uint32_t& pushed);
 
