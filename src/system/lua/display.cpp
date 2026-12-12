@@ -79,7 +79,7 @@ const char* const KEY_NAMES[KEY_COUNT] = {"up", "down", "left", "right", "a", "b
 const char* const GESTURE_NAMES[] =
     {"tap", "long_press", "swipe_up", "swipe_down", "swipe_left", "swipe_right", "from_top", "from_bottom", "from_left", "from_right", "to_top", "to_bottom", "to_left", "to_right",
      "top_to_bottom", "bottom_to_top", "left_to_right", "right_to_left"};
-const char* const ACTION_NAMES[] = {nullptr, "next", "prev", "activate", "back", "menu"};
+const char* const ACTION_NAMES[] = {nullptr, "next", "prev", "activate", "back", "menu", "home", "settings"};
 
 struct Button {
     bool pressed = false, down = false, up = false; // down/up — just_pressed/just_released з останнього знімка

@@ -162,7 +162,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `nilka/climate/<id>/state` retain рядками key=value, команди `.../set/hvac_mode|temperature|fan_mode` з затримкою 700 мс,
   `nilka/climate/refresh`; міст у HA — автоматизація `ha_automation.yaml`; у HA користувача: climate.livingroom_ac,
   climate.bedroom_ac — SmartIR/Broadlink, Mosquitto). Гра `data/lua/asteroids` (Keira, автор and3rson) — майже без змін + керування Knob
-  (енкодер — поворот, тап — постріл/старт, утримання — тяга). luarunner закриває консоль після скрипта з полотном.
+  (енкодер — поворот, тап — постріл/старт, утримання — тяга). `data/lua/craters` — карта OSM (кеш тайлів спільний з GPS-трекером,
+  /home/gps/tiles) + вибух за тапом, воронки в state {lat, lon, r у метрах}; capture_back (C/D — масштаб). luarunner закриває консоль після скрипта з полотном.
   `controller` (теж у display.cpp, бо події отримує CanvasApp::onEvent -> InputState під ui::Lock): лише опитування, як у
   Keira — get_state() (відкриває полотно) -> up..start {pressed, just_pressed, just_released} з попереднього виклику,
   rotate, touch {.., x, y}, gesture ("tap", "from_top"...), swipe (напрямок), next/prev (кроки, числа),

@@ -101,7 +101,7 @@ function nilka.draw() end         -- після draw — display.render() авт
 - `s.touch` = `{pressed, just_pressed, just_released, x, y}`;
 - `s.gesture` — `"tap"`, `"long_press"`, `"swipe_up"`…, `"from_top"`…, `"to_left"`…, повні від краю до краю `"top_to_bottom"`, `"bottom_to_top"`, `"left_to_right"`, `"right_to_left"` або `nil`;
 - `s.swipe` — `"up"`/`"down"`/`"left"`/`"right"` або `nil`;
-- `s.next`, `s.prev` — кроки «далі/назад» (енкодер або стрілки), `s.activate`, `s.back`, `s.menu` — bool.
+- `s.next`, `s.prev` — кроки «далі/назад» (енкодер або стрілки), `s.activate`, `s.back`, `s.menu`, `s.home`, `s.settings` — bool (home/settings — лише з `capture_back`).
   Семантика однакова на Knob і Лілці.
 
 `controller.caps() -> {keys, encoder, touch, round}`.
