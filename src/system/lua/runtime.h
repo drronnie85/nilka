@@ -26,6 +26,7 @@ struct Context {
     // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted
     std::atomic<bool> killed{false};
     bool exited = false; // скрипт викликав os.exit()
+    std::string script; // шлях запущеного файлу (runFile) — для ui.config()
     bool display = false; // скрипт відкривав полотно (гра) — після завершення консоль не потрібна
     // Скрипт шпалер: полотно display не відкриває застосунок; після кожного render() під ui::Lock викликається
     // wallpaper(lv_draw_buf_t* кадру, area) -> true, якщо шпалери зараз видно (інакше скрипт чекає); nullptr — полотно знищується
@@ -41,6 +42,8 @@ Context* context(lua_State* L);
 
 // Виконати файл/рядок; помилку (з traceback) друкує в ctx->out. os.exit() — нормальне завершення.
 bool runFile(lua_State* L, const std::string& path, const std::vector<std::string>& args = {});
+// Глобальна таблиця config: значення @config з маніфесту скрипта (перечитати — після зміни налаштувань)
+void setConfig(lua_State* L, const std::string& script);
 bool runString(lua_State* L, const std::string& code, const char* chunkName = "=(command line)");
 // REPL: спершу як вираз ("return ..."), результати друкуються
 void replLine(lua_State* L, const std::string& line);

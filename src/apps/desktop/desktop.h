@@ -25,6 +25,8 @@ private:
         std::string file; // у /home/desktop
         std::string target; // ціль ярлика або сам файл
         bool dir;
+        std::string label; // як у меню
+        bool lua = false; // довгий тап — про застосунок / налаштування / прибрати
     };
     void rebuild();
     void askRemove(int i);

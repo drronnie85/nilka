@@ -170,6 +170,13 @@ const Pair UK[] = {
     {"Formatting…", "Форматування…"},
     {"SD card formatted", "SD-картку відформатовано"},
     {"Format failed", "Не вдалося відформатувати"},
+    {"Remove from desktop", "Прибрати з робочого столу"},
+    {"Reset to defaults", "Скинути до типових"},
+    {"Reset to defaults?", "Скинути до типових?"},
+    {"No settings", "Немає налаштувань"},
+    {"Author", "Автор"},
+    {"Tap - OK", "Тап — OK"},
+    {"A - OK", "A — OK"},
 };
 
 } // namespace

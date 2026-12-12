@@ -28,8 +28,9 @@ Busybox-подібна оболонка. Однакова через:
 | `mount /sd`, `umount /sd` | змонтувати / відмонтувати картку (до перезавантаження) |
 | `prefs [list [NS]]`, `prefs get NS KEY`, `prefs set NS KEY VALUE`, `prefs rm NS [KEY]` | налаштування (NVS); простір і ключ — до 15 символів |
 | `prefs reset [--keep-wifi]` | скидання налаштувань (як Settings -> Скидання): prefs, `/etc/fstab`, `/home/autorun`; далі `reboot` |
-| `mount [--bind] [-r \| -o bind,ro] SRC DST` | bind: папка чи файл з /flash або /sd -> будь-який шлях (крім `/`, `/flash`, `/sd`, `/etc`; папка, де лежить DST, має існувати — у корені можна будь-яке ім'я, напр. `/mnt`). `-r` — лише читання (запис, видалення, mkdir відхиляються; Lua `io.open` це не перевіряє). Зберігається в `/etc/fstab` (`SRC DST none bind[,ro]`, можна правити руками). `mount SRC /home` — перенести домашню папку (вміст не копіюється) |
+| `mount [--bind] [-r \| -o bind,ro] SRC DST` | bind: папка чи файл з /flash або /sd -> будь-який шлях (крім `/`, `/flash`, `/sd`, `/etc`, `/tmp`; папка, де лежить DST, має існувати — у корені можна будь-яке ім'я, напр. `/mnt`). `-r` — лише читання (запис, видалення, mkdir відхиляються; Lua `io.open` це не перевіряє). Зберігається в `/etc/fstab` (`SRC DST none bind[,ro]`, можна правити руками). `mount SRC /home` — перенести домашню папку (вміст не копіюється) |
 | `umount DST` | прибрати bind (`umount /home` — назад на `/sd/home`) |
+| `/tmp` | вбудований bind: `/sd/tmp` (без картки — `/flash/tmp`), очищується після кожного старту; Lua `os.tmpname()` дає ім'я тут |
 | `/etc` | вбудований bind: `/sd/etc` (переживає `uploadfs`), без картки — `/flash/etc`; тут `fstab` (старий `/flash/etc/fstab` читається, якщо нового нема) |
 
 ## Система

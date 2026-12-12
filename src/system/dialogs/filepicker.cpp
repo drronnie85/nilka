@@ -1,3 +1,4 @@
+#include "apps/filemanager/filemanager.h"
 #include "filepicker.h"
 
 #include <lvgl.h>
@@ -108,7 +109,7 @@ private:
                         enter(p);
                     });
                 else // примонтований файл
-                    menu->add(LV_SYMBOL_FILE, p.substr(1).c_str(), [this, p] {
+                    menu->add(FileManagerApp::typeIcon(p, false), p.substr(1).c_str(), [this, p] {
                         pick(p);
                     });
             }
@@ -131,7 +132,7 @@ private:
                 } else if (!folder && matches(e.name)) {
                     if (p == from)
                         select = menu->count();
-                    menu->add(LV_SYMBOL_FILE, (e.name + "\t" + fs::formatSize(e.size)).c_str(), [this, p] {
+                    menu->add(FileManagerApp::typeIcon(e.name, false), (e.name + "\t" + fs::formatSize(e.size)).c_str(), [this, p] {
                         pick(p);
                     });
                 }

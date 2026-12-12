@@ -38,6 +38,8 @@ public:
 
     void setTitle(const char* title);
     void setBack(Callback onBack); // пункт «назад» на початку списку (круглий — стрілка в кружечку, прямокутний — «< Back»); вибір за замовчуванням — перший після нього
+    // icon — символ LVGL (LV_SYMBOL_*) або шлях картинки ("/flash/lua/x/icon.png" — PNG/BMP/JPEG, зменшується під
+    // висоту рядка, кеш); nullptr / "" — без іконки
     int add(const char* icon, const char* text, Callback onActivate = nullptr);
     void setText(int index, const char* text);
     void setIcon(int index, const char* icon); // nullptr — без іконки
@@ -58,12 +60,13 @@ public:
 private:
     struct Item {
         std::string text;
-        const char* icon;
+        std::string icon;
         Callback cb;
         lv_obj_t* obj;
         lv_obj_t* iconLbl;
         lv_obj_t* textLbl;
         lv_obj_t* valueLbl = nullptr; // прямокутний: значення праворуч
+        lv_obj_t* iconImg = nullptr; // іконка-картинка (створюється, коли потрібна)
     };
 
     // Внутрішні індекси (з урахуванням пункту «назад»)

@@ -20,7 +20,10 @@ public:
     // Для робочого столу й ярликів. false — шляху немає.
     static bool openPath(const std::string& path);
     static void openDetails(const std::string& path);
-    static const char* iconOf(const std::string& name, bool dir); // значок LV_SYMBOL_* за типом
+    // Значок за типом (LV_SYMBOL_*); .lua — з маніфесту (@icon) — для робочого столу (у Files — ім'я файлу і значок типу)
+    static std::string iconOf(const std::string& path, bool dir);
+    // Лише за типом (розширенням), без маніфесту — для списків файлів (Files, файлпікер)
+    static const char* typeIcon(const std::string& name, bool dir);
 
 protected:
     void onCreate() override;

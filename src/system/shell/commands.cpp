@@ -396,6 +396,8 @@ void cmdUmount(Shell& sh, const Args& a) {
         fs::unmountSd();
     } else if (p == fs::ETC) {
         sh.o().printf("umount: /etc: built in (/sd/etc, without SD /flash/etc)\n");
+    } else if (p == fs::TMP) {
+        sh.o().printf("umount: /tmp: built in (/sd/tmp, without SD /flash/tmp; cleared at boot)\n");
     } else if (fs::isMountPoint(p)) {
         if (sh.cwd == p || sh.cwd.compare(0, p.size() + 1, p + "/") == 0)
             sh.cwd = "/";

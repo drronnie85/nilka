@@ -3,9 +3,11 @@
 #include <nilka.h>
 
 #include "apps/filemanager/filemanager.h"
+#include "apps/luaconfig/luaconfig.h"
 #include "system/appmanager.h"
 #include "system/dialogs/ask.h"
 #include "system/i18n.h"
+#include "system/menuapp.h"
 #include "system/notify.h"
 #include "system/ui.h"
 
@@ -32,7 +34,33 @@ void DesktopApp::onShow() {
 
 bool DesktopApp::onEvent(const nilka::Event& e) {
     if (e.action == nilka::Action::Menu && menu->selected() >= 0) {
-        askRemove(menu->selected());
+        const int i = menu->selected();
+        if (i < int(items.size()) && items[size_t(i)].lua) {
+            // Lua: про застосунок (з маніфесту), налаштування, прибрати
+            const std::string t = items[size_t(i)].target;
+            luart::Manifest m;
+            luart::readManifest(t, m);
+            auto* app = new ui::MenuApp(m.title());
+            ui::MenuApp* a = app;
+            for (const auto& r : LuaConfigApp::aboutRows(m))
+                app->add(r.first.c_str(), r.second);
+            if (!m.config.empty())
+                app->add(LV_SYMBOL_SETTINGS, ui::tr("Settings"), [a, t] {
+                    ui::post([a, t] {
+                        a->close();
+                        ui::AppManager::open(new LuaConfigApp(t));
+                    });
+                });
+            app->add(LV_SYMBOL_TRASH, ui::tr("Remove from desktop"), [this, a, i] {
+                ui::post([this, a, i] {
+                    a->close();
+                    askRemove(i);
+                });
+            });
+            ui::AppManager::open(app);
+        } else {
+            askRemove(i);
+        }
         return true;
     }
     return menu->handle(e);
@@ -57,11 +85,19 @@ void DesktopApp::rebuild() {
             it.dir = fs::stat(it.target, st) && st.dir;
             label = fs::basename(it.target);
         }
-        if (it.dir)
+        std::string icon = FileManagerApp::iconOf(it.target, it.dir);
+        if (it.dir) {
             label += "/";
+        } else if (label.size() > 4 && label.compare(label.size() - 4, 4, ".lua") == 0) {
+            luart::Manifest m; // назва застосунку з @name
+            luart::readManifest(it.target, m);
+            label = m.title();
+            it.lua = true;
+        }
+        it.label = label;
         items.push_back(it);
         const int i = int(items.size()) - 1;
-        menu->add(FileManagerApp::iconOf(it.target, it.dir), label.c_str(), [this, i] {
+        menu->add(icon.c_str(), label.c_str(), [this, i] {
             const std::string t = items[size_t(i)].target;
             if (!FileManagerApp::openPath(t))
                 ui::notify(std::string(ui::tr("Not found")) + ": " + t);

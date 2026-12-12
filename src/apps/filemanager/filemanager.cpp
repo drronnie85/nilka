@@ -6,6 +6,7 @@
 #include "apps/textviewer/textviewer.h"
 #include "apps/videoplayer/videoplayer.h"
 #include "apps/imageviewer/imageviewer.h"
+#include "apps/luaconfig/luaconfig.h"
 #include "apps/luarunner/luarunner.h"
 #include "apps/madplayer/madplayer.h"
 #include "apps/usbdrive/usbdriveapp.h"
@@ -72,6 +73,15 @@ protected:
         });
         menu->add(iconFor(e), e.dir ? ui::tr("Folder") : fs::formatSize(e.size).c_str());
         if (!e.dir && isLua(path)) {
+            // Маніфест (@name, @desc, @config...): назва й опис, «Налаштування»
+            luart::Manifest m;
+            luart::readManifest(path, m);
+            for (const auto& r : LuaConfigApp::aboutRows(m))
+                menu->add(r.first.c_str(), r.second.c_str());
+            if (!m.config.empty())
+                menu->add(LV_SYMBOL_SETTINGS, ui::tr("Settings"), [this] {
+                    ui::AppManager::open(new LuaConfigApp(path));
+                });
             menu->add(LV_SYMBOL_PLAY, ui::tr("Run"), [this] {
                 const std::string p = path;
                 ui::post([this, p] {
@@ -286,8 +296,17 @@ void openMedia(const std::string& path, int kind) {
 
 } // namespace
 
-const char* FileManagerApp::iconOf(const std::string& name, bool dir) {
+const char* FileManagerApp::typeIcon(const std::string& name, bool dir) {
     return iconFor(fs::Entry{fs::basename(name), dir, 0});
+}
+
+std::string FileManagerApp::iconOf(const std::string& path, bool dir) {
+    if (!dir && isLua(path)) {
+        luart::Manifest m;
+        luart::readManifest(path, m);
+        return LuaConfigApp::iconFor(m);
+    }
+    return iconFor(fs::Entry{fs::basename(path), dir, 0});
 }
 
 void FileManagerApp::openDetails(const std::string& p) {

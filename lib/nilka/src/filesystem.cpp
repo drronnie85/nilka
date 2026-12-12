@@ -65,12 +65,31 @@ bool loadedSd = false; // з картою чи без — /etc на різних
 const char* etcSource() {
     return mounted(SD) ? "/sd/etc" : "/flash/etc";
 }
+const char* tmpSource() {
+    return mounted(SD) ? "/sd/tmp" : "/flash/tmp";
+}
+bool tmpCleared[2] = {false, false}; // flash, sd — кожен том чистимо раз за запуск
+
+// /tmp цього запуску: стерти залишки минулого й створити папку (таблиця вже готова — рекурсії немає)
+void prepareTmp() {
+    const bool sd = mounted(SD);
+    if (tmpCleared[sd] || !mounted(sd ? SD : FLASH))
+        return;
+    tmpCleared[sd] = true;
+    removeAll(tmpSource());
+    mkdir(tmpSource());
+}
+
+bool builtin(const std::string& target) {
+    return target == ETC || target == TMP;
+}
 
 void ensureLoaded() {
     if (loaded && loadedSd == mounted(SD))
         return;
     table.clear();
     table.push_back({etcSource(), ETC, false});
+    table.push_back({tmpSource(), TMP, false});
     if (!mounted(FLASH) && !mounted(SD)) { // fs::begin ще попереду — лише вбудовані, не кешуємо
         table.push_back({DEFAULT_HOME, HOME, false});
         loaded = false;
@@ -87,7 +106,7 @@ void ensureLoaded() {
         if (f.size() < 2 || f[0].empty() || f[0][0] != '/' || f[1].empty() || f[1][0] != '/')
             continue;
         const std::string opts = f.size() >= 4 ? "," + f[3] + "," : ",bind,";
-        if (opts.find(",bind,") == std::string::npos || f[1] == ETC)
+        if (opts.find(",bind,") == std::string::npos || builtin(f[1]))
             continue;
         table.push_back({f[0], f[1], opts.find(",ro,") != std::string::npos});
     }
@@ -96,6 +115,7 @@ void ensureLoaded() {
         home = home || m.target == HOME;
     if (!home)
         table.push_back({DEFAULT_HOME, HOME, false});
+    prepareTmp();
 }
 
 // Найглибша точка монтування, під якою лежить path; nullptr — жодна
@@ -120,7 +140,7 @@ bool saveTable() {
     lines.push_back("# options: bind | bind,ro. Без рядка для /home — /sd/home; /etc — завжди /sd/etc (без картки /flash/etc).");
     lines.push_back("# Змінюють mount/umount; можна правити руками (діє після перезапуску).");
     for (const Mount& m : table)
-        if (m.target != ETC)
+        if (!builtin(m.target))
             lines.push_back(m.source + " " + m.target + " none " + (m.readOnly ? "bind,ro" : "bind"));
     mkdir(ETC);
     FILE* f = open(FSTAB, "w");
@@ -174,8 +194,8 @@ bool bind(const std::string& source, const std::string& target, bool readOnly, s
         return fail("paths must be absolute");
     if (!(under(src, FLASH) || under(src, SD)))
         return fail("source must be on /flash or /sd");
-    if (dst == "/" || dst == FLASH || dst == SD || dst == ETC)
-        return fail("can't mount over /, /flash, /sd or /etc");
+    if (dst == "/" || dst == FLASH || dst == SD || builtin(dst))
+        return fail("can't mount over /, /flash, /sd, /etc or /tmp");
     if (under(dst, src.c_str()) || under(src, dst.c_str()))
         return fail("source and target overlap");
     Entry st;
@@ -204,11 +224,13 @@ bool bind(const std::string& source, const std::string& target, bool readOnly, s
 bool unbind(const std::string& target) {
     ensureLoaded();
     const std::string dst = trimSlash(target);
+    if (builtin(dst))
+        return false;
     const size_t n = table.size();
     table.erase(std::remove_if(table.begin(), table.end(), [&](const Mount& m) {
         return m.target == dst;
     }), table.end());
-    if (table.size() == n || dst == ETC)
+    if (table.size() == n)
         return false;
     if (dst == HOME) // /home є завжди
         table.push_back({DEFAULT_HOME, HOME, false});

@@ -1,0 +1,69 @@
+#pragma once
+// Маніфест Lua-застосунку — коментарі на початку скрипта (як в awtrix):
+//
+//   -- @name    Клімат
+//   -- @desc    Кондиціонери Home Assistant через MQTT
+//   -- @author  nilka
+//   -- @version 1.0
+//   -- @icon    icon.png            (картинка поруч зі скриптом / абсолютний шлях) або символ: home, bell, wifi...
+//   -- @config  host text   "Брокер" default=homeassistant.local maxlen=64 help="Адреса MQTT-брокера"
+//   -- @config  port number "Порт"   default=1883 min=1 max=65535
+//   -- @config  dark bool   "Темна"  default=true
+//   -- @config  mode select "Режим"  default=a options=a,b,c
+//   -- @config  pass password "Пароль"
+//   -- @config  tint color  "Колір"  default=#2E9BFF
+//
+// Читається лише суцільний блок коментарів/порожніх рядків на початку файлу (#! першим рядком — можна).
+// Значення налаштувань — /home/state/<шлях скрипта>.config (рядки key=value), у Lua — глобальна таблиця config.
+// Без Lua (LVGL — лише символи): цим користуються й Files / робочий стіл.
+#include <map>
+#include <string>
+#include <vector>
+
+namespace luart {
+
+struct ConfigField {
+    std::string key;
+    std::string type; // text password bool select number color
+    std::string label;
+    std::string def; // значення за замовчуванням (рядком; color — "#RRGGBB")
+    std::string help;
+    std::string unit;
+    std::vector<std::string> options; // select
+    double min = 0, max = 0, step = 1;
+    bool hasMin = false, hasMax = false;
+    int maxlen = 0;
+};
+
+struct Manifest {
+    std::string script; // шлях скрипта
+    std::string name, desc, author, version;
+    std::string icon; // шлях картинки (абсолютний) або назва символу; "" — немає
+    std::vector<ConfigField> config;
+    bool empty() const {
+        return name.empty() && desc.empty() && author.empty() && version.empty() && icon.empty() && config.empty();
+    }
+    const ConfigField* field(const std::string& key) const;
+    std::string title() const; // name або ім'я файлу без .lua
+};
+
+// false — файл не відкрився (порожній маніфест — true)
+bool readManifest(const std::string& script, Manifest& m);
+
+// Шлях даних скрипта: /home/state/<шлях без розширення><ext> (папки створюються); /home недоступна —
+// поруч зі скриптом (old — завжди «поруч»)
+std::string dataPath(const std::string& script, const char* ext, std::string* old = nullptr);
+
+using ConfigValues = std::map<std::string, std::string>;
+// Збережені значення поверх значень за замовчуванням (ключі лише з маніфесту)
+ConfigValues loadConfig(const Manifest& m);
+bool saveConfig(const Manifest& m, const ConfigValues& v);
+// Привести значення до типу поля (число в межах, select — з options, bool — true/false, color — #RRGGBB)
+std::string normalize(const ConfigField& f, const std::string& value);
+// Текст значення для меню (password — зірочки, bool — on/off)
+std::string displayValue(const ConfigField& f, const std::string& value);
+
+// @icon без розширення картинки — символ LVGL за назвою: "home" -> LV_SYMBOL_HOME; nullptr — невідомий
+const char* symbolByName(const std::string& name);
+
+} // namespace luart

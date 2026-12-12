@@ -8,7 +8,7 @@ MenuApp::MenuApp(std::string title, bool back) : App("menu"), title(std::move(ti
 }
 
 MenuApp& MenuApp::add(const char* icon, std::string text, Menu::Callback onActivate) {
-    entries.push_back({icon, std::move(text), std::move(onActivate)});
+    entries.push_back({icon ? icon : "", std::move(text), std::move(onActivate)});
     return *this;
 }
 
@@ -29,7 +29,7 @@ void MenuApp::onCreate() {
         });
     }
     for (Entry& e : entries)
-        menu->add(e.icon, e.text.c_str(), e.cb);
+        menu->add(e.icon.c_str(), e.text.c_str(), e.cb);
 }
 
 bool MenuApp::onEvent(const nilka::Event& e) {

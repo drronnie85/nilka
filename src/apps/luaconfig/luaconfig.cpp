@@ -1,0 +1,162 @@
+#include "luaconfig.h"
+
+#include <nilka.h>
+
+#include <stdlib.h>
+
+#include "system/appmanager.h"
+#include "system/dialogs/ask.h"
+#include "system/dialogs/colorpicker.h"
+#include "system/dialogs/numberinput.h"
+#include "system/dialogs/textinput.h"
+#include "system/i18n.h"
+#include "system/menuapp.h"
+#include "system/notify.h"
+#include "system/ui.h"
+
+namespace fs = nilka::fs;
+
+LuaConfigApp::LuaConfigApp(std::string script) : App("lua-config") {
+    luart::readManifest(script, m);
+    values = luart::loadConfig(m);
+}
+
+std::string LuaConfigApp::iconFor(const luart::Manifest& m) {
+    if (!m.icon.empty()) {
+        fs::Entry st;
+        if (m.icon[0] == '/' && fs::stat(m.icon, st) && !st.dir)
+            return m.icon;
+        if (const char* s = luart::symbolByName(m.icon))
+            return s;
+    }
+    return LV_SYMBOL_PLAY;
+}
+
+std::vector<std::pair<std::string, std::string>> LuaConfigApp::aboutRows(const luart::Manifest& m) {
+    std::vector<std::pair<std::string, std::string>> r;
+    if (!m.name.empty())
+        r.push_back({iconFor(m), m.name});
+    if (!m.author.empty())
+        r.push_back({LV_SYMBOL_EDIT, std::string(ui::tr("Author")) + "\t" + m.author});
+    if (!m.version.empty())
+        r.push_back({LV_SYMBOL_FILE, std::string(ui::tr("Version")) + "\t" + m.version});
+    if (!m.desc.empty())
+        r.push_back({LV_SYMBOL_LIST, m.desc});
+    return r;
+}
+
+static const char* typeIcon(const std::string& t) {
+    if (t == "bool")
+        return LV_SYMBOL_OK;
+    if (t == "select")
+        return LV_SYMBOL_LIST;
+    if (t == "number")
+        return LV_SYMBOL_PLUS;
+    if (t == "password")
+        return LV_SYMBOL_EYE_CLOSE;
+    if (t == "color")
+        return LV_SYMBOL_TINT;
+    return LV_SYMBOL_EDIT;
+}
+
+std::string LuaConfigApp::itemText(int i) const {
+    const luart::ConfigField& f = m.config[size_t(i)];
+    std::string v = luart::displayValue(f, values.at(f.key));
+    if (f.type == "bool")
+        v = ui::tr(v.c_str()); // on / off
+    return f.label + "\t" + v;
+}
+
+void LuaConfigApp::onCreate() {
+    menu = std::make_unique<ui::Menu>(screen());
+    menu->setTitle(m.title().c_str());
+    menu->setBack([this] {
+        close();
+    });
+    for (int i = 0; i < int(m.config.size()); i++)
+        menu->add(typeIcon(m.config[size_t(i)].type), itemText(i).c_str(), [this, i] {
+            edit(i);
+        });
+    if (!m.config.empty())
+        menu->add(LV_SYMBOL_REFRESH, ui::tr("Reset to defaults"), [this] {
+            askReset();
+        });
+    else
+        menu->add(LV_SYMBOL_WARNING, ui::tr("No settings"));
+    // Інформація (рядки без дії)
+    for (const auto& r : aboutRows(m))
+        menu->add(r.first.c_str(), r.second.c_str());
+}
+
+bool LuaConfigApp::onEvent(const nilka::Event& e) {
+    if (e.action == nilka::Action::Menu) {
+        const int i = menu->selected();
+        if (i >= 0 && i < int(m.config.size()) && !m.config[size_t(i)].help.empty())
+            ui::notify(m.config[size_t(i)].help, 5000);
+        return true;
+    }
+    return menu->handle(e);
+}
+
+void LuaConfigApp::set(int i, const std::string& value) {
+    const luart::ConfigField& f = m.config[size_t(i)];
+    const std::string v = luart::normalize(f, value);
+    if (values[f.key] == v)
+        return;
+    values[f.key] = v;
+    dirty = true;
+    if (!luart::saveConfig(m, values))
+        ui::notify(ui::tr("Can't write"));
+    menu->setText(i, itemText(i).c_str());
+}
+
+void LuaConfigApp::edit(int i) {
+    const luart::ConfigField& f = m.config[size_t(i)];
+    const std::string cur = values[f.key];
+    if (f.type == "bool") {
+        set(i, cur == "true" ? "false" : "true");
+    } else if (f.type == "select") {
+        auto* app = new ui::MenuApp(f.label);
+        ui::MenuApp* a = app;
+        for (const std::string& o : f.options)
+            app->add(o == cur ? LV_SYMBOL_OK : "", o, [this, i, a, o] {
+                set(i, o);
+                a->close();
+            });
+        ui::AppManager::open(app);
+    } else if (f.type == "number") {
+        ui::NumberSpec s;
+        s.value = atof(cur.c_str());
+        s.min = f.min;
+        s.max = f.max;
+        s.hasMin = f.hasMin;
+        s.hasMax = f.hasMax;
+        s.step = f.step;
+        s.unit = f.unit;
+        s.help = f.help;
+        ui::pickNumber(f.label, s, [this, i](double v) {
+            char b[32];
+            snprintf(b, sizeof(b), "%.10g", v);
+            set(i, b);
+        });
+    } else if (f.type == "color") {
+        ui::pickColor(f.label, uint32_t(strtoul(cur.c_str() + 1, nullptr, 16)), [this, i](uint32_t rgb) {
+            char b[8];
+            snprintf(b, sizeof(b), "#%06X", unsigned(rgb));
+            set(i, b);
+        });
+    } else { // text / password
+        ui::AppManager::open(new ui::TextInput(f.label, cur, f.type == "password", [this, i](const std::string& s) {
+            set(i, s);
+        }));
+    }
+}
+
+void LuaConfigApp::askReset() {
+    ui::ask(ui::tr("Reset to defaults?"), m.title(), [this](bool yes) {
+        if (!yes)
+            return;
+        for (int i = 0; i < int(m.config.size()); i++)
+            set(i, m.config[size_t(i)].def);
+    }, false);
+}

@@ -1,5 +1,9 @@
 #include "runtime.h"
 
+#include "manifest.h"
+
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <vector>
@@ -112,6 +116,15 @@ int l_write(lua_State* L) {
             out->write(s, len);
     }
     return 0;
+}
+
+// os.tmpname() — унікальне ім'я в /tmp (очищується при старті); файл не створюється
+int l_tmpname(lua_State* L) {
+    static uint32_t counter = 0;
+    char b[48];
+    snprintf(b, sizeof(b), "%s/lua_%08x_%u", nilka::fs::TMP, unsigned(nilka::os::millis()), unsigned(++counter));
+    lua_pushstring(L, b);
+    return 1;
 }
 
 int l_exit(lua_State* L) {
@@ -362,22 +375,6 @@ bool callPrelude(lua_State* L, const char* name, const std::string* arg = nullpt
     return call(L, n, 0);
 }
 
-// Стан скрипта: /home/state/<шлях скрипта без розширення>.state ("/flash/lua/bounce.lua" ->
-// "/home/state/flash/lua/bounce.state") — переживає перезапис flash. /home недоступна — поруч зі скриптом.
-std::string statePathFor(const std::string& script, std::string& old) {
-    const size_t dot = script.rfind('.');
-    const size_t slash = script.rfind('/');
-    const std::string base = dot != std::string::npos && (slash == std::string::npos || dot > slash) ? script.substr(0, dot) : script;
-    old = base + ".state";
-    if (!nilka::fs::mounted(nilka::fs::HOME))
-        return old;
-    const std::string p = std::string(nilka::fs::HOME) + "/state" + base + ".state";
-    // Папки по дорозі
-    for (size_t i = strlen(nilka::fs::HOME) + 1; (i = p.find('/', i)) != std::string::npos; i++)
-        nilka::fs::mkdir(p.substr(0, i));
-    return p;
-}
-
 } // namespace
 
 void setServiceList(std::function<std::vector<std::string>()> fn) {
@@ -400,6 +397,8 @@ lua_State* open(Context* ctx) {
     lua_getglobal(L, "os");
     lua_pushcfunction(L, l_exit);
     lua_setfield(L, -2, "exit");
+    lua_pushcfunction(L, l_tmpname);
+    lua_setfield(L, -2, "tmpname");
     lua_pushnil(L);
     lua_setfield(L, -2, "execute");
     lua_pop(L, 1);
@@ -462,9 +461,13 @@ std::string resolve(lua_State* L, const char* path) {
         const size_t n = strlen(root);
         return p.compare(0, n, root) == 0 && (p.size() == n || p[n] == '/');
     };
-    if (p != "/" && !under("/flash") && !under("/sd") && !under("/home"))
-        p = "/sd" + p;
-    return p;
+    if (p == "/")
+        return p;
+    // Корені пристрою (/home, /sd, /flash, /etc, /tmp, bind-цілі в корені) — як є; решта — від кореня SD (Keira)
+    for (const std::string& r : nilka::fs::roots())
+        if (under(r.c_str()))
+            return p;
+    return "/sd" + p;
 }
 
 bool aborted(lua_State* L) {
@@ -484,6 +487,33 @@ void sleep(lua_State* L, uint32_t ms) {
     context(L)->lastYield = nilka::os::millis();
     if (stop)
         luaL_error(L, "interrupted");
+}
+
+void setConfig(lua_State* L, const std::string& script) {
+    Manifest m;
+    readManifest(script, m);
+    const ConfigValues v = loadConfig(m);
+    if (lua_getglobal(L, "config") != LUA_TTABLE) {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setglobal(L, "config");
+    }
+    for (const ConfigField& f : m.config) {
+        const std::string& val = v.at(f.key);
+        if (f.type == "bool") {
+            lua_pushboolean(L, val == "true");
+        } else if (f.type == "number") {
+            if (lua_stringtonumber(L, val.c_str()) == 0)
+                lua_pushinteger(L, 0);
+        } else if (f.type == "color") {
+            lua_pushinteger(L, lua_Integer(strtoul(val.c_str() + 1, nullptr, 16)));
+        } else {
+            lua_pushlstring(L, val.data(), val.size());
+        }
+        lua_setfield(L, -2, f.key.c_str());
+    }
+    lua_pop(L, 1);
 }
 
 bool runFile(lua_State* L, const std::string& path, const std::vector<std::string>& args) {
@@ -509,8 +539,14 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
         }
         lua_pop(L, 1);
     }
+    // config — значення з @config маніфесту (ui.config() — змінити)
+    context(L)->script = path;
+    setConfig(L, path);
+
+    // Стан: /home/state/<шлях скрипта без розширення>.state ("/flash/lua/bounce.lua" ->
+    // "/home/state/flash/lua/bounce.state") — переживає перезапис flash. /home недоступна — поруч зі скриптом.
     std::string oldState;
-    const std::string statePath = statePathFor(path, oldState);
+    const std::string statePath = dataPath(path, ".state", &oldState);
     if (statePath == oldState)
         callPrelude(L, "load_state", &statePath);
     else

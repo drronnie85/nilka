@@ -48,7 +48,7 @@ private:
     static void openApp(App* app);
 
     struct Entry {
-        const char* icon;
+        std::string icon; // символ або шлях картинки (копія — можна тимчасовий рядок)
         std::string text;
         Menu::Callback cb;
     };

@@ -5,6 +5,7 @@
 
 #include "system/screen.h"
 #include "system/i18n.h"
+#include "system/icons.h"
 
 namespace ui {
 
@@ -218,7 +219,7 @@ void Menu::setBack(Callback onBack) {
 }
 
 int Menu::add(const char* icon, const char* text, Callback onActivate) {
-    items.push_back({text ? text : "", icon, std::move(onActivate), nullptr, nullptr, nullptr});
+    items.push_back({text ? text : "", icon ? icon : "", std::move(onActivate), nullptr, nullptr, nullptr});
     createItem(items.back());
     if (round && items.size() > 1)
         lv_obj_remove_flag(indicator, LV_OBJ_FLAG_HIDDEN);
@@ -272,6 +273,8 @@ void Menu::layoutRound() {
         // text_opa (успадковують мітки), а не opa: LVGL 9.3 не малює opa < 255 разом із transform_scale
         const lv_opa_t a = lv_opa_t(opa < 0 ? 0 : opa);
         lv_obj_set_style_text_opa(o, a, 0);
+        if (items[i].iconImg)
+            lv_obj_set_style_image_opa(items[i].iconImg, a, 0); // картинка text_opa не успадковує
         if ((hasBack && i == 0) || backdrops)
             lv_obj_set_style_bg_opa(o, lv_opa_t(a * ITEM_BG_OPA / 255), 0); // кружечок «назад» / підкладки під шпалерами
     }
@@ -430,12 +433,31 @@ void Menu::refreshItem(Item& it) {
         lv_obj_set_flex_grow(it.textLbl, row ? 1 : 0); // назва займає решту — значення притиснуте праворуч
     }
     const int32_t gap = lv_obj_get_style_pad_column(it.obj, 0);
-    if (it.icon) {
-        setLabelText(it.iconLbl, it.icon);
-        lv_obj_remove_flag(it.iconLbl, LV_OBJ_FLAG_HIDDEN);
-        avail -= textWidth(it.iconLbl, it.icon) + gap;
-    } else {
+    // Картинка (шлях) — під висоту рядка шрифту пункту
+    const lv_draw_buf_t* img = nullptr;
+    if (!it.icon.empty() && it.icon[0] == '/') {
+        const int32_t size = lv_font_get_line_height(lv_obj_get_style_text_font(it.iconLbl, 0));
+        img = iconImage(it.icon, size);
+    }
+    if (img) {
+        if (!it.iconImg) {
+            it.iconImg = lv_image_create(it.obj);
+            lv_obj_move_to_index(it.iconImg, lv_obj_get_index(it.iconLbl) + 1);
+        }
+        lv_image_set_src(it.iconImg, img);
+        lv_obj_remove_flag(it.iconImg, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(it.iconLbl, LV_OBJ_FLAG_HIDDEN);
+        avail -= int32_t(img->header.w) + gap;
+    } else {
+        if (it.iconImg)
+            lv_obj_add_flag(it.iconImg, LV_OBJ_FLAG_HIDDEN);
+        if (!it.icon.empty() && it.icon[0] != '/') {
+            setLabelText(it.iconLbl, it.icon.c_str());
+            lv_obj_remove_flag(it.iconLbl, LV_OBJ_FLAG_HIDDEN);
+            avail -= textWidth(it.iconLbl, it.icon.c_str()) + gap;
+        } else {
+            lv_obj_add_flag(it.iconLbl, LV_OBJ_FLAG_HIDDEN);
+        }
     }
     if (it.valueLbl) {
         if (value.empty()) {
@@ -491,9 +513,9 @@ void Menu::setIcon(int index, const char* icon) {
     index += off();
     if (index < off() || index >= int(items.size()))
         return;
-    if (items[index].icon == icon)
+    if (items[index].icon == (icon ? icon : ""))
         return;
-    items[index].icon = icon;
+    items[index].icon = icon ? icon : "";
     refreshItem(items[index]);
     if (round)
         layoutRound();

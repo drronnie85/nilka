@@ -18,6 +18,8 @@
 #include <nilka.h>
 
 #include "runtime.h"
+#include "manifest.h"
+#include "apps/luaconfig/luaconfig.h"
 #include "system/dialogs/ask.h"
 #include "system/dialogs/colorpicker.h"
 #include "system/dialogs/filepicker.h"
@@ -375,6 +377,28 @@ int ui_ask(lua_State* L) {
     return 1;
 }
 
+// ui.config() — екран налаштувань цього скрипта (@config у маніфесті). Після закриття глобальна config
+// перечитана; -> true, якщо щось змінили
+int ui_config(lua_State* L) {
+    const std::string script = context(L)->script;
+    if (script.empty())
+        return luaL_error(L, "ui.config: script has no file");
+    bool ok, changed;
+    {
+        luart::Manifest m;
+        luart::readManifest(script, m);
+        const luart::ConfigValues before = luart::loadConfig(m);
+        auto w = std::make_shared<Wait>();
+        ok = runDialog(L, w, new LuaConfigApp(script), false);
+        changed = luart::loadConfig(m) != before;
+    }
+    if (!ok)
+        return luaL_error(L, "interrupted");
+    setConfig(L, script);
+    lua_pushboolean(L, changed);
+    return 1;
+}
+
 // ui.pick_color(title [, rgb]) -> 0xRRGGBB | nil (Back)
 int ui_pick_color(lua_State* L) {
     const char* title = luaL_checkstring(L, 1);
@@ -667,6 +691,7 @@ void openModules(lua_State* L) {
         {"menu", ui_menu},
         {"input", ui_input},
         {"pick_color", ui_pick_color},
+        {"config", ui_config},
         {nullptr, nullptr},
     };
     lib(L, "sys", sys);

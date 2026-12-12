@@ -39,6 +39,31 @@ function nilka.draw() end         -- після draw — display.render() авт
 `<скрипт>.state` поруч зі скриптом; /home недоступна (нема картки) — стан поруч зі скриптом.
 `state.save([path])`, `state.load([path]) -> bool`, `state.reset()`.
 
+### Маніфест і налаштування
+Коментарі на початку скрипта (суцільний блок до першого рядка коду) описують застосунок:
+
+```lua
+-- @name    Клімат
+-- @desc    Кондиціонери Home Assistant через MQTT
+-- @author  nilka
+-- @version 1.1
+-- @icon    icon.png
+-- @config  host text     "Брокер" maxlen=64 help="Адреса MQTT-брокера"
+-- @config  port number   "Порт"   default=1883 min=1 max=65535
+-- @config  pass password "Пароль"
+```
+
+- `@icon` — картинка PNG/BMP/JPEG (шлях відносно скрипта або абсолютний; зменшується під рядок меню) або назва
+  символу: `home`, `settings`, `bell`, `wifi`, `gps`, `audio`, `video`, `image`, `play`, `tint`, `envelope`,
+  `bluetooth`, `charge`, `game`... Без `@icon` — ▶. Назва й іконка — на робочому столі (у Files — ім'я файлу).
+- `@config KEY TYPE "Назва" [default=...] [help="..."]` — поле налаштувань. Типи: `text` (`maxlen=`), `password`,
+  `bool` (`default=true`), `select` (`options=a,b,c`), `number` (`min= max= step= unit=`), `color` (`default=#2E9BFF`).
+- Довгий тап по скрипту (Files — деталі, робочий стіл) — назва, автор, версія, опис і «Налаштування».
+  Там кожне поле редагується (енкодер / ←→ для чисел), довгий тап на полі — `help`; «Скинути до типових».
+- У скрипті — глобальна таблиця `config` (`config.port` — число, `bool` — true/false, `color` — 0xRRGGBB,
+  решта — рядки). Значення зберігаються в `/home/state/<шлях скрипта>.config` (рядки `key=value`), поруч зі state.
+- `ui.config() -> changed` — відкрити ці налаштування зі скрипта; після закриття `config` перечитано.
+
 ## display — полотно
 
 | Функція | Опис |
@@ -109,6 +134,7 @@ function nilka.draw() end         -- після draw — display.render() авт
   відкриває свою папку з ним підсвіченим, папка — відкривається, `nil` — корінь; `exts` —
   `{"png", "jpg"}` або `"png,jpg"`, без — усі файли; `ui.pick_folder(title [, dir]) -> path | nil` — вибір папки;
 - `ui.pick_color(title [, rgb = 0x808080]) -> rgb | nil` — вибір кольору (відтінок / насиченість / яскравість), 0xRRGGBB;
+- `ui.config() -> changed` — налаштування скрипта з `@config` (див. «Маніфест і налаштування»);
 - `ui.notify(text [, ms])` — не блокує.
 
 Діалоги блокують скрипт до відповіді; Back — `nil`.

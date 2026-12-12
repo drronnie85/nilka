@@ -27,6 +27,8 @@ struct Entry {
 // /home є завжди: домашня папка (Lua-стан, автозапуск), за замовчуванням /sd/home — переживає перезапис flash.
 constexpr const char* HOME = "/home";
 constexpr const char* ETC = "/etc"; // вбудований: /sd/etc (без картки /flash/etc); тут fstab
+// Тимчасові файли: вбудований /sd/tmp (без картки /flash/tmp), очищується при першому використанні після старту
+constexpr const char* TMP = "/tmp";
 struct Mount {
     std::string source; // справжній шлях (/flash/... чи /sd/...)
     std::string target;

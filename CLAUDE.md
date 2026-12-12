@@ -157,7 +157,11 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   пряма копія в задній буфер із прозорим кольором. Координати всіх display.* — цілі або дробові (floor).
   `keira.cpp` — сумісність з Lua API KeiraOS (свої реалізації імен): lilka = nilka, display.color565/fill_screen/
   queue_draw/draw_*/print з курсором, resources.load_image/rotate_image/delete, util.time/exit/…, math.clamp/norm/dist/
-  rotate/…, buzzer/audio — заглушки. Гра `data/lua/asteroids` (Keira, автор and3rson) — майже без змін + керування Knob
+  rotate/…, buzzer/audio — заглушки. `data/lua/climate/climate.lua` — кондиціонери HA через MQTT (fullscreen; брокер — @config host/port/user/pass,
+  іконка icon.png; стан
+  `nilka/climate/<id>/state` retain рядками key=value, команди `.../set/hvac_mode|temperature|fan_mode` з затримкою 700 мс,
+  `nilka/climate/refresh`; міст у HA — автоматизація `ha_automation.yaml`; у HA користувача: climate.livingroom_ac,
+  climate.bedroom_ac — SmartIR/Broadlink, Mosquitto). Гра `data/lua/asteroids` (Keira, автор and3rson) — майже без змін + керування Knob
   (енкодер — поворот, тап — постріл/старт, утримання — тяга). luarunner закриває консоль після скрипта з полотном.
   `controller` (теж у display.cpp, бо події отримує CanvasApp::onEvent -> InputState під ui::Lock): лише опитування, як у
   Keira — get_state() (відкриває полотно) -> up..start {pressed, just_pressed, just_released} з попереднього виклику,
@@ -331,6 +335,18 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   при зміні стану SD); старий `/flash/etc/fstab` — запасне читання. `real()` — найглибша ціль; `list()` додає цілі, що лежать у
   папці (`addMountPoints`); корені (`fs::roots()`: home, sd, flash, потім цілі в корені — etc, mnt...) — у shell ls, Files, pickFile,
   FTP. `/home` (`fs::HOME`) є завжди (за замовч. `/sd/home`), `setHome` = bind. Shell `mount [-r|-o bind,ro] SRC DST`, `umount DST`.
+- `/tmp` (`fs::TMP`) — вбудований bind, як /etc: `/sd/tmp` (без картки `/flash/tmp`); кожен том очищується при першому
+  зверненні після старту (`prepareTmp` у ensureLoaded). Lua `os.tmpname()`; Lua resolve лишає як є шляхи під `fs::roots()`.
+- Маніфест Lua (`system/lua/manifest.*`, без Lua): коментарі `-- @name/@desc/@author/@version/@icon/@config` на початку
+  скрипта; `@config KEY TYPE "Назва" default= help= options= min= max= step= unit= maxlen=` (text password bool select
+  number color). Значення — `luart::dataPath(script, ".config")` = /home/state/<шлях>.config (key=value; state — так само
+  `.state`), у Lua — глобальна `config` (`setConfig` у runFile), `ui.config()` -> `apps/luaconfig` (LuaConfigApp: поля,
+  довгий тап — help, «Скинути»; `iconFor`, `aboutRows`). Діалог числа — `system/dialogs/numberinput.*` (`ui::pickNumber`).
+  Іконка: `Menu::add(icon)` — символ або шлях картинки (починається з '/'): `system/icons.*` `ui::iconImage(path, size)` —
+  зменшена під висоту шрифту пункту ARGB8888, кеш (ключ — шлях+розмір+розмір файлу); сусіди каруселі — image_opa.
+  `MenuApp` копіює рядок іконки. Files і файлпікер — ім'я файлу і значок типу (`FileManagerApp::typeIcon`); деталі .lua —
+  aboutRows + «Налаштування». Робочий стіл (запускач) — назва з @name та @icon (`iconOf`), довгий тап по .lua — MenuApp
+  (про застосунок, Налаштування, Прибрати).
 - `apps/textviewer` — текстові файли (до 64 КБ; `isTextFile` — без NUL, мало керівних), Files відкриває невідоме, якщо текст.
 - `services/autorun` — папка `/home/autorun`: `*.lua` і посилання `NAME.link` (текст — шлях цілі), таски 24 КБ при старті.
   UI: `apps/autorunconfig` (Settings -> Автозапуск: «Додати» через pickFile, Action::Menu — прибрати з ask).
