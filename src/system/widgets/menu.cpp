@@ -68,7 +68,23 @@ void setLabelText(lv_obj_t* l, const char* t) {
 namespace {
 std::vector<Menu*> allMenus; // для setBackdrops
 bool backdrops = false;
+bool animations = true;
 } // namespace
+
+void Menu::setAnimations(bool on) {
+    if (animations == on)
+        return;
+    animations = on;
+    for (Menu* m : allMenus) {
+        if (m->sel >= 0 && m->sel < int(m->items.size()))
+            m->refreshItem(m->items[size_t(m->sel)]); // прокрутка тексту вибраного пункту
+        if (m->round && !on) {
+            lv_anim_delete(m, animExec);
+            m->pos = m->sel * 1000;
+            m->layoutRound();
+        }
+    }
+}
 
 void Menu::setBackdrops(bool on) {
     if (backdrops == on)
@@ -277,6 +293,11 @@ void Menu::animExec(void* var, int32_t v) {
 
 void Menu::animateTo(int index) {
     lv_anim_delete(this, animExec);
+    if (!animations) {
+        pos = index * 1000;
+        layoutRound();
+        return;
+    }
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, this);
@@ -369,7 +390,7 @@ void Menu::highlightRect() {
     for (int i = 0; i < int(items.size()); i++)
         lv_obj_set_style_bg_color(items[i].obj, i == sel ? accent : COLOR_ITEM_BG, 0);
     if (!items.empty())
-        lv_obj_scroll_to_view(items[sel].obj, LV_ANIM_ON);
+        lv_obj_scroll_to_view(items[sel].obj, animations ? LV_ANIM_ON : LV_ANIM_OFF);
 }
 
 void Menu::onItemClicked(lv_event_t* e) {
@@ -426,7 +447,7 @@ void Menu::refreshItem(Item& it) {
         }
     }
     setLabelText(it.textLbl, name.c_str());
-    fitLabel(it.textLbl, name.c_str(), avail, !items.empty() && &it == &items[sel]);
+    fitLabel(it.textLbl, name.c_str(), avail, animations && !items.empty() && &it == &items[sel]);
     // Без тексту — ховаємо мітку, щоб відступ між іконкою і текстом не зсував іконку з центру
     if (it.text.empty())
         lv_obj_add_flag(it.textLbl, LV_OBJ_FLAG_HIDDEN);

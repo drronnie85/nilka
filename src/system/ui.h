@@ -49,8 +49,9 @@ bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t&
 bool overlayStreaming();
 
 // Кадр Lua-шпалер (view на lv_layer_bottom, px — кадр розміру view, RGB565_SWAPPED) напряму, з меню звичайного екрана,
-// змішаним поверх (знімок екрана; перезйомка — коли екран постояв 300 мс). false — екран зараз рухається / анімація /
-// повідомлення: тоді перемалювати засобами LVGL (lv_obj_invalidate під OwnInvalidation). Без ui::Lock.
+// змішаним поверх (знімок екрана; перезйомка зміненої області — коли екран постояв 100 мс) і повідомленням (знімок
+// пігулки). false — екран зараз рухається / анімація: тоді перемалювати засобами LVGL (lv_obj_invalidate під
+// OwnInvalidation). Без ui::Lock.
 bool pushWallpaper(lv_obj_t* view, const void* px, const lv_area_t& area);
 
 // Інвалідації в межах цього об'єкта — наші (кадр шпалер), а не зміна екрана (знімок меню лишається чинним). Під Lock.
@@ -59,6 +60,19 @@ struct OwnInvalidation {
     ~OwnInvalidation();
     OwnInvalidation(const OwnInvalidation&) = delete;
     OwnInvalidation& operator=(const OwnInvalidation&) = delete;
+};
+
+// Зміна накладки над кадром (рух / поява / зникнення повідомлення). Поки кадри йдуть напряму (pushFrame/pushWallpaper
+// змішують накладку самі) — без інвалідації LVGL, смугу передасть наступний кадр; інакше — звичайна інвалідація
+// (не вважається зміною екрана). Під Lock; зміни робити синхронно (lv_obj_update_layout усередині).
+struct QuietOverlayChange {
+    QuietOverlayChange();
+    ~QuietOverlayChange();
+    QuietOverlayChange(const QuietOverlayChange&) = delete;
+    QuietOverlayChange& operator=(const QuietOverlayChange&) = delete;
+
+private:
+    bool quiet;
 };
 
 // Лічильники показаних кадрів (ростуть): домальованих LVGL і переданих pushFrame — для FPS

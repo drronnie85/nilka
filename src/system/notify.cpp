@@ -20,6 +20,7 @@ struct Item {
 // Усе нижче — під Lock
 std::deque<Item> queue;
 lv_obj_t* pill = nullptr;
+uint32_t serial = 0;
 
 void showNext();
 
@@ -28,8 +29,11 @@ int32_t restY() {
     return screen().round ? -28 : -8;
 }
 
+// Рух — синхронно (lv_obj_update_layout), щоб інвалідація лягла в QuietOverlayChange
 void slideExec(void* obj, int32_t v) {
+    QuietOverlayChange q;
     lv_obj_set_y(static_cast<lv_obj_t*>(obj), v);
+    lv_obj_update_layout(static_cast<lv_obj_t*>(obj));
 }
 
 void slide(lv_obj_t* o, int32_t from, int32_t to, uint32_t delay, lv_anim_completed_cb_t done) {
@@ -47,7 +51,10 @@ void slide(lv_obj_t* o, int32_t from, int32_t to, uint32_t delay, lv_anim_comple
 }
 
 void hidden(lv_anim_t* a) {
-    lv_obj_delete(static_cast<lv_obj_t*>(a->var));
+    {
+        QuietOverlayChange q;
+        lv_obj_delete(static_cast<lv_obj_t*>(a->var));
+    }
     pill = nullptr;
     showNext();
 }
@@ -64,6 +71,8 @@ void showNext() {
         return;
     Item it = std::move(queue.front());
     queue.pop_front();
+    QuietOverlayChange q;
+    serial++;
 
     const Screen& s = screen();
     pill = lv_label_create(lv_layer_top());
@@ -99,6 +108,12 @@ void notify(const std::string& text, uint32_t ms) {
 bool notifyActive() {
     Lock l;
     return pill != nullptr;
+}
+
+lv_obj_t* notifyPill(uint32_t* s) {
+    if (s)
+        *s = serial;
+    return pill;
 }
 
 } // namespace ui

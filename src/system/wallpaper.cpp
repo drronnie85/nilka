@@ -484,11 +484,16 @@ bool active() {
     return curMode != Mode::None;
 }
 
+bool animated() {
+    return curMode != Mode::Lua;
+}
+
 void apply() {
     clear();
     curMode = mode();
     applyLayer();
     Menu::setBackdrops(curMode != Mode::None); // на картинці білий текст пунктів інакше може не читатись
+    Menu::setAnimations(curMode != Mode::Lua); // під Lua-шпалерами нерухоме меню передається знімком (ui::pushWallpaper)
     for (lv_obj_t* scr : screens)
         applyBg(scr);
     const Mode m = curMode;

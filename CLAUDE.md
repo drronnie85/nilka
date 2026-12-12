@@ -97,8 +97,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Lua `statusbar.add(text, align)` -> w:set/w:remove (__gc). USB — батарейка з блискавкою. FPS (за замовч. off) — max(кадри LVGL, кадри pushFrame) за секунду (`ui::frameCounters`). pushFrame передає напряму область кадру мінус
   `statusbar::covered()` (круглий — рамки повернутих віджетів, прямокутний — смужка), під віджетами — лише якщо пікселі там змінились
   (хеш пікселів під кожним віджетом; копії пікселів не тримати — це внутрішня RAM) — інвалідує і одразу lv_refr_now (складає LVGL; тому стек "lua push" 10 КБ); зсув кадру — з координат canvas. `system/notify.*` — `ui::notify(text, ms)`
-  з будь-якого таску: пігулка знизу, черга; Lua `ui.notify(text [, ms])`. pushFrame не передає кадр, поки показано
-  оверлей (тоді канвас малює LVGL). Сервіс network при підключенні: `timesync::start()` + notify.
+  з будь-якого таску: пігулка знизу, черга; Lua `ui.notify(text [, ms])`. pushFrame змішує пігулку в кадр сам
+  (знімок, див. шпалери нижче). Сервіс network при підключенні: `timesync::start()` + notify.
 - `nilka::timesync` — POSIX TZ у prefs "clock"/"tz" (за замовч. Київ), SNTP (configTzTime) після підключення; до синхронізації
   часу нема (годинник сховано). sim — час ПК. `nilka::battery` — `NILKA_BATTERY_PIN/MUL/DIV` (Лілка: GPIO3, 33k/100k; Knob: GPIO1 = BATT_ADC,
   10k/10k від лінії 5V — понад 4.4 В `external()` = USB, статусбар показує блискавку), 3.2..4.1 В, -1 — немає. `sys::freeHeap()` — внутрішня RAM.
@@ -296,12 +296,17 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   wallpaper.lua напряму: 11.7 -> ~22.5 к/с (fullscreen ~24; межа — draw: повне стирання + PSRAM). Під telnet Lua (таск без
   прив'язки до ядра) може ділити ядро 1 з передачею. Шпалери Lua: render інвалідовує лише змінене (чорнило кадру +
   показаного, `Context::wallpaper(buf, area)`, хук викликається БЕЗ Lock). Поки звичайний екран нерухомий — `ui::pushWallpaper`:
-  кадр шпалер напряму (pushFrameImpl, withScreen) + накладка екрана (меню): `buildScreenOverlay` знімає екран двічі (lv_snapshot
-  XRGB8888 на чорному й білому тлі, інвалідація вимкнена) -> альфа = 255 - (білий - чорний), колір з чорного (уже помножений) ->
-  scrRuns по рядках (scrRowStart), `blendScreen` у pushCopy перед статусбаром. Змінився екран — подія LV_EVENT_INVALIDATE_AREA
+  кадр шпалер напряму (pushFrameImpl, withScreen) + накладка екрана (меню): `buildScreenOverlay` малює екран у ARGB8888 сам
+  (`renderArea`: lv_layer + lv_obj_redraw, як lv_snapshot, але лише область `scrDirty` — що змінилось; решта рядків — зі старого
+  знімка; один прохід на прозоре — для меню збігається зі знімками на чорному/білому тлі до ±3) -> колір × альфа -> scrRuns по
+  рядках (scrRowStart), `blendScreen` у pushCopy перед статусбаром. Змінився екран — подія LV_EVENT_INVALIDATE_AREA
   дисплея (крім `ui::OwnInvalidation` — кадр шпалер, finish_layer прихованого canvas, домальовування під віджетами; крім смужки
   статусбару на прямокутному; крім проби LVGL get_max_row — область x1=x2=y1=0 у КОЖНОМУ рендері) -> назад до LVGL, поки
-  не постоїть 300 мс; перезйомка ~230 мс. Зорі під меню: 5.2 -> ~21.5 к/с.
+  не постоїть 100 мс; повна перезйомка ~140 мс. Зорі під меню: 5.2 -> ~22 к/с. Під Lua-шпалерами (`wallpaper::animated()` false)
+  без анімацій: `Menu::setAnimations(false)` (карусель/список/бігучий текст) і переходи AppManager (NONE, delay 1 — старий екран
+  видаляє таймер). Повідомлення (notify) над прямими кадрами (pushFrame і pushWallpaper): знімок пігулки (`notifyPill(serial)`)
+  змішується в pushCopy там, де вона зараз; рух/поява/зникнення — у `ui::QuietOverlayChange` (поки йдуть прямі кадри — без
+  інвалідації, смугу «було/стало» передає наступний кадр; припинились — `stopStreaming` інвалідує, де пігулку малювали ми).
 - `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
   на Xtensa він не потрібен, а асемблер падає на typedef із C-заголовків.
 

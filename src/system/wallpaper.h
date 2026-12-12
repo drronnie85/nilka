@@ -16,6 +16,7 @@ enum class Fit { Center, Tile, Stretch, Fit, Fill };
 // Шпалери — одне зображення на lv_layer_bottom; звичайні (не fullscreen) екрани при цьому прозорі
 void attach(lv_obj_t* scr); // AppManager: кожен звичайний екран
 bool active(); // шпалери є (не «нема») — AppManager анімує зсувом
+bool animated(); // false — Lua-шпалери: переходи й меню без анімацій
 void apply(); // перечитати налаштування й перемалювати (під ui::Lock)
 
 Mode mode();
