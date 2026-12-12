@@ -42,8 +42,10 @@ struct Task {
     uint32_t stack; // розмір стеку, байти (0 — невідомо)
     uint32_t stackFree; // найменший запас стеку за весь час, байти
     bool psramStack;
+    uint32_t runTime = 0; // лічильник часу виконання (одиниці — як totalRunTime), 0 — невідомо
 };
-std::vector<Task> tasks(); // симулятор — порожньо
+// totalRunTime — час від старту в тих самих одиницях (CPU% у top, як у Linux: ядро = 100%). Симулятор — порожньо
+std::vector<Task> tasks(uint32_t* totalRunTime = nullptr);
 void reboot(); // ESP — esp_restart(), симулятор — вихід
 
 } // namespace sys

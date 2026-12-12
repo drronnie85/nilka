@@ -384,6 +384,8 @@ bool sdWrite(const void* buf, uint32_t sector, uint32_t count) {
 }
 
 bool mounted(const char* root) {
+    if (std::string(root) == PROC)
+        return true;
     if (std::string(root) != FLASH && std::string(root) != SD) { // ціль bind — том її джерела
         if (!isMountPoint(root))
             return false;
@@ -416,6 +418,11 @@ bool info(const char* root, Info& out) {
 }
 
 bool list(const std::string& dirPath, std::vector<Entry>& out) {
+    {
+        bool ok = false;
+        if (virtualList(dirPath, out, ok))
+            return ok;
+    }
     out.clear();
     const std::string dir = real(dirPath);
     DIR* d = opendir(dir.c_str());
@@ -441,6 +448,11 @@ bool list(const std::string& dirPath, std::vector<Entry>& out) {
 }
 
 bool stat(const std::string& path, Entry& out) {
+    {
+        bool ok = false;
+        if (virtualStat(path, out, ok))
+            return ok;
+    }
     struct stat st;
     if (::stat(real(path).c_str(), &st) != 0)
         return false;
@@ -449,6 +461,11 @@ bool stat(const std::string& path, Entry& out) {
 }
 
 FILE* open(const std::string& path, const char* mode) {
+    {
+        FILE* vf = nullptr;
+        if (virtualOpen(path, mode, vf))
+            return vf;
+    }
     if (!writable(path, mode))
         return nullptr; // ro
     return fopen(real(path).c_str(), mode);

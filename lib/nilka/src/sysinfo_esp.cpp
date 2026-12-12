@@ -74,13 +74,16 @@ Heap heapPsram() {
     return heapOf(MALLOC_CAP_SPIRAM);
 }
 
-std::vector<Task> tasks() {
+std::vector<Task> tasks(uint32_t* totalRunTime) {
     std::vector<Task> out;
     UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
     auto* st = static_cast<TaskStatus_t*>(malloc(sizeof(TaskStatus_t) * n));
     if (!st)
         return out;
-    n = uxTaskGetSystemState(st, n, nullptr);
+    uint32_t total = 0;
+    n = uxTaskGetSystemState(st, n, &total);
+    if (totalRunTime)
+        *totalRunTime = total; // час від старту (одного ядра): таск на одному ядрі — до 100%
     out.reserve(n);
     for (UBaseType_t i = 0; i < n; i++) {
         Task t;
@@ -93,6 +96,7 @@ std::vector<Task> tasks() {
             t.stack = systemStack(st[i].pcTaskName);
         t.stackFree = uint32_t(st[i].usStackHighWaterMark); // у ESP-IDF — у байтах
         t.psramStack = esp_ptr_external_ram(st[i].pxStackBase);
+        t.runTime = uint32_t(st[i].ulRunTimeCounter);
         out.push_back(std::move(t));
     }
     free(st);

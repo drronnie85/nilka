@@ -32,6 +32,27 @@ std::string LuaConfigApp::iconFor(const luart::Manifest& m) {
     return LV_SYMBOL_PLAY;
 }
 
+bool LuaConfigApp::hasState(const std::string& script) {
+    std::string old;
+    const std::string p = luart::dataPath(script, ".state", &old);
+    nilka::fs::Entry e;
+    return nilka::fs::stat(p, e) || nilka::fs::stat(old, e);
+}
+
+void LuaConfigApp::askResetState(const std::string& script, const std::string& title, std::function<void(bool)> done) {
+    ui::ask(ui::tr("Reset state?"), title + "\n" + ui::tr("Progress and records will be deleted"), [script, done](bool yes) {
+        if (yes) {
+            std::string old;
+            const std::string p = luart::dataPath(script, ".state", &old);
+            nilka::fs::remove(p);
+            nilka::fs::remove(old);
+            ui::notify(ui::tr("State reset"));
+        }
+        if (done)
+            done(yes);
+    }, false);
+}
+
 std::vector<std::pair<std::string, std::string>> LuaConfigApp::aboutRows(const luart::Manifest& m) {
     std::vector<std::pair<std::string, std::string>> r;
     if (!m.name.empty())

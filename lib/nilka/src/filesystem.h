@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,15 @@ struct Mount {
     std::string target;
     bool readOnly;
 };
+// Віртуальні файли лише для читання (як у Linux): /proc/NAME — вміст дає генератор при кожному відкритті.
+// /dev/null — порожній на читання, поглинає запис.
+constexpr const char* PROC = "/proc";
+constexpr const char* DEV_NULL = "/dev/null";
+void addProc(const std::string& name, std::function<std::string()> gen);
+// Для реалізацій list/stat/open: шлях віртуальний — true і результат (open — FILE* або nullptr)
+bool virtualList(const std::string& dir, std::vector<Entry>& out, bool& ok);
+bool virtualStat(const std::string& path, Entry& out, bool& ok);
+bool virtualOpen(const std::string& path, const char* mode, FILE*& f);
 std::vector<Mount> mounts();
 // false + err — причина (ціль уже змонтована — переписується)
 bool bind(const std::string& source, const std::string& target, bool readOnly, std::string* err);

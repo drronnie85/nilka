@@ -2,6 +2,9 @@
 // Сокети симулятора (winsock). Слухаємо лише 127.0.0.1 — без запиту брандмауера Windows.
 #include <winsock2.h>
 #include <ws2tcpip.h>
+// після winsock
+#include <iphlpapi.h>
+#include <icmpapi.h>
 
 #include <stdio.h>
 
@@ -163,6 +166,41 @@ std::string localIp(int sock) {
     char buf[32];
     inet_ntop(AF_INET, &a.sin_addr, buf, sizeof(buf));
     return buf;
+}
+
+std::string resolve(const std::string& host) {
+    init();
+    addrinfo hints = {};
+    hints.ai_family = AF_INET;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res)
+        return "";
+    char buf[32];
+    inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(res->ai_addr)->sin_addr, buf, sizeof(buf));
+    freeaddrinfo(res);
+    return buf;
+}
+
+int ping(const std::string& ip, uint32_t timeoutMs, int* ttl) {
+    init();
+    IN_ADDR a;
+    if (inet_pton(AF_INET, ip.c_str(), &a) != 1)
+        return -1;
+    HANDLE h = IcmpCreateFile();
+    if (h == INVALID_HANDLE_VALUE)
+        return -1;
+    char data[32] = "nilka ping";
+    char reply[sizeof(ICMP_ECHO_REPLY) + sizeof(data) + 64];
+    const DWORD n = IcmpSendEcho(h, a.S_un.S_addr, data, sizeof(data), nullptr, reply, sizeof(reply), timeoutMs);
+    IcmpCloseHandle(h);
+    if (n == 0)
+        return -1;
+    const auto* r = reinterpret_cast<ICMP_ECHO_REPLY*>(reply);
+    if (r->Status != IP_SUCCESS)
+        return -1;
+    if (ttl)
+        *ttl = r->Options.Ttl;
+    return int(r->RoundTripTime);
 }
 
 } // namespace net

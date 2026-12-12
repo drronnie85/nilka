@@ -82,6 +82,17 @@ protected:
                 menu->add(LV_SYMBOL_SETTINGS, ui::tr("Settings"), [this] {
                     ui::AppManager::open(new LuaConfigApp(path));
                 });
+            if (LuaConfigApp::hasState(path)) {
+                stateItem = menu->count();
+                menu->add(LV_SYMBOL_REFRESH, ui::tr("Reset state"), [this] {
+                    LuaConfigApp::askResetState(path, fs::basename(path), [this](bool yes) {
+                        if (yes && stateItem >= 0) {
+                            menu->remove(stateItem);
+                            stateItem = -1;
+                        }
+                    });
+                });
+            }
             menu->add(LV_SYMBOL_PLAY, ui::tr("Run"), [this] {
                 const std::string p = path;
                 ui::post([this, p] {
@@ -133,6 +144,7 @@ protected:
 private:
     std::string path;
     std::unique_ptr<ui::Menu> menu;
+    int stateItem = -1; // «Скинути стан» (зникає після скидання)
 };
 
 } // namespace

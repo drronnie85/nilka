@@ -41,7 +41,9 @@ Heap heapPsram() {
     return {totalPsram(), freePsram(), freePsram(), freePsram()};
 }
 
-std::vector<Task> tasks() {
+std::vector<Task> tasks(uint32_t* totalRunTime) {
+    if (totalRunTime)
+        *totalRunTime = 0;
     return {};
 }
 

@@ -21,11 +21,16 @@ struct Context {
     shell::Output* out = nullptr;
     std::function<bool()> aborted; // true — перервати (^C у telnet, закриття консолі)
     std::string cwd = "/"; // для відносних шляхів
+    // Ввід з термінала (telnet, USB-COM): байт або -1 (час вийшов), -2 (^C / розрив). Порожньо — термінала немає
+    // (консоль на екрані: io.read — діалог). Ставити до open().
+    std::function<int(int timeoutMs)> readByte;
+    bool termEcho = true; // повторювати введене (false — stdin з конвеєра)
     uint32_t lastYield = 0;
     std::atomic<bool> hookOff{false}; // не взводити хук (збереження state наприкінці)
     // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted
     std::atomic<bool> killed{false};
     bool exited = false; // скрипт викликав os.exit()
+    int pid = 0; // у таблиці процесів (procs): з open() до close(); kill PID -> killed
     std::string script; // шлях запущеного файлу (runFile) — для ui.config()
     bool display = false; // скрипт відкривав полотно (гра) — після завершення консоль не потрібна
     // Скрипт шпалер: полотно display не відкриває застосунок; після кожного render() під ui::Lock викликається
@@ -60,5 +65,6 @@ void stopSound(); // sound.cpp — тиша наприкінці скрипта
 bool openKeira(lua_State* L); // keira.cpp — імена Lua API KeiraOS поверх nilka
 void openComm(lua_State* L); // comm.cpp — serial, http
 void openNet(lua_State* L); // netlua.cpp — net, mqtt, crypto, httpserver, transforms, geometry
+void openTerm(lua_State* L); // termlua.cpp — io.read / io.lines() з термінала, term
 
 } // namespace luart

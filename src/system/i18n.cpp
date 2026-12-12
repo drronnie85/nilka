@@ -178,6 +178,10 @@ const Pair UK[] = {
     {"Tap - OK", "Тап — OK"},
     {"A - OK", "A — OK"},
     {"Previous run crashed", "Попередній запуск упав"},
+    {"Reset state", "Скинути стан"},
+    {"Reset state?", "Скинути стан?"},
+    {"Progress and records will be deleted", "Прогрес і рекорди буде видалено"},
+    {"State reset", "Стан скинуто"},
 };
 
 } // namespace

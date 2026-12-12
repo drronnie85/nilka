@@ -3,11 +3,17 @@
 #include <string.h>
 
 #include <algorithm>
+#include <map>
+#include <mutex>
 
 #include "filesystem.h"
 #include <stdio.h>
 
 #include <vector>
+
+#ifdef NILKA_SIM
+#include <stdlib.h>
+#endif
 
 namespace nilka {
 namespace fs {
@@ -175,7 +181,7 @@ std::string home() {
 }
 
 bool setHome(const std::string& target) {
-    return bind(target, HOME, false, nullptr);
+    return fs::bind(target, HOME, false, nullptr);
 }
 
 std::string real(const std::string& path) {
@@ -251,7 +257,120 @@ bool readOnly(const std::string& path) {
 bool writable(const std::string& path, const char* mode) {
     if (mode && !strchr(mode, 'w') && !strchr(mode, 'a') && !strchr(mode, '+'))
         return true;
+    if (under(path, PROC))
+        return false;
     return !readOnly(path);
+}
+
+// ---------------------------------------------------------------- /proc, /dev/null
+
+namespace {
+
+std::mutex& procMutex() {
+    static std::mutex m;
+    return m;
+}
+
+std::map<std::string, std::function<std::string()>>& procTable() {
+    static std::map<std::string, std::function<std::string()>> t;
+    return t;
+}
+
+bool procGen(const std::string& path, std::string& data) {
+    if (path.size() <= strlen(PROC) + 1)
+        return false;
+    std::function<std::string()> gen;
+    {
+        std::lock_guard<std::mutex> l(procMutex());
+        const auto it = procTable().find(path.substr(strlen(PROC) + 1));
+        if (it == procTable().end())
+            return false;
+        gen = it->second;
+    }
+    data = gen();
+    return true;
+}
+
+} // namespace
+
+void addProc(const std::string& name, std::function<std::string()> gen) {
+    std::lock_guard<std::mutex> l(procMutex());
+    procTable()[name] = std::move(gen);
+}
+
+bool virtualList(const std::string& dir, std::vector<Entry>& out, bool& ok) {
+    const std::string d = trimSlash(dir);
+    if (d == "/dev") {
+        out = {{"null", false, 0}};
+        ok = true;
+        return true;
+    }
+    if (d != PROC)
+        return false;
+    out.clear();
+    std::vector<std::string> names;
+    {
+        std::lock_guard<std::mutex> l(procMutex());
+        for (const auto& kv : procTable())
+            names.push_back(kv.first);
+    }
+    for (const std::string& n : names)
+        out.push_back({n, false, 0});
+    ok = true;
+    return true;
+}
+
+bool virtualStat(const std::string& path, Entry& out, bool& ok) {
+    const std::string p = trimSlash(path);
+    if (p == PROC || p == "/dev") {
+        out = {basename(p), true, 0};
+        ok = true;
+        return true;
+    }
+    if (p == DEV_NULL) {
+        out = {"null", false, 0};
+        ok = true;
+        return true;
+    }
+    if (!under(p, PROC))
+        return false;
+    std::string data;
+    ok = procGen(p, data);
+    if (ok)
+        out = {basename(p), false, data.size()};
+    return true;
+}
+
+bool virtualOpen(const std::string& path, const char* mode, FILE*& f) {
+    const std::string p = trimSlash(path);
+    f = nullptr;
+    if (p == DEV_NULL) {
+#ifdef NILKA_SIM
+        f = fopen("NUL", mode);
+#else
+        f = fopen("/dev/null", mode);
+#endif
+        return true;
+    }
+    if (!under(p, PROC) && p != "/dev")
+        return false;
+    std::string data;
+    if (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+') || !procGen(p, data))
+        return true;
+#ifdef NILKA_SIM
+    // тимчасовий файл, що зникне після fclose
+    char name[L_tmpnam_s];
+    if (tmpnam_s(name, sizeof(name)) != 0)
+        return true;
+    f = fopen(name, "w+bD");
+#else
+    f = fmemopen(nullptr, data.size() + 1, "w+");
+#endif
+    if (f) {
+        fwrite(data.data(), 1, data.size(), f);
+        rewind(f);
+    }
+    return true;
 }
 
 bool isMountPoint(const std::string& path) {
@@ -268,6 +387,7 @@ std::vector<std::string> roots() {
     for (const Mount& m : table)
         if (m.target.find('/', 1) == std::string::npos && std::find(r.begin(), r.end(), m.target) == r.end())
             r.push_back(m.target);
+    r.push_back(PROC);
     return r;
 }
 

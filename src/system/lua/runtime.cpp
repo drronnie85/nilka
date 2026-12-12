@@ -1,6 +1,7 @@
 #include "runtime.h"
 
 #include "manifest.h"
+#include "system/procs.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -420,6 +421,7 @@ lua_State* open(Context* ctx) {
     openSound(L);
     openComm(L);
     openNet(L);
+    openTerm(L);
     if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
         nilka::os::log("[lua] prelude: %s\n", lua_tostring(L, -1));
         lua_close(L);
@@ -442,6 +444,9 @@ lua_State* open(Context* ctx) {
     lua_setfield(L, -2, "list");
     lua_pop(L, 1);
     openKeira(L); // після прелюдії: lilka = nilka
+    ctx->pid = procs::add("lua", ctx->wallpaper ? "lua (wallpaper)" : "lua", [ctx] {
+        ctx->killed = true;
+    });
     watch(L);
     return L;
 }
@@ -449,7 +454,12 @@ lua_State* open(Context* ctx) {
 void close(lua_State* L) {
     if (L) {
         unwatch(L); // до lua_close: таск "lua watch" більше не чіпає цей стан
+        Context* ctx = context(L);
         lua_close(L);
+        if (ctx && ctx->pid) {
+            procs::remove(ctx->pid);
+            ctx->pid = 0;
+        }
         stopSound();
         nilka::http::closeIdle(); // звільнити TLS збереженого з'єднання
     }
@@ -517,6 +527,12 @@ void setConfig(lua_State* L, const std::string& script) {
 }
 
 bool runFile(lua_State* L, const std::string& path, const std::vector<std::string>& args) {
+    if (context(L)->pid) {
+        std::string cmd = path;
+        for (const std::string& a : args)
+            cmd += " " + a;
+        procs::rename(context(L)->pid, cmd);
+    }
     // arg = {[0] = path, ...}
     lua_createtable(L, int(args.size()), 1);
     lua_pushlstring(L, path.data(), path.size());

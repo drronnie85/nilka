@@ -6,6 +6,7 @@
 #include <nilka.h>
 
 #include "commands.h"
+#include "jobs.h"
 #include "system/version.h"
 
 namespace shell {
@@ -81,11 +82,75 @@ std::string resolvePath(const std::string& cwd, const std::string& path) {
     return r.empty() ? "/" : r;
 }
 
-Shell::Shell(Output& out) : out(&out) {
+Shell::Shell(Output& out) : out(&out), termOut(&out) {
     env["HOME"] = nilka::fs::HOME;
     env["PATH"] = "/home/bin:/sd/bin:/flash/bin";
     env["USER"] = "root";
     env["SHELL"] = "sh";
+}
+
+void Shell::setInput(std::function<int(uint8_t*, size_t)> raw) {
+    rawInput = std::move(raw);
+    interrupted = [this] {
+        const uint32_t now = nilka::os::millis();
+        if (now - inPeek >= 50) {
+            inPeek = now;
+            pumpInput();
+        }
+        return inIntr || inGone;
+    };
+}
+
+void Shell::pumpInput() {
+    if (!rawInput || inGone)
+        return;
+    uint8_t b[64];
+    const int n = rawInput(b, sizeof(b));
+    if (n < 0) {
+        inGone = true;
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        if (b[i] == 0x03)
+            inIntr = true;
+        else if (inBuf.size() < 4096)
+            inBuf += char(b[i]);
+    }
+}
+
+int Shell::readByte(int timeoutMs) {
+    const uint32_t start = nilka::os::millis();
+    for (;;) {
+        if (inIntr || inGone)
+            return -2;
+        while (!inBuf.empty()) {
+            const uint8_t c = uint8_t(inBuf[0]);
+            inBuf.erase(0, 1);
+            // Enter: CR LF / CR NUL (telnet) / LF (монітор порту) — один '\r'; LF від Enter, яким запустили команду, — пропустити
+            if (c == '\n' || c == 0) {
+                const bool skip = inLastCr || nilka::os::millis() - inStart < 150;
+                inLastCr = false;
+                if (skip)
+                    continue;
+                return '\r';
+            }
+            inLastCr = c == '\r';
+            return c;
+        }
+        pumpInput();
+        if (!inBuf.empty() || inIntr || inGone)
+            continue;
+        if (timeoutMs >= 0 && nilka::os::millis() - start >= uint32_t(timeoutMs))
+            return -1;
+        nilka::os::sleepMs(10);
+    }
+}
+
+void Shell::resetInput() {
+    inBuf.clear();
+    inIntr = false;
+    inLastCr = true; // Enter, яким запущено наступну команду, — CR (LF/NUL після нього — пропустити)
+    inStart = nilka::os::millis();
 }
 
 std::string Shell::getenv(const std::string& name) const {
@@ -125,6 +190,9 @@ std::string Shell::expand(const std::string& line) const {
             }
             r += getenv(line.substr(i + 2, e - i - 2));
             i = e;
+        } else if (c == '$' && i + 1 < line.size() && line[i + 1] == '?') {
+            r += std::to_string(status);
+            i++;
         } else if (c == '$' && i + 1 < line.size() && nameChar(line[i + 1], true)) {
             size_t e = i + 1;
             while (e < line.size() && nameChar(line[e], false))
@@ -197,7 +265,178 @@ private:
     FILE* f;
 };
 
+class NullOutput : public Output {
+public:
+    void write(const char*, size_t) override {
+    }
+};
+
+// Вивід у рядок (між командами конвеєра); понад 4 МБ — відкидається
+class StringOutput : public Output {
+public:
+    void write(const char* s, size_t n) override {
+        if (data.size() + n <= 4 * 1024 * 1024)
+            data.append(s, n);
+    }
+    std::string data;
+};
+
+// Частина рядка до оператора: ';' (або кінець), '&' — фоном, 'A' — &&, 'O' — ||
+struct Part {
+    std::string text;
+    char op;
+};
+
+// Розбити за ; && || & (поза лапками і не після \); '|' лишається для runPipeline
+std::vector<Part> splitList(const std::string& line) {
+    std::vector<Part> parts;
+    std::string cur;
+    char quote = 0;
+    for (size_t i = 0; i < line.size(); i++) {
+        const char c = line[i];
+        if (quote) {
+            if (c == quote) {
+                quote = 0;
+            } else if (c == '\\' && quote == '"' && i + 1 < line.size()) {
+                cur += c;
+                cur += line[++i];
+                continue;
+            }
+            cur += c;
+            continue;
+        }
+        if (c == '\\' && i + 1 < line.size()) {
+            cur += c;
+            cur += line[++i];
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            quote = c;
+            cur += c;
+            continue;
+        }
+        if (c == '#' && (cur.empty() || cur.back() == ' ' || cur.back() == '\t')) // коментар
+            break;
+        char op = 0;
+        if (c == ';') {
+            op = ';';
+        } else if (c == '&' && i + 1 < line.size() && line[i + 1] == '&') {
+            op = 'A';
+            i++;
+        } else if (c == '|' && i + 1 < line.size() && line[i + 1] == '|') {
+            op = 'O';
+            i++;
+        } else if (c == '&' && !(i > 0 && line[i - 1] == '>') && !(i + 1 < line.size() && line[i + 1] == '>')) {
+            op = '&'; // не 2>&1
+        }
+        if (op) {
+            parts.push_back({cur, op});
+            cur.clear();
+        } else {
+            cur += c;
+        }
+    }
+    if (cur.find_first_not_of(" \t") != std::string::npos)
+        parts.push_back({cur, ';'});
+    return parts;
+}
+
+// Розбити конвеєр за '|' (поза лапками)
+std::vector<std::string> splitPipe(const std::string& text) {
+    std::vector<std::string> st;
+    std::string cur;
+    char quote = 0;
+    for (size_t i = 0; i < text.size(); i++) {
+        const char c = text[i];
+        if (quote) {
+            if (c == quote) {
+                quote = 0;
+            } else if (c == '\\' && quote == '"' && i + 1 < text.size()) {
+                cur += c;
+                cur += text[++i];
+                continue;
+            }
+        } else if (c == '\\' && i + 1 < text.size()) {
+            cur += c;
+            cur += text[++i];
+            continue;
+        } else if (c == '\'' || c == '"') {
+            quote = c;
+        } else if (c == '|') {
+            st.push_back(cur);
+            cur.clear();
+            continue;
+        }
+        cur += c;
+    }
+    st.push_back(cur);
+    return st;
+}
+
+bool blank(const std::string& s) {
+    return s.find_first_not_of(" \t") == std::string::npos;
+}
+
 } // namespace
+
+void Shell::ErrOutput::write(const char* s, size_t n) {
+    if (sh->status == 0)
+        sh->status = 1;
+    (sh->errTo ? sh->errTo : sh->termOut)->write(s, n);
+}
+
+Output& Shell::err() {
+    return errOut;
+}
+
+void Shell::fail(const char* fmt, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (status == 0)
+        status = 1;
+    if (n > 0)
+        (errTo ? errTo : termOut)->write(buf, size_t(n) < sizeof(buf) ? size_t(n) : sizeof(buf) - 1);
+}
+
+bool Shell::readLine(std::string& line) {
+    line.clear();
+    if (!interactive())
+        return false;
+    for (;;) {
+        const int c = readByte(-1);
+        if (c == -2)
+            return false;
+        if (c == '\r') {
+            termOut->print("\n");
+            return true;
+        }
+        if (c == 4 && line.empty()) {
+            termOut->print("\n");
+            return false;
+        }
+        if (c == 127 || c == 8) {
+            if (!line.empty()) {
+                size_t i = line.size() - 1;
+                while (i > 0 && (uint8_t(line[i]) & 0xC0) == 0x80)
+                    i--;
+                line.erase(i);
+                termOut->print("\b \b");
+            }
+        } else if (c == 27) { // ESC-послідовність (стрілки) — пропустити
+            int k = readByte(30);
+            if (k == '[' || k == 'O')
+                while ((k = readByte(30)) >= 0 && (k < 0x40 || k > 0x7E))
+                    ;
+        } else if (c >= 32) {
+            line += char(c);
+            const char ch = char(c);
+            termOut->write(&ch, 1);
+        }
+    }
+}
 
 bool Shell::exec(const std::string& line) {
     if (mode) {
@@ -206,9 +445,63 @@ bool Shell::exec(const std::string& line) {
             mode = nullptr;
         return !quit;
     }
-    Args args = split(expand(line));
+    runList(line);
+    return !quit;
+}
+
+void Shell::runLine(const std::string& line) {
+    runList(line);
+}
+
+void Shell::runList(const std::string& line) {
+    char prev = ';';
+    for (const Part& p : splitList(line)) {
+        const bool skip = (prev == 'A' && status != 0) || (prev == 'O' && status == 0);
+        prev = p.op;
+        if (skip || blank(p.text))
+            continue;
+        if (p.op == '&') {
+            const int pid = jobs::start(p.text, cwd, env);
+            if (pid)
+                termOut->printf("[%d]\n", pid);
+            status = pid ? 0 : 1;
+        } else {
+            runPipeline(p.text);
+        }
+        if (quit || (interrupted && interrupted()))
+            break;
+    }
+}
+
+void Shell::runPipeline(const std::string& text) {
+    const std::vector<std::string> stages = splitPipe(text);
+    if (stages.size() == 1)
+        return runSimple(stages[0], in, out, true);
+    std::string buf[2];
+    const std::string* input = in;
+    for (size_t i = 0; i < stages.size(); i++) {
+        const bool last = i + 1 == stages.size();
+        if (blank(stages[i])) {
+            fail("sh: syntax error near '|'\n");
+            return;
+        }
+        if (last) {
+            runSimple(stages[i], input, out, true);
+        } else {
+            StringOutput so;
+            runSimple(stages[i], input, &so, false);
+            buf[i & 1] = std::move(so.data);
+            input = &buf[i & 1];
+        }
+        if (interrupted && interrupted())
+            break;
+    }
+}
+
+void Shell::runSimple(const std::string& text, const std::string* input, Output* target, bool last) {
+    Args args = split(expand(text));
     if (args.empty())
-        return !quit;
+        return;
     // NAME=VALUE — змінна оболонки
     if (args.size() == 1) {
         const size_t eq = args[0].find('=');
@@ -218,28 +511,92 @@ bool Shell::exec(const std::string& line) {
                 ok = ok && nameChar(args[0][i], i == 0);
             if (ok) {
                 env[args[0].substr(0, eq)] = args[0].substr(eq + 1);
-                return !quit;
+                status = 0;
+                return;
             }
         }
     }
 
-    // Перенаправлення виводу
-    FILE* redirect = nullptr;
-    for (size_t i = 0; i < args.size(); i++) {
-        if (args[i] == ">" || args[i] == ">>") {
-            if (i + 1 >= args.size()) {
-                out->print("sh: missing file after redirect\n");
-                return true;
+    // Перенаправлення: > >> < 2> 2>> 2>&1 (і злитно: >file, 2>/dev/null)
+    FILE* outFile = nullptr;
+    FILE* errFile = nullptr;
+    NullOutput nullOut;
+    std::string inData;
+    bool haveIn = false, errToOut = false, outNull = false, errNull = false;
+    status = 0;
+    for (size_t i = 0; i < args.size();) {
+        const std::string& t = args[i];
+        static const char* const ops[] = {"2>>", "2>&1", "2>", ">>", ">", "<"};
+        const char* op = nullptr;
+        for (const char* o : ops)
+            if (t.compare(0, strlen(o), o) == 0) {
+                op = o;
+                break;
             }
-            const std::string path = resolve(args[i + 1]);
-            redirect = nilka::fs::open(path, args[i] == ">" ? "wb" : "ab");
-            if (!redirect) {
-                out->printf("sh: can't open %s\n", path.c_str());
-                return true;
-            }
-            args.erase(args.begin() + i, args.begin() + i + 2);
-            break;
+        if (!op) {
+            i++;
+            continue;
         }
+        if (!strcmp(op, "2>&1")) {
+            errToOut = true;
+            args.erase(args.begin() + long(i));
+            continue;
+        }
+        std::string file = t.substr(strlen(op));
+        size_t n = 1;
+        if (file.empty()) {
+            if (i + 1 >= args.size()) {
+                fail("sh: missing file after %s\n", op);
+                return;
+            }
+            file = args[i + 1];
+            n = 2;
+        }
+        args.erase(args.begin() + long(i), args.begin() + long(i + n));
+        const bool isNull = file == "/dev/null";
+        const std::string path = resolve(file);
+        if (!strcmp(op, "<")) {
+            haveIn = true;
+            inData.clear();
+            if (!isNull) {
+                FILE* f = nilka::fs::open(path, "rb");
+                if (!f) {
+                    fail("sh: %s: can't open\n", file.c_str());
+                    return;
+                }
+                char b[512];
+                size_t k;
+                while ((k = fread(b, 1, sizeof(b), f)) > 0)
+                    inData.append(b, k);
+                fclose(f);
+            }
+            continue;
+        }
+        const bool append = !strcmp(op, ">>") || !strcmp(op, "2>>");
+        const bool isErr = op[0] == '2';
+        FILE*& slot = isErr ? errFile : outFile;
+        if (slot)
+            fclose(slot);
+        slot = nullptr;
+        (isErr ? errNull : outNull) = isNull;
+        if (!isNull) {
+            slot = nilka::fs::open(path, append ? "ab" : "wb");
+            if (!slot) {
+                if (outFile)
+                    fclose(outFile);
+                if (errFile)
+                    fclose(errFile);
+                fail("sh: can't open %s\n", path.c_str());
+                return;
+            }
+        }
+    }
+    if (args.empty()) {
+        if (outFile)
+            fclose(outFile);
+        if (errFile)
+            fclose(errFile);
+        return;
     }
 
     const Command* cmd = findCommand(args[0]);
@@ -263,20 +620,40 @@ bool Shell::exec(const std::string& line) {
         }
     }
     const Args& run = fileArgs.empty() ? args : fileArgs;
+
+    FileOutput fo(outFile), fe(errFile);
+    Output* target2 = outNull ? static_cast<Output*>(&nullOut) : outFile ? static_cast<Output*>(&fo) : target;
+    Output* savedOut = out;
+    Output* savedErr = errTo;
+    const std::string* savedIn = in;
+    const bool savedPiped = piped;
+    const std::string savedName = cmdName;
+    out = target2;
+    in = haveIn ? &inData : input;
+    piped = target2 != termOut;
+    if (errNull)
+        errTo = &nullOut;
+    else if (errFile)
+        errTo = &fe;
+    else if (errToOut)
+        errTo = target2;
+    cmdName = run[0];
     if (!cmd) {
-        out->printf("sh: %s: not found\n", args[0].c_str());
-    } else if (redirect) {
-        FileOutput fo(redirect);
-        Output* saved = out;
-        out = &fo;
-        cmd->fn(*this, run);
-        out = saved;
+        fail("sh: %s: not found\n", args[0].c_str());
+        status = 127;
     } else {
         cmd->fn(*this, run);
     }
-    if (redirect)
-        fclose(redirect);
-    return !quit;
+    out = savedOut;
+    errTo = savedErr;
+    in = savedIn;
+    piped = savedPiped;
+    cmdName = savedName;
+    (void)last;
+    if (outFile)
+        fclose(outFile);
+    if (errFile)
+        fclose(errFile);
 }
 
 namespace {

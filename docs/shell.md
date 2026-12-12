@@ -11,7 +11,40 @@ Busybox-подібна оболонка. Однакова через:
 варіантів — спільна частина, а якщо нема що додати — список), ^L — очистити екран, ^C — перервати команду / скинути
 рядок, ^D — вийти. Стрілки — і `ESC [ x`, і `ESC O x` (PuTTY, Windows Terminal).
 Корінь `/` віртуальний: `/flash` (внутрішня флеш), `/sd` (картка) і `/home` — домашня папка (за замовчуванням
-`/sd/home`; там стан Lua-скриптів, тож він переживає перезапис flash). Перенаправлення `>` і `>>`, лапки.
+`/sd/home`; там стан Lua-скриптів, тож він переживає перезапис flash). Лапки `"..."` і `'...'`, `\` екранує.
+
+## Конвеєри, списки, перенаправлення
+
+| Запис | Що робить |
+|---|---|
+| `a \| b \| c` | вивід `a` — на вхід `b` (стадії виконуються по черзі, проміжне — у пам'яті, до 4 МБ) |
+| `a; b` | по черзі |
+| `a && b`, `a \|\| b` | `b` — лише якщо `a` вдалася / не вдалася |
+| `a &` | фоном (окремий таск; вивід — у системний лог `dmesg`; `jobs`, `kill`) |
+| `> F`, `>> F`, `< F` | stdout у файл / дописати / stdin з файлу |
+| `2> F`, `2>> F`, `2>&1` | помилки у файл / дописати / туди ж, куди stdout |
+| `/dev/null` | порожній файл, що поглинає запис: `cmd 2>/dev/null` |
+| `$?` | код завершення останньої команди (0 — успіх, 1 — помилка, 127 — немає команди); `exit N` |
+| `# ...` | коментар до кінця рядка |
+
+Помилки команд ідуть у термінал повз конвеєр (як stderr). Lua-скрипт у конвеєрі читає вхід через `io.read`.
+
+## Текст
+
+| Команда | Опис |
+|---|---|
+| `cat [FILE...]` | без файлу — stdin |
+| `head [-n N \| -N]`, `tail [-n N \| -N] [-f]` | `tail -f` — стежити за файлом (^C — вийти) |
+| `wc [-lwc]` | рядки / слова / байти |
+| `grep [-ivncloqFr] [-e] PAT [FILE...]` | регулярні вирази: `. * + ? ^ $ [...] \| \d \w \s`; `-F` — рядок, `-r` — у папках |
+| `sort [-rnuf] [-k N] [-t SEP]` | |
+| `uniq [-cdui]`, `cut -f LIST [-d SEP] [-s]` / `cut -c LIST`, `tr [-d] SET1 [SET2]` (`a-z`) | |
+| `tee [-a] FILE...` | копія потоку у файли |
+| `xargs [-n N] [CMD...]` | слова зі stdin — аргументами команди (за замовчуванням `echo`) |
+| `find [PATH...] [-name GLOB] [-iname] [-path] [-type f\|d] [-size +N[kM]] [-empty] [-mindepth N] [-maxdepth N] [! \| -not] [-exec CMD {} ;] [-delete] [-print]` | |
+| `seq [FIRST [STEP]] LAST`, `basename PATH [SUFFIX]`, `dirname PATH` | |
+| `test EXPR`, `[ EXPR ]` | `-e -f -d -s -z -n`, `= !=`, `-eq -ne -lt -le -gt -ge`, `!` |
+| `true`, `false`, `read [-p PROMPT] NAME...` | `read` — рядок з термінала у змінні |
 
 ## Файли
 
@@ -19,7 +52,7 @@ Busybox-подібна оболонка. Однакова через:
 |---|---|
 | `ls [-lSr] [path]` | список за іменем (як у Linux, папки з `/`); `-S` — за розміром, `-r` — навпаки |
 | `cd [dir]`, `pwd` | |
-| `cat FILE...`, `head [-n N] FILE`, `hexdump [-n BYTES] FILE`, `wc FILE` | |
+| `hexdump [-n BYTES] FILE` | |
 | `echo [-n] TEXT... [> FILE]` | |
 | `touch`, `mkdir`, `rm [-r]`, `rmdir`, `mv`, `cp` | |
 | `df` | місце на flash/sd |
@@ -42,12 +75,36 @@ Busybox-подібна оболонка. Однакова через:
 | `lshw` | плата, екран, ввід, звук, причина скидання, MAC |
 | `neofetch` | усе коротко з логотипом |
 | `free` | внутрішня RAM і PSRAM: всього / вільно / мінімум / найбільший блок |
-| `ps` | таски: стек, використано, запас, RAM чи PSRAM |
+| `ps [-T]` | процеси: Lua-скрипти (консоль, автозапуск, шпалери), фонові команди, cron — PID, час, команда; `-T` — таски FreeRTOS (стек, використано, запас, RAM чи PSRAM) |
+| `top [-d SEC] [-n N]` | таски з навантаженням ядер (CPU%: одне ядро = 100%) і пам'ять; `q` / ^C — вийти |
+| `jobs`, `kill PID...`, `killall NAME...` | фонові команди (`cmd &`); `kill` — зупинити процес (Lua — перервати, команду — як ^C); `killall` — за іменем (`lua`, `autorun.lua`, `autorun`) |
+| `service [list]`, `service NAME start\|stop\|restart\|status` | сервіси: wifi, telnet, ftp, web, cron, syslogd (стан запам'ятовується, як у Settings) |
+| `crontab [-l]`, `crontab FILE`, `crontab -`, `crontab -r` | розклад `/etc/crontab` (див. нижче) |
+| `date [+FORMAT]`, `date -s "YYYY-MM-DD HH:MM[:SS]"` | формат як у strftime (`+%H:%M`); без синхронізації часу — попередження |
 | `uptime` | |
 | `reboot` | |
 | `usbdrive` | SD-картка як USB-флешка (див. нижче) |
 | `dmesg [-c] [-p]` | системний лог поточного запуску з часом від старту (`-c` — потім очистити); `-p` — останні рядки перед минулим скиданням (після panic / watchdog / reboot; після вимкнення живлення — нема) |
 | `screenshot [FILE.png]` | знімок екрана (за замовчуванням `/home/screenshots/ДАТА_ЧАС.png`); на Лілці — Select+Start, на Knob — тримати палець на екрані й крутнути енкодер |
+
+### /proc
+
+Віртуальні файли лише для читання (вміст — у момент читання): `version`, `uptime`, `meminfo`, `cpuinfo`, `mounts`,
+`tasks`, `processes`, `wifi`, `battery`. Працюють `cat`, `grep`, Files, FTP; Lua `io.open` — ні.
+
+### Розклад — cron
+
+`/etc/crontab` — рядки `ХВ ГОД ДЕНЬ МІС ДЕНЬ_ТИЖНЯ КОМАНДА` (`*`, `1,5`, `1-5`, `*/15`; неділя — 0 або 7), або
+`@reboot` / `@hourly` / `@daily` / `@weekly` / `@monthly` / `@yearly КОМАНДА`; `NAME=VALUE` — змінні для команд; `#` — коментар.
+Команда — фонова оболонка з `cd /home` (видно в `ps` як `cron`), вивід — у `dmesg`. Потрібен синхронізований час
+(WiFi + SNTP); `@reboot` — через 3 с після старту. Таблиця перечитується щохвилини. Вимкнути — `service cron stop`.
+
+```
+# /etc/crontab
+*/10 * * * * lua /home/bin/weather.lua > /tmp/weather.txt
+0 8 * * 1-5 echo "доброго ранку" >> /home/log.txt
+@reboot wifi on
+```
 
 ### Журнали — /var/log
 
@@ -60,6 +117,15 @@ Busybox-подібна оболонка. Однакова через:
 ## Мережа
 
 `ifconfig`; `wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID]`.
+
+| Команда | Опис |
+|---|---|
+| `wget [-q] [-O FILE\|-] URL` | завантажити у файл (за замовчуванням — ім'я з URL у поточній папці), `-O -` — у stdout |
+| `curl [-o FILE] [-X METHOD] [-d DATA\|@-] [-i] [-f] URL` | HTTP(S)-запит, тіло — у stdout; `-d @-` — тіло зі stdin; `-i` — код і розмір; `-f` — помилка при коді >= 400 |
+| `ping [-c N] [-W SEC] HOST` | ICMP echo (`-c 0` — до ^C) |
+| `nslookup HOST...`, `host HOST...` | IPv4-адреса за іменем |
+| `nc [-w SEC] HOST PORT`, `nc -l PORT` | TCP: рядки з термінала — у сокет, отримане — на екран (^C / ^D — кінець); зі stdin — надіслати і вивести відповідь (`echo QUIT \| nc host 21`) |
+| `hostname [NAME]` | ім'я пристрою (mDNS, DHCP) |
 
 Ім'я пристрою (Settings -> Network -> WiFi -> Ім'я; за замовчуванням `nilka-xxxxxx` з MAC — у кожного пристрою своє) —
 mDNS: `telnet nilka-xxxxxx.local`, `ftp://nilka-xxxxxx.local`, `http://nilka-xxxxxx.local`.

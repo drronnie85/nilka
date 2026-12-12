@@ -3,6 +3,7 @@
 // пункт на кожне поле «назва  значення»; bool — перемикач, select — список, number — ui::pickNumber,
 // text/password — TextInput, color — pickColor. Зберігається одразу. Довгий тап / Start — підказка (help).
 // Далі — «Скинути» і рядки інформації (опис, автор, версія).
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -22,6 +23,10 @@ public:
     static std::string iconFor(const luart::Manifest& m);
     // Рядки «про застосунок» для меню деталей: {іконка, текст} — назва, автор, версія, опис (що є в маніфесті)
     static std::vector<std::pair<std::string, std::string>> aboutRows(const luart::Manifest& m);
+    // Збережений стан скрипта (state: /home/state/... або старий поруч зі скриптом)
+    static bool hasState(const std::string& script);
+    // Спитати «Скинути стан?» (за замовчуванням «Ні») і видалити файли стану; done(true) — видалено
+    static void askResetState(const std::string& script, const std::string& title, std::function<void(bool)> done = nullptr);
 
 protected:
     void onCreate() override;

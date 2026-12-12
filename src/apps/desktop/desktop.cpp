@@ -51,6 +51,15 @@ bool DesktopApp::onEvent(const nilka::Event& e) {
                         ui::AppManager::open(new LuaConfigApp(t));
                     });
                 });
+            if (LuaConfigApp::hasState(t)) {
+                const std::string title = m.title();
+                app->add(LV_SYMBOL_REFRESH, ui::tr("Reset state"), [a, t, title] {
+                    LuaConfigApp::askResetState(t, title, [a](bool yes) {
+                        if (yes)
+                            a->close();
+                    });
+                });
+            }
             app->add(LV_SYMBOL_TRASH, ui::tr("Remove from desktop"), [this, a, i] {
                 ui::post([this, a, i] {
                     a->close();

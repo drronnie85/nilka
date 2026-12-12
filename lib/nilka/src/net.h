@@ -22,5 +22,10 @@ void close(int sock);
 uint16_t localPort(int sock);
 std::string localIp(int sock);
 
+// IPv4-адреса за іменем (DNS); "" — не знайдено
+std::string resolve(const std::string& host);
+// Один ping (ICMP echo) на IPv4-адресу: час відповіді в мс; -1 — немає відповіді за timeoutMs. ttl — TTL відповіді
+int ping(const std::string& ip, uint32_t timeoutMs = 1000, int* ttl = nullptr);
+
 } // namespace net
 } // namespace nilka

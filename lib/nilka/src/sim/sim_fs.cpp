@@ -83,6 +83,8 @@ bool sdWrite(const void*, uint32_t, uint32_t) {
 }
 
 bool mounted(const char* root) {
+    if (std::string(root) == PROC)
+        return true;
     if (std::string(root) != FLASH && std::string(root) != SD) { // ціль bind — том її джерела
         if (!isMountPoint(root))
             return false;
@@ -114,6 +116,11 @@ bool info(const char* root, Info& out) {
 }
 
 bool list(const std::string& dir, std::vector<Entry>& out) {
+    {
+        bool ok = false;
+        if (virtualList(dir, out, ok))
+            return ok;
+    }
     out.clear();
     if (under(real(dir), SD) && !sdOn)
         return false;
@@ -131,6 +138,11 @@ bool list(const std::string& dir, std::vector<Entry>& out) {
 }
 
 bool stat(const std::string& path, Entry& out) {
+    {
+        bool ok = false;
+        if (virtualStat(path, out, ok))
+            return ok;
+    }
     std::error_code ec;
     const stdfs::path p = hostPath(path);
     if (!stdfs::exists(p, ec))
@@ -141,6 +153,11 @@ bool stat(const std::string& path, Entry& out) {
 }
 
 FILE* open(const std::string& path, const char* mode) {
+    {
+        FILE* vf = nullptr;
+        if (virtualOpen(path, mode, vf))
+            return vf;
+    }
     if (!writable(path, mode))
         return nullptr; // ro
     return _wfopen(hostPath(path).wstring().c_str(), stdfs::path(mode).wstring().c_str());

@@ -12,6 +12,7 @@
 #include <nilka.h>
 
 #include "apps/usbdrive/usbdriveapp.h"
+#include "system/procs.h"
 #include "services/network/network.h"
 #include "system/appmanager.h"
 #include "system/factoryreset.h"
@@ -70,14 +71,14 @@ bool need(Shell& sh, const Args& a, size_t n) {
     if (a.size() > n)
         return true;
     const Command* c = findCommand(a[0]);
-    sh.o().printf("usage: %s\n", c ? c->usage : a[0].c_str());
+    sh.fail("usage: %s\n", c ? c->usage : a[0].c_str());
     return false;
 }
 
 FILE* openOrComplain(Shell& sh, const std::string& path, const char* mode) {
     FILE* f = fs::open(path, mode);
     if (!f)
-        sh.o().printf("%s: can't open\n", path.c_str());
+        sh.fail("%s: can't open\n", path.c_str());
     return f;
 }
 
@@ -128,7 +129,7 @@ void cmdLs(Shell& sh, const Args& a) {
         if (fs::stat(p, e))
             list.push_back(e);
         else
-            return sh.o().printf("ls: %s: no such file or directory\n", p.c_str());
+            return sh.fail("ls: %s: no such file or directory\n", p.c_str());
     }
     // Як у Linux: за іменем (без регістру, папки разом з файлами); -S — за розміром (більші першими), -r — навпаки
     auto lessName = [](const fs::Entry& x, const fs::Entry& y) {
@@ -159,45 +160,12 @@ void cmdLs(Shell& sh, const Args& a) {
 void cmdCd(Shell& sh, const Args& a) {
     const std::string p = sh.resolve(a.size() > 1 ? a[1] : "/");
     if (!isDir(p))
-        return sh.o().printf("cd: %s: not a directory\n", p.c_str());
+        return sh.fail("cd: %s: not a directory\n", p.c_str());
     sh.cwd = p;
 }
 
 void cmdPwd(Shell& sh, const Args&) {
     sh.o().printf("%s\n", sh.cwd.c_str());
-}
-
-void cmdCat(Shell& sh, const Args& a) {
-    if (!need(sh, a, 1))
-        return;
-    for (size_t i = 1; i < a.size(); i++) {
-        FILE* f = openOrComplain(sh, sh.resolve(a[i]), "rb");
-        if (!f)
-            continue;
-        char buf[256];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
-            sh.o().write(buf, n);
-        fclose(f);
-    }
-}
-
-void cmdHead(Shell& sh, const Args& a) {
-    const Opts o = parse(a, true);
-    if (o.rest.empty())
-        return (void)need(sh, a, 99);
-    FILE* f = openOrComplain(sh, sh.resolve(o.rest[0]), "rb");
-    if (!f)
-        return;
-    int lines = o.n < 0 ? 10 : o.n;
-    int c;
-    while (lines > 0 && (c = fgetc(f)) != EOF) {
-        const char ch = char(c);
-        sh.o().write(&ch, 1);
-        if (ch == '\n')
-            lines--;
-    }
-    fclose(f);
 }
 
 void cmdHexdump(Shell& sh, const Args& a) {
@@ -226,28 +194,6 @@ void cmdHexdump(Shell& sh, const Args& a) {
         off += long(n);
     }
     fclose(f);
-}
-
-void cmdWc(Shell& sh, const Args& a) {
-    if (!need(sh, a, 1))
-        return;
-    FILE* f = openOrComplain(sh, sh.resolve(a[1]), "rb");
-    if (!f)
-        return;
-    long lines = 0, words = 0, bytes = 0;
-    bool inWord = false;
-    int c;
-    while ((c = fgetc(f)) != EOF) {
-        bytes++;
-        if (c == '\n')
-            lines++;
-        const bool space = c == ' ' || c == '\n' || c == '\t' || c == '\r';
-        if (!space && !inWord)
-            words++;
-        inWord = !space;
-    }
-    fclose(f);
-    sh.o().printf("%7ld %7ld %7ld %s\n", lines, words, bytes, a[1].c_str());
 }
 
 void cmdEcho(Shell& sh, const Args& a) {
@@ -279,7 +225,7 @@ void cmdMkdir(Shell& sh, const Args& a) {
         return;
     for (size_t i = 1; i < a.size(); i++)
         if (!fs::mkdir(sh.resolve(a[i])))
-            sh.o().printf("mkdir: can't create %s\n", a[i].c_str());
+            sh.fail("mkdir: can't create %s\n", a[i].c_str());
 }
 
 void cmdRm(Shell& sh, const Args& a) {
@@ -290,11 +236,11 @@ void cmdRm(Shell& sh, const Args& a) {
         const std::string p = sh.resolve(r);
         fs::Entry e;
         if (!fs::stat(p, e)) {
-            sh.o().printf("rm: %s: no such file\n", r.c_str());
+            sh.fail("rm: %s: no such file\n", r.c_str());
         } else if (e.dir && !has(o, 'r')) {
             sh.o().printf("rm: %s: is a directory (use -r)\n", r.c_str());
         } else if (!(fs::removeAll(p))) {
-            sh.o().printf("rm: can't remove %s\n", r.c_str());
+            sh.fail("rm: can't remove %s\n", r.c_str());
         }
     }
 }
@@ -304,7 +250,7 @@ void cmdRmdir(Shell& sh, const Args& a) {
         return;
     for (size_t i = 1; i < a.size(); i++)
         if (!isDir(sh.resolve(a[i])) || !fs::remove(sh.resolve(a[i])))
-            sh.o().printf("rmdir: can't remove %s (not empty?)\n", a[i].c_str());
+            sh.fail("rmdir: can't remove %s (not empty?)\n", a[i].c_str());
 }
 
 void cmdMv(Shell& sh, const Args& a) {
@@ -314,7 +260,7 @@ void cmdMv(Shell& sh, const Args& a) {
     const std::string to = targetPath(from, sh.resolve(a[2]));
     // rename між /flash і /sd не працює — тоді копія + видалення
     if (!fs::rename(from, to) && !(copyFile(from, to) && fs::remove(from)))
-        sh.o().printf("mv: can't move %s\n", a[1].c_str());
+        sh.fail("mv: can't move %s\n", a[1].c_str());
 }
 
 void cmdCp(Shell& sh, const Args& a) {
@@ -322,7 +268,7 @@ void cmdCp(Shell& sh, const Args& a) {
         return;
     const std::string from = sh.resolve(a[1]);
     if (!copyFile(from, targetPath(from, sh.resolve(a[2]))))
-        sh.o().printf("cp: can't copy %s\n", a[1].c_str());
+        sh.fail("cp: can't copy %s\n", a[1].c_str());
 }
 
 void cmdDf(Shell& sh, const Args&) {
@@ -368,7 +314,7 @@ void cmdMount(Shell& sh, const Args& a) {
             if (o.find(",rw,") != std::string::npos)
                 ro = false;
         } else if (!x.empty() && x[0] == '-') {
-            return sh.o().printf("mount: unknown option %s\n", x.c_str());
+            return sh.fail("mount: unknown option %s\n", x.c_str());
         } else {
             pos.push_back(x);
         }
@@ -379,7 +325,7 @@ void cmdMount(Shell& sh, const Args& a) {
         return;
     }
     if (pos.size() != 2)
-        return sh.o().printf("usage: mount | mount /sd | mount [--bind] [-r|-o ro] SRC DST\n");
+        return sh.fail("usage: mount | mount /sd | mount [--bind] [-r|-o ro] SRC DST\n");
     std::string err;
     if (!fs::bind(sh.resolve(pos[0]), sh.resolve(pos[1]), ro, &err))
         sh.o().printf("mount: %s\n", err.c_str());
@@ -404,9 +350,9 @@ void cmdUmount(Shell& sh, const Args& a) {
         if (sh.cwd == p || sh.cwd.compare(0, p.size() + 1, p + "/") == 0)
             sh.cwd = "/";
         if (!fs::unbind(p))
-            sh.o().printf("umount: %s: can't write /etc/fstab\n", a[1].c_str());
+            sh.fail("umount: %s: can't write /etc/fstab\n", a[1].c_str());
     } else {
-        sh.o().printf("umount: %s: not mounted\n", a[1].c_str());
+        sh.fail("umount: %s: not mounted\n", a[1].c_str());
     }
 }
 
@@ -422,7 +368,7 @@ void cmdPrefs(Shell& sh, const Args& a) {
         }
     } else if (op == "get" && a.size() == 4) {
         if (!prefs::has(a[2].c_str(), a[3].c_str()))
-            sh.o().printf("prefs: %s %s: not set\n", a[2].c_str(), a[3].c_str());
+            sh.fail("prefs: %s %s: not set\n", a[2].c_str(), a[3].c_str());
         else
             sh.o().printf("%s\n", prefs::getString(a[2].c_str(), a[3].c_str()).c_str());
     } else if (op == "set" && a.size() >= 5) {
@@ -434,7 +380,7 @@ void cmdPrefs(Shell& sh, const Args& a) {
         for (size_t i = 5; i < a.size(); i++)
             v += " " + a[i];
         if (!prefs::putString(a[2].c_str(), a[3].c_str(), v))
-            sh.o().print("prefs: can't write\n");
+            sh.fail("prefs: can't write\n");
     } else if (op == "rm" && (a.size() == 3 || a.size() == 4)) {
         const bool ok = a.size() == 4 ? prefs::remove(a[2].c_str(), a[3].c_str()) : prefs::clear(a[2].c_str());
         if (!ok)
@@ -443,7 +389,7 @@ void cmdPrefs(Shell& sh, const Args& a) {
         sys::factoryReset(a.size() == 3);
         sh.o().print("settings reset; reboot to apply\n");
     } else {
-        sh.o().print("usage: prefs [list [NS]] | get NS KEY | set NS KEY VALUE | rm NS [KEY] | reset [--keep-wifi]\n");
+        sh.fail("usage: prefs [list [NS]] | get NS KEY | set NS KEY VALUE | rm NS [KEY] | reset [--keep-wifi]\n");
     }
 }
 
@@ -461,46 +407,16 @@ void cmdFree(Shell& sh, const Args&) {
 }
 
 // Таски: стек (розмір / найбільше використано / де), ядро, пріоритет. Сума стеків у внутрішній RAM — внизу.
-void cmdPs(Shell& sh, const Args&) {
-    std::vector<nilka::sys::Task> ts = nilka::sys::tasks();
-    if (ts.empty()) {
-        sh.o().printf("ps: no task info here\n");
-        return;
-    }
-    std::sort(ts.begin(), ts.end(), [](const nilka::sys::Task& a, const nilka::sys::Task& b) {
-        if (a.psramStack != b.psramStack)
-            return !a.psramStack;
-        return a.stack > b.stack;
-    });
-    sh.o().printf("%-16s %4s %3s %7s %7s %7s %s\n", "NAME", "CORE", "PRI", "STACK", "USED", "SPARE", "MEM");
-    uint32_t internal = 0, spare = 0;
-    for (const auto& t : ts) {
-        char stack[12] = "?", used[12] = "?";
-        if (t.stack) {
-            snprintf(stack, sizeof(stack), "%u", unsigned(t.stack));
-            snprintf(used, sizeof(used), "%u", unsigned(t.stack > t.stackFree ? t.stack - t.stackFree : 0));
-        }
-        char core[4] = "-";
-        if (t.core >= 0)
-            snprintf(core, sizeof(core), "%d", t.core);
-        sh.o().printf("%-16s %4s %3d %7s %7s %7u %s\n", t.name.c_str(), core, t.priority, stack, used,
-                      unsigned(t.stackFree), t.psramStack ? "psram" : "ram");
-        if (!t.psramStack) {
-            internal += t.stack;
-            spare += t.stackFree;
-        }
-    }
-    sh.o().printf("%u tasks; internal RAM stacks: %u bytes known, %u never used\n", unsigned(ts.size()),
-                  unsigned(internal), unsigned(spare));
-}
-
 // mkfs /sd — форматувати картку (FAT), без питань, як у Linux
 void cmdMkfs(Shell& sh, const Args& a) {
     if (a.size() != 2 || sh.resolve(a[1]) != fs::SD)
-        return sh.o().printf("usage: mkfs /sd  (erases the SD card)\n");
+        return sh.fail("usage: mkfs /sd  (erases the SD card)\n");
     if (fs::volumeOf(sh.cwd) == fs::SD)
         sh.cwd = "/";
-    sh.o().printf(fs::formatSd() ? "done\n" : "mkfs: failed\n");
+    if (fs::formatSd())
+        sh.o().print("done\n");
+    else
+        sh.fail("mkfs: failed\n");
 }
 
 void cmdScreenshot(Shell& sh, const Args& a) {
@@ -566,7 +482,7 @@ void cmdUname(Shell& sh, const Args& a) {
         else if (f == 'm')
             add(i.chip);
         else {
-            sh.o().printf("uname: unknown option -%c\n", f);
+            sh.fail("uname: unknown option -%c\n", f);
             return;
         }
     }
@@ -668,7 +584,7 @@ void cmdWifi(Shell& sh, const Args& a) {
         for (int t = 0; t < 100 && (n = wifi::scanResult(nets)) == -1; t++)
             nilka::os::sleepMs(100);
         if (n < 0)
-            return sh.o().print("wifi: scan failed\n");
+            return sh.fail("wifi: scan failed\n");
         for (auto& w : nets)
             sh.o().printf("%4d dBm  ch%-2u  %-9s %s%s\n", w.rssi, w.channel, w.security, w.ssid.c_str(), network::isSaved(w.ssid) ? "  [saved]" : "");
     } else if (sub == "connect" && a.size() > 2) {
@@ -681,13 +597,13 @@ void cmdWifi(Shell& sh, const Args& a) {
         if (wifi::state() == wifi::State::Connected)
             sh.o().printf("connected, ip %s\n", wifi::ip().c_str());
         else
-            sh.o().printf("wifi: %s\n", wifi::toString(wifi::lastError()));
+            sh.fail("wifi: %s\n", wifi::toString(wifi::lastError()));
     } else if (sub == "disconnect") {
         network::disconnect();
     } else if (sub == "forget" && a.size() > 2) {
         network::forget(a[2]);
     } else {
-        sh.o().print("usage: wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID]\n");
+        sh.fail("usage: wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID]\n");
     }
 }
 
@@ -721,9 +637,31 @@ void cmdLua(Shell& sh, const Args& a) {
     vm->ctx.out = &sh.o();
     vm->ctx.cwd = sh.cwd;
     vm->ctx.aborted = sh.interrupted;
+    if (sh.in) {
+        // stdin з конвеєра: io.read читає його; кінець — як ^D
+        vm->ctx.termEcho = false;
+        auto data = std::make_shared<std::pair<std::string, size_t>>(*sh.in, 0);
+        vm->ctx.readByte = [data](int) {
+            if (data->second >= data->first.size())
+                return 4;
+            const char c = data->first[data->second++];
+            return c == '\n' ? int('\r') : int(uint8_t(c));
+        };
+    } else if (sh.interactive()) {
+        Shell* s = &sh;
+        vm->ctx.readByte = [s](int timeoutMs) {
+            return s->readByte(timeoutMs);
+        };
+    }
     vm->L = luart::open(&vm->ctx);
     if (!vm->L)
-        return sh.o().print("lua: out of memory\n");
+        return sh.fail("lua: out of memory\n");
+    {
+        std::string cmd;
+        for (const std::string& w : a)
+            cmd += (cmd.empty() ? "" : " ") + w;
+        procs::rename(vm->ctx.pid, cmd.size() > 60 ? cmd.substr(0, 57) + "..." : cmd);
+    }
 
     if (a.size() == 1) {
         sh.o().print("Lua 5.4 on nilka. 'exit' to leave, ^C interrupts.\n");
@@ -735,12 +673,13 @@ void cmdLua(Shell& sh, const Args& a) {
             return true;
         };
     } else if (a[1] == "-e") {
-        if (a.size() > 2)
-            luart::runString(vm->L, a[2]);
+        if (a.size() > 2 && !luart::runString(vm->L, a[2]))
+            sh.status = 1;
     } else {
         const std::string path = sh.resolve(a[1]);
         vm->ctx.cwd = nilka::fs::parent(path);
-        luart::runFile(vm->L, path, Args(a.begin() + 2, a.end()));
+        if (!luart::runFile(vm->L, path, Args(a.begin() + 2, a.end())))
+            sh.status = 1;
     }
 }
 
@@ -749,7 +688,7 @@ void runScriptCmd(Shell& sh, const Args& a, bool subshell) {
         return;
     const std::string path = sh.resolve(a[1]);
     if (!sh.runScript(path, Args(a.begin() + 1, a.end()), subshell)) // $0 — ім'я скрипта
-        sh.o().printf("%s: can't open %s\n", a[0].c_str(), path.c_str());
+        sh.fail("%s: can't open %s\n", a[0].c_str(), path.c_str());
 }
 
 void cmdSh(Shell& sh, const Args& a) {
@@ -760,8 +699,10 @@ void cmdSource(Shell& sh, const Args& a) {
     runScriptCmd(sh, a, false);
 }
 
-void cmdExit(Shell& sh, const Args&) {
+void cmdExit(Shell& sh, const Args& a) {
     sh.quit = true;
+    if (a.size() > 1)
+        sh.status = atoi(a[1].c_str());
 }
 
 // export [NAME=VALUE | NAME]... — без аргументів: список (як env)
@@ -797,7 +738,7 @@ void cmdWhich(Shell& sh, const Args& a) {
         }
         const std::string p = sh.which(a[i]);
         if (p.empty())
-            sh.o().printf("%s: not found\n", a[i].c_str());
+            sh.fail("%s: not found\n", a[i].c_str());
         else
             sh.o().printf("%s\n", p.c_str());
     }
@@ -812,7 +753,7 @@ void cmdDmesg(Shell& sh, const Args& a) {
         else if (a[i] == "-p")
             prev = true;
         else {
-            sh.o().print("usage: dmesg [-c] [-p]\n");
+            sh.fail("usage: dmesg [-c] [-p]\n");
             return;
         }
     }
@@ -835,10 +776,7 @@ const Command COMMANDS[] = {
     {"ls", "ls [-lSr] [path]", cmdLs},
     {"cd", "cd [dir]", cmdCd},
     {"pwd", "pwd", cmdPwd},
-    {"cat", "cat FILE...", cmdCat},
-    {"head", "head [-n N] FILE", cmdHead},
     {"hexdump", "hexdump [-n BYTES] FILE", cmdHexdump},
-    {"wc", "wc FILE", cmdWc},
     {"echo", "echo [-n] TEXT... [> FILE]", cmdEcho},
     {"touch", "touch FILE...", cmdTouch},
     {"mkdir", "mkdir DIR...", cmdMkdir},
@@ -851,7 +789,6 @@ const Command COMMANDS[] = {
     {"umount", "umount /sd | DST", cmdUmount},
     {"prefs", "prefs [list [NS]] | get NS KEY | set NS KEY VAL | rm NS [KEY] | reset [--keep-wifi]", cmdPrefs},
     {"free", "free", cmdFree},
-    {"ps", "ps", cmdPs},
     {"uptime", "uptime", cmdUptime},
     {"screenshot", "screenshot [file.png]", cmdScreenshot},
     {"mkfs", "mkfs /sd", cmdMkfs},
@@ -879,23 +816,42 @@ const Command COMMANDS[] = {
 };
 
 void cmdHelp(Shell& sh, const Args&) {
-    sh.o().print("Commands (paths: /flash, /sd; redirect: > >>):\n");
-    for (const Command& c : COMMANDS)
-        sh.o().printf("  %s\n", c.usage);
+    sh.o().print("Commands (paths: /home /sd /flash /etc /tmp /var /proc; a | b, a; b, a && b, a || b, a &;\n"
+                 "  redirect: > >> < 2> 2>&1; variables: $NAME $?):\n");
+    size_t n;
+    const Command* all = commands(n);
+    for (size_t i = 0; i < n; i++)
+        sh.o().printf("  %s\n", all[i].usage);
 }
 
 } // namespace
 
-const Command* findCommand(const std::string& name) {
-    for (const Command& c : COMMANDS)
-        if (name == c.name)
-            return &c;
-    return nullptr;
-}
+extern const Command TEXT_COMMANDS[];
+extern const size_t TEXT_COMMANDS_COUNT;
+extern const Command PROC_COMMANDS[];
+extern const size_t PROC_COMMANDS_COUNT;
+extern const Command NET_COMMANDS[];
+extern const size_t NET_COMMANDS_COUNT;
 
 const Command* commands(size_t& count) {
-    count = sizeof(COMMANDS) / sizeof(COMMANDS[0]);
-    return COMMANDS;
+    static std::vector<Command> all = [] {
+        std::vector<Command> v(COMMANDS, COMMANDS + sizeof(COMMANDS) / sizeof(COMMANDS[0]));
+        v.insert(v.begin() + 2, TEXT_COMMANDS, TEXT_COMMANDS + TEXT_COMMANDS_COUNT);
+        v.insert(v.end() - 2, PROC_COMMANDS, PROC_COMMANDS + PROC_COMMANDS_COUNT); // перед exit/logout
+        v.insert(v.end() - 2, NET_COMMANDS, NET_COMMANDS + NET_COMMANDS_COUNT);
+        return v;
+    }();
+    count = all.size();
+    return all.data();
+}
+
+const Command* findCommand(const std::string& name) {
+    size_t n;
+    const Command* all = commands(n);
+    for (size_t i = 0; i < n; i++)
+        if (name == all[i].name)
+            return &all[i];
+    return nullptr;
 }
 
 } // namespace shell

@@ -59,7 +59,8 @@ function nilka.draw() end         -- після draw — display.render() авт
   `bluetooth`, `charge`, `game`... Без `@icon` — ▶. Назва й іконка — на робочому столі (у Files — ім'я файлу).
 - `@config KEY TYPE "Назва" [default=...] [help="..."]` — поле налаштувань. Типи: `text` (`maxlen=`), `password`,
   `bool` (`default=true`), `select` (`options=a,b,c`), `number` (`min= max= step= unit=`), `color` (`default=#2E9BFF`).
-- Довгий тап по скрипту (Files — деталі, робочий стіл) — назва, автор, версія, опис і «Налаштування».
+- Довгий тап по скрипту (Files — деталі, робочий стіл) — назва, автор, версія, опис, «Налаштування» і
+  «Скинути стан» (якщо є збережений `state`; з підтвердженням — видаляє файл стану).
   Там кожне поле редагується (енкодер / ←→ для чисел), довгий тап на полі — `help`; «Скинути до типових».
 - У скрипті — глобальна таблиця `config` (`config.port` — число, `bool` — true/false, `color` — 0xRRGGBB,
   решта — рядки). Значення зберігаються в `/home/state/<шлях скрипта>.config` (рядки `key=value`), поруч зі state.
@@ -122,6 +123,30 @@ function nilka.draw() end         -- після draw — display.render() авт
 ## wifi
 
 `wifi.state()` — `"off"`/`"disconnected"`/`"connecting"`/`"connected"`; `wifi.ip()`, `wifi.ssid()`, `wifi.rssi()`.
+
+## Консольні програми: io.read і term
+
+Скрипт, запущений з консолі (telnet або USB-COM: `lua FILE`, `FILE.lua`, команда з `PATH`), читає клавіатуру
+термінала — можна писати інтерактивні текстові програми й ігри (приклад — `data/lua/termdemo.lua`).
+
+- `io.read([fmt...])` — `"l"` рядок (за замовчуванням), `"L"` з `\n`, `"n"` число, `"a"` усе до ^D, число —
+  стільки символів. Відлуння й Backspace робить nilka; ^D на порожньому рядку — `nil` (кінець вводу), ^C — переривання.
+  `io.lines()` без файлу — рядки з термінала. Без термінала (запуск з Files) `io.read` відкриває діалог вводу.
+  У конвеєрі (`cat data.txt | lua filter.lua`) `io.read`/`io.lines()` читають stdin без відлуння, `print` — у наступну
+  стадію. Кожен запущений скрипт видно в `ps`; `kill PID` перериває його (як ^C).
+- `term.available` — є термінал (інакше `getkey` — помилка).
+- `term.getkey([timeout_ms]) -> key | nil` — одна клавіша без Enter; `nil` — час вийшов (`0` — лише перевірити).
+  Клавіші: символ (`"a"`, `"я"`, `" "`), `"enter"`, `"backspace"`, `"tab"`, `"esc"`, `"up"`, `"down"`, `"left"`,
+  `"right"`, `"home"`, `"end"`, `"pgup"`, `"pgdn"`, `"insert"`, `"delete"`, `"f1"`..`"f12"`, `"ctrl+a"`..., `"alt+x"`.
+- `term.readline([prompt]) -> text | nil` — як `io.read()`, з підказкою.
+- `term.write(...)` — без переведення рядка (як `io.write`).
+- `term.clear()`, `term.clear_line()`, `term.move(col, row)` (з 1), `term.cursor(show)`, `term.alt_screen(on)` —
+  окремий екран (як у `vim`/`top`: після виходу повертається попередній вміст).
+- `term.color(fg [, bg])` — назва (`"red"`, `"bright_green"`, `"default"`...), `0..255` (палітра 256) або `0xRRGGBB`;
+  `term.style("bold", "underline", "reverse", "dim", "italic", "blink", "reset")`, `term.reset()`.
+- `term.size() -> cols, rows` — питає термінал (немає відповіді — 80, 24).
+
+Наприкінці скрипта колір, курсор і alt-екран відновлюються самі.
 
 ## ui — системні діалоги
 

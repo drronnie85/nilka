@@ -462,7 +462,10 @@ void Terminal::submit() {
         if (history.size() > HISTORY)
             history.pop_front();
     }
-    if (!sh.exec(l)) {
+    sh.resetInput();
+    const bool ok = sh.exec(l);
+    sh.resetInput(); // набране під час команди (і не прочитане нею) — не в наступний рядок
+    if (!ok) {
         alive_ = false;
         return;
     }

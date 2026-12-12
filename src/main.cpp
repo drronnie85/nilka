@@ -6,6 +6,8 @@
 #include "services/ftp/ftp.h"
 #include "services/web/web.h"
 #include "services/autorun/autorun.h"
+#include "services/cron/cron.h"
+#include "system/procfs.h"
 #include "services/syslogd/syslogd.h"
 #include "system/wallpaper.h"
 #include "services/serialconsole/serialconsole.h"
@@ -47,6 +49,8 @@ void startOs() {
     memStep("launcher");
     syslogd::begin(); // /var/log; звіт про падіння — після лаунчера (ui::notify)
     autorun::begin(); // скрипти зі списку (можуть відкрити полотно — лаунчер уже є)
+    procfs::begin(); // /proc
+    cron::begin(); // /etc/crontab
 }
 
 } // namespace

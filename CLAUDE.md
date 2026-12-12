@@ -114,8 +114,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   прямокутний — lv_buttonmatrix з 2D-навігацією стрілками (A — натиснути, B — стерти, Select — сторінка, Start — OK).
 - `nilka::net` (`net.h`) — неблокуючі TCP-сокети: ESP lwIP, sim winsock (лише 127.0.0.1, лінкується ws2_32).
 - `src/system/shell/` — busybox-подібна оболонка, незалежна від транспорту (`shell::Output` + `Shell::exec(line)`):
-  віртуальний корінь "/" з /flash, /sd; `> >>`; лапки. Аплети в `commands.cpp` (таблиця COMMANDS): ls cd pwd cat head
-  hexdump wc echo touch mkdir rm rmdir mv cp df free ps uptime uname ifconfig wifi sleep clear reboot exit.
+  віртуальний корінь "/" з /flash, /sd; `> >>`; лапки. Аплети: `commands.cpp` (COMMANDS) + cmd_text/cmd_proc/cmd_net (див. нижче).
 - `src/services/telnet` — сервер на 23 (один клієнт; зайвим — «busy»), вимкнений за замовчуванням (prefs "telnet":
   enabled, pass — відкрито). IAC WILL ECHO/SGA, посимвольний режим, ехо сервером, backspace, ^C, ^D, історія ↑↓,
   логін з паролем (3 спроби), idle 15 хв. Слухає при WiFi Connected (у sim — завжди). Таск 8 КБ.
@@ -360,6 +359,24 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (RightToLeft / D) — `openSettings()` (фабрика `setSettings(makeSettingsApp)` у main; поверх, уже є — закрити все над ним).
   Спершу подію бачить застосунок (програвачі гортають RightToLeft); полотно Lua пропускає Home/Settings без capture_back.
   Menu: тап не рахується, якщо палець від PRESSED відʼїхав > 30 px (`movedTooFar`) — інакше свайп ще й відкривав пункт.
+- Інтерактивні консольні Lua-програми: `Shell::setInput(raw)` (транспорт дає неблокуючий читач; telnet — без IAC) —
+  підглянуте `interrupted` не губиться, а чекає в буфері; `readByte(timeout)` (Enter -> '\r'), `resetInput()` до/після
+  команди (Terminal::submit). Lua `Context::readByte` (ставить cmdLua до open) -> `lua/termlua.cpp`: io.read/io.lines()
+  з відлунням, модуль term (getkey з розбором ESC-послідовностей, кольори ANSI, alt-екран, size через ESC[6n; __gc
+  відновлює термінал). Без термінала io.read -> ui.input. Демо `data/lua/termdemo.lua`.
+- Оболонка як у Linux (shell.cpp): `runList` (`;` `&&` `||` `&` поза лапками, `#`) -> `runPipeline` (`|`, стадії по черзі через
+  StringOutput, до 4 МБ) -> `runSimple` (`> >> < 2> 2>> 2>&1`, `/dev/null` — NullOutput). Команди: `sh.o()` — вивід, `sh.fail()`/`err()` —
+  помилки в термінал (`term()`) або `2>`, ставлять `status` ($?; 127 — немає команди); `sh.in` — stdin (nullptr — нема), `piped`,
+  `cmdName`, `runLine` (xargs/find -exec), `readLine`. Таблиці команд: commands.cpp COMMANDS + `TEXT_/PROC_/NET_COMMANDS` з
+  cmd_text.cpp (cat head tail wc grep sort uniq cut tr tee xargs find seq basename dirname test read; власний міні-regex),
+  cmd_proc.cpp (ps top jobs kill killall service crontab), cmd_net.cpp (wget curl ping nslookup nc hostname date); хелпери —
+  cmdutil.h (parseOpts, Input). `&` -> `shell::jobs::start` (таск "job" 24 КБ PSRAM, своя Shell, вивід у syslog).
+  `procs` (system/procs.*) — таблиця процесів: Lua (`luart::open` реєструє, `close` прибирає, kill -> `ctx->killed`), job, cron.
+  `/proc` і `/dev/null` — `fs::addProc(name, gen)` + virtualList/Stat/Open на початку платформних list/stat/open (ESP fmemopen,
+  sim — тимчасовий файл "D"); генератори — `system/procfs.cpp`. `services/cron` — /etc/crontab щохвилини (час має бути
+  синхронізований), команди через jobs. `net::resolve/ping` (ESP esp_ping, sim IcmpSendEcho + iphlpapi). `sys::tasks(&total)` —
+  runTime для top (CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS у ядрі). Lua зі stdin конвеєра — `Context::termEcho = false`.
+- «Скинути стан» Lua (`LuaConfigApp::hasState/askResetState`) — у довгому тапі на робочому столі і в деталях Files.
 - `apps/textviewer` — текстові файли (до 64 КБ; `isTextFile` — без NUL, мало керівних), Files відкриває невідоме, якщо текст.
 - `services/autorun` — папка `/home/autorun`: `*.lua` і посилання `NAME.link` (текст — шлях цілі), таски 24 КБ при старті.
   UI: `apps/autorunconfig` (Settings -> Автозапуск: «Додати» через pickFile, Action::Menu — прибрати з ask).

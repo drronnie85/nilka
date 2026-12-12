@@ -9,6 +9,7 @@
 
 #include "net.h"
 #include "os.h"
+#include "ping/ping_sock.h"
 
 namespace nilka {
 namespace net {
@@ -147,6 +148,61 @@ std::string localIp(int sock) {
     if (getsockname(sock, reinterpret_cast<sockaddr*>(&a), &len) != 0)
         return "";
     return inet_ntoa(a.sin_addr);
+}
+
+std::string resolve(const std::string& host) {
+    addrinfo hints = {};
+    hints.ai_family = AF_INET;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res)
+        return "";
+    const std::string ip = inet_ntoa(reinterpret_cast<sockaddr_in*>(res->ai_addr)->sin_addr);
+    freeaddrinfo(res);
+    return ip;
+}
+
+namespace {
+struct PingState {
+    os::Signal done;
+    int rtt = -1;
+    int ttl = 0;
+};
+} // namespace
+
+int ping(const std::string& ip, uint32_t timeoutMs, int* ttl) {
+    ip_addr_t addr = {};
+    if (!ipaddr_aton(ip.c_str(), &addr))
+        return -1;
+    esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
+    cfg.target_addr = addr;
+    cfg.count = 1;
+    cfg.timeout_ms = timeoutMs;
+    cfg.interval_ms = 10;
+    PingState st;
+    esp_ping_callbacks_t cbs = {};
+    cbs.cb_args = &st;
+    cbs.on_ping_success = [](esp_ping_handle_t h, void* arg) {
+        auto* s = static_cast<PingState*>(arg);
+        uint32_t t = 0;
+        uint8_t ttl = 0;
+        esp_ping_get_profile(h, ESP_PING_PROF_TIMEGAP, &t, sizeof(t));
+        esp_ping_get_profile(h, ESP_PING_PROF_TTL, &ttl, sizeof(ttl));
+        s->rtt = int(t);
+        s->ttl = ttl;
+    };
+    cbs.on_ping_end = [](esp_ping_handle_t, void* arg) {
+        static_cast<PingState*>(arg)->done.give();
+    };
+    esp_ping_handle_t h = nullptr;
+    if (esp_ping_new_session(&cfg, &cbs, &h) != ESP_OK)
+        return -1;
+    esp_ping_start(h);
+    st.done.wait(timeoutMs + 2000);
+    esp_ping_stop(h);
+    esp_ping_delete_session(h);
+    if (ttl)
+        *ttl = st.ttl;
+    return st.rtt;
 }
 
 

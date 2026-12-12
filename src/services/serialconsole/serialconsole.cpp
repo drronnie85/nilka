@@ -36,24 +36,16 @@ public:
 void consoleTask(void*) {
     SerialOutput out;
     shell::Terminal term(out, nullptr, "console");
-    bool interruptSeen = false;
-    uint32_t lastPeek = 0;
-    // ^C під час довгої команди / Lua: підглядаємо в порт (решту введеного під час виконання відкидаємо)
-    term.shell().interrupted = [&] {
-        const uint32_t now = os::millis();
-        if (now - lastPeek < 50)
-            return interruptSeen;
-        lastPeek = now;
-        uint8_t b[32];
-        const size_t n = os::consoleRead(b, sizeof(b));
-        for (size_t i = 0; i < n; i++)
-            if (b[i] == 0x03)
-                interruptSeen = true;
-        return interruptSeen;
-    };
+    uint32_t lastInput = os::millis();
+    // Ввід під час команди (^C, інтерактивні Lua-програми)
+    term.shell().setInput([&](uint8_t* b, size_t max) {
+        const size_t n = os::consoleRead(b, max);
+        if (n)
+            lastInput = os::millis();
+        return int(n);
+    });
     out.print("\n");
     term.start();
-    uint32_t lastInput = os::millis();
     while (term.alive() && os::millis() - lastInput < IDLE_TIMEOUT_MS) {
         uint8_t buf[64];
         const size_t n = os::consoleRead(buf, sizeof(buf));
@@ -62,10 +54,8 @@ void consoleTask(void*) {
             continue;
         }
         lastInput = os::millis();
-        for (size_t i = 0; i < n && term.alive(); i++) {
-            interruptSeen = false;
+        for (size_t i = 0; i < n && term.alive(); i++)
             term.key(buf[i]);
-        }
     }
     out.print("\n[console closed - type anything to open again]\n");
     running = false;

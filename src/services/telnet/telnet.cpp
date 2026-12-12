@@ -82,21 +82,20 @@ public:
         // Сервер сам відлунює символи, клієнт — посимвольний режим
         const uint8_t neg[] = {IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA, IAC, DO, OPT_SGA};
         out.raw(neg, sizeof(neg));
-        // ^C під час довгої команди / Lua: підглядаємо в сокет (решту введеного під час виконання відкидаємо)
-        term.shell().interrupted = [this] {
-            const uint32_t now = nilka::os::millis();
-            if (now - lastPeek < 50)
-                return interruptSeen;
-            lastPeek = now;
-            uint8_t b[32];
-            const int n = net::recv(this->sock, b, sizeof(b));
+        // Ввід під час команди (^C, інтерактивні Lua-програми): дані з сокета без telnet-команд
+        term.shell().setInput([this](uint8_t* b, size_t max) {
+            uint8_t raw[64];
+            const int n = net::recv(this->sock, raw, max < sizeof(raw) ? max : sizeof(raw));
             if (n < 0)
-                interruptSeen = true; // клієнт відключився
+                return -1; // клієнт відключився
+            int k = 0;
             for (int i = 0; i < n; i++)
-                if (b[i] == 0x03)
-                    interruptSeen = true;
-            return interruptSeen;
-        };
+                if (feed(raw[i]))
+                    b[k++] = raw[i];
+            if (k)
+                lastInput = nilka::os::millis();
+            return k;
+        });
         lastInput = nilka::os::millis();
         term.start();
     }
@@ -111,10 +110,8 @@ public:
             return !out.broken && nilka::os::millis() - lastInput < IDLE_TIMEOUT_MS;
         lastInput = nilka::os::millis();
         for (int i = 0; i < n && term.alive(); i++) {
-            if (feed(buf[i])) {
-                interruptSeen = false;
+            if (feed(buf[i]))
                 term.key(buf[i]);
-            }
         }
         return term.alive() && !out.broken;
     }
@@ -153,8 +150,6 @@ private:
     shell::Terminal term;
     Tn tn = Tn::Data;
     uint32_t lastInput = 0;
-    uint32_t lastPeek = 0;
-    bool interruptSeen = false;
 };
 
 bool wantListen() {
