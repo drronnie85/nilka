@@ -29,6 +29,8 @@ constexpr const char* HOME = "/home";
 constexpr const char* ETC = "/etc"; // вбудований: /sd/etc (без картки /flash/etc); тут fstab
 // Тимчасові файли: вбудований /sd/tmp (без картки /flash/tmp), очищується при першому використанні після старту
 constexpr const char* TMP = "/tmp";
+// Змінні дані (журнали /var/log): вбудований /sd/var (без картки /flash/var)
+constexpr const char* VAR = "/var";
 struct Mount {
     std::string source; // справжній шлях (/flash/... чи /sd/...)
     std::string target;

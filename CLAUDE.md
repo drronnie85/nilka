@@ -347,6 +347,18 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `MenuApp` копіює рядок іконки. Files і файлпікер — ім'я файлу і значок типу (`FileManagerApp::typeIcon`); деталі .lua —
   aboutRows + «Налаштування». Робочий стіл (запускач) — назва з @name та @icon (`iconOf`), довгий тап по .lua — MenuApp
   (про застосунок, Налаштування, Прибрати).
+- Лог: `nilka::syslog` (lib, спільний): os::log (і ESP_LOGx через esp_log_set_vprintf) -> кільце 32 КБ PSRAM з часом
+  "[  12.345] " + хвіст 3 КБ у RTC_NOINIT (переживає panic/reboot -> `previousBoot()`), `crashReport()` — coredump з flash
+  (розділ coredump є в default_16MB, ядро пише ELF; summary + panic reason), `eraseCrash()`. `/var` — вбудований bind як /tmp,
+  не очищується. `services/syslogd` (таск PSRAM-стек; coredump — os::runInternal): старт після падіння / є coredump ->
+  /var/log/crash.log + notify; кільце -> /var/log/messages раз на 5 с (flash — 30 с), ротація 256 КБ. Shell `dmesg [-c] [-p]`.
+- Shell: `env` (HOME PATH USER SHELL; PWD = cwd), `$NAME`/`${NAME}` (expand до split; не в '...'), `NAME=V`, export/unset/
+  env/which; не вбудована команда — `Shell::which` по PATH (/home/bin:/sd/bin:/flash/bin; NAME, NAME.sh, NAME.lua);
+  `sh` відновлює env; Terminal: `profile()` (/etc/profile, $HOME/.profile) після входу; Tab — і команди з PATH.
+- Дії ОС: `Action::Home` (BottomToTop / C) — `AppManager::home()` (проміжні мовчки, верхній з анімацією), `Action::Settings`
+  (RightToLeft / D) — `openSettings()` (фабрика `setSettings(makeSettingsApp)` у main; поверх, уже є — закрити все над ним).
+  Спершу подію бачить застосунок (програвачі гортають RightToLeft); полотно Lua пропускає Home/Settings без capture_back.
+  Menu: тап не рахується, якщо палець від PRESSED відʼїхав > 30 px (`movedTooFar`) — інакше свайп ще й відкривав пункт.
 - `apps/textviewer` — текстові файли (до 64 КБ; `isTextFile` — без NUL, мало керівних), Files відкриває невідоме, якщо текст.
 - `services/autorun` — папка `/home/autorun`: `*.lua` і посилання `NAME.link` (текст — шлях цілі), таски 24 КБ при старті.
   UI: `apps/autorunconfig` (Settings -> Автозапуск: «Додати» через pickFile, Action::Menu — прибрати з ask).

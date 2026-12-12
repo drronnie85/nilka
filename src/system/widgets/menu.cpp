@@ -320,6 +320,7 @@ void Menu::onRootEvent(lv_event_t* e) {
         return;
 
     if (code == LV_EVENT_PRESSED) {
+        lv_indev_get_point(indev, &m->pressPt);
         lv_anim_delete(m, animExec);
         m->dragStartPos = m->pos;
         m->dragAccum = 0;
@@ -346,7 +347,7 @@ void Menu::onRootEvent(lv_event_t* e) {
         }
     } else if (code == LV_EVENT_SHORT_CLICKED) {
         // Тап (не після перетягування і не довге натискання): центр — відкрити, сусід — вибрати
-        if (m->dragging)
+        if (m->dragging || movedTooFar(m))
             return;
         lv_point_t p;
         lv_indev_get_point(indev, &p);
@@ -378,6 +379,11 @@ void Menu::createItemRect(Item& it) {
     lv_obj_add_flag(it.obj, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(it.obj, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(it.obj, onItemClicked, LV_EVENT_CLICKED, this);
+    lv_obj_add_event_cb(it.obj, [](lv_event_t* e) {
+        auto* m = static_cast<Menu*>(lv_event_get_user_data(e));
+        if (lv_indev_t* indev = lv_indev_active())
+            lv_indev_get_point(indev, &m->pressPt);
+    }, LV_EVENT_PRESSED, this);
 
     it.iconLbl = lv_label_create(it.obj);
     it.textLbl = lv_label_create(it.obj);
@@ -396,8 +402,20 @@ void Menu::highlightRect() {
         lv_obj_scroll_to_view(items[sel].obj, animations ? LV_ANIM_ON : LV_ANIM_OFF);
 }
 
+// Палець від натискання відʼїхав далеко — це був свайп (Back / Home / Settings), а не тап
+bool Menu::movedTooFar(const Menu* m) {
+    lv_indev_t* indev = lv_indev_active();
+    if (!indev || lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER)
+        return false;
+    lv_point_t p;
+    lv_indev_get_point(indev, &p);
+    return LV_ABS(p.x - m->pressPt.x) > 30 || LV_ABS(p.y - m->pressPt.y) > 30;
+}
+
 void Menu::onItemClicked(lv_event_t* e) {
     auto* m = static_cast<Menu*>(lv_event_get_user_data(e));
+    if (movedTooFar(m))
+        return;
     lv_obj_t* target = lv_event_get_current_target_obj(e);
     for (int i = 0; i < int(m->items.size()); i++) {
         if (m->items[i].obj == target) {

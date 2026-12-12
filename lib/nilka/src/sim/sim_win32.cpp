@@ -6,6 +6,7 @@
 #include "../encoder.h"
 #include "../keys.h"
 #include "../os.h"
+#include "../syslog.h"
 #include "../touch.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -49,12 +50,18 @@ void sleepMs(uint32_t ms) {
 }
 
 void log(const char* fmt, ...) {
-    std::lock_guard<std::mutex> l(logMutex);
+    char buf[512];
     va_list ap;
     va_start(ap, fmt);
-    vprintf(fmt, ap);
+    const int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    fflush(stdout);
+    {
+        std::lock_guard<std::mutex> l(logMutex);
+        fputs(buf, stdout);
+        fflush(stdout);
+    }
+    if (n > 0)
+        syslog::write(buf, size_t(n) < sizeof(buf) ? size_t(n) : sizeof(buf) - 1);
 }
 
 bool consoleAvailable() {

@@ -68,6 +68,9 @@ const char* etcSource() {
 const char* tmpSource() {
     return mounted(SD) ? "/sd/tmp" : "/flash/tmp";
 }
+const char* varSource() {
+    return mounted(SD) ? "/sd/var" : "/flash/var";
+}
 bool tmpCleared[2] = {false, false}; // flash, sd — кожен том чистимо раз за запуск
 
 // /tmp цього запуску: стерти залишки минулого й створити папку (таблиця вже готова — рекурсії немає)
@@ -78,10 +81,12 @@ void prepareTmp() {
     tmpCleared[sd] = true;
     removeAll(tmpSource());
     mkdir(tmpSource());
+    mkdir(varSource());
+    mkdir(std::string(varSource()) + "/log");
 }
 
 bool builtin(const std::string& target) {
-    return target == ETC || target == TMP;
+    return target == ETC || target == TMP || target == VAR;
 }
 
 void ensureLoaded() {
@@ -90,6 +95,7 @@ void ensureLoaded() {
     table.clear();
     table.push_back({etcSource(), ETC, false});
     table.push_back({tmpSource(), TMP, false});
+    table.push_back({varSource(), VAR, false});
     if (!mounted(FLASH) && !mounted(SD)) { // fs::begin ще попереду — лише вбудовані, не кешуємо
         table.push_back({DEFAULT_HOME, HOME, false});
         loaded = false;
@@ -195,7 +201,7 @@ bool bind(const std::string& source, const std::string& target, bool readOnly, s
     if (!(under(src, FLASH) || under(src, SD)))
         return fail("source must be on /flash or /sd");
     if (dst == "/" || dst == FLASH || dst == SD || builtin(dst))
-        return fail("can't mount over /, /flash, /sd, /etc or /tmp");
+        return fail("can't mount over /, /flash, /sd, /etc, /tmp or /var");
     if (under(dst, src.c_str()) || under(src, dst.c_str()))
         return fail("source and target overlap");
     Entry st;

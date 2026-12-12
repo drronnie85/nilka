@@ -1,5 +1,6 @@
 #ifndef NILKA_SIM
 #include "os.h"
+#include "syslog.h"
 
 #include <Arduino.h>
 #include <esp_async_memcpy.h>
@@ -28,9 +29,11 @@ void log(const char* fmt, ...) {
     char buf[256];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
+    const int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     Serial.print(buf);
+    if (n > 0)
+        syslog::write(buf, size_t(n) < sizeof(buf) ? size_t(n) : sizeof(buf) - 1);
 }
 
 bool consoleAvailable() {

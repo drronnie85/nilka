@@ -1,6 +1,7 @@
 #pragma once
 // Стек застосунків. Верхній отримує події; необроблений Back закриває його (корінь не закривається).
 // Усе — з LVGL-таску або під ui::Lock.
+#include <functional>
 #include <vector>
 
 #include "app.h"
@@ -19,7 +20,15 @@ public:
     static void rebuild(std::vector<App*> apps);
 
     // Подія вводу -> верхній застосунок. true — оброблено (не віддавати в LVGL-фокус).
+    // Необроблені: Back — закрити верхній, Home — усе до кореня, Settings — налаштування.
     static bool dispatch(const nilka::Event& e);
+
+    // Закрити все до кореня (проміжні — мовчки, верхній — з анімацією)
+    static void home(lv_screen_load_anim_t anim = LV_SCR_LOAD_ANIM_OUT_TOP);
+    // Хто створює налаштування (Action::Settings); відкриваються поверх поточного, Back — назад.
+    // Уже відкриті — закриваються застосунки над ними.
+    static void setSettings(std::function<App*()> factory);
+    static void openSettings();
 };
 
 } // namespace ui

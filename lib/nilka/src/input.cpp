@@ -54,6 +54,10 @@ Action actionFor(const Event& e) {
                     return e.type == EventType::KeyDown ? Action::Back : Action::None;
                 case Key::Start:
                     return e.type == EventType::KeyDown ? Action::Menu : Action::None;
+                case Key::C:
+                    return e.type == EventType::KeyDown ? Action::Home : Action::None;
+                case Key::D:
+                    return e.type == EventType::KeyDown ? Action::Settings : Action::None;
                 default:
                     return Action::None;
             }
@@ -65,6 +69,10 @@ Action actionFor(const Event& e) {
                     return Action::Back; // «назад» — повний свайп від верхнього краю до нижнього
                 case Gesture::LongPress:
                     return Action::Menu;
+                case Gesture::BottomToTop:
+                    return Action::Home; // дзеркально до Back
+                case Gesture::RightToLeft:
+                    return Action::Settings;
                 default:
                     return Action::None;
             }
@@ -327,7 +335,7 @@ Gesture swipeDirection(Gesture g) {
 }
 
 const char* toString(Action a) {
-    static const char* n[] = {"None", "Next", "Prev", "Activate", "Back", "Menu"};
+    static const char* n[] = {"None", "Next", "Prev", "Activate", "Back", "Menu", "Home", "Settings"};
     return n[int(a)];
 }
 

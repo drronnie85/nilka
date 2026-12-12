@@ -4,10 +4,13 @@
 //
 // Шляхи: віртуальний корінь "/" з точками монтування /flash і /sd; відносні — від cwd.
 // Перенаправлення: cmd ... > file, cmd ... >> file.
+// Змінні: $NAME / ${NAME} (не в '...'), NAME=VALUE, export, unset, env. PATH — де шукати команди-файли
+// (NAME, NAME.sh, NAME.lua): /home/bin:/sd/bin:/flash/bin. Вхід (Terminal) — source /etc/profile і $HOME/.profile.
 #include <stdarg.h>
 #include <stddef.h>
 
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -35,8 +38,7 @@ std::string resolvePath(const std::string& cwd, const std::string& path);
 
 class Shell {
 public:
-    explicit Shell(Output& out) : out(&out) {
-    }
+    explicit Shell(Output& out);
 
     // Виконати рядок. false — сесію треба завершити (exit).
     bool exec(const std::string& line);
@@ -64,6 +66,14 @@ public:
     // інакше — як source. exit завершує лише скрипт. false — файл не відкрито.
     bool runScript(const std::string& path, const Args& args, bool subshell);
     int depth = 0; // вкладеність скриптів
+
+    // Змінні середовища
+    std::map<std::string, std::string> env;
+    std::string getenv(const std::string& name) const; // PWD — cwd; немає — ""
+    std::string expand(const std::string& line) const; // $NAME, ${NAME}
+    // Файл команди за PATH: NAME, NAME.sh, NAME.lua у кожній папці; з '/' — сам шлях. "" — немає
+    std::string which(const std::string& name) const;
+    void profile(); // /etc/profile, $HOME/.profile (source), якщо є
 
 private:
     Output* out;

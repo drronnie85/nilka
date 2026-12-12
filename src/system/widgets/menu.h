@@ -106,6 +106,8 @@ private:
     int32_t dragStartPos = 0;
     int32_t dragAccum = 0;
     bool dragging = false;
+    lv_point_t pressPt{0, 0}; // де палець торкнувся: зсув понад поріг — свайп (жест ОС), не тап
+    static bool movedTooFar(const Menu* m);
 };
 
 } // namespace ui

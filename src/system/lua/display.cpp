@@ -238,8 +238,9 @@ protected:
     }
 
     bool onEvent(const nilka::Event& e) override {
-        if (e.action == nilka::Action::Back && !c->captureBack)
-            return false; // AppManager закриє полотно -> скрипт зупиниться
+        if ((e.action == nilka::Action::Back || e.action == nilka::Action::Home || e.action == nilka::Action::Settings) &&
+            !c->captureBack)
+            return false; // AppManager закриє полотно (Back / Home) -> скрипт зупиниться; Settings — поверх
         c->input.record(e); // ми в LVGL-таску під Lock
         return true;
     }

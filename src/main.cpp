@@ -2,9 +2,11 @@
 #include <nilka.h>
 
 #include "apps/launcher/launcher.h"
+#include "apps/settings/settings.h"
 #include "services/ftp/ftp.h"
 #include "services/web/web.h"
 #include "services/autorun/autorun.h"
+#include "services/syslogd/syslogd.h"
 #include "system/wallpaper.h"
 #include "services/serialconsole/serialconsole.h"
 #include "services/network/network.h"
@@ -40,8 +42,10 @@ void startOs() {
     ui::loadLanguage();
     ui::Lock l;
     ui::AppManager::start(new LauncherApp());
+    ui::AppManager::setSettings(makeSettingsApp); // жест / кнопка «налаштування» звідусіль
     ui::wallpaper::apply(); // шпалери під усіма звичайними екранами
     memStep("launcher");
+    syslogd::begin(); // /var/log; звіт про падіння — після лаунчера (ui::notify)
     autorun::begin(); // скрипти зі списку (можуть відкрити полотно — лаунчер уже є)
 }
 

@@ -46,7 +46,16 @@ Busybox-подібна оболонка. Однакова через:
 | `uptime` | |
 | `reboot` | |
 | `usbdrive` | SD-картка як USB-флешка (див. нижче) |
+| `dmesg [-c] [-p]` | системний лог поточного запуску з часом від старту (`-c` — потім очистити); `-p` — останні рядки перед минулим скиданням (після panic / watchdog / reboot; після вимкнення живлення — нема) |
 | `screenshot [FILE.png]` | знімок екрана (за замовчуванням `/home/screenshots/ДАТА_ЧАС.png`); на Лілці — Select+Start, на Knob — тримати палець на екрані й крутнути енкодер |
+
+### Журнали — /var/log
+
+`/var` — вбудований bind: `/sd/var` (без картки — `/flash/var`).
+- `/var/log/messages` — усе з `dmesg`, дописується раз на 5 с (без картки — раз на 30 с); понад 256 КБ — у `messages.1`.
+- `/var/log/crash.log` — після падіння (panic, watchdog, brownout): причина, таск, PC і backtrace з coredump,
+  останні рядки логу перед скиданням. На екрані — повідомлення «Попередній запуск упав». Адреси backtrace
+  розшифровує `xtensa-esp32s3-elf-addr2line -pfiaCe .pio/build/knob/firmware.elf 0x...` (тієї самої збірки).
 
 ## Мережа
 
@@ -65,6 +74,14 @@ Web (Settings -> Network -> Web): сторінка з інформацією й 
 - `lua` — REPL; `lua -e CODE`; `lua FILE [ARG...]`; `x.lua` — напряму.
 - `sh FILE [ARG...]`, `./x.sh` — у підоболонці; `source FILE` / `. FILE` — у поточній.
   Коментарі `#`, `$0..$9 $# $@`, `exit`.
+
+## Змінні і PATH
+
+- `NAME=VALUE`, `export NAME=VALUE`, `unset NAME`, `env`; у рядку — `$NAME` / `${NAME}` (у `'...'` і після `\` — ні).
+  Є `HOME`, `PATH`, `USER`, `SHELL`, `PWD`. `sh FILE` — змінні скрипта не виходять назовні, `source` — виходять.
+- `PATH` = `/home/bin:/sd/bin:/flash/bin`: команда, якої нема серед вбудованих, шукається там як `NAME`, `NAME.sh`,
+  `NAME.lua` — свої команди кладіть у `/home/bin` (переживає перезапис flash). `which NAME` — де вона. Tab доповнює і їх.
+- При вході (COM, telnet) виконуються `/etc/profile` і `$HOME/.profile` (як `source`): напр. `export PATH=...`, `cd /sd`.
 
 ## Інше
 

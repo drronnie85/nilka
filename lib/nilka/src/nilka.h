@@ -19,6 +19,7 @@
 #include "ota.h"
 #include "prefs.h"
 #include "sysinfo.h"
+#include "syslog.h"
 #include "timesync.h"
 #include "uart.h"
 #include "usbdrive.h"

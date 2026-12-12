@@ -177,6 +177,7 @@ const Pair UK[] = {
     {"Author", "Автор"},
     {"Tap - OK", "Тап — OK"},
     {"A - OK", "A — OK"},
+    {"Previous run crashed", "Попередній запуск упав"},
 };
 
 } // namespace

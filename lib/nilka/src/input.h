@@ -44,6 +44,8 @@ enum class Action : uint8_t {
     Activate, // Tap / A
     Back, // TopToBottom (повний свайп згори донизу) / B
     Menu, // LongPress / Start
+    Home, // BottomToTop (повний свайп знизу догори) / C — до кореня (лаунчер)
+    Settings, // RightToLeft (повний свайп справа наліво) / D — відкрити налаштування
 };
 
 enum class EventType : uint8_t {

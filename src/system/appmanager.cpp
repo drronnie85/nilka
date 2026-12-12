@@ -13,6 +13,8 @@ namespace {
 constexpr uint32_t ANIM_MS = 220;
 
 std::vector<App*> stack;
+std::function<App*()> settingsFactory;
+App* settingsApp = nullptr; // відкриті налаштування (onClose скидає)
 
 } // namespace
 
@@ -237,7 +239,56 @@ bool AppManager::dispatch(const nilka::Event& e) {
         close(app, closeAnimFor(e));
         return true;
     }
+    if (e.action == nilka::Action::Home) {
+        home(closeAnimFor(e));
+        return true;
+    }
+    if (e.action == nilka::Action::Settings && settingsFactory) {
+        openSettings();
+        return true;
+    }
     return false;
+}
+
+void AppManager::home(lv_screen_load_anim_t anim) {
+    if (stack.size() <= 1)
+        return;
+    App* t = top();
+    // Проміжні — мовчки (close не-верхнього), потім верхній з анімацією — під ним уже корінь
+    const std::vector<App*> middle(stack.begin() + 1, stack.end() - 1);
+    for (App* a : middle)
+        close(a);
+    close(t, anim);
+}
+
+void AppManager::setSettings(std::function<App*()> factory) {
+    settingsFactory = std::move(factory);
+}
+
+void AppManager::openSettings() {
+    if (settingsApp) {
+        // Уже в стеку — закрити все над ними (проміжні мовчки, верхній — з анімацією)
+        for (size_t i = 0; i < stack.size(); i++)
+            if (stack[i] == settingsApp) {
+                const std::vector<App*> above(stack.begin() + long(i) + 1, stack.end());
+                for (size_t k = 0; k + 1 < above.size(); k++)
+                    close(above[k]);
+                if (!above.empty())
+                    close(above.back());
+                return;
+            }
+        settingsApp = nullptr;
+    }
+    if (!settingsFactory)
+        return;
+    App* s = settingsFactory();
+    if (!s)
+        return;
+    settingsApp = s;
+    s->setOnClose([] {
+        settingsApp = nullptr;
+    });
+    open(s);
 }
 
 } // namespace ui

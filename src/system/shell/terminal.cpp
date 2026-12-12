@@ -1,5 +1,7 @@
 #include "terminal.h"
 
+#include <string.h>
+
 #include <ctype.h>
 #include <nilka.h>
 
@@ -23,6 +25,8 @@ Terminal::Terminal(Output& out, std::function<std::string()> password, std::stri
 void Terminal::start() {
     sh.banner();
     login = password && !password().empty();
+    if (!login)
+        sh.profile();
     promptNow();
 }
 
@@ -337,6 +341,34 @@ void Terminal::complete() {
         for (size_t i = 0; i < n; i++)
             if (startsNoCase(cmds[i].name, word))
                 cands.push_back({cmds[i].name, false});
+        // Команди-файли з PATH (без .sh / .lua)
+        const std::string path = sh.getenv("PATH");
+        size_t from = 0;
+        while (from <= path.size()) {
+            size_t c = path.find(':', from);
+            if (c == std::string::npos)
+                c = path.size();
+            const std::string dir = path.substr(from, c - from);
+            from = c + 1;
+            std::vector<nilka::fs::Entry> es;
+            if (dir.empty() || !nilka::fs::list(sh.resolve(dir), es))
+                continue;
+            for (const auto& e : es) {
+                if (e.dir)
+                    continue;
+                std::string nm = e.name;
+                for (const char* ext : {".sh", ".lua"}) {
+                    const size_t k = strlen(ext);
+                    if (nm.size() > k && nm.compare(nm.size() - k, k, ext) == 0)
+                        nm.resize(nm.size() - k);
+                }
+                bool dup = false;
+                for (const Cand& x : cands)
+                    dup = dup || x.name == nm;
+                if (!dup && startsNoCase(nm, word))
+                    cands.push_back({nm, false});
+            }
+        }
     } else {
         const size_t slash = word.rfind('/');
         const std::string dirPart = slash == std::string::npos ? std::string() : word.substr(0, slash + 1);
@@ -412,6 +444,7 @@ void Terminal::submit() {
         if (l == password()) {
             login = false;
             nilka::os::log("[%s] logged in\n", name.c_str());
+            sh.profile();
         } else if (++tries >= MAX_LOGIN_TRIES) {
             out.print("Login incorrect\n");
             nilka::os::log("[%s] wrong password\n", name.c_str());

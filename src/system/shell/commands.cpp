@@ -396,6 +396,8 @@ void cmdUmount(Shell& sh, const Args& a) {
         fs::unmountSd();
     } else if (p == fs::ETC) {
         sh.o().printf("umount: /etc: built in (/sd/etc, without SD /flash/etc)\n");
+    } else if (p == fs::VAR) {
+        sh.o().printf("umount: /var: built in (/sd/var, without SD /flash/var)\n");
     } else if (p == fs::TMP) {
         sh.o().printf("umount: /tmp: built in (/sd/tmp, without SD /flash/tmp; cleared at boot)\n");
     } else if (fs::isMountPoint(p)) {
@@ -762,6 +764,71 @@ void cmdExit(Shell& sh, const Args&) {
     sh.quit = true;
 }
 
+// export [NAME=VALUE | NAME]... — без аргументів: список (як env)
+void cmdEnv(Shell& sh, const Args& a) {
+    if (a.size() < 2 || a[0] == "env") {
+        for (const auto& kv : sh.env)
+            sh.o().printf("%s=%s\n", kv.first.c_str(), kv.second.c_str());
+        sh.o().printf("PWD=%s\n", sh.cwd.c_str());
+        return;
+    }
+    for (size_t i = 1; i < a.size(); i++) {
+        const size_t eq = a[i].find('=');
+        if (eq == std::string::npos) {
+            sh.env.emplace(a[i], ""); // export NAME — лише оголосити
+        } else if (eq > 0) {
+            sh.env[a[i].substr(0, eq)] = a[i].substr(eq + 1);
+        }
+    }
+}
+
+void cmdUnset(Shell& sh, const Args& a) {
+    for (size_t i = 1; i < a.size(); i++)
+        sh.env.erase(a[i]);
+}
+
+void cmdWhich(Shell& sh, const Args& a) {
+    if (!need(sh, a, 1))
+        return;
+    for (size_t i = 1; i < a.size(); i++) {
+        if (findCommand(a[i])) {
+            sh.o().printf("%s: shell built-in\n", a[i].c_str());
+            continue;
+        }
+        const std::string p = sh.which(a[i]);
+        if (p.empty())
+            sh.o().printf("%s: not found\n", a[i].c_str());
+        else
+            sh.o().printf("%s\n", p.c_str());
+    }
+}
+
+// dmesg [-c] [-p]: лог поточного запуску (-c — потім очистити), -p — хвіст попереднього (до скидання)
+void cmdDmesg(Shell& sh, const Args& a) {
+    bool clear = false, prev = false;
+    for (size_t i = 1; i < a.size(); i++) {
+        if (a[i] == "-c")
+            clear = true;
+        else if (a[i] == "-p")
+            prev = true;
+        else {
+            sh.o().print("usage: dmesg [-c] [-p]\n");
+            return;
+        }
+    }
+    if (prev) {
+        const std::string p = nilka::syslog::previousBoot();
+        if (p.empty())
+            sh.o().print("dmesg: no log from the previous run (power-on start)\n");
+        else
+            sh.o().print(p);
+        return;
+    }
+    sh.o().print(nilka::syslog::read());
+    if (clear)
+        nilka::syslog::clear();
+}
+
 const Command COMMANDS[] = {
     {"help", "help", cmdHelp},
     {"busybox", "busybox", cmdHelp},
@@ -802,6 +869,11 @@ const Command COMMANDS[] = {
     {"sh", "sh FILE [ARG...]  (or ./FILE.sh)", cmdSh},
     {"source", "source FILE [ARG...]  (or . FILE)", cmdSource},
     {".", ". FILE [ARG...]", cmdSource},
+    {"dmesg", "dmesg [-c] [-p]  (system log; -p - before the last reset; files: /var/log)", cmdDmesg},
+    {"env", "env", cmdEnv},
+    {"export", "export [NAME=VALUE]...  (also NAME=VALUE; use $NAME / ${NAME})", cmdEnv},
+    {"unset", "unset NAME...", cmdUnset},
+    {"which", "which NAME...  (PATH: NAME, NAME.sh, NAME.lua)", cmdWhich},
     {"exit", "exit", cmdExit},
     {"logout", "logout", cmdExit},
 };
