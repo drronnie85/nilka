@@ -8,6 +8,7 @@
 #include "apps/imageviewer/imageviewer.h"
 #include "apps/luaconfig/luaconfig.h"
 #include "apps/luarunner/luarunner.h"
+#include "apps/packages/packages.h"
 #include "apps/madplayer/madplayer.h"
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/dialogs/ask.h"
@@ -18,6 +19,7 @@
 #include "system/notify.h"
 #include "system/ui.h"
 #include "system/i18n.h"
+#include "system/lua/runtime.h"
 
 namespace fs = nilka::fs;
 
@@ -325,6 +327,17 @@ void FileManagerApp::openDetails(const std::string& p) {
     ui::AppManager::open(new DetailsApp(p));
 }
 
+namespace {
+bool isZip(const std::string& p) {
+    if (p.size() < 5)
+        return false;
+    std::string e = p.substr(p.size() - 4);
+    for (char& c : e)
+        c = char(tolower(static_cast<unsigned char>(c)));
+    return e == ".zip";
+}
+} // namespace
+
 bool FileManagerApp::openPath(const std::string& p) {
     fs::Entry e;
     if (!fs::stat(p, e))
@@ -333,10 +346,21 @@ bool FileManagerApp::openPath(const std::string& p) {
         ui::AppManager::open(new FileManagerApp(p));
     else if (fs::isLink(p)) {
         const std::string t = fs::readLink(p);
-        if (t.empty() || t == p || fs::isLink(t) || !openPath(t)) // ярлик на ярлик — ні (без циклів)
+        if (t.empty() || t == p || fs::isLink(t)) // ярлик на ярлик — ні (без циклів)
             return false;
+        const std::string args = fs::readLinkArgs(p);
+        if (!args.empty() && isLua(t)) { // ярлик з аргументами: lua-скрипт з arg / ...
+            fs::Entry te;
+            if (!fs::stat(t, te) || te.dir)
+                return false;
+            ui::AppManager::open(new LuaRunnerApp(t, luart::splitArgs(args)));
+        } else if (!openPath(t)) {
+            return false;
+        }
     } else if (isLua(p))
         ui::AppManager::open(new LuaRunnerApp(p));
+    else if (isZip(p) && PackagesApp::askInstall(p))
+        ; // пакет nilka — спитати й встановити
     else if (nilka::audio::isAudioPath(p))
         openMedia(p, 0);
     else if (ui::image::isImagePath(p) || ui::image::isGifPath(p))

@@ -6,7 +6,7 @@
 // Конвеєри й списки: a | b, a; b, a && b, a || b, a & (фоном). Перенаправлення: > >> < 2> 2>> 2>&1, /dev/null.
 // Код завершення ($?): 0 — успіх; помилки команди пишуть через fail() (у термінал, повз конвеєр) — статус 1.
 // Змінні: $NAME / ${NAME} (не в '...'), NAME=VALUE, export, unset, env. PATH — де шукати команди-файли
-// (NAME, NAME.sh, NAME.lua): /home/bin:/sd/bin:/flash/bin. Вхід (Terminal) — source /etc/profile і $HOME/.profile.
+// (NAME, NAME.sh, NAME.lua): /home/bin:/sd/bin:/flash/bin:/rom/bin (вбудовані). Вхід (Terminal) — source /etc/profile і $HOME/.profile.
 // Мова (script.cpp): if/elif/else/fi, for/while/until ... do/done, case/esac, функції f() { }, { ...; }, break/continue/
 // return/shift/local; $(...) `...` $((...)), $0..$9 $# $@ $*, ${X:-y} ${#X}; маски * ? [...]; here-doc <<EOF.
 // Незакінчена конструкція в терміналі — рядки збираються далі (запрошення "> ").
@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
@@ -81,6 +82,9 @@ public:
 
     // Транспорт: чи натиснули ^C (для довгих команд і Lua). Може бути порожнім.
     std::function<bool()> interrupted;
+    // Сигнали від kill (ps): 1 — перервати поточну команду, 2 — закрити сеанс. shared_ptr — kill може прийти,
+    // коли сеанс уже закривається. Перевіряє interrupted після setInput; resetInput знімає 1.
+    std::shared_ptr<std::atomic<int>> sig = std::make_shared<std::atomic<int>>(0);
 
     // Ввід під час команди (інтерактивні програми: Lua io.read, term.getkey). Транспорт дає сирий неблокуючий
     // читач (байти даних, telnet-IAC уже прибрано; <0 — з'єднання розірвано) — setInput ставить і interrupted:
@@ -120,6 +124,11 @@ public:
     // Файл команди за PATH: NAME, NAME.sh, NAME.lua у кожній папці; з '/' — сам шлях. "" — немає
     std::string which(const std::string& name) const;
     void profile(); // /etc/profile, $HOME/.profile (source), якщо є
+    // Команда в новій оболонці (як sh -c; Lua os.execute / io.popen): cwd і env — копії (env порожній — типовий),
+    // out — stdout (nullptr — у term), term — помилки, input — stdin (nullptr — немає). -> $?
+    static int runChild(const std::string& cmd, Output& term, Output* out, const std::string* input,
+                        const std::string& cwd, const std::map<std::string, std::string>& env,
+                        std::function<bool()> interrupted);
 
 private:
     friend struct Exec;

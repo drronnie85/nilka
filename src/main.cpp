@@ -18,6 +18,9 @@
 #include "system/svc.h"
 #include "system/lua/manifest.h"
 #include "system/ui.h"
+#include "system/romfs.h"
+#include "system/splash.h"
+#include "system/statusbar.h"
 
 namespace {
 
@@ -29,8 +32,14 @@ void memStep(const char* step) {
 void startOs() {
     memStep("boot");
     nilka::begin();
+    sys::mountRom(); // /rom — вбудовані Lua-команди й бібліотеки
     memStep("nilka");
     ui::begin();
+    {
+        ui::Lock l;
+        ui::statusbar::setVisible(false);
+        ui::splash::show(); // /flash/boot.gif, поки стартують сервіси
+    }
     memStep("ui");
     ui::feedback::begin();
     memStep("feedback");
@@ -46,6 +55,7 @@ void startOs() {
     ui::loadLanguage();
     ui::Lock l;
     ui::AppManager::start(new LauncherApp());
+    ui::splash::hide();
     ui::AppManager::setSettings(makeSettingsApp); // жест / кнопка «налаштування» звідусіль
     ui::wallpaper::apply(); // шпалери під усіма звичайними екранами
     memStep("launcher");

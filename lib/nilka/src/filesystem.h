@@ -32,6 +32,15 @@ constexpr const char* ETC = "/etc"; // вбудований: /sd/etc (без к�
 constexpr const char* TMP = "/tmp";
 // Змінні дані (журнали /var/log): вбудований /sd/var (без картки /flash/var)
 constexpr const char* VAR = "/var";
+// Вбудовані файли ОС (лише читання): ESP — масиви в прошивці (setRom; обслуговує проксі /flash: real("/rom/x") =
+// "/flash/.rom/x"), симулятор — папка rom/ у робочій папці
+constexpr const char* ROM = "/rom";
+struct RomFile {
+    const char* path; // від кореня /rom: "/bin/lc.lua"
+    const uint8_t* data;
+    size_t size;
+};
+void setRom(const RomFile* files, size_t count); // ESP; у симуляторі не потрібна
 struct Mount {
     std::string source; // справжній шлях (/flash/... чи /sd/...)
     std::string target;
@@ -95,8 +104,9 @@ bool removeAll(const std::string& path); // файл або папка з усі
 // Ярлик (як у автозапуску й на робочому столі): файл "NAME.link", перший рядок — шлях цілі
 bool isLink(const std::string& path);
 std::string readLink(const std::string& linkFile); // "" — не прочитався
+std::string readLinkArgs(const std::string& linkFile); // другий рядок ярлика — аргументи запуску (Lua), "" — немає
 // Створити ярлик на target у dir: "<ім'я цілі>.link", зайняте — "<ім'я>-2.link"...; повертає шлях або ""
-std::string makeLink(const std::string& dir, const std::string& target);
+std::string makeLink(const std::string& dir, const std::string& target, const std::string& args = "");
 bool mkdir(const std::string& path);
 bool rename(const std::string& from, const std::string& to);
 

@@ -1,0 +1,58 @@
+#pragma once
+// Пакетний менеджер nilka. Пакет — zip:
+//   install.lua   — return { name="hello", version="1.0", title=, desc=, author=, main="hello.lua",
+//                            depends={"other>=1.2"}, desktop="hello.lua", services={...},
+//                            install=function(pkg) ... end, upgrade=function(pkg, old) ... end, remove=function(pkg) ... end }
+//   app/...       — файли застосунку (за замовчуванням копіюються в app_dir = /home/apps/NAME; без SD — /flash/apps/NAME)
+//   будь-що інше  — копіюють хуки (pkg.copy)
+// Поля читаються в пісочниці (лише string/table/math, без доступу до ФС); хуки — під час дії, у повному Lua.
+// Без install() — типова дія: app/ -> app_dir, desktop (рядок або список) -> ярлики, services -> сервіси.
+// upgrade(pkg, old) — замість install() при оновленні (немає — install()). Старі файли видаляються перед оновленням,
+// дані (/home/appdata/...) не чіпаються. remove(pkg) — перед видаленням файлів (копія install.lua — у базі).
+// Усе, що створюють pkg.copy/write/mkdir/desktop/service, записується в /var/lib/pkg/NAME.list і прибирається при видаленні.
+// Майбутнє (apt): /etc/pkg/sources.list — репозиторії з індексом тих самих полів + URL zip.
+#include <string>
+#include <vector>
+
+namespace shell {
+class Output;
+}
+
+namespace pkg {
+
+constexpr const char* DB = "/var/lib/pkg";
+
+struct Info {
+    std::string name, version, title, desc, author;
+    std::string main; // головний скрипт (абсолютний; "" — немає)
+    std::string appDir;
+    std::vector<std::string> depends;
+    std::string source; // звідки встановлено (шлях zip)
+    bool hasRemoveHook = false;
+};
+
+std::string appsRoot(); // /home/apps або /flash/apps
+std::string binDir(); // команди пакетів (bin/ архіву, pkg.bin_dir у хуках): /home/bin, без картки /flash/bin
+// <0 / 0 / >0 — як strcmp, по числах через крапку ("1.10" > "1.9")
+int compareVersions(const std::string& a, const std::string& b);
+
+// Поля install.lua з архіву (без встановлення)
+bool readPackage(const std::string& zipPath, Info& out, std::string* err = nullptr);
+
+struct Options {
+    bool force = false; // та сама / старіша версія — все одно встановити
+    bool noDeps = false;
+    std::string source; // звідки (URL репозиторію) — у info замість шляху zip
+};
+// Встановити / оновити. Повідомлення — в out (може бути nullptr — у лог)
+bool install(const std::string& zipPath, shell::Output* out, const Options& o, std::string* err = nullptr);
+// Видалити; purge — ще й дані застосунку (/home/appdata/...)
+bool remove(const std::string& name, bool purge, shell::Output* out, std::string* err = nullptr);
+
+std::vector<Info> installed(); // за іменем
+bool get(const std::string& name, Info& out);
+std::vector<std::string> files(const std::string& name); // записи .list ("f шлях", "d шлях", "s сервіс")
+std::vector<std::string> dataDirs(const std::string& name); // папки appdata скриптів пакета (наявні)
+std::string owner(const std::string& path); // пакет, якому належить файл ("" — нікому)
+
+} // namespace pkg

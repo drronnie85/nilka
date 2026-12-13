@@ -1,4 +1,5 @@
 #include "manifest.h"
+#include "lang.h"
 
 #include <lvgl.h> // лише LV_SYMBOL_*
 #include <nilka.h>
@@ -131,9 +132,10 @@ void parseConfig(const std::string& rest, Manifest& m) {
             f.help = v;
         else if (k == "unit")
             f.unit = v;
-        else if (k == "options")
+        else if (k == "options") {
             f.options = splitList(v);
-        else if (k == "min") {
+            f.optionLabels = f.options;
+        } else if (k == "min") {
             f.min = atof(v.c_str());
             f.hasMin = true;
         } else if (k == "max") {
@@ -225,6 +227,24 @@ bool readManifest(const std::string& script, Manifest& m) {
             parseConfig(rest, m);
     }
     fclose(f);
+    // Переклад (lang/<мова>.lua поруч зі скриптом): видимі рядки; значення (key, def, options) — як є
+    const auto tr = translations(script);
+    if (!tr.empty()) {
+        auto t = [&tr](std::string& s) {
+            auto it = tr.find(s);
+            if (it != tr.end())
+                s = it->second;
+        };
+        t(m.name);
+        t(m.desc);
+        for (ConfigField& c : m.config) {
+            t(c.label);
+            t(c.help);
+            t(c.unit);
+            for (std::string& o : c.optionLabels)
+                t(o);
+        }
+    }
     return true;
 }
 
@@ -246,7 +266,7 @@ void mkdirs(const std::string& p) {
 
 } // namespace
 
-std::string appDir(const std::string& script) {
+std::string appDir(const std::string& script, bool create) {
     std::string key = scriptBase(script);
     // Застосунок-папка ("/flash/lua/climate/climate.lua") — сама папка: /home/appdata/flash/lua/climate
     const size_t slash = key.rfind('/');
@@ -257,7 +277,8 @@ std::string appDir(const std::string& script) {
     }
     const std::string root = fs::mounted(fs::HOME) ? std::string(fs::HOME) + "/appdata" : std::string(fs::FLASH) + "/appdata";
     const std::string dir = root + key;
-    mkdirs(dir);
+    if (create)
+        mkdirs(dir);
     return dir;
 }
 
@@ -271,13 +292,16 @@ std::string dataPath(const std::string& script, const char* ext, std::string* ol
     const std::string base = scriptBase(script);
     if (old)
         *old = base + ext; // найстаріше місце — поруч зі скриптом
-    const std::string p = appDir(script) + "/" + (ext[0] == '.' ? ext + 1 : ext); // ".state" -> .../state
+    // Папка не створюється: її створює той, хто пише (saveConfig, state.save), — порожніх папок в appdata не лишати
+    const std::string p = appDir(script, false) + "/" + (ext[0] == '.' ? ext + 1 : ext); // ".state" -> .../state
     // Перенести з попереднього місця (/home/state/<шлях><ext>)
     fs::Entry e;
     if (!fs::stat(p, e)) {
         const std::string prev = std::string(fs::HOME) + "/state" + base + ext;
-        if (fs::stat(prev, e) && !e.dir)
+        if (fs::stat(prev, e) && !e.dir) {
+            mkdirs(fs::parent(p));
             fs::rename(prev, p);
+        }
     }
     return p;
 }
@@ -311,7 +335,26 @@ void migrateDir(const std::string& dir, const std::string& rel) {
 
 } // namespace
 
+namespace {
+// Порожні папки (раніше appDir створював папку застосунку при кожному запуску) — прибрати; true — папка порожня
+bool pruneEmpty(const std::string& dir) {
+    std::vector<fs::Entry> v;
+    if (!fs::list(dir, v))
+        return false;
+    bool empty = true;
+    for (const fs::Entry& e : v) {
+        const std::string p = dir + "/" + e.name;
+        if (e.dir && pruneEmpty(p))
+            fs::remove(p);
+        else
+            empty = false;
+    }
+    return empty;
+}
+} // namespace
+
 void migrateAppData() {
+    pruneEmpty(std::string(fs::mounted(fs::HOME) ? fs::HOME : fs::FLASH) + "/appdata");
     if (!fs::mounted(fs::HOME))
         return;
     const std::string old = std::string(fs::HOME) + "/state";
@@ -367,6 +410,10 @@ std::string displayValue(const ConfigField& f, const std::string& value) {
         return value == "true" ? "on" : "off";
     if (f.type == "number" && !f.unit.empty())
         return value + " " + f.unit;
+    if (f.type == "select")
+        for (size_t i = 0; i < f.options.size() && i < f.optionLabels.size(); i++)
+            if (f.options[i] == value)
+                return f.optionLabels[i];
     if (value.empty())
         return "-";
     return value;
@@ -403,6 +450,7 @@ ConfigValues loadConfig(const Manifest& m) {
 
 bool saveConfig(const Manifest& m, const ConfigValues& v) {
     const std::string path = dataPath(m.script, ".config");
+    mkdirs(fs::parent(path));
     FILE* f = fs::open(path, "w");
     if (!f)
         return false;

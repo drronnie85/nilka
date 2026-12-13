@@ -434,8 +434,8 @@ void cmdPrefs(Shell& sh, const Args& a) {
         if (!ok)
             sh.o().print("prefs: nothing removed\n");
     } else if (op == "reset" && (a.size() == 2 || (a.size() == 3 && a[2] == "--keep-wifi"))) {
-        sys::factoryReset(a.size() == 3);
-        sh.o().print("settings reset; reboot to apply\n");
+        // Скидання — Lua-скрипт reset (тут без підтвердження й перезавантаження, як раніше)
+        sh.runLine(std::string("reset -y") + (a.size() == 3 ? " --keep-wifi" : ""));
     } else {
         sh.fail("usage: prefs [list [NS]] | get NS KEY | set NS KEY VALUE | rm NS [KEY] | reset [--keep-wifi]\n");
     }
@@ -682,7 +682,12 @@ void cmdReboot(Shell& sh, const Args&) {
 // lua            — REPL (exit — вийти)
 // lua -e CODE    — виконати рядок
 // lua FILE [ARG...]
-void cmdLua(Shell& sh, const Args& a) {
+void cmdLua(Shell& sh, const Args& args) {
+    // "--shell-cwd" (ставить оболонка для команд з PATH): поточна папка — оболонки, не скрипта
+    const bool shellCwd = args.size() > 2 && args[1] == "--shell-cwd";
+    Args a = args;
+    if (shellCwd)
+        a.erase(a.begin() + 1);
     struct Vm {
         luart::Context ctx;
         lua_State* L = nullptr;
@@ -692,6 +697,7 @@ void cmdLua(Shell& sh, const Args& a) {
     };
     auto vm = std::make_shared<Vm>();
     vm->ctx.out = &sh.o();
+    vm->ctx.err = &sh.err();
     vm->ctx.cwd = sh.cwd;
     vm->ctx.env = sh.env;
     vm->ctx.aborted = sh.interrupted;
@@ -730,15 +736,19 @@ void cmdLua(Shell& sh, const Args& a) {
             luart::replLine(vm->L, line);
             return true;
         };
-    } else if (a[1] == "-e") {
-        if (a.size() > 2 && !luart::runString(vm->L, a[2]))
-            sh.status = 1;
+        return;
+    }
+    bool ok = true;
+    if (a[1] == "-e") {
+        ok = a.size() < 3 || luart::runString(vm->L, a[2]);
     } else {
         const std::string path = sh.resolve(a[1]);
-        vm->ctx.cwd = nilka::fs::parent(path);
-        if (!luart::runFile(vm->L, path, Args(a.begin() + 2, a.end())))
-            sh.status = 1;
+        if (!shellCwd)
+            vm->ctx.cwd = nilka::fs::parent(path);
+        ok = luart::runFile(vm->L, path, Args(a.begin() + 2, a.end()));
     }
+    // $?: os.exit(code); помилка Lua — 1; інакше 0 (запис у io.stderr код не змінює)
+    sh.status = vm->ctx.exited ? vm->ctx.exitCode : ok ? 0 : 1;
 }
 
 void runScriptCmd(Shell& sh, const Args& a, bool subshell) {

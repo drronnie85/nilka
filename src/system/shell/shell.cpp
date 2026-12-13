@@ -94,7 +94,7 @@ std::string resolvePath(const std::string& cwd, const std::string& path) {
 }
 
 std::map<std::string, std::string> Shell::defaultEnv() {
-    return {{"HOME", nilka::fs::HOME}, {"PATH", "/home/bin:/sd/bin:/flash/bin"}, {"USER", "root"}, {"SHELL", "sh"},
+    return {{"HOME", nilka::fs::HOME}, {"PATH", "/home/bin:/sd/bin:/flash/bin:/rom/bin"}, {"USER", "root"}, {"SHELL", "sh"},
             {"TMPDIR", nilka::fs::TMP}};
 }
 
@@ -109,7 +109,7 @@ void Shell::setInput(std::function<int(uint8_t*, size_t)> raw) {
             inPeek = now;
             pumpInput();
         }
-        return inIntr || inGone;
+        return inIntr || inGone || sig->load() != 0;
     };
 }
 
@@ -161,6 +161,7 @@ int Shell::readByte(int timeoutMs) {
 void Shell::resetInput() {
     inBuf.clear();
     inIntr = false;
+    sig->fetch_and(~1);
     inLastCr = true; // Enter, яким запущено наступну команду, — CR (LF/NUL після нього — пропустити)
     inStart = nilka::os::millis();
 }
@@ -340,6 +341,23 @@ void Shell::cancelPending() {
     pending.clear();
 }
 
+int Shell::runChild(const std::string& cmd, Output& term, Output* out, const std::string* input,
+                    const std::string& cwd, const std::map<std::string, std::string>& env,
+                    std::function<bool()> interrupted) {
+    Shell sh(term);
+    sh.cwd = cwd.empty() ? "/" : cwd;
+    if (!env.empty())
+        sh.env = env;
+    sh.interrupted = std::move(interrupted);
+    if (out && out != &term) {
+        sh.out = out;
+        sh.piped = true;
+    }
+    sh.in = input;
+    sh.runProgram(cmd);
+    return sh.status;
+}
+
 void Shell::runLine(const std::string& line) {
     runProgram(line);
 }
@@ -492,6 +510,8 @@ void Shell::runSimple(const std::string& text, const std::string* input, Output*
             fileArgs = args;
             fileArgs[0] = file;
             fileArgs.insert(fileArgs.begin(), lua ? "lua" : "sh");
+            if (lua) // команда: відносні шляхи — від папки оболонки, а не скрипта (/rom/bin)
+                fileArgs.insert(fileArgs.begin() + 1, "--shell-cwd");
             cmd = findCommand(fileArgs[0]);
         }
     }

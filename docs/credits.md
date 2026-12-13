@@ -20,7 +20,7 @@
   спільнота) — архітектура ОС (app, appmanager, сервіси), Lua API ігор, MadPlayer, сама ідея.
   Звідси взято лише ідеї й імена API; код nilka написано заново.
   Lilka SDK — GPL-2.0, код з неї не копіювався.
-- **Гра Asteroids** (`data/lua/asteroids`) — з KeiraOS, автор and3rson, майже без змін
+- **Гра Asteroids** (пакет `asteroids` у nilka_pkgs) — з KeiraOS, автор and3rson, майже без змін
   (додано керування для Knob). Поширюється на умовах KeiraOS.
 - Вендорське демо JC3636K518 і Waveshare ESP32-S3-Knob-Touch-LCD-1.8 — розпіновка, ініціалізація ST77916,
   принцип енкодера.

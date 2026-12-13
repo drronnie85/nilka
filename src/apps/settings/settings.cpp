@@ -10,6 +10,7 @@
 #include "system/menuapp.h"
 #include "system/ui.h"
 #include "apps/services/services.h"
+#include "apps/packages/packages.h"
 #include "apps/extconfig/extconfig.h"
 #include "apps/wallpaperconfig/wallpaperconfig.h"
 #include "system/dialogs/filepicker.h"
@@ -57,11 +58,11 @@ ui::App* makeResetMenu() {
     auto* app = new ui::MenuApp(ui::tr("Factory reset"));
     for (bool keep : {true, false})
         app->add(keep ? LV_SYMBOL_WIFI : LV_SYMBOL_TRASH, ui::tr(keep ? "All but WiFi" : "All"), [keep] {
-            ui::ask(ui::tr("Reset settings and reboot?"), "", [keep](bool yes) {
+            ui::ask(ui::tr("Reset settings and reboot?"), ui::tr("Installed apps and their data will be removed"), [keep](bool yes) {
                 if (!yes)
                     return;
-                sys::factoryReset(keep);
-                nilka::sys::reboot();
+                if (!sys::factoryReset(keep)) // скрипт сам перезавантажить
+                    ui::notify(ui::tr("Busy"));
             }, false);
         });
     return app;
@@ -95,6 +96,7 @@ ui::App* makeSettingsApp() {
         app->add(LV_SYMBOL_VOLUME_MAX, ui::tr("Sound"), ui::MenuApp::opener<SoundConfigApp>());
     app->add(LV_SYMBOL_USB, ui::tr("Extension"), ui::MenuApp::opener<ExtConfigApp>());
     app->add(LV_SYMBOL_PLAY, ui::tr("Services"), ui::MenuApp::opener<ServicesApp>());
+    app->add(LV_SYMBOL_DRIVE, ui::tr("Packages"), ui::MenuApp::opener<PackagesApp>());
     // Домашня папка (/home — стан Lua, автозапуск): вибір папки на /sd чи /flash; вміст не переноситься
     auto homeLabel = [] {
         return std::string(ui::tr("Home folder")) + "\t" + nilka::fs::home();

@@ -11,6 +11,7 @@
 #include <ctype.h>
 #include <string.h>
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 
@@ -131,6 +132,15 @@ int sys_info(lua_State* L) {
     return 1;
 }
 
+// sys.syslog() -> текст системного журналу поточного запуску (як dmesg)
+int sys_syslog(lua_State* L) {
+    {
+        const std::string s = nilka::syslog::read();
+        lua_pushlstring(L, s.data(), s.size());
+    }
+    return 1;
+}
+
 // sys.screenshot([path]) -> шлях | nil, помилка
 int sys_screenshot(lua_State* L) {
     std::string path = lua_isnoneornil(L, 1) ? std::string() : resolve(L, luaL_checkstring(L, 1));
@@ -232,6 +242,12 @@ int fs_remove(lua_State* L) {
     return 1;
 }
 
+// fs.remove_all(path) — файл або папка з усім вмістом
+int fs_remove_all(lua_State* L) {
+    lua_pushboolean(L, fs::removeAll(argPath(L, 1)));
+    return 1;
+}
+
 int fs_rename(lua_State* L) {
     const char* a = argPath(L, 1);
     const char* b = argPath(L, 2);
@@ -273,7 +289,7 @@ int fs_data_dir(lua_State* L) {
 int fs_app_dir(lua_State* L) {
     const char* s = scriptArg(L, 1);
     char b[256];
-    snprintf(b, sizeof(b), "%s", luart::appDir(s).c_str());
+    snprintf(b, sizeof(b), "%s", luart::appDir(s, false).c_str());
     lua_pushstring(L, b);
     return 1;
 }
@@ -386,7 +402,13 @@ void pushInfo(lua_State* L, const svc::Info& i) {
         setField(L, "restart", i.restart.c_str());
         setField(L, "restarts", lua_Integer(i.restarts));
         setField(L, "uptime", lua_Integer(i.running() ? (nilka::os::millis() - i.since) / 1000 : 0));
+        setField(L, "args", i.args.c_str());
+        setField(L, "pid", lua_Integer(i.pid));
+        // секунд від останньої зміни стану (0 — не змінювався)
+        setField(L, "since", lua_Integer(i.since ? (nilka::os::millis() - i.since) / 1000 : 0));
     }
+    lua_pushboolean(L, i.canStop);
+    lua_setfield(L, -2, "can_stop");
 }
 
 // service.all() -> {{name, desc, status, state, builtin, enabled, running, script, restart, restarts, uptime}, ...}
@@ -457,14 +479,94 @@ bool svcRemove(const std::string& n, std::string* e) {
     return svc::remove(n, e);
 }
 
+// service.set_restart(name, "no"|"on-failure"|"always") -> true | nil, помилка
+int svc_set_restart(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    const char* policy = luaL_checkstring(L, 2);
+    bool ok;
+    char b[160] = "";
+    {
+        std::string err;
+        ok = svc::setRestart(name, policy, &err);
+        snprintf(b, sizeof(b), "%s", err.c_str());
+    }
+    return svcResult(L, ok, b);
+}
+
+// service.reload() — перечитати /etc/services.d
+int svc_reload(lua_State*) {
+    svc::reload();
+    return 0;
+}
+
+// service.wait_stopped(name [, ms = 6000]) -> true, якщо зупинився вчасно
+int svc_wait_stopped(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    const uint32_t ms = uint32_t(luaL_optinteger(L, 2, 6000));
+    bool ok;
+    {
+        const std::string n = name;
+        ok = svc::waitStopped(n, ms);
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
 // service.add(script [, name]) -> name або nil, помилка (увімкнений і запущений)
+// service.add(script [, name [, {args=, enabled=, restart=, desc=, start=}]])
 int svc_add(lua_State* L) {
     const char* script = argPath(L, 1);
     const char* name = luaL_optstring(L, 2, "");
+    const char* restart = "no";
+    const char* desc = "";
+    const char* args = "";
+    bool enabled = true, start = true;
+    if (lua_istable(L, 3)) {
+        lua_getfield(L, 3, "restart");
+        if (lua_isstring(L, -1))
+            restart = lua_tostring(L, -1);
+        lua_getfield(L, 3, "desc");
+        if (lua_isstring(L, -1))
+            desc = lua_tostring(L, -1);
+        lua_getfield(L, 3, "enabled");
+        if (lua_isboolean(L, -1))
+            enabled = lua_toboolean(L, -1);
+        lua_getfield(L, 3, "start");
+        if (lua_isboolean(L, -1))
+            start = lua_toboolean(L, -1);
+        lua_getfield(L, 3, "args");
+        if (lua_type(L, -1) == LUA_TSTRING) {
+            args = lua_tostring(L, -1);
+        } else if (lua_istable(L, -1)) { // список -> рядок у лапках (розбере splitArgs)
+            const int t = lua_gettop(L);
+            luaL_Buffer buf;
+            luaL_buffinit(L, &buf);
+            const lua_Integer n = lua_Integer(lua_rawlen(L, t));
+            for (lua_Integer i = 1; i <= n; i++) {
+                lua_rawgeti(L, t, i);
+                size_t len;
+                const char* s = lua_tolstring(L, -1, &len);
+                lua_pop(L, 1);
+                if (!s)
+                    continue;
+                luaL_addchar(&buf, '"');
+                luaL_addlstring(&buf, s, len);
+                luaL_addstring(&buf, "\" ");
+            }
+            luaL_pushresult(&buf);
+            args = lua_tostring(L, -1);
+        }
+    }
     char res[64] = "", b[160] = "";
     {
         std::string err;
-        const std::string n = svc::add(script, name, &err);
+        svc::AddOptions o;
+        o.args = splitArgs(args);
+        o.restart = restart;
+        o.desc = desc;
+        o.enabled = enabled;
+        o.start = start;
+        const std::string n = svc::add(script, name, &err, o);
         snprintf(res, sizeof(res), "%s", n.c_str());
         snprintf(b, sizeof(b), "%s", err.c_str());
     }
@@ -905,11 +1007,90 @@ void openService(lua_State* L) {
         {"disable", svcAction<svcDisable>},
         {"add", svc_add},
         {"remove", svcAction<svcRemove>},
+        {"set_restart", svc_set_restart},
+        {"reload", svc_reload},
+        {"wait_stopped", svc_wait_stopped},
         {nullptr, nullptr},
     };
     if (lua_getglobal(L, "service") == LUA_TTABLE)
         luaL_setfuncs(L, fns, 0);
     lua_pop(L, 1);
+}
+
+// ---------------------------------------------------------------- prefs
+// Енергонезалежні налаштування «простір/ключ -> рядок» (NVS; простір і ключ до 15 символів)
+
+// prefs.get(ns, key [, default]) -> рядок або default (nil)
+int prefs_get(lua_State* L) {
+    const char* ns = luaL_checkstring(L, 1);
+    const char* key = luaL_checkstring(L, 2);
+    if (!nilka::prefs::has(ns, key)) {
+        lua_settop(L, 3);
+        return 1;
+    }
+    {
+        const std::string v = nilka::prefs::getString(ns, key);
+        lua_pushlstring(L, v.data(), v.size());
+    }
+    return 1;
+}
+
+// prefs.set(ns, key, value) -> bool (value — рядок або число)
+int prefs_set(lua_State* L) {
+    const char* ns = luaL_checkstring(L, 1);
+    const char* key = luaL_checkstring(L, 2);
+    size_t n;
+    const char* v = luaL_tolstring(L, 3, &n);
+    lua_pushboolean(L, nilka::prefs::putString(ns, key, std::string(v, n)));
+    return 1;
+}
+
+int prefs_remove(lua_State* L) {
+    const char* ns = luaL_checkstring(L, 1);
+    const char* key = luaL_checkstring(L, 2);
+    lua_pushboolean(L, nilka::prefs::remove(ns, key));
+    return 1;
+}
+
+// prefs.clear(ns) — увесь простір
+int prefs_clear(lua_State* L) {
+    lua_pushboolean(L, nilka::prefs::clear(luaL_checkstring(L, 1)));
+    return 1;
+}
+
+// prefs.list([ns]) -> {{ns=, key=, value=}, ...}; без ns — усі простори (і системні ESP-IDF: nvs.net80211, phy...)
+int prefs_list(lua_State* L) {
+    const char* ns = luaL_optstring(L, 1, nullptr);
+    {
+        const std::vector<nilka::prefs::Item> v = nilka::prefs::list(ns);
+        lua_createtable(L, int(v.size()), 0);
+        for (size_t i = 0; i < v.size(); i++) {
+            lua_createtable(L, 0, 3);
+            setField(L, "ns", v[i].ns.c_str());
+            setField(L, "key", v[i].key.c_str());
+            lua_pushlstring(L, v[i].value.data(), v[i].value.size());
+            lua_setfield(L, -2, "value");
+            lua_rawseti(L, -2, lua_Integer(i + 1));
+        }
+    }
+    return 1;
+}
+
+// prefs.spaces() -> {"clock", "wifi", ...} — імена просторів за абеткою
+int prefs_spaces(lua_State* L) {
+    {
+        std::vector<std::string> names;
+        for (const nilka::prefs::Item& i : nilka::prefs::list())
+            if (std::find(names.begin(), names.end(), i.ns) == names.end())
+                names.push_back(i.ns);
+        std::sort(names.begin(), names.end());
+        lua_createtable(L, int(names.size()), 0);
+        for (size_t i = 0; i < names.size(); i++) {
+            lua_pushstring(L, names[i].c_str());
+            lua_rawseti(L, -2, lua_Integer(i + 1));
+        }
+    }
+    return 1;
 }
 
 void openModules(lua_State* L) {
@@ -924,6 +1105,7 @@ void openModules(lua_State* L) {
         {"reboot", sys_reboot},
         {"env", sys_env},
         {"screenshot", sys_screenshot},
+        {"syslog", sys_syslog},
         {nullptr, nullptr},
     };
     static const luaL_Reg fsl[] = {
@@ -933,6 +1115,7 @@ void openModules(lua_State* L) {
         {"size", fs_size},
         {"mkdir", fs_mkdir},
         {"remove", fs_remove},
+        {"remove_all", fs_remove_all},
         {"rename", fs_rename},
         {"path", fs_path},
         {"cwd", fs_cwd},
@@ -967,6 +1150,16 @@ void openModules(lua_State* L) {
     lib(L, "fs", fsl);
     lib(L, "wifi", wifil);
     lib(L, "ui", uil);
+    static const luaL_Reg prefsl[] = {
+        {"get", prefs_get},
+        {"set", prefs_set},
+        {"remove", prefs_remove},
+        {"clear", prefs_clear},
+        {"list", prefs_list},
+        {"spaces", prefs_spaces},
+        {nullptr, nullptr},
+    };
+    lib(L, "prefs", prefsl);
     openStatusbar(L);
 }
 

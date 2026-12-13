@@ -1,7 +1,8 @@
 # Lua API nilka
 
 Lua 5.4. Скрипт запускається з файлового менеджера (тап на `.lua`), з консолі (`lua FILE [ARG...]`) або
-з REPL (`lua`). Скрипти шукаються в папці скрипта, `/flash/lua`, `/sd/lua` (`require`).
+з REPL (`lua`). Скрипти шукаються в папці скрипта, `/flash/lua`, `/sd/lua`, `/rom/lua` (`require`; `/rom` — вбудовані
+в прошивку бібліотеки, напр. `getopt`).
 Шляхи — «пристроєві»: `/flash/...`, `/sd/...`; відносні — від папки скрипта.
 
 Скрипт виконується НЕ в потоці інтерфейсу: можна крутити власний цикл. Home (свайп знизу догори / C) закриває полотно, як Back;
@@ -9,7 +10,11 @@ Settings (свайп справа наліво / D) відкриває нала�
 B на Лілці) закриває полотно і зупиняє скрипт.
 
 **Сервіси** — фонові скрипти (див. розділ [service](#service--фонові-сервіси)); колишній автозапуск `/home/autorun`
-переноситься в сервіси сам.
+переноситься в сервіси сам. **Пакети** — zip з застосунком, перекладами, ярликами й сервісами (див. [pkg](#pkg--пакети)).
+
+**Аргументи** — глобальна `arg` (`arg[0]` — шлях скрипта, `arg[1]...`) і `...` головного чанка. Звідки:
+`lua FILE A "B C"` в оболонці; ярлик робочого столу — другий рядок файлу `.link` (`desktop.add(target, "A \"B C\"")`);
+сервіс — `exec=/шлях/x.lua A "B C"` або `service.add(script, name, {args = {"A", "B C"}})`.
 
 **Шпалери-скрипт** — Settings -> Екран -> Шпалери -> Тип «скрипт» -> Файл: `display.*` малює під усіма звичайними
 екранами (розмір — область вмісту, без статусбару), вводу немає; поки шпалер не видно (гра на весь екран) —
@@ -47,8 +52,10 @@ function nilka.draw() end         -- після draw — display.render() авт
 ```
 
 `fs.data_dir([script]) -> path` — папка `data/` (створюється); без аргументу — для поточного скрипта,
-з аргументом — іншого (`fs.data_dir("/flash/lua/tracker/tracker.lua")`). `fs.app_dir([script])` — сама папка застосунку.
+з аргументом — іншого (`fs.data_dir("/flash/lua/tracker/tracker.lua")`). `fs.app_dir([script])` — сама папка застосунку (лише шлях, не створює).
 Без картки (`/home` недоступна) — `/flash/appdata/...`. Старі `/home/state/**` переносяться сюди при старті.
+Папка з'являється лише тоді, коли застосунку є що зберегти: `state` (непорожній), налаштування (`@config`) чи
+`fs.data_dir()`; порожні папки в appdata прибираються при старті.
 
 ```lua
 local f = io.open(fs.data_dir() .. "/scores.txt", "a")
@@ -80,6 +87,28 @@ f:write(os.date() .. " " .. score .. "\n"); f:close()
 - У скрипті — глобальна таблиця `config` (`config.port` — число, `bool` — true/false, `color` — 0xRRGGBB,
   решта — рядки). Значення зберігаються в файлі `config` папки застосунку (рядки `key=value`), поруч зі `state`.
 - `ui.config() -> changed` — відкрити ці налаштування зі скрипта; після закриття `config` перечитано.
+
+### Переклади
+Тексти пишуться англійською, переклади — окремими файлами поруч зі скриптом. Ключ — сам англійський текст
+(як gettext); перекладу немає — показується англійський:
+
+```lua
+display.text(_("Score: %d", score), x, y)     -- _(s, ...) = string.format(переклад(s), ...)
+ui.menu(_("Craters"), { _("Continue"), _("Exit") })
+if nilka.lang == "uk" then ... end            -- мова системи: "en" | "uk"
+```
+
+```
+craters/craters.lua
+craters/lang/uk.lua        return { ["Score: %d"] = "Рахунок: %d", ["Craters"] = "Кратери", ... }
+bin/lc.lua
+bin/lang/lc.uk.lua         -- кілька скриптів в одній папці: lang/<скрипт>.<мова>.lua (має перевагу)
+```
+
+Англійського файлу не треба. Той самий файл перекладає маніфест: `@name`, `@desc`, назви, `help`, `unit` і
+варіанти `select` у `@config` (значення в `config` лишаються англійськими) — ключем є англійський текст з маніфесту.
+Файл перекладу — лише дані (виконується без доступу до функцій). Увага: `for _, v in ipairs(t)` затіняє `_` —
+пишіть `for _i, v in ...`.
 
 ## service — фонові сервіси
 
@@ -117,14 +146,113 @@ function service.on_stop() print("бувай") end
 | `service.on_stop` | функція, що викликається при м'якій зупинці |
 | `service.set_status(text)` | рядок стану (видно в `service`, Settings -> Сервіси) |
 | `service.list() -> {name...}` | працюючі Lua-сервіси (як у Keira) |
-| `service.all() -> {{...}}` | усі сервіси: `name desc status state builtin enabled running` (+ Lua: `script restart restarts uptime`) |
+| `service.all() -> {{...}}` | усі сервіси: `name desc status state builtin enabled running can_stop` (+ Lua: `script args restart restarts uptime pid since` — `since` — секунд від зміни стану) |
 | `service.info(name) -> {...} \| nil` | один сервіс |
 | `service.start/stop/restart(name)` | `true` або `nil, помилка`; працює і з вбудованими (`wifi`, `telnet`, `ftp`, `web`, `cron`) |
 | `service.enable/disable(name)` | Lua — автозапуск + запустити/зупинити; вбудовані — увімк./вимк. |
-| `service.add(script [, name]) -> name` | новий сервіс (увімкнений і запущений) |
+| `service.add(script [, name [, opts]]) -> name` | новий сервіс (за замовчуванням увімкнений і запущений); `opts`: `args` (рядок або список), `enabled`, `start`, `restart`, `desc` |
 | `service.remove(name)` | зупинити й видалити опис |
+| `service.set_restart(name, policy)` | `no` / `on-failure` / `always` |
+| `service.wait_stopped(name [, ms]) -> bool` | дочекатися зупинки Lua-сервісу (за замовч. 6000 мс) |
+| `service.reload()` | перечитати `/etc/services.d` |
 
 Приклад — `data/lua/heartbeat.lua` (лог у `fs.data_dir()`, статус, `on_stop`).
+
+## pkg — пакети
+
+Пакет — zip-архів: `install.lua` + файли застосунку. Встановлення — з репозиторію `pkg install NAME`, з файлу
+`pkg install FILE.zip`, Settings -> Пакети -> Встановити з файлу, тап на `.zip` у Files, або `pkg.install(path)`.
+Застосунок ставиться в `/home/apps/NAME` (без картки — `/flash/apps/NAME`), команди з `bin/` архіву — у `/home/bin`
+(без картки `/flash/bin`; це `PATH`).
+
+Репозиторії — `/etc/pkg/sources.list` (рядок — базовий URL; немає файлу — https://github.com/drronnie85/nilka_pkgs,
+`raw.githubusercontent.com/drronnie85/nilka_pkgs/main`). У корені репозиторію — `index.lua`, лише дані:
+
+```lua
+return { packages = {
+    { name = "lc", version = "1.1", title = { en = "...", uk = "..." }, desc = ..., author = ..., depends = { ... },
+      file = "pkgs/lc-1.1.zip", size = 8726, sha256 = "..." },   -- пакет: BASE .. "/" .. file
+} }
+```
+
+`pkg update` кладе індекси в `/var/lib/pkg/lists/`; `pkg install NAME` бере найновішу версію з усіх джерел, ставить
+залежності, перевіряє розмір і sha256. Свій репозиторій — та сама структура (`tools/build.py` у nilka_pkgs збирає
+архіви й індекс), додати — `pkg source add URL`.
+
+```
+hello-1.0.zip
+  install.lua
+  app/hello.lua           -> /home/apps/hello/hello.lua
+  app/beat.lua
+  app/lang/uk.lua         -- переклади (див. «Переклади»)
+  bin/hi.lua              -> /home/bin/hi.lua (команда оболонки `hi`; лише типове встановлення)
+```
+
+```lua
+-- install.lua: поля читаються в пісочниці (без ФС), функції — хуки під час дії
+return {
+    name = "hello", version = "1.0",                 -- обов'язкові; name: a-z 0-9 - _ .
+    title = { en = "Hello", uk = "Привіт" },          -- рядок або за мовами; так само desc
+    desc = "Example package", author = "nilka",
+    main = "hello.lua",                              -- головний скрипт (Settings -> Пакети -> Відкрити)
+    depends = { "other>=1.2" },                      -- >= > = <= <; немає — відмова (pkg install --nodeps)
+    -- Без install() — типова дія: app/ -> app_dir, desktop -> ярлики, services -> сервіси:
+    desktop = "hello.lua",
+    migrate = { "/flash/lua/hello/hello.lua" },      -- старе місце скрипта: дані (config, state) переносяться,
+                                                     -- старі ярлики на нього прибираються (лише нове встановлення)
+    services = { { name = "hello-beat", script = "beat.lua", enabled = false, restart = "on-failure" } },
+
+    install = function(pkg)                          -- нове встановлення
+        pkg.copy("app")                              -- app/ -> pkg.app_dir
+        pkg.desktop("hello.lua")
+        pkg.service("hello-beat", "beat.lua", { enabled = false })
+    end,
+    upgrade = function(pkg, old) ... end,            -- замість install() при оновленні; немає — install()
+    remove = function(pkg) ... end,                  -- перед видаленням файлів
+}
+```
+
+У хуках `pkg` — таблиця дії: `name`, `version`, `app_dir`, `bin_dir`, `old_version` (оновлення), `lang`, і функції
+(відносні шляхи призначення — від `app_dir`; повертають `true` або `nil, помилка`):
+
+| | |
+|---|---|
+| `pkg.copy(src [, dst])` | файл або папку з архіву (`"app"`, `"extra/x.lua"`; `"."` — увесь архів) |
+| `pkg.write(dst, text)` | записати файл |
+| `pkg.mkdir(dst)` | створити папку |
+| `pkg.desktop(target [, args])` | ярлик на робочому столі (з аргументами запуску) |
+| `pkg.service(name, script [, opts])` | сервіс (як `service.add`; той самий name — перезаписується) |
+| `pkg.read(name)`, `pkg.exists(name)`, `pkg.files()` | читати архів |
+| `pkg.log(...)` | повідомлення (у консоль / лог) |
+
+Усе створене цими функціями записується в `/var/lib/pkg/NAME.list` і прибирається при видаленні (папки — лише
+створені пакетом і порожні; `app_dir` — цілком). Оновлення: та сама або старіша версія — відмова (`pkg install -f`);
+новіша — зупинити сервіси пакета, видалити старі файли, `upgrade()`/`install()`, сервіси, яких більше немає, прибрати.
+Дані застосунку (`/home/appdata/...`) не чіпаються; видалити їх — `pkg purge NAME` або «Видалити також дані?» у Settings.
+
+Зібрати пакет на ПК: `python tools/mkpkg.py packages/hello` -> `build/packages/hello-1.0.zip`. Приклад — `packages/hello`.
+
+Lua API менеджера:
+
+| | |
+|---|---|
+| `pkg.list() -> {{name, version, title, desc, author, main, app_dir, depends}...}` | встановлені |
+| `pkg.info(name \| "x.zip") -> {...} \| nil, err` | встановлений пакет / поля архіву |
+| `pkg.files(name) -> {"f /шлях", "d /папка", "s сервіс"...}` | що належить пакету |
+| `pkg.install(zip [, force \| {force, nodeps, source}]) -> true \| nil, err` | встановити / оновити (source — що записати як джерело, напр. URL) |
+| `pkg.owner(path) -> name \| nil` | якому пакету належить файл |
+| `pkg.data_dirs(name) -> {шлях...}` | наявні папки даних застосунку (`/home/appdata/...`) |
+| `pkg.remove(name [, purge]) -> true \| nil, err` | видалити (purge — і дані) |
+| `pkg.compare(a, b) -> -1 \| 0 \| 1` | порівняти версії ("1.10" > "1.9") |
+
+## desktop — робочий стіл
+
+| | |
+|---|---|
+| `desktop.add(target [, args]) -> шлях .link \| nil, err` | ярлик у `/home/desktop` (файл `.link`: 1-й рядок — ціль, 2-й — аргументи) |
+| `desktop.remove(target \| ярлик) -> n` | прибрати ярлики на ціль |
+| `desktop.list() -> {{file, target, args}...}` | усе на робочому столі |
+| `desktop.has(target) -> bool` | |
 
 ## display — полотно
 
@@ -172,16 +300,31 @@ function service.on_stop() print("бувай") end
 `sys.millis()`, `sys.sleep(ms)`, `sys.version()`, `sys.board()`, `sys.log(...)` (у Serial),
 `sys.info() -> {chip, cores, mhz, flash, psram, heap_free, heap_total, psram_free, mac}`,
 `sys.caps() -> {keys, encoder, touch, round, audio, buzzer, vibro}`, `sys.reboot()`,
+`sys.syslog()` — текст системного журналу поточного запуску (як `dmesg`),
 `sys.screenshot([path]) -> path | nil, err` — PNG екрана (за замовчуванням `/home/screenshots/ДАТА_ЧАС.png`).
 
 Змінні середовища: `os.getenv(name) -> string | nil`, `sys.env() -> {NAME = value, ...}` (копія). Скрипт, запущений
 з оболонки (`lua x.lua`, `x.lua`, telnet / COM), бачить її змінні (`export`); інакше — типові `HOME PATH USER SHELL TMPDIR`.
 `PWD` — поточна папка.
 
+`os.exit([code])` — завершити скрипт; код іде в `$?` оболонки (`true`/без аргументу — 0, `false` — 1). Помилка Lua — `$?` = 1.
+
+## prefs — налаштування (NVS)
+
+Рядки «простір/ключ» (простір і ключ — до 15 символів), ті самі, що бачить shell `prefs`.
+
+| | |
+|---|---|
+| `prefs.get(ns, key [, default])` | рядок або `default` (nil) |
+| `prefs.set(ns, key, value)` | записати (число -> рядок), `true`/`false` |
+| `prefs.remove(ns, key)`, `prefs.clear(ns)` | видалити ключ / увесь простір |
+| `prefs.list([ns]) -> {{ns, key, value}, ...}` | без `ns` — усі простори, і системні ESP-IDF (`nvs.net80211`, `phy`) |
+| `prefs.spaces() -> {"clock", "wifi", ...}` | імена просторів |
+
 ## fs
 
 `fs.list(dir) -> {{name, dir, size}, ...}`, `fs.exists(p)`, `fs.isdir(p)`, `fs.size(p)`, `fs.mkdir(p)`,
-`fs.remove(p)`, `fs.rename(a, b)`, `fs.path(p)` (абсолютний), `fs.cwd()`, `fs.data_dir([script])`, `fs.app_dir([script])`
+`fs.remove(p)`, `fs.remove_all(p)` (папка з усім вмістом), `fs.rename(a, b)`, `fs.path(p)` (абсолютний), `fs.cwd()`, `fs.data_dir([script])`, `fs.app_dir([script])`
 (див. «Папка застосунку»).
 
 Тимчасові файли (`/tmp` очищується при кожному старті; як `System.IO.Path` у .NET):
@@ -199,6 +342,43 @@ function service.on_stop() print("бувай") end
 ## wifi
 
 `wifi.state()` — `"off"`/`"disconnected"`/`"connecting"`/`"connected"`; `wifi.ip()`, `wifi.ssid()`, `wifi.rssi()`.
+
+## Lua-команди оболонки
+
+Скрипт у `PATH` (`/home/bin:/sd/bin:/flash/bin:/rom/bin`) — звичайна команда: `NAME` замість `lua NAME.lua`.
+Системні команди (`reset`, `pkg`, `service`, `wget`) вбудовані в прошивку — `/rom/bin` (лише читання; файл з тим самим іменем
+раніше в `PATH` перекриває вбудований).
+
+- `arg[1..n]` — аргументи, `arg[0]` — шлях скрипта.
+- `print` / `io.write` / `io.stdout:write` — stdout (конвеєр, `>`); `io.stderr:write` — помилки (`2>`, `2>&1`).
+- `os.exit([code])` — `$?`; помилка Lua — 1.
+- stdin з конвеєра чи `<` — `io.read` / `io.lines()` (кінець — `nil`).
+- `os.execute(cmd) -> true|nil, "exit", code` — команда оболонки в новій оболонці (cwd і змінні — копії); вивід — у
+  stdout скрипта. `os.execute()` -> `true`.
+- `io.popen(cmd [, "r"]) -> file` — виконує команду одразу, вивід читається з пам'яті (`read("a"|"l"|"L"|"n"|N)`,
+  `lines()`, `seek`); `io.popen(cmd, "w")` — записане (`write`) іде команді як stdin при `close()`.
+  `close() -> true|nil, "exit", code`. Без `close()` команда з `"w"` не виконається.
+
+### getopt — розбір аргументів
+
+```lua
+local getopt = require("getopt")
+local opts, args = getopt(arg, {
+    usage = "copy [OPTIONS] SRC DST",     -- перший рядок довідки; ім'я програми — перше слово
+    desc  = _("Copy files"),
+    {"r", "recursive", _("copy folders too")},
+    {"o", "output", _("write to FILE"), arg = "FILE"},     -- -o F, -oF, --output F, --output=F
+    {"v", "verbose", _("more output"), count = true},       -- -vvv -> 3
+    {"I", "include", _("add a path"), arg = "DIR", multi = true}, -- кілька разів -> список
+    {nil, "dry-run", _("only show")},                       -- лише довге: opts.dry_run
+    {"m", "mode", _("mode"), arg = "M", default = "fast"},
+    min = 2, max = 2,                                       -- скільки позиційних
+})
+```
+
+Ключ в `opts` — довге ім'я (дефіси -> `_`), інакше коротке. Короткі можна склеювати (`-rv`), `--` — далі все позиційне.
+`-h`/`--help` (якщо не зайняті) — довідка і `os.exit(0)`; помилка — повідомлення в stderr і `os.exit(2)`.
+`getopt.parse(arg, spec) -> opts, args | nil, err` — без виходу; `getopt.help(spec) -> текст`.
 
 ## Консольні програми: io.read і term
 
@@ -358,4 +538,5 @@ read_file/write_file/load_audio`, `util.time/sleep/exit/free_ram`, `math.clamp/l
 `console.print`, `audio.play/stop/set_volume/...`. Абсолютні шляхи поза `/flash` і `/sd` відраховуються від
 кореня SD (`/gps` → `/sd/gps`).
 
-Приклади — у `data/lua/` (`hello`, `bounce`, `input`, `sound`, `vibro`, `asteroids`).
+Приклади — у `data/lua/` (`bounce`, `heartbeat`, `termdemo`, `c3led`); застосунки (asteroids, craters, climate,
+tracker, cat, lc) — пакети в https://github.com/drronnie85/nilka_pkgs (`pkg install asteroids`).

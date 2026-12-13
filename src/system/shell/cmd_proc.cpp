@@ -1,4 +1,4 @@
-// Процеси й сервіси: ps (процеси; -T — таски FreeRTOS), top, jobs, kill, killall, service, crontab.
+// Процеси: ps (процеси; -T — таски FreeRTOS), top, jobs, kill, killall, crontab. service — Lua-команда (rom/bin).
 #include <algorithm>
 #include <map>
 
@@ -6,7 +6,6 @@
 #include "jobs.h"
 #include "services/cron/cron.h"
 #include "system/procs.h"
-#include "system/svc.h"
 
 namespace shell {
 
@@ -197,149 +196,6 @@ void cmdKillall(Shell& sh, const Args& a) {
 
 // ---------------------------------------------------------------- service
 
-std::string ago(uint32_t since) {
-    return hms(os::millis() - since);
-}
-
-// Рядок рівно на w символів (UTF-8): обрізати або доповнити пробілами
-std::string fit(const std::string& s, size_t w) {
-    std::string r;
-    size_t n = 0;
-    for (size_t i = 0; i < s.size() && n < w; n++) {
-        size_t len = 1;
-        const unsigned char c = (unsigned char)s[i];
-        if (c >= 0xF0)
-            len = 4;
-        else if (c >= 0xE0)
-            len = 3;
-        else if (c >= 0xC0)
-            len = 2;
-        r.append(s, i, len);
-        i += len;
-    }
-    return r + std::string(w - n, ' ');
-}
-
-void printInfo(Shell& sh, const svc::Info& i, bool full) {
-    if (!full) {
-        // [ + ] — увімкнено (вбудований) / автозапуск (Lua); * — Lua-сервіс
-        sh.o().printf(" [ %s ] %c %-10s %s %s\n", i.enabled ? "+" : "-", i.builtin ? ' ' : '*', i.name.c_str(), // ім'я — ASCII
-                      fit(i.desc, 30).c_str(), i.status.c_str());
-        return;
-    }
-    sh.o().printf("%s - %s\n", i.name.c_str(), i.desc.c_str());
-    if (i.builtin) {
-        sh.o().printf("   Active: %s\n   Status: %s\n", i.enabled ? "running" : "stopped", i.status.c_str());
-        return;
-    }
-    sh.o().printf("   Script: %s\n   Boot:   %s\n   Restart: %s\n", i.script.c_str(),
-                  i.enabled ? "enabled" : "disabled", i.restart.c_str());
-    sh.o().printf("   Active: %s", svc::stateName(i.state));
-    if (i.since)
-        sh.o().printf(" (%s ago)", ago(i.since).c_str());
-    if (i.restarts)
-        sh.o().printf(", restarts: %d", i.restarts);
-    if (i.pid)
-        sh.o().printf(", pid %d", i.pid);
-    sh.o().print("\n");
-    if (i.status != svc::stateName(i.state))
-        sh.o().printf("   Status: %s\n", i.status.c_str());
-}
-
-// Рядки системного логу цього сервісу ("[NAME] ..." і "[svc] NAME...")
-void printLog(Shell& sh, const std::string& name, int last) {
-    const std::string log = nilka::syslog::read();
-    const std::string tag = "] [" + name + "] ", tag2 = "[svc] " + name, tag3 = "[svc] start " + name;
-    std::vector<std::string> lines;
-    for (size_t p = 0; p < log.size();) {
-        size_t e = log.find('\n', p);
-        if (e == std::string::npos)
-            e = log.size();
-        const std::string l = log.substr(p, e - p);
-        if (l.find(tag) != std::string::npos || l.find(tag2 + ":") != std::string::npos || l.find(tag3 + " ") != std::string::npos)
-            lines.push_back(l);
-        p = e + 1;
-    }
-    for (size_t i = lines.size() > size_t(last) ? lines.size() - size_t(last) : 0; i < lines.size(); i++)
-        sh.o().printf("%s\n", lines[i].c_str());
-}
-
-const char* SERVICE_USAGE = "usage: service [list]\n"
-                            "       service NAME status|start|stop|restart|enable|disable|log [N]\n"
-                            "       service NAME restart-policy no|on-failure|always\n"
-                            "       service add SCRIPT [NAME]   (Lua service: enabled and started)\n"
-                            "       service remove NAME\n"
-                            "       service reload              (re-read /etc/services.d)\n";
-
-void cmdService(Shell& sh, const Args& a) {
-    if (a.size() < 2 || a[1] == "list" || a[1] == "--status-all" || a[1] == "-l") {
-        for (const svc::Info& i : svc::list())
-            printInfo(sh, i, false);
-        return;
-    }
-    std::string err;
-    if (a[1] == "help" || a[1] == "-h" || a[1] == "--help")
-        return (void)sh.o().print(SERVICE_USAGE);
-    if (a[1] == "reload") {
-        svc::reload();
-        return;
-    }
-    if (a[1] == "add") {
-        if (a.size() < 3)
-            return (void)sh.fail("%s", SERVICE_USAGE);
-        const std::string n = svc::add(sh.resolve(a[2]), a.size() > 3 ? a[3] : "", &err);
-        if (n.empty())
-            return (void)sh.fail("service: %s\n", err.c_str());
-        sh.o().printf("%s: added (%s/%s), started\n", n.c_str(), svc::DIR, n.c_str());
-        return;
-    }
-    if (a[1] == "remove" || a[1] == "rm") {
-        if (a.size() < 3)
-            return (void)sh.fail("%s", SERVICE_USAGE);
-        if (!svc::remove(a[2], &err))
-            return (void)sh.fail("service: %s\n", err.c_str());
-        sh.o().printf("%s: removed\n", a[2].c_str());
-        return;
-    }
-    const std::string& name = a[1];
-    svc::Info info;
-    if (!svc::get(name, info))
-        return (void)sh.fail("service: %s: unknown service\n", name.c_str());
-    const std::string act = a.size() > 2 ? a[2] : "status";
-    bool ok = true;
-    if (act == "status") {
-        printInfo(sh, info, true);
-        if (!info.running())
-            sh.status = 3;
-        return;
-    } else if (act == "log") {
-        printLog(sh, name, a.size() > 3 ? atoi(a[3].c_str()) : 20);
-        return;
-    } else if (act == "start") {
-        ok = svc::start(name, &err);
-    } else if (act == "stop") {
-        ok = svc::stop(name, &err);
-        if (ok && !info.builtin && !svc::waitStopped(name, 6000))
-            sh.o().printf("%s: still stopping\n", name.c_str());
-    } else if (act == "restart") {
-        ok = svc::restart(name, &err);
-    } else if (act == "enable" || act == "disable") {
-        ok = svc::setEnabled(name, act == "enable", &err);
-    } else if (act == "restart-policy") {
-        if (a.size() < 4)
-            return (void)sh.fail("%s", SERVICE_USAGE);
-        ok = svc::setRestart(name, a[3], &err);
-    } else {
-        return (void)sh.fail("%s", SERVICE_USAGE);
-    }
-    if (!ok)
-        return (void)sh.fail("service: %s\n", err.c_str());
-    os::sleepMs(50);
-    if (svc::get(name, info))
-        sh.o().printf("%s: %s%s\n", name.c_str(), info.builtin ? (info.enabled ? "started" : "stopped") : svc::stateName(info.state),
-                      info.builtin ? "" : (info.enabled ? ", enabled at boot" : ", disabled at boot"));
-}
-
 void cmdCrontab(Shell& sh, const Args& a) {
     const std::string tab = cron::TABLE;
     if (a.size() < 2 || a[1] == "-l") {
@@ -390,7 +246,6 @@ extern const Command PROC_COMMANDS[] = {
     {"jobs", "jobs  (background commands: CMD &)", cmdJobs},
     {"kill", "kill PID...", cmdKill},
     {"killall", "killall NAME...", cmdKillall},
-    {"service", "service [list] | NAME status|start|stop|restart|enable|disable|log | add SCRIPT [NAME] | remove NAME", cmdService},
     {"crontab", "crontab [-l] | -r | FILE | -  (/etc/crontab: MIN HOUR DAY MONTH WEEKDAY COMMAND)", cmdCrontab},
 };
 extern const size_t PROC_COMMANDS_COUNT = sizeof(PROC_COMMANDS) / sizeof(PROC_COMMANDS[0]);

@@ -31,6 +31,7 @@ struct Info {
     bool canStop = true; // syslogd — ні
     // Лише Lua
     std::string script;
+    std::string args; // аргументи з exec= (рядком)
     std::string restart; // no | on-failure | always
     State state = State::Stopped;
     uint32_t since = 0; // os::millis() останньої зміни стану
@@ -56,6 +57,16 @@ bool waitStopped(const std::string& name, uint32_t timeoutMs);
 
 // Новий Lua-сервіс зі скрипта (ім'я — з імені файлу, зайняте — NAME-2...), увімкнений і запущений. Повертає ім'я ("" — ні)
 std::string add(const std::string& script, const std::string& name = "", std::string* err = nullptr);
+// Те саме з параметрами (пакети: pkg.service)
+struct AddOptions {
+    std::vector<std::string> args; // аргументи скрипта (exec=скрипт арг...)
+    std::string restart = "no";
+    std::string desc;
+    bool enabled = true; // автозапуск
+    bool start = true; // запустити одразу (якщо enabled)
+    bool replace = false; // сервіс з таким іменем уже є — перезаписати (інакше NAME-2)
+};
+std::string add(const std::string& script, const std::string& name, std::string* err, const AddOptions& o);
 bool remove(const std::string& name, std::string* err = nullptr); // зупинити й видалити файл опису
 bool setBoot(const std::string& name, bool on, std::string* err = nullptr); // лише автозапуск Lua (без start/stop)
 bool setRestart(const std::string& name, const std::string& policy, std::string* err = nullptr);

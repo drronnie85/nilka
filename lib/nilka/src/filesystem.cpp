@@ -167,6 +167,8 @@ bool saveTable() {
 } // namespace
 
 const char* volumeOf(const std::string& path) {
+    if (under(path, ROM)) // на ESP real() веде в /flash/.rom, але це окремий том (лише читання)
+        return ROM;
     const std::string p = real(path);
     if (under(p, FLASH))
         return FLASH;
@@ -185,6 +187,10 @@ bool setHome(const std::string& target) {
 }
 
 std::string real(const std::string& path) {
+#ifndef NILKA_SIM
+    if (under(path, ROM)) // вбудовані файли обслуговує проксі /flash (filesystem_esp.cpp)
+        return std::string(FLASH) + "/.rom" + path.substr(strlen(ROM));
+#endif
     const Mount* m = mountFor(path);
     return m ? m->source + path.substr(m->target.size()) : path;
 }
@@ -257,7 +263,7 @@ bool readOnly(const std::string& path) {
 bool writable(const std::string& path, const char* mode) {
     if (mode && !strchr(mode, 'w') && !strchr(mode, 'a') && !strchr(mode, '+'))
         return true;
-    if (under(path, PROC))
+    if (under(path, PROC) || under(path, ROM))
         return false;
     return !readOnly(path);
 }
@@ -298,8 +304,21 @@ void addProc(const std::string& name, std::function<std::string()> gen) {
     procTable()[name] = std::move(gen);
 }
 
+void sortEntries(std::vector<Entry>& v); // нижче
+
 bool virtualList(const std::string& dir, std::vector<Entry>& out, bool& ok) {
     const std::string d = trimSlash(dir);
+    if (d.empty() || d == "/") { // віртуальний корінь: змонтовані корені (home sd flash etc ... rom proc), як ls /
+        out.clear();
+        for (const std::string& r : roots()) {
+            Entry e;
+            if (mounted(r.c_str()) && stat(r, e))
+                out.push_back({r.substr(1), e.dir, e.size});
+        }
+        sortEntries(out);
+        ok = true;
+        return true;
+    }
     if (d == "/dev") {
         out = {{"null", false, 0}};
         ok = true;
@@ -387,6 +406,7 @@ std::vector<std::string> roots() {
     for (const Mount& m : table)
         if (m.target.find('/', 1) == std::string::npos && std::find(r.begin(), r.end(), m.target) == r.end())
             r.push_back(m.target);
+    r.push_back(ROM);
     r.push_back(PROC);
     return r;
 }
@@ -425,7 +445,20 @@ std::string readLink(const std::string& linkFile) {
     return t;
 }
 
-std::string makeLink(const std::string& dir, const std::string& target) {
+std::string readLinkArgs(const std::string& linkFile) {
+    std::string t;
+    if (FILE* f = open(linkFile, "r")) {
+        char b[256];
+        if (fgets(b, sizeof(b), f) && fgets(b, sizeof(b), f))
+            t = b;
+        fclose(f);
+    }
+    while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' '))
+        t.pop_back();
+    return t;
+}
+
+std::string makeLink(const std::string& dir, const std::string& target, const std::string& args) {
     mkdir(dir);
     const std::string base = basename(target);
     std::string p = join(dir, base + ".link");
@@ -436,6 +469,8 @@ std::string makeLink(const std::string& dir, const std::string& target) {
     if (!f)
         return "";
     fprintf(f, "%s\n", target.c_str());
+    if (!args.empty())
+        fprintf(f, "%s\n", args.c_str());
     fclose(f);
     return p;
 }

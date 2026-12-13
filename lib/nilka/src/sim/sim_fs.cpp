@@ -27,6 +27,8 @@ bool under(const std::string& path, const char* root) {
 }
 
 stdfs::path hostPath(const std::string& path) {
+    if (under(path, ROM)) // вбудовані файли — папка rom/ репозиторію (симулятор запускається з кореня)
+        return stdfs::u8path("rom") / stdfs::u8path(path.size() > 5 ? path.substr(5) : std::string());
     stdfs::path p = stdfs::u8path(BASE);
     std::string rest = real(path);
     while (!rest.empty() && rest[0] == '/')
@@ -83,7 +85,7 @@ bool sdWrite(const void*, uint32_t, uint32_t) {
 }
 
 bool mounted(const char* root) {
-    if (std::string(root) == PROC)
+    if (std::string(root) == PROC || std::string(root) == ROM)
         return true;
     if (std::string(root) != FLASH && std::string(root) != SD) { // ціль bind — том її джерела
         if (!isMountPoint(root))

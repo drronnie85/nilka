@@ -7,6 +7,7 @@
 #include <esp_vfs.h>
 #include <esp_vfs_fat.h>
 #include <fcntl.h>
+#include <string.h>
 #include <utime.h>
 #include <sdmmc_cmd.h>
 #include <sys/stat.h>
@@ -105,79 +106,287 @@ auto viaInternal(F f) -> decltype(f()) {
     return r;
 }
 
+// ---- /rom: вбудовані файли (setRom) через той самий проксі ----
+// Окремий VFS не можна: у ядрі лише CONFIG_VFS_MAX_COUNT = 8 слотів, дев'ятий ламав реєстрацію сокетів lwip.
+// real("/rom/x") = "/flash/.rom/x" -> проксі бачить "/.rom/x" і віддає з rodata (без runInternal: це не LittleFS).
+const char* const ROM_DIR = "/.rom";
+const RomFile* romFiles = nullptr;
+size_t romCount = 0;
+constexpr int ROM_FD_BASE = 96; // локальні fd проксі: LittleFS дає глобальні (< MAX_FDS 64), наші — 96..111
+constexpr int ROM_FDS = 16;
+struct RomFd {
+    const RomFile* file = nullptr;
+    size_t pos = 0;
+};
+RomFd romFds[ROM_FDS];
+
+// Шлях проксі -> шлях усередині /rom ("" — корінь); false — не /rom
+bool romPath(const char* p, std::string& out) {
+    const size_t n = strlen(ROM_DIR);
+    if (strncmp(p, ROM_DIR, n) != 0 || (p[n] != 0 && p[n] != '/'))
+        return false;
+    out = p + n;
+    while (!out.empty() && out.back() == '/')
+        out.pop_back();
+    return true;
+}
+
+const RomFile* romFind(const std::string& p) {
+    for (size_t i = 0; i < romCount; i++)
+        if (p == romFiles[i].path)
+            return &romFiles[i];
+    return nullptr;
+}
+
+bool romIsDir(const std::string& p) {
+    if (p.empty())
+        return true;
+    for (size_t i = 0; i < romCount; i++)
+        if (strncmp(romFiles[i].path, p.c_str(), p.size()) == 0 && romFiles[i].path[p.size()] == '/')
+            return true;
+    return false;
+}
+
+RomFd* romFd(int fd) {
+    const int i = fd - ROM_FD_BASE;
+    return i >= 0 && i < ROM_FDS && romFds[i].file ? &romFds[i] : nullptr;
+}
+
+bool isRomFd(int fd) {
+    return fd >= ROM_FD_BASE && fd < ROM_FD_BASE + ROM_FDS;
+}
+
+int romErr(int e) {
+    errno = e;
+    return -1;
+}
+
+void romStat(struct stat* st, bool dir, size_t size) {
+    memset(st, 0, sizeof(*st));
+    st->st_mode = dir ? (S_IFDIR | 0555) : (S_IFREG | 0444);
+    st->st_size = off_t(size);
+}
+
+int romOpen(const std::string& p, int flags) {
+    if ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC | O_APPEND)))
+        return romErr(EROFS);
+    const RomFile* f = romFind(p);
+    if (!f)
+        return romErr(romIsDir(p) ? EISDIR : ENOENT);
+    Guard g;
+    for (int i = 0; i < ROM_FDS; i++)
+        if (!romFds[i].file) {
+            romFds[i] = {f, 0};
+            return ROM_FD_BASE + i;
+        }
+    return romErr(ENFILE);
+}
+
+ssize_t romRead(int fd, void* dst, size_t n, off_t at) { // at < 0 — з поточної позиції
+    Guard g;
+    RomFd* f = romFd(fd);
+    if (!f)
+        return romErr(EBADF);
+    const size_t pos = at < 0 ? f->pos : size_t(at);
+    const size_t left = pos < f->file->size ? f->file->size - pos : 0;
+    if (n > left)
+        n = left;
+    memcpy(dst, f->file->data + pos, n);
+    if (at < 0)
+        f->pos += n;
+    return ssize_t(n);
+}
+
+struct RomDirData {
+    std::vector<std::pair<std::string, bool>> items; // ім'я, папка
+    size_t next = 0;
+};
+
+RomDirData* romOpendir(const std::string& p) {
+    if (romFind(p) || !romIsDir(p)) {
+        errno = romFind(p) ? ENOTDIR : ENOENT;
+        return nullptr;
+    }
+    auto* d = new RomDirData;
+    const std::string pre = p + "/";
+    for (size_t i = 0; i < romCount; i++) {
+        const char* path = romFiles[i].path;
+        if (strncmp(path, pre.c_str(), pre.size()) != 0)
+            continue;
+        const char* rest = path + pre.size();
+        const char* slash = strchr(rest, '/');
+        const std::string n = slash ? std::string(rest, slash) : std::string(rest);
+        bool have = false;
+        for (const auto& it : d->items)
+            have = have || it.first == n;
+        if (!have)
+            d->items.push_back({n, slash != nullptr});
+    }
+    return d;
+}
+
 struct ProxyDir {
     DIR base; // перше поле: VFS заповнює dd_vfs_idx
-    DIR* inner;
+    DIR* inner; // LittleFS або nullptr (/rom)
+    RomDirData* rom;
     struct dirent ent;
 };
 
 ssize_t pxWrite(void*, int fd, const void* d, size_t n) {
+    if (isRomFd(fd))
+        return romErr(EROFS);
     return viaInternal([&] { return ::write(fd, d, n); });
 }
 ssize_t pxRead(void*, int fd, void* d, size_t n) {
+    if (isRomFd(fd))
+        return romRead(fd, d, n, -1);
     return viaInternal([&] { return ::read(fd, d, n); });
 }
 ssize_t pxPread(void*, int fd, void* d, size_t n, off_t off) {
+    if (isRomFd(fd))
+        return off < 0 ? romErr(EINVAL) : romRead(fd, d, n, off);
     return viaInternal([&] { return ::pread(fd, d, n, off); });
 }
 ssize_t pxPwrite(void*, int fd, const void* d, size_t n, off_t off) {
+    if (isRomFd(fd))
+        return romErr(EROFS);
     return viaInternal([&] { return ::pwrite(fd, d, n, off); });
 }
 off_t pxLseek(void*, int fd, off_t off, int mode) {
+    if (isRomFd(fd)) {
+        Guard g;
+        RomFd* f = romFd(fd);
+        if (!f)
+            return romErr(EBADF);
+        const off_t base = mode == SEEK_SET ? 0 : mode == SEEK_CUR ? off_t(f->pos) : off_t(f->file->size);
+        if ((mode != SEEK_SET && mode != SEEK_CUR && mode != SEEK_END) || base + off < 0)
+            return romErr(EINVAL);
+        f->pos = size_t(base + off);
+        return off_t(f->pos);
+    }
     return viaInternal([&] { return ::lseek(fd, off, mode); });
 }
 int pxOpen(void*, const char* path, int flags, int mode) {
+    std::string r;
+    if (romPath(path, r))
+        return romOpen(r, flags);
     const std::string p = lfsPath(path);
     return viaInternal([&] { return ::open(p.c_str(), flags, mode); });
 }
 int pxClose(void*, int fd) {
+    if (isRomFd(fd)) {
+        Guard g;
+        RomFd* f = romFd(fd);
+        if (!f)
+            return romErr(EBADF);
+        f->file = nullptr;
+        return 0;
+    }
     return viaInternal([&] { return ::close(fd); });
 }
 int pxFstat(void*, int fd, struct stat* st) {
+    if (isRomFd(fd)) {
+        Guard g;
+        RomFd* f = romFd(fd);
+        if (!f)
+            return romErr(EBADF);
+        romStat(st, false, f->file->size);
+        return 0;
+    }
     return viaInternal([&] { return ::fstat(fd, st); });
 }
 int pxFsync(void*, int fd) {
+    if (isRomFd(fd))
+        return 0;
     return viaInternal([&] { return ::fsync(fd); });
 }
 int pxFtruncate(void*, int fd, off_t len) {
+    if (isRomFd(fd))
+        return romErr(EROFS);
     return viaInternal([&] { return ::ftruncate(fd, len); });
 }
 int pxFcntl(void*, int fd, int cmd, int arg) {
+    if (isRomFd(fd))
+        return cmd == F_GETFL ? O_RDONLY : 0;
     return viaInternal([&] { return ::fcntl(fd, cmd, arg); });
 }
 int pxStat(void*, const char* path, struct stat* st) {
+    std::string r;
+    if (romPath(path, r)) {
+        if (const RomFile* f = romFind(r)) {
+            romStat(st, false, f->size);
+            return 0;
+        }
+        if (!romIsDir(r))
+            return romErr(ENOENT);
+        romStat(st, true, 0);
+        return 0;
+    }
     const std::string p = lfsPath(path);
     return viaInternal([&] { return ::stat(p.c_str(), st); });
 }
 int pxUnlink(void*, const char* path) {
+    std::string r;
+    if (romPath(path, r))
+        return romErr(EROFS);
     const std::string p = lfsPath(path);
     return viaInternal([&] { return ::unlink(p.c_str()); });
 }
 int pxRename(void*, const char* a, const char* b) {
+    std::string r;
+    if (romPath(a, r) || romPath(b, r))
+        return romErr(EROFS);
     const std::string pa = lfsPath(a), pb = lfsPath(b);
     return viaInternal([&] { return ::rename(pa.c_str(), pb.c_str()); });
 }
 int pxMkdir(void*, const char* path, mode_t mode) {
+    std::string r;
+    if (romPath(path, r))
+        return romErr(EROFS);
     const std::string p = lfsPath(path);
     return viaInternal([&] { return ::mkdir(p.c_str(), mode); });
 }
 int pxRmdir(void*, const char* path) {
+    std::string r;
+    if (romPath(path, r))
+        return romErr(EROFS);
     const std::string p = lfsPath(path);
     return viaInternal([&] { return ::rmdir(p.c_str()); });
 }
 int pxAccess(void*, const char* path, int amode) {
+    std::string r;
+    if (romPath(path, r)) {
+        if (!romFind(r) && !romIsDir(r))
+            return romErr(ENOENT);
+        return (amode & W_OK) ? romErr(EROFS) : 0;
+    }
     const std::string p = lfsPath(path);
     return viaInternal([&] { return ::access(p.c_str(), amode); });
 }
 int pxTruncate(void*, const char* path, off_t len) {
+    std::string r;
+    if (romPath(path, r))
+        return romErr(EROFS);
     const std::string p = lfsPath(path);
     return viaInternal([&] { return ::truncate(p.c_str(), len); });
 }
 int pxUtime(void*, const char* path, const struct utimbuf* t) {
+    std::string r;
+    if (romPath(path, r))
+        return romErr(EROFS);
     const std::string p = lfsPath(path);
     return viaInternal([&] { return ::utime(p.c_str(), t); });
 }
 DIR* pxOpendir(void*, const char* name) {
+    std::string r;
+    if (romPath(name, r)) {
+        RomDirData* rd = romOpendir(r);
+        if (!rd)
+            return nullptr;
+        auto* d = new ProxyDir{};
+        d->rom = rd;
+        return &d->base;
+    }
     const std::string p = lfsPath(name);
     DIR* in = viaInternal([&] { return ::opendir(p.c_str()); });
     if (!in)
@@ -188,6 +397,15 @@ DIR* pxOpendir(void*, const char* name) {
 }
 struct dirent* pxReaddir(void*, DIR* pd) {
     auto* d = reinterpret_cast<ProxyDir*>(pd);
+    if (d->rom) {
+        if (d->rom->next >= d->rom->items.size())
+            return nullptr;
+        const auto& it = d->rom->items[d->rom->next++];
+        memset(&d->ent, 0, sizeof(d->ent));
+        strlcpy(d->ent.d_name, it.first.c_str(), sizeof(d->ent.d_name));
+        d->ent.d_type = it.second ? DT_DIR : DT_REG;
+        return &d->ent;
+    }
     bool got = viaInternal([&] {
         struct dirent* e = ::readdir(d->inner);
         if (e)
@@ -198,10 +416,16 @@ struct dirent* pxReaddir(void*, DIR* pd) {
 }
 long pxTelldir(void*, DIR* pd) {
     auto* d = reinterpret_cast<ProxyDir*>(pd);
+    if (d->rom)
+        return long(d->rom->next);
     return viaInternal([&] { return ::telldir(d->inner); });
 }
 void pxSeekdir(void*, DIR* pd, long off) {
     auto* d = reinterpret_cast<ProxyDir*>(pd);
+    if (d->rom) {
+        d->rom->next = off < 0 ? 0 : size_t(off);
+        return;
+    }
     viaInternal([&] {
         ::seekdir(d->inner, off);
         return 0;
@@ -209,6 +433,11 @@ void pxSeekdir(void*, DIR* pd, long off) {
 }
 int pxClosedir(void*, DIR* pd) {
     auto* d = reinterpret_cast<ProxyDir*>(pd);
+    if (d->rom) {
+        delete d->rom;
+        delete d;
+        return 0;
+    }
     const int r = viaInternal([&] { return ::closedir(d->inner); });
     delete d;
     return r;
@@ -247,6 +476,11 @@ void registerFlashProxy() {
 }
 
 } // namespace
+
+void setRom(const RomFile* files, size_t count) {
+    romFiles = files;
+    romCount = count;
+}
 
 void begin() {
     flashOk = LittleFS.begin(true, LFS, 10, "spiffs");
@@ -384,7 +618,7 @@ bool sdWrite(const void* buf, uint32_t sector, uint32_t count) {
 }
 
 bool mounted(const char* root) {
-    if (std::string(root) == PROC)
+    if (std::string(root) == PROC || std::string(root) == ROM)
         return true;
     if (std::string(root) != FLASH && std::string(root) != SD) { // ціль bind — том її джерела
         if (!isMountPoint(root))

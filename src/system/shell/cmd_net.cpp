@@ -1,4 +1,4 @@
-// Мережа й час: wget curl ping nslookup/host nc hostname date.
+// Мережа й час: curl ping nslookup/host nc hostname date. wget — Lua-команда (rom/bin).
 #include <time.h>
 
 #include "cmdutil.h"
@@ -19,47 +19,6 @@ namespace {
 
 bool interrupted(Shell& sh) {
     return sh.interrupted && sh.interrupted();
-}
-
-// Ім'я файлу з URL: останній сегмент шляху без ?query; порожньо — index.html
-std::string urlFile(const std::string& url) {
-    std::string p = url;
-    const size_t q = p.find_first_of("?#");
-    if (q != std::string::npos)
-        p.erase(q);
-    const size_t scheme = p.find("://");
-    const size_t slash = p.find('/', scheme == std::string::npos ? 0 : scheme + 3);
-    if (slash == std::string::npos)
-        return "index.html";
-    std::string name = p.substr(p.rfind('/') + 1);
-    return name.empty() ? "index.html" : name;
-}
-
-void cmdWget(Shell& sh, const Args& a) {
-    const Opts o = parseOpts(a, "O");
-    if (o.rest.empty())
-        return (void)usage(sh, a);
-    const std::string url = o.rest[0];
-    const std::string out = o.value('O');
-    http::Request r;
-    r.url = url.find("://") == std::string::npos ? "http://" + url : url;
-    const bool toStdout = out == "-";
-    if (!toStdout)
-        r.file = sh.resolve(out.empty() ? urlFile(r.url) : out);
-    if (!o.has('q'))
-        sh.term().printf("Downloading %s ...\n", r.url.c_str());
-    const http::Response res = http::execute(r);
-    if (res.code < 0)
-        return (void)sh.fail("wget: %s\n", res.error.c_str());
-    if (res.code >= 400) {
-        if (!toStdout)
-            fs::remove(r.file);
-        return (void)sh.fail("wget: server returned %d\n", res.code);
-    }
-    if (toStdout)
-        sh.o().print(res.body);
-    else if (!o.has('q'))
-        sh.term().printf("saved %s (%s)\n", r.file.c_str(), fs::formatSize(res.size).c_str());
 }
 
 void cmdCurl(Shell& sh, const Args& a) {
@@ -279,7 +238,6 @@ void cmdDate(Shell& sh, const Args& a) {
 } // namespace
 
 extern const Command NET_COMMANDS[] = {
-    {"wget", "wget [-q] [-O FILE|-] URL", cmdWget},
     {"curl", "curl [-o FILE] [-X METHOD] [-d DATA|@-] [-i] [-f] URL", cmdCurl},
     {"ping", "ping [-c COUNT] [-W SEC] HOST  (-c 0 - until ^C)", cmdPing},
     {"nslookup", "nslookup HOST...", cmdNslookup},

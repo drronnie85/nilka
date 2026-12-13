@@ -92,7 +92,8 @@ struct Run {
 
 struct Unit {
     std::string name;
-    std::string exec;
+    std::string exec; // шлях скрипта
+    std::vector<std::string> args; // exec=скрипт арг1 "арг 2"
     std::string desc;
     std::string restart = "no";
     bool enabled = true;
@@ -170,7 +171,7 @@ bool readUnit(const std::string& name, Unit& u) {
             continue;
         const std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
         if (k == "exec")
-            u.exec = v;
+            luart::splitCommand(v, u.exec, u.args);
         else if (k == "desc")
             u.desc = v;
         else if (k == "restart")
@@ -187,7 +188,10 @@ bool writeUnit(const Unit& u) {
     FILE* f = fs::open(unitPath(u.name), "w");
     if (!f)
         return false;
-    fprintf(f, "exec=%s\nenabled=%s\nrestart=%s\n", u.exec.c_str(), u.enabled ? "yes" : "no", u.restart.c_str());
+    std::string exec = u.exec;
+    if (!u.args.empty())
+        exec = luart::joinArgs({u.exec}) + " " + luart::joinArgs(u.args);
+    fprintf(f, "exec=%s\nenabled=%s\nrestart=%s\n", exec.c_str(), u.enabled ? "yes" : "no", u.restart.c_str());
     if (!u.desc.empty())
         fprintf(f, "desc=%s\n", u.desc.c_str());
     fclose(f);
@@ -208,6 +212,7 @@ void setState(Run& r, State s) {
 
 struct TaskArg {
     std::string name, exec, restart;
+    std::vector<std::string> args;
     std::shared_ptr<Run> run;
 };
 
@@ -238,7 +243,7 @@ void task(void* p) {
             if (lua_State* L = luart::open(&ctx)) {
                 r->pid = ctx.pid;
                 procs::rename(ctx.pid, "service " + a->name);
-                ok = luart::runFile(L, a->exec);
+                ok = luart::runFile(L, a->exec, a->args);
                 r->pid = 0;
                 luart::close(L);
             } else {
@@ -290,7 +295,7 @@ bool startUnit(Unit& u, std::string* err) {
     setState(*r, State::Running);
     u.run = r;
     os::log("[svc] start %s (%s)\n", u.name.c_str(), u.exec.c_str());
-    os::startTask("svc", task, new TaskArg{u.name, u.exec, u.restart, r}, STACK, 1, 0, true); // стек у PSRAM
+    os::startTask("svc", task, new TaskArg{u.name, u.exec, u.restart, u.args, r}, STACK, 1, 0, true); // стек у PSRAM
     return true;
 }
 
@@ -404,6 +409,7 @@ Info infoOf(const Unit& u) {
     i.name = u.name;
     i.desc = u.desc;
     i.script = u.exec;
+    i.args = luart::joinArgs(u.args);
     i.restart = u.restart;
     i.enabled = u.enabled;
     if (u.run) {
@@ -601,13 +607,27 @@ bool setRestart(const std::string& name, const std::string& policy, std::string*
 }
 
 std::string add(const std::string& script, const std::string& name, std::string* err) {
+    return add(script, name, err, AddOptions{});
+}
+
+std::string add(const std::string& script, const std::string& name, std::string* err, const AddOptions& o) {
     fs::Entry e;
     if (!fs::stat(script, e) || e.dir)
         return fail(err, script + ": not found"), "";
+    if (!name.empty() && o.replace && !builtin(name)) { // зупинити старий БЕЗ блокування (таск бере mtx)
+        stop(name);
+        waitStopped(name, 6000);
+    }
     Guard g;
     Unit u;
     u.exec = script;
-    if (!name.empty()) {
+    u.args = o.args;
+    u.desc = o.desc;
+    u.enabled = o.enabled;
+    u.restart = o.restart == "always" || o.restart == "on-failure" ? o.restart : "no";
+    if (!name.empty() && o.replace && !builtin(name) && units().count(name)) {
+        u.name = name;
+    } else if (!name.empty()) {
         if (builtin(name) || units().count(name))
             return fail(err, name + ": already exists"), "";
         u.name = name;
@@ -620,7 +640,8 @@ std::string add(const std::string& script, const std::string& name, std::string*
         return fail(err, std::string("can't write ") + unitPath(u.name)), "";
     Unit& ref = units()[u.name];
     ref = u;
-    startUnit(ref, err);
+    if (o.enabled && o.start)
+        startUnit(ref, err);
     return u.name;
 }
 

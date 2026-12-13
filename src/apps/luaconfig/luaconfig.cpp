@@ -139,11 +139,14 @@ void LuaConfigApp::edit(int i) {
     } else if (f.type == "select") {
         auto* app = new ui::MenuApp(f.label);
         ui::MenuApp* a = app;
-        for (const std::string& o : f.options)
-            app->add(o == cur ? LV_SYMBOL_OK : "", o, [this, i, a, o] {
+        for (size_t k = 0; k < f.options.size(); k++) {
+            const std::string o = f.options[k];
+            const std::string label = k < f.optionLabels.size() ? f.optionLabels[k] : o;
+            app->add(o == cur ? LV_SYMBOL_OK : "", label, [this, i, a, o] {
                 set(i, o);
                 a->close();
             });
+        }
         ui::AppManager::open(app);
     } else if (f.type == "number") {
         ui::NumberSpec s;

@@ -20,11 +20,12 @@ public:
     // password: порожня функція — без логіну; інакше повертає поточний пароль (порожній — теж без логіну).
     // name — для логу ("[telnet] 1.2.3.4 logged in")
     Terminal(Output& out, std::function<std::string()> password, std::string name);
+    ~Terminal(); // прибирає сеанс з таблиці процесів
 
     void start(); // банер і перше запрошення
     void key(uint8_t c); // один байт від користувача
     bool alive() const {
-        return alive_;
+        return alive_ && !(sh.sig->load() & 2); // kill сеансу (ps) — закрити
     }
     Shell& shell() {
         return sh;
@@ -50,6 +51,7 @@ private:
     Shell sh;
     std::function<std::string()> password;
     std::string name;
+    int pid = 0; // у таблиці процесів (після start)
     std::string line;
     size_t cur = 0; // курсор (байт у line, на межі символу)
     std::string utf8; // незавершений символ UTF-8

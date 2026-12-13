@@ -29,7 +29,8 @@ struct ConfigField {
     std::string def; // значення за замовчуванням (рядком; color — "#RRGGBB")
     std::string help;
     std::string unit;
-    std::vector<std::string> options; // select
+    std::vector<std::string> options; // select: значення
+    std::vector<std::string> optionLabels; // те саме, перекладене (для показу)
     double min = 0, max = 0, step = 1;
     bool hasMin = false, hasMax = false;
     int maxlen = 0;
@@ -52,8 +53,9 @@ bool readManifest(const std::string& script, Manifest& m);
 
 // Папка застосунку: /home/appdata/<шлях скрипта без розширення> ("/flash/lua/bounce.lua" ->
 // /home/appdata/flash/lua/bounce; застосунок-папка "climate/climate.lua" -> .../climate); /home недоступна —
-// /flash/appdata/... Усередині: state, config (файли) і data/ (дані застосунку, Lua fs.data_dir()). Створюється.
-std::string appDir(const std::string& script);
+// /flash/appdata/... Усередині: state, config (файли) і data/ (дані застосунку, Lua fs.data_dir()). create — створити; без потреби
+// не створювати (порожніх папок в appdata не лишати; state/config створюють папку при записі).
+std::string appDir(const std::string& script, bool create = true);
 std::string dataDir(const std::string& script); // appDir + "/data" (створюється)
 // Файл у папці застосунку: ext ".state" -> appDir/state, ".config" -> appDir/config. Старий файл з
 // /home/state/<шлях><ext> переноситься сюди. old — ще старіше місце: <шлях без розширення><ext> поруч зі скриптом.

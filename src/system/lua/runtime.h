@@ -20,6 +20,7 @@ namespace luart {
 
 struct Context {
     shell::Output* out = nullptr;
+    shell::Output* err = nullptr; // io.stderr (2> оболонки); nullptr — як out
     std::function<bool()> aborted; // true — перервати (^C у telnet, закриття консолі)
     std::string cwd = "/"; // для відносних шляхів
     // Змінні середовища (os.getenv, sys.env): з оболонки, що запустила скрипт; порожньо — Shell::defaultEnv(). PWD — cwd
@@ -33,6 +34,7 @@ struct Context {
     // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted
     std::atomic<bool> killed{false};
     bool exited = false; // скрипт викликав os.exit()
+    int exitCode = 0; // os.exit(code): true/відсутній — 0, false — 1 (для $? оболонки)
     int pid = 0; // у таблиці процесів (procs): з open() до close(); kill PID -> killed
     std::string script; // шлях запущеного файлу (runFile) — для ui.config()
     // Сервіс (svc): ім'я, м'яка зупинка (service.stopping(), sys.sleep прокидається), service.set_status()
@@ -52,6 +54,11 @@ Context* context(lua_State* L);
 
 // Виконати файл/рядок; помилку (з traceback) друкує в ctx->out. os.exit() — нормальне завершення.
 bool runFile(lua_State* L, const std::string& path, const std::vector<std::string>& args = {});
+// Рядок команди "скрипт арг1 "арг 2"" (exec= сервісу, ярлик): слова з лапками '…' / "…".
+// Якщо весь рядок — наявний файл, це шлях (з пробілами) без аргументів.
+std::vector<std::string> splitArgs(const std::string& s);
+void splitCommand(const std::string& line, std::string& path, std::vector<std::string>& args);
+std::string joinArgs(const std::vector<std::string>& args); // назад у рядок (лапки, де треба)
 // Глобальна таблиця config: значення @config з маніфесту скрипта (перечитати — після зміни налаштувань)
 void setConfig(lua_State* L, const std::string& script);
 bool runString(lua_State* L, const std::string& code, const char* chunkName = "=(command line)");
@@ -67,6 +74,8 @@ void sleep(lua_State* L, uint32_t ms); // з перевіркою перерив
 
 void openModules(lua_State* L); // modules.cpp
 void openService(lua_State* L); // modules.cpp — функції таблиці service (після прелюдії)
+void openPkg(lua_State* L); // pkglua.cpp — pkg (пакети), desktop (ярлики)
+void openProcIo(lua_State* L); // procio.cpp — io.stdout/stderr, os.execute, io.popen
 void openDisplay(lua_State* L); // display.cpp
 void openSound(lua_State* L); // sound.cpp — audio, buzzer, vibro, notes
 void stopSound(); // sound.cpp — тиша наприкінці скрипта

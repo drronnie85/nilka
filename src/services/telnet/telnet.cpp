@@ -107,7 +107,7 @@ public:
         if (n < 0)
             return false;
         if (n == 0)
-            return !out.broken && nilka::os::millis() - lastInput < IDLE_TIMEOUT_MS;
+            return term.alive() && !out.broken && nilka::os::millis() - lastInput < IDLE_TIMEOUT_MS;
         lastInput = nilka::os::millis();
         for (int i = 0; i < n && term.alive(); i++) {
             if (feed(buf[i]))
@@ -242,7 +242,7 @@ void begin() {
     if (started)
         return;
     started = true;
-    on = prefs::getInt(NS, "enabled", 0) != 0;
+    on = prefs::getInt(NS, "enabled", 1) != 0;
     passwd = prefs::getString(NS, "pass", "");
     if (on)
         startTask();

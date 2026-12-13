@@ -1,5 +1,7 @@
 #include "terminal.h"
 
+#include "system/procs.h"
+
 #include <string.h>
 
 #include <ctype.h>
@@ -22,7 +24,14 @@ Terminal::Terminal(Output& out, std::function<std::string()> password, std::stri
     : out(out), sh(out), password(std::move(password)), name(std::move(name)) {
 }
 
+Terminal::~Terminal() {
+    if (pid)
+        procs::remove(pid);
+}
+
 void Terminal::start() {
+    // Сеанс — процес "sh" (ps, kill PID — закрити); команди — його дочірні процеси
+    pid = procs::add("sh", "-sh (" + name + ")", [s = sh.sig] { s->fetch_or(2); });
     sh.banner();
     login = password && !password().empty();
     if (!login)
@@ -464,7 +473,9 @@ void Terminal::submit() {
             history.pop_front();
     }
     sh.resetInput();
+    const int cmdPid = procs::add("cmd", l.size() > 60 ? l.substr(0, 57) + "..." : l, [s = sh.sig] { s->fetch_or(1); }, pid);
     const bool ok = sh.exec(l);
+    procs::remove(cmdPid);
     sh.resetInput(); // набране під час команди (і не прочитане нею) — не в наступний рядок
     if (!ok) {
         alive_ = false;

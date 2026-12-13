@@ -133,7 +133,7 @@ bool load(std::vector<Entry>& out, std::map<std::string, std::string>& env) {
 }
 
 void run(const Entry& e, const std::map<std::string, std::string>& env) {
-    std::map<std::string, std::string> vars = {{"HOME", fs::HOME}, {"PATH", "/home/bin:/sd/bin:/flash/bin"},
+    std::map<std::string, std::string> vars = {{"HOME", fs::HOME}, {"PATH", "/home/bin:/sd/bin:/flash/bin:/rom/bin"},
                                                {"USER", "root"}, {"SHELL", "sh"}};
     for (const auto& kv : env)
         vars[kv.first] = kv.second;

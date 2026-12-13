@@ -1,33 +1,15 @@
 #include "factoryreset.h"
 
-#include <nilka.h>
-
-#include <set>
 #include <string>
 
-#include "system/svc.h"
+#include "system/shell/jobs.h"
+#include "system/shell/shell.h"
 
 namespace sys {
 
-void factoryReset(bool keepWifi) {
-    namespace fs = nilka::fs;
-    namespace prefs = nilka::prefs;
-    // Автозапуск — до fstab: шлях /home ще старий
-    fs::removeAll(svc::DIR);
-    fs::remove("/etc/fstab");
-    fs::remove("/flash/etc/fstab"); // старе місце
-    std::set<std::string> spaces;
-    for (const prefs::Item& i : prefs::list())
-        spaces.insert(i.ns);
-    for (const std::string& ns : spaces) {
-        // Системні простори ESP-IDF (nvs.net80211, phy...) не чіпаємо
-        if (ns.find('.') != std::string::npos || ns == "phy" || ns == "misc")
-            continue;
-        if (keepWifi && ns == "wifi")
-            continue;
-        prefs::clear(ns.c_str());
-    }
-    nilka::os::log("[reset] settings cleared%s\n", keepWifi ? " (WiFi kept)" : "");
+bool factoryReset(bool keepWifi) {
+    const std::string cmd = std::string("reset -y --reboot") + (keepWifi ? " --keep-wifi" : "");
+    return shell::jobs::start(cmd, "/", shell::Shell::defaultEnv(), "reset") != 0;
 }
 
 } // namespace sys

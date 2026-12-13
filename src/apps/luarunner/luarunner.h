@@ -3,6 +3,7 @@
 // Back / закриття — перериває скрипт. Енкодер / стрілки — прокрутка консолі.
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "system/app.h"
 
@@ -10,7 +11,7 @@ struct LuaRun; // стан, спільний для застосунку і та
 
 class LuaRunnerApp : public ui::App {
 public:
-    explicit LuaRunnerApp(std::string path);
+    explicit LuaRunnerApp(std::string path, std::vector<std::string> args = {});
 
 protected:
     void onCreate() override;
@@ -22,6 +23,7 @@ private:
     void pump(); // забрати вивід скрипта в консоль
 
     std::string path;
+    std::vector<std::string> args;
     std::shared_ptr<LuaRun> run;
     lv_obj_t* box = nullptr;
     lv_obj_t* log = nullptr;

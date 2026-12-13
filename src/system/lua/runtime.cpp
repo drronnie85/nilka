@@ -1,6 +1,7 @@
 #include "runtime.h"
 
 #include "manifest.h"
+#include "lang.h"
 #include "system/procs.h"
 
 #include <stdio.h>
@@ -141,6 +142,94 @@ int l_tmpname(lua_State* L) {
     return 1;
 }
 
+// _(text, ...) — переклад (upvalue 1 — таблиця lang/<мова>.lua скрипта); з аргументами — string.format
+int l_tr(lua_State* L) {
+    luaL_checkstring(L, 1);
+    const int n = lua_gettop(L);
+    lua_pushvalue(L, 1);
+    if (lua_rawget(L, lua_upvalueindex(1)) != LUA_TSTRING) {
+        lua_pop(L, 1);
+        lua_pushvalue(L, 1);
+    }
+    if (n == 1)
+        return 1;
+    lua_getglobal(L, "string");
+    lua_getfield(L, -1, "format");
+    lua_remove(L, -2);
+    lua_insert(L, -2); // format, переклад
+    for (int i = 2; i <= n; i++)
+        lua_pushvalue(L, i);
+    lua_call(L, n, 1);
+    return 1;
+}
+
+// Встановити глобальну _ з таблицею перекладів (на вершині стеку; забирається)
+void setTr(lua_State* L) {
+    lua_pushcclosure(L, l_tr, 1);
+    lua_setglobal(L, "_");
+}
+
+// (див. runtime.h)
+} // namespace
+
+std::vector<std::string> splitArgs(const std::string& s) {
+    std::vector<std::string> out;
+    std::string cur;
+    bool have = false;
+    char q = 0;
+    for (char c : s) {
+        if (q) {
+            if (c == q)
+                q = 0;
+            else
+                cur += c;
+        } else if (c == '"' || c == '\'') {
+            q = c;
+            have = true;
+        } else if (c == ' ' || c == '\t') {
+            if (have || !cur.empty())
+                out.push_back(cur);
+            cur.clear();
+            have = false;
+        } else {
+            cur += c;
+        }
+    }
+    if (have || !cur.empty())
+        out.push_back(cur);
+    return out;
+}
+
+void splitCommand(const std::string& line, std::string& path, std::vector<std::string>& args) {
+    args.clear();
+    nilka::fs::Entry e;
+    if (nilka::fs::stat(line, e) && !e.dir) {
+        path = line;
+        return;
+    }
+    std::vector<std::string> w = splitArgs(line);
+    path = w.empty() ? std::string() : w[0];
+    if (!w.empty())
+        args.assign(w.begin() + 1, w.end());
+}
+
+std::string joinArgs(const std::vector<std::string>& args) {
+    std::string s;
+    for (const std::string& a : args) {
+        if (!s.empty())
+            s += ' ';
+        if (a.empty() || a.find_first_of(" \t\"'") != std::string::npos) {
+            const char q = a.find('"') == std::string::npos ? '"' : '\'';
+            s += q + a + q;
+        } else {
+            s += a;
+        }
+    }
+    return s;
+}
+
+namespace {
+
 // os.getenv(name) — зі змінних оболонки, що запустила скрипт (PWD — поточна папка)
 int l_getenv(lua_State* L) {
     const char* name = luaL_checkstring(L, 1);
@@ -158,6 +247,12 @@ int l_getenv(lua_State* L) {
 }
 
 int l_exit(lua_State* L) {
+    int code = 0;
+    if (lua_isboolean(L, 1))
+        code = lua_toboolean(L, 1) ? 0 : 1;
+    else
+        code = int(luaL_optinteger(L, 1, 0));
+    context(L)->exitCode = code;
     lua_pushlightuserdata(L, &EXIT_KEY);
     return lua_error(L);
 }
@@ -242,8 +337,9 @@ bool report(lua_State* L, int status) {
 void setPackagePath(lua_State* L, const std::string& scriptDir = "") {
     const std::string cwd = context(L)->cwd;
     std::string path;
-    const std::string dirs[] = {scriptDir, cwd, "/flash/lua", "/sd/lua"};
-    for (size_t i = 0; i < 4; i++) {
+    // /rom/lua — вбудовані бібліотеки (getopt...), останні: файл на flash/sd перекриває
+    const std::string dirs[] = {scriptDir, cwd, "/flash/lua", "/sd/lua", "/rom/lua"};
+    for (size_t i = 0; i < 5; i++) {
         const std::string& dir = dirs[i];
         if (dir.empty() || (i > 0 && dir == scriptDir))
             continue;
@@ -263,7 +359,7 @@ char PRELUDE_KEY; // реєстр: таблиця службових функц�
 // Службова частина на Lua: таблиця nilka (цикл init/update/draw) і збережуваний state.
 // Повертає {load_state, save_state, loop} для runFile.
 const char PRELUDE[] = R"lua(
-nilka = {fps = 30, fullscreen = false}
+nilka = {fps = 30, fullscreen = false, lang = "en"}
 -- Як у Keira: service.name (ім'я скрипта), service.interval (с між update; замість nilka.fps), service.list().
 -- Сервіси nilka (svc): service.stopping(), service.on_stop, service.set_status(), керування — modules.cpp
 service = {name = ""}
@@ -308,14 +404,29 @@ local function ser(v, out, depth, seen)
 end
 
 local statePath
+local fs_ = fs
+
+-- Папка файлу стану створюється лише при записі (порожніх папок в appdata не лишати)
+local function mkdirs_for(path)
+  local dir = path:match("^(.*)/[^/]*$")
+  if not dir or not fs_ or fs_.isdir(dir) then return end
+  local cur = ""
+  for part in dir:gmatch("[^/]+") do
+    cur = cur .. "/" .. part
+    if not fs_.isdir(cur) then fs_.mkdir(cur) end
+  end
+end
 
 -- state.save([path]) — у файл стану скрипта (або path)
 local function save_state(path)
   if type(path) == "table" then path = nil end -- state:save()
   path = path or statePath
   if not path or type(state) ~= "table" then return false end
+  -- порожній стан і файлу ще немає — нічого не писати
+  if next(state) == nil and not io.open(path, "r") then return true end
   local out = {"return "}
   ser(state, out, 0, {})
+  mkdirs_for(path)
   local f, err = io.open(path, "w")
   if not f then return false, err end
   f:write(table.concat(out), "\n")
@@ -438,8 +549,8 @@ lua_State* open(Context* ctx) {
     lua_setfield(L, -2, "tmpname");
     lua_pushcfunction(L, l_getenv);
     lua_setfield(L, -2, "getenv");
-    lua_pushnil(L);
-    lua_setfield(L, -2, "execute");
+    lua_newtable(L); // _ без перекладів, поки не запущено файл
+    setTr(L);
     lua_pop(L, 1);
     lua_getglobal(L, "io");
     lua_pushcfunction(L, l_write);
@@ -461,6 +572,8 @@ lua_State* open(Context* ctx) {
     openExt(L);
     openNet(L);
     openTerm(L);
+    openPkg(L);
+    openProcIo(L);
     if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
         nilka::os::log("[lua] prelude: %s\n", lua_tostring(L, -1));
         lua_close(L);
@@ -582,6 +695,22 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
         lua_pop(L, 1);
     }
     setPackagePath(L, nilka::fs::parent(path)); // модулі поруч зі скриптом — хоч би звідки запускали
+    {
+        // Переклади: lang/<мова>.lua поруч зі скриптом -> _(); nilka.lang — "en" / "uk"
+        std::map<std::string, std::string>* tr = new std::map<std::string, std::string>(translations(path));
+        lua_createtable(L, 0, int(tr->size()));
+        for (const auto& kv : *tr) {
+            lua_pushlstring(L, kv.second.data(), kv.second.size());
+            lua_setfield(L, -2, kv.first.c_str());
+        }
+        delete tr;
+        setTr(L);
+        if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
+            lua_pushstring(L, langCode());
+            lua_setfield(L, -2, "lang");
+        }
+        lua_pop(L, 1);
+    }
     // config — значення з @config маніфесту (ui.config() — змінити)
     context(L)->script = path;
     setConfig(L, path);

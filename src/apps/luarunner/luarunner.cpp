@@ -16,6 +16,7 @@ const lv_color_t COLOR_DIM = lv_color_hex(0x8A929C);
 
 struct LuaRun {
     std::string path;
+    std::vector<std::string> args;
     std::atomic<bool> abort{false};
     std::atomic<bool> finished{false};
     std::atomic<bool> ok{false};
@@ -53,7 +54,7 @@ struct LuaRun {
             return raw->abort.load();
         };
         if (lua_State* L = luart::open(&ctx)) {
-            r->ok = luart::runFile(L, r->path);
+            r->ok = luart::runFile(L, r->path, r->args);
             luart::close(L);
             r->killed = ctx.killed.load() || ctx.display; // гра (полотно) — консоль після неї не потрібна
         } else {
@@ -66,7 +67,8 @@ struct LuaRun {
     }
 };
 
-LuaRunnerApp::LuaRunnerApp(std::string path) : App("lua"), path(std::move(path)) {
+LuaRunnerApp::LuaRunnerApp(std::string path, std::vector<std::string> args)
+    : App("lua"), path(std::move(path)), args(std::move(args)) {
 }
 
 void LuaRunnerApp::onCreate() {
@@ -98,6 +100,7 @@ void LuaRunnerApp::onCreate() {
 
     run = std::make_shared<LuaRun>();
     run->path = path;
+    run->args = args;
     // Ядро 1: на ядрі 0 таск-відправник кадрів display (крутиться в очікуванні DMA) і WiFi
     // Ядро 0: ядро 1 зайняте LVGL і передачею кадрів ("lua push") — малювання йде паралельно з передачею
     nilka::os::startTask("lua", LuaRun::task, new std::shared_ptr<LuaRun>(run), STACK, 1, 0, true); // стек у PSRAM: flash — через os::runInternal
