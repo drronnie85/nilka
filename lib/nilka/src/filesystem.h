@@ -46,11 +46,24 @@ struct Mount {
     std::string target;
     bool readOnly;
 };
-// Віртуальні файли лише для читання (як у Linux): /proc/NAME — вміст дає генератор при кожному відкритті.
-// /dev/null — порожній на читання, поглинає запис.
+// Віртуальні файли (як у Linux) у /proc, /sys, /dev: вміст дає генератор при кожному відкритті, запис — обробник
+// (отримує все записане при закритті файлу), потік — нескінченне читання (/dev/zero, /dev/random). Папки — неявні
+// (з повних шляхів). /dev/null — порожній на читання, поглинає запис.
 constexpr const char* PROC = "/proc";
+constexpr const char* SYS = "/sys";
+constexpr const char* DEV = "/dev";
 constexpr const char* DEV_NULL = "/dev/null";
-void addProc(const std::string& name, std::function<std::string()> gen);
+struct VirtualFile {
+    std::function<std::string()> read;              // nullptr — лише запис
+    std::function<bool(const std::string&)> write;  // nullptr — лише читання; false — помилка (fclose -> EOF)
+    std::function<size_t(uint8_t*, size_t)> stream; // замість read: нескінченний потік
+};
+void addVirtual(const std::string& path, VirtualFile f); // повний шлях: "/sys/class/backlight/brightness"
+void addProc(const std::string& name, std::function<std::string()> gen); // = addVirtual("/proc/" + name, {gen})
+bool isVirtual(const std::string& path); // під /proc, /sys чи /dev
+// Закрити файл з fs::open і дізнатися, чи вдався запис (віртуальний файл приймає дані лише при закритті;
+// у симуляторі — ще й дочекатися його обробника). Для звичайних файлів — fclose() == 0.
+bool close(FILE* f);
 // Для реалізацій list/stat/open: шлях віртуальний — true і результат (open — FILE* або nullptr)
 bool virtualList(const std::string& dir, std::vector<Entry>& out, bool& ok);
 bool virtualStat(const std::string& path, Entry& out, bool& ok);

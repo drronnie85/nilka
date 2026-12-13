@@ -577,10 +577,12 @@ void Shell::runSimple(const std::string& text, const std::string* input, Output*
     piped = savedPiped;
     cmdName = savedName;
     (void)last;
-    if (outFile)
-        fclose(outFile);
+    if (outFile && !nilka::fs::close(outFile)) { // віртуальний файл відхилив значення
+        fail("sh: write error\n");
+        status = 1;
+    }
     if (errFile)
-        fclose(errFile);
+        nilka::fs::close(errFile);
 }
 
 bool Shell::runScript(const std::string& path, const Args& args, bool subshell) {

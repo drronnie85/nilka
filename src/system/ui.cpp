@@ -85,7 +85,7 @@ void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
         lvglFrames++;
     if (firstFrame && lv_display_flush_is_last(d)) {
         firstFrame = false;
-        nilka::backlight.set(100); // вмикаємо підсвітку після першого кадру — без «сміття» на старті
+        nilka::backlight.set(uint8_t(brightness())); // вмикаємо підсвітку після першого кадру — без «сміття» на старті
     }
 }
 
@@ -892,6 +892,32 @@ void post(std::function<void()> fn) {
 
 int rotation() {
     return nilka::display.rotation();
+}
+
+bool brightnessSupported() {
+#if NILKA_LCD_BL >= 0
+    return true;
+#else
+    return false;
+#endif
+}
+
+namespace {
+int clampBrightness(int v) {
+    return v < 5 ? 5 : v > 100 ? 100 : v;
+}
+} // namespace
+
+int brightness() {
+    return clampBrightness(int(nilka::prefs::getInt("display", "bright", 100)));
+}
+
+void setBrightness(int percent, bool save) {
+    percent = clampBrightness(percent);
+    if (save)
+        nilka::prefs::putInt("display", "bright", percent);
+    if (!firstFrame) // до першого кадру підсвітка вимкнена — увімкнеться з цим значенням
+        nilka::backlight.set(uint8_t(percent));
 }
 
 void setRotation(int r) {

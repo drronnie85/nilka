@@ -2,11 +2,16 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include <nilka.h>
 
 #include "system/procs.h"
 #include "system/version.h"
+#include "system/ui.h"
+#include "system/feedback.h"
+#include "services/network/network.h"
 
 namespace procfs {
 
@@ -110,9 +115,160 @@ std::string battery() {
     return s;
 }
 
+// Ціле з тексту запису ("50\n") -> v; false — не число
+bool parseInt(const std::string& s, long& v) {
+    char* end = nullptr;
+    v = strtol(s.c_str(), &end, 10);
+    if (end == s.c_str())
+        return false;
+    while (*end == ' ' || *end == '\n' || *end == '\r' || *end == '\t')
+        end++;
+    return *end == 0;
+}
+
+// Файл з одним числом: читання — get, запис — set (false на запис — помилка)
+fs::VirtualFile number(std::function<long()> get, std::function<bool(long)> set = nullptr) {
+    fs::VirtualFile f;
+    f.read = [get] { return std::to_string(get()) + "\n"; };
+    if (set)
+        f.write = [set](const std::string& s) {
+            long v;
+            return parseInt(s, v) && set(v);
+        };
+    return f;
+}
+
+fs::VirtualFile text(std::function<std::string()> get) {
+    fs::VirtualFile f;
+    f.read = [get] { return get() + "\n"; };
+    return f;
+}
+
+uint32_t ttyBaud = 9600;
+
+bool ttyOpen() {
+    namespace u = nilka::uart;
+    return u::isOpen() || u::begin(ttyBaud);
+}
+
+void addSys() {
+    const std::string cls = std::string(fs::SYS) + "/class";
+    if (ui::brightnessSupported()) {
+        fs::addVirtual(cls + "/backlight/lcd/brightness",
+                       number([] { return long(ui::brightness()); }, [](long v) {
+                           if (v < 0 || v > 100)
+                               return false;
+                           ui::setBrightness(int(v));
+                           return true;
+                       }));
+        fs::addVirtual(cls + "/backlight/lcd/max_brightness", number([] { return 100L; }));
+    }
+    namespace b = nilka::battery;
+    const std::string bat = cls + "/power_supply/battery/";
+    fs::addVirtual(bat + "present", number([] { return long(b::level() >= 0); }));
+    fs::addVirtual(bat + "capacity", number([] { return long(b::level() < 0 ? 0 : b::level()); }));
+    fs::addVirtual(bat + "voltage_now", number([] { return long(b::millivolts()) * 1000; })); // мкВ, як у Linux
+    fs::addVirtual(bat + "status", text([] {
+        if (b::level() < 0)
+            return std::string("Unknown");
+        if (b::external())
+            return std::string(b::level() >= 100 ? "Full" : "Charging");
+        return std::string("Discharging");
+    }));
+    fs::addVirtual(cls + "/power_supply/usb/online", number([] { return long(b::external()); }));
+    fs::addVirtual(cls + "/net/wlan0/address", text([] { return sys::info().mac; }));
+    fs::addVirtual(cls + "/net/wlan0/operstate", text([] {
+        return std::string(nilka::wifi::state() == nilka::wifi::State::Connected ? "up" : "down");
+    }));
+    if (nilka::audio::available() || nilka::buzzer::available())
+        fs::addVirtual(cls + "/sound/volume", number([] { return long(ui::feedback::volume()); }, [](long v) {
+                           if (v < 0 || v > 100)
+                               return false;
+                           ui::feedback::setVolume(int(v));
+                           return true;
+                       }));
+    if (nilka::vibro::available()) {
+        fs::addVirtual(cls + "/vibro/enable", number([] { return long(ui::feedback::vibro()); }, [](long v) {
+                           ui::feedback::setVibro(v != 0);
+                           return true;
+                       }));
+        fs::VirtualFile pulse;
+        pulse.write = [](const std::string& s) {
+            unsigned ms = 0, strength = 100;
+            if (sscanf(s.c_str(), "%u %u", &ms, &strength) < 1 || ms == 0 || ms > 5000 || strength > 100)
+                return false;
+            nilka::vibro::pulse(ms, int(strength));
+            return true;
+        };
+        fs::addVirtual(cls + "/vibro/pulse", pulse);
+    }
+    if (nilka::uart::supported())
+        fs::addVirtual(cls + "/tty/ttyS2/baud", number([] { return long(ttyBaud); }, [](long v) {
+                           if (v < 300 || v > 2000000)
+                               return false;
+                           ttyBaud = uint32_t(v);
+                           if (nilka::uart::isOpen()) {
+                               nilka::uart::end();
+                               nilka::uart::begin(ttyBaud);
+                           }
+                           return true;
+                       }));
+    fs::addVirtual(std::string(fs::PROC) + "/sys/kernel/hostname",
+                   [] {
+                       fs::VirtualFile f;
+                       f.read = [] { return nilka::wifi::hostname() + "\n"; };
+                       f.write = [](const std::string& s) {
+                           std::string h = s;
+                           while (!h.empty() && (h.back() == '\n' || h.back() == '\r' || h.back() == ' '))
+                               h.pop_back();
+                           if (h.empty() || h.size() > 32)
+                               return false;
+                           network::setHostname(h);
+                           return true;
+                       };
+                       return f;
+                   }());
+}
+
+void addDev() {
+    const std::string dev = std::string(fs::DEV) + "/";
+    fs::VirtualFile zero;
+    zero.stream = [](uint8_t* b, size_t n) {
+        memset(b, 0, n);
+        return n;
+    };
+    fs::addVirtual(dev + "zero", zero);
+    fs::VirtualFile rnd;
+    rnd.stream = [](uint8_t* b, size_t n) {
+        nilka::crypto::random(b, n);
+        return n;
+    };
+    fs::addVirtual(dev + "random", rnd);
+    fs::addVirtual(dev + "urandom", rnd);
+    if (nilka::uart::supported()) {
+        fs::VirtualFile tty;
+        tty.write = [](const std::string& s) {
+            return ttyOpen() && nilka::uart::write(reinterpret_cast<const uint8_t*>(s.data()), s.size()) == s.size();
+        };
+        tty.stream = [](uint8_t* b, size_t n) -> size_t {
+            if (!ttyOpen())
+                return 0;
+            for (int waited = 0; waited < 2000; waited += 10) { // 2 с тиші — кінець файлу
+                if (nilka::uart::available())
+                    return nilka::uart::read(b, n);
+                os::sleepMs(10);
+            }
+            return 0;
+        };
+        fs::addVirtual(dev + "ttyS2", tty);
+    }
+}
+
 } // namespace
 
 void begin() {
+    addSys();
+    addDev();
     fs::addProc("version", [] {
         return std::string("nilka ") + nilkaVersion() + " (" + nilkaCompiler() + ") " + sys::info().board + "\n";
     });

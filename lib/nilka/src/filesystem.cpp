@@ -10,6 +10,12 @@
 #include <stdio.h>
 
 #include <vector>
+#ifdef NILKA_SIM
+#include <fcntl.h>
+#include <io.h>
+#include <future>
+#include <thread>
+#endif
 
 #ifdef NILKA_SIM
 #include <stdlib.h>
@@ -260,45 +266,183 @@ bool readOnly(const std::string& path) {
 bool writable(const std::string& path, const char* mode) {
     if (mode && !strchr(mode, 'w') && !strchr(mode, 'a') && !strchr(mode, '+'))
         return true;
-    if (under(path, PROC) || under(path, ROM))
+    if (isVirtual(path) || under(path, ROM))
         return false;
     return !readOnly(path);
 }
 
-// ---------------------------------------------------------------- /proc, /dev/null
+// ---------------------------------------------------------------- /proc, /sys, /dev
 
 namespace {
 
-std::mutex& procMutex() {
+std::mutex& vMutex() {
     static std::mutex m;
     return m;
 }
 
-std::map<std::string, std::function<std::string()>>& procTable() {
-    static std::map<std::string, std::function<std::string()>> t;
+std::map<std::string, VirtualFile>& vTable() {
+    static std::map<std::string, VirtualFile> t;
     return t;
 }
 
-bool procGen(const std::string& path, std::string& data) {
-    if (path.size() <= strlen(PROC) + 1)
+bool findVirtual(const std::string& path, VirtualFile& out) {
+    std::lock_guard<std::mutex> l(vMutex());
+    const auto it = vTable().find(path);
+    if (it == vTable().end())
         return false;
-    std::function<std::string()> gen;
-    {
-        std::lock_guard<std::mutex> l(procMutex());
-        const auto it = procTable().find(path.substr(strlen(PROC) + 1));
-        if (it == procTable().end())
-            return false;
-        gen = it->second;
-    }
-    data = gen();
+    out = it->second;
     return true;
+}
+
+// Є віртуальні файли глибше за dir (тобто dir — папка)
+bool virtualDir(const std::string& dir) {
+    if (dir == PROC || dir == SYS || dir == DEV)
+        return true;
+    std::lock_guard<std::mutex> l(vMutex());
+    const std::string pre = dir + "/";
+    const auto it = vTable().lower_bound(pre);
+    return it != vTable().end() && it->first.compare(0, pre.size(), pre) == 0;
+}
+
+#ifdef NILKA_SIM
+// Симулятор (MSVC без fopencookie): анонімний pipe + потік. Запис: потік збирає все до закриття і викликає обробник
+// (після fclose, асинхронно). Потік читання: пише, поки читач не закриє свій кінець.
+// Результати обробників запису: fs::close чекає свій (інакше наступне читання могло б випередити запис)
+std::mutex writersMutex;
+std::map<FILE*, std::shared_future<bool>> writers;
+
+FILE* openWriter(std::function<bool(const std::string&)> fn) {
+    int fds[2];
+    if (_pipe(fds, 4096, _O_BINARY) != 0)
+        return nullptr;
+    auto done = std::make_shared<std::promise<bool>>();
+    std::shared_future<bool> result = done->get_future().share();
+    std::thread([rfd = fds[0], fn, done] {
+        std::string s;
+        char b[512];
+        int n;
+        while ((n = _read(rfd, b, sizeof(b))) > 0)
+            s.append(b, size_t(n));
+        _close(rfd);
+        done->set_value(fn(s));
+    }).detach();
+    FILE* f = _fdopen(fds[1], "wb");
+    if (f) {
+        std::lock_guard<std::mutex> l(writersMutex);
+        writers[f] = result;
+    }
+    return f;
+}
+
+FILE* openStream(std::function<size_t(uint8_t*, size_t)> fn) {
+    int fds[2];
+    if (_pipe(fds, 4096, _O_BINARY) != 0)
+        return nullptr;
+    std::thread([wfd = fds[1], fn] {
+        uint8_t b[512];
+        for (;;) {
+            const size_t n = fn(b, sizeof(b));
+            if (n == 0 || _write(wfd, b, unsigned(n)) <= 0)
+                break;
+        }
+        _close(wfd);
+    }).detach();
+    return _fdopen(fds[0], "rb");
+}
+#else
+struct WriterCookie {
+    std::string data;
+    std::function<bool(const std::string&)> fn;
+};
+
+FILE* openWriter(std::function<bool(const std::string&)> fn) {
+    cookie_io_functions_t io = {};
+    io.write = [](void* c, const char* b, size_t n) -> ssize_t {
+        static_cast<WriterCookie*>(c)->data.append(b, n);
+        return ssize_t(n);
+    };
+    io.close = [](void* c) -> int {
+        auto* w = static_cast<WriterCookie*>(c);
+        const bool ok = w->fn(w->data);
+        delete w;
+        return ok ? 0 : -1;
+    };
+    auto* w = new WriterCookie{std::string(), std::move(fn)};
+    FILE* f = fopencookie(w, "w", io);
+    if (!f)
+        delete w;
+    return f;
+}
+
+FILE* openStream(std::function<size_t(uint8_t*, size_t)> fn) {
+    cookie_io_functions_t io = {};
+    io.read = [](void* c, char* b, size_t n) -> ssize_t {
+        return ssize_t((*static_cast<std::function<size_t(uint8_t*, size_t)>*>(c))(reinterpret_cast<uint8_t*>(b), n));
+    };
+    io.close = [](void* c) -> int {
+        delete static_cast<std::function<size_t(uint8_t*, size_t)>*>(c);
+        return 0;
+    };
+    auto* fp = new std::function<size_t(uint8_t*, size_t)>(std::move(fn));
+    FILE* f = fopencookie(fp, "r", io);
+    if (!f)
+        delete fp;
+    return f;
+}
+#endif
+
+// Вміст на читання — у тимчасовий FILE*
+FILE* openData(const std::string& data) {
+#ifdef NILKA_SIM
+    char name[L_tmpnam_s];
+    if (tmpnam_s(name, sizeof(name)) != 0)
+        return nullptr;
+    FILE* f = fopen(name, "w+bD"); // зникне після fclose
+#else
+    FILE* f = fmemopen(nullptr, data.size() + 1, "w+");
+#endif
+    if (f) {
+        fwrite(data.data(), 1, data.size(), f);
+        rewind(f);
+    }
+    return f;
 }
 
 } // namespace
 
+bool close(FILE* f) {
+    if (!f)
+        return false;
+#ifdef NILKA_SIM
+    std::shared_future<bool> result;
+    {
+        std::lock_guard<std::mutex> l(writersMutex);
+        auto it = writers.find(f);
+        if (it != writers.end()) {
+            result = it->second;
+            writers.erase(it);
+        }
+    }
+    const bool closed = fclose(f) == 0;
+    return result.valid() ? result.get() && closed : closed;
+#else
+    return fclose(f) == 0;
+#endif
+}
+
+bool isVirtual(const std::string& path) {
+    return under(path, PROC) || under(path, SYS) || under(path, DEV);
+}
+
+void addVirtual(const std::string& path, VirtualFile f) {
+    std::lock_guard<std::mutex> l(vMutex());
+    vTable()[path] = std::move(f);
+}
+
 void addProc(const std::string& name, std::function<std::string()> gen) {
-    std::lock_guard<std::mutex> l(procMutex());
-    procTable()[name] = std::move(gen);
+    VirtualFile f;
+    f.read = std::move(gen);
+    addVirtual(std::string(PROC) + "/" + name, std::move(f));
 }
 
 void sortEntries(std::vector<Entry>& v); // нижче
@@ -316,44 +460,54 @@ bool virtualList(const std::string& dir, std::vector<Entry>& out, bool& ok) {
         ok = true;
         return true;
     }
-    if (d == "/dev") {
-        out = {{"null", false, 0}};
-        ok = true;
-        return true;
-    }
-    if (d != PROC)
+    if (!isVirtual(d))
         return false;
+    ok = virtualDir(d);
+    if (!ok)
+        return true;
     out.clear();
-    std::vector<std::string> names;
+    std::vector<std::pair<std::string, VirtualFile>> files;
+    std::vector<std::string> dirs;
     {
-        std::lock_guard<std::mutex> l(procMutex());
-        for (const auto& kv : procTable())
-            names.push_back(kv.first);
+        std::lock_guard<std::mutex> l(vMutex());
+        const std::string pre = d + "/";
+        for (auto it = vTable().lower_bound(pre); it != vTable().end() && it->first.compare(0, pre.size(), pre) == 0; ++it) {
+            const std::string rest = it->first.substr(pre.size());
+            const size_t slash = rest.find('/');
+            if (slash == std::string::npos)
+                files.push_back({rest, it->second});
+            else if (dirs.empty() || dirs.back() != rest.substr(0, slash))
+                dirs.push_back(rest.substr(0, slash));
+        }
     }
-    for (const std::string& n : names)
-        out.push_back({n, false, 0});
-    ok = true;
+    for (const std::string& n : dirs)
+        out.push_back({n, true, 0});
+    for (auto& f : files)
+        out.push_back({f.first, false, f.second.read ? f.second.read().size() : 0});
+    if (d == DEV)
+        out.push_back({"null", false, 0});
+    sortEntries(out);
     return true;
 }
 
 bool virtualStat(const std::string& path, Entry& out, bool& ok) {
     const std::string p = trimSlash(path);
-    if (p == PROC || p == "/dev") {
-        out = {basename(p), true, 0};
-        ok = true;
-        return true;
-    }
+    if (!isVirtual(p))
+        return false;
     if (p == DEV_NULL) {
         out = {"null", false, 0};
         ok = true;
         return true;
     }
-    if (!under(p, PROC))
-        return false;
-    std::string data;
-    ok = procGen(p, data);
-    if (ok)
-        out = {basename(p), false, data.size()};
+    VirtualFile f;
+    if (findVirtual(p, f)) {
+        out = {basename(p), false, f.read ? f.read().size() : 0};
+        ok = true;
+    } else {
+        ok = virtualDir(p);
+        if (ok)
+            out = {basename(p), true, 0};
+    }
     return true;
 }
 
@@ -368,24 +522,20 @@ bool virtualOpen(const std::string& path, const char* mode, FILE*& f) {
 #endif
         return true;
     }
-    if (!under(p, PROC) && p != "/dev")
+    if (!isVirtual(p))
         return false;
-    std::string data;
-    if (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+') || !procGen(p, data))
+    VirtualFile v;
+    if (!findVirtual(p, v))
         return true;
-#ifdef NILKA_SIM
-    // тимчасовий файл, що зникне після fclose
-    char name[L_tmpnam_s];
-    if (tmpnam_s(name, sizeof(name)) != 0)
+    if (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+')) {
+        if (v.write)
+            f = openWriter(v.write);
         return true;
-    f = fopen(name, "w+bD");
-#else
-    f = fmemopen(nullptr, data.size() + 1, "w+");
-#endif
-    if (f) {
-        fwrite(data.data(), 1, data.size(), f);
-        rewind(f);
     }
+    if (v.stream)
+        f = openStream(v.stream);
+    else if (v.read)
+        f = openData(v.read());
     return true;
 }
 
@@ -405,6 +555,8 @@ std::vector<std::string> roots() {
             r.push_back(m.target);
     r.push_back(ROM);
     r.push_back(PROC);
+    r.push_back(SYS);
+    r.push_back(DEV);
     return r;
 }
 

@@ -85,7 +85,7 @@ bool sdWrite(const void*, uint32_t, uint32_t) {
 }
 
 bool mounted(const char* root) {
-    if (std::string(root) == PROC || std::string(root) == ROM)
+    if (std::string(root) == PROC || std::string(root) == SYS || std::string(root) == DEV || std::string(root) == ROM)
         return true;
     if (std::string(root) != FLASH && std::string(root) != SD) { // ціль bind — том її джерела
         if (!isMountPoint(root))

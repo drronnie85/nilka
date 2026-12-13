@@ -269,12 +269,24 @@ void cmdCat(Shell& sh, const Args& a) {
 }
 
 void cmdHead(Shell& sh, const Args& a) {
-    const Opts o = parseOpts(a, "n");
+    const Opts o = parseOpts(a, "nc");
     const int lines = o.n < 0 ? 10 : o.n;
+    const long bytes = o.has('c') ? atol(o.value('c').c_str()) : -1; // -c N — перші N байтів (/dev/urandom)
     for (const std::string& name : inputs(o)) {
         Input in;
         if (!in.open(sh, name))
             continue;
+        if (bytes >= 0) {
+            char b[512];
+            for (long left = bytes; left > 0;) {
+                const size_t k = in.read(b, size_t(left) < sizeof(b) ? size_t(left) : sizeof(b));
+                if (k == 0)
+                    break;
+                sh.o().write(b, k);
+                left -= long(k);
+            }
+            continue;
+        }
         std::string l;
         for (int i = 0; i < lines && in.getline(l); i++)
             sh.o().print(l + "\n");
@@ -1088,7 +1100,7 @@ void cmdRead(Shell& sh, const Args& a) {
 
 extern const Command TEXT_COMMANDS[] = {
     {"cat", "cat [FILE...]  (no file - stdin)", cmdCat},
-    {"head", "head [-n N | -N] [FILE...]", cmdHead},
+    {"head", "head [-n N | -N | -c BYTES] [FILE...]", cmdHead},
     {"tail", "tail [-n N | -N] [-f] [FILE]  (-f - follow, ^C stops)", cmdTail},
     {"wc", "wc [-lwc] [FILE...]", cmdWc},
     {"grep", "grep [-ivncloqFr] PATTERN [FILE...]  (regex: . * + ? [] ^ $ | \\d \\w \\s)", cmdGrep},

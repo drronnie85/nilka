@@ -5,6 +5,7 @@
 #define NILKA_BOARD_TITLE "Lilka v2"
 
 // Дисплей ST7789, SPI, панель 240x280 (IPS), у ландшафті 280x240
+#define NILKA_HAS_DISPLAY    1
 #define NILKA_DISPLAY_ST7789 1
 #define NILKA_DISPLAY_WIDTH  280
 #define NILKA_DISPLAY_HEIGHT 240

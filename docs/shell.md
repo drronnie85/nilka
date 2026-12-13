@@ -57,7 +57,7 @@ Busybox-подібна оболонка. Однакова через:
 | Команда | Опис |
 |---|---|
 | `cat [FILE...]` | без файлу — stdin |
-| `head [-n N \| -N]`, `tail [-n N \| -N] [-f]` | `tail -f` — стежити за файлом (^C — вийти) |
+| `head [-n N \| -N \| -c BYTES]`, `tail [-n N \| -N] [-f]` | `tail -f` — стежити за файлом (^C — вийти) |
 | `wc [-lwc]` | рядки / слова / байти |
 | `grep [-ivncloqFr] [-e] PAT [FILE...]` | регулярні вирази: `. * + ? ^ $ [...] \| \d \w \s`; `-F` — рядок, `-r` — у папках |
 | `sort [-rnuf] [-k N] [-t SEP]` | |
@@ -135,10 +135,34 @@ Busybox-подібна оболонка. Однакова через:
 | `dmesg [-c] [-p] [-w] [-D\|-E]` | системний лог поточного запуску з часом від старту (`-c` — потім очистити); `-p` — останні рядки перед минулим скиданням (після panic / watchdog / reboot; після вимкнення живлення — нема); `-w` — стежити за новими (^C — вийти). Після старту ОС лог у USB-COM не друкується (лише в `dmesg`): `-E` — друкувати знову, `-D` — вимкнути (до перезапуску) |
 | `screenshot [FILE.png]` | (Lua) знімок екрана (за замовчуванням `/home/screenshots/ДАТА_ЧАС.png`); на Лілці — Select+Start, на Knob — тримати палець на екрані й крутнути енкодер |
 
-### /proc
+### /proc, /sys, /dev
 
-Віртуальні файли лише для читання (вміст — у момент читання): `version`, `uptime`, `meminfo`, `cpuinfo`, `mounts`,
-`tasks`, `processes`, `wifi`, `battery`. Працюють `cat`, `grep`, Files, FTP; Lua `io.open` — ні.
+Віртуальні файли (вміст — у момент читання; запис приймається при закритті, неприйняте значення — `sh: write error`,
+`$?` = 1). Працюють `cat`, `grep`, `echo V > F`, Files, FTP, Lua `io.open`/`io.lines`.
+
+| Файл | Опис |
+|---|---|
+| `/proc/version uptime meminfo cpuinfo mounts tasks processes wifi battery` | лише читання |
+| `/proc/sys/kernel/hostname` | ім'я в мережі (запис — змінити) |
+| `/sys/class/backlight/lcd/brightness`, `max_brightness` | яскравість 5..100 % (лише плати з керованою підсвіткою) |
+| `/sys/class/power_supply/battery/present capacity voltage_now status`, `power_supply/usb/online` | батарея (`voltage_now` — мкВ; `status` — Charging/Discharging/Full/Unknown) |
+| `/sys/class/net/wlan0/address operstate` | MAC, up/down |
+| `/sys/class/sound/volume` | системна гучність 0..100 (є звук) |
+| `/sys/class/vibro/enable`, `vibro/pulse` | віброклац 0/1; `echo "200 80" > pulse` — імпульс мс і сила |
+| `/sys/class/tty/ttyS2/baud` | швидкість `/dev/ttyS2` (за замовч. 9600) |
+| `/dev/null` | порожньо, поглинає запис |
+| `/dev/zero`, `/dev/random`, `/dev/urandom` | нулі / випадкові байти без кінця: `head -c 16 /dev/urandom \| hexdump` |
+| `/dev/ttyS2` | UART плати (Lua `serial`): запис — у порт; читання — прийняте, кінець після 2 с тиші |
+
+### Залізо
+
+| Команда | Опис |
+|---|---|
+| `beep [-f HZ] [-l MS] [-r N] [-d MS]` | (Lua) тон баззера чи динаміка: частота (1000), тривалість (200), повтори, пауза |
+| `vibrate [MS [СИЛА]]`, `vibrate -e EFFECT` | (Lua) вібромотор: імпульс (200 мс, 100 %) / ефект click sharp bump double triple tick buzz alert |
+| `gpio read PIN`, `gpio write PIN 0\|1`, `gpio mode PIN in\|out\|pullup\|pulldown\|od` | (Lua) піни розширення (`ext`): номер GPIO або підпис (`LED`, `P3`) |
+| `gpio pwm PIN HZ DUTY`, `gpio adc PIN`, `gpio list` | ШІМ (DUTY 0..1), АЦП у мВ, піни й можливості |
+| `i2cdetect [-y] [BUS [SDA SCL [HZ]]]` | (Lua) таблиця адрес I2C на шині `ext` (з SDA SCL — спершу налаштувати шину) |
 
 ### Розклад — cron
 

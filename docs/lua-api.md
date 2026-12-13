@@ -260,6 +260,10 @@ Lua API менеджера:
 
 ## display — полотно
 
+Без екрана (headless) `display`, `image` і `controller` — таблиці з `available = false` і `width = height = 0`: будь-яка
+функція дає помилку «no screen on this device»; так само `ui.ask/input/menu/pick_*`/`ui.config`, а `ui.notify`/`ui.alert`
+пишуть у термінал. Яскравість — файл `/sys/class/backlight/lcd/brightness` (`io.open`, docs/shell.md).
+
 | Функція | Опис |
 |---|---|
 | `display.width`, `display.height`, `display.round` | розмір і форма (поля) |

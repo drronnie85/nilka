@@ -1,26 +1,28 @@
-// nilka — точка входу: залізо + LVGL + AppManager з кореневим застосунком.
+// nilka — точка входу: залізо + LVGL + AppManager з кореневим застосунком (без екрана — лише сервіси й оболонка).
 #include <nilka.h>
 
+#if NILKA_HAS_DISPLAY
 #include "apps/launcher/launcher.h"
 #include "apps/settings/settings.h"
+#include "system/appmanager.h"
+#include "system/splash.h"
+#include "system/statusbar.h"
+#include "system/wallpaper.h"
+#endif
 #include "services/ftp/ftp.h"
 #include "services/web/web.h"
 #include "services/cron/cron.h"
 #include "system/procfs.h"
 #include "services/syslogd/syslogd.h"
-#include "system/wallpaper.h"
 #include "services/serialconsole/serialconsole.h"
 #include "services/network/network.h"
 #include "services/telnet/telnet.h"
-#include "system/appmanager.h"
 #include "system/feedback.h"
 #include "system/i18n.h"
 #include "system/svc.h"
 #include "system/lua/manifest.h"
 #include "system/ui.h"
 #include "system/romfs.h"
-#include "system/splash.h"
-#include "system/statusbar.h"
 
 namespace {
 
@@ -34,6 +36,7 @@ void startOs() {
     nilka::begin();
     sys::mountRom(); // /rom — вбудовані Lua-команди й бібліотеки
     memStep("nilka");
+#if NILKA_HAS_DISPLAY
     ui::begin();
     {
         ui::Lock l;
@@ -41,6 +44,7 @@ void startOs() {
         ui::splash::show(); // /flash/boot.gif, поки стартують сервіси
     }
     memStep("ui");
+#endif
     ui::feedback::begin();
     memStep("feedback");
     network::begin();
@@ -52,12 +56,14 @@ void startOs() {
     serialconsole::begin();
 
     ui::loadLanguage();
+#if NILKA_HAS_DISPLAY
     ui::Lock l;
     ui::AppManager::start(new LauncherApp());
     ui::splash::hide();
     ui::AppManager::setSettings(makeSettingsApp); // жест / кнопка «налаштування» звідусіль
     ui::wallpaper::apply(); // шпалери під усіма звичайними екранами
     memStep("launcher");
+#endif
     syslogd::begin(); // /var/log; звіт про падіння — після лаунчера (ui::notify)
     svc::begin(); // Lua-сервіси з /etc/services.d (можуть відкрити полотно — лаунчер уже є)
     procfs::begin(); // /proc

@@ -134,6 +134,13 @@ private:
 
     void update() {
         lv_label_set_text(valueLbl, fmt(value, spec.step).c_str());
+        if (spec.onChange)
+            spec.onChange(value);
+    }
+
+    void onDestroy() override {
+        if (!answered && spec.onChange)
+            spec.onChange(clamp(spec.value)); // скасовано — повернути як було
     }
 
     void answer() {

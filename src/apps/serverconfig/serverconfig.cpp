@@ -27,9 +27,9 @@ std::string generatePassword() {
 
 // Стан сервісу англійською ("Off", "Waiting for WiFi", "Client 1.2.3.4", адреса) -> мовою інтерфейсу
 std::string statusText(const std::string& s) {
-    const char* client = "Client ";
-    if (s.compare(0, strlen(client), client) == 0)
-        return ui::tr(client) + s.substr(strlen(client));
+    for (const char* prefix : {"Client ", "Updating "}) // "Client 1.2.3.4", "Updating 42%"
+        if (s.compare(0, strlen(prefix), prefix) == 0)
+            return ui::tr(prefix) + s.substr(strlen(prefix));
     return ui::tr(s);
 }
 } // namespace

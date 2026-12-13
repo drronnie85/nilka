@@ -18,6 +18,7 @@
 #include "system/notify.h"
 #include "system/dialogs/ask.h"
 #include "system/dialogs/textinput.h"
+#include "system/dialogs/numberinput.h"
 #include "services/network/network.h"
 
 #include <ctype.h>
@@ -49,6 +50,23 @@ ui::App* makeDisplayMenu() {
         ui::setRotation((ui::rotation() + 1) % 4);
         app->setText(2, label());
     });
+    if (ui::brightnessSupported()) {
+        auto bright = [] { return std::string(ui::tr("Brightness")) + "\t" + std::to_string(ui::brightness()) + "%"; };
+        app->add(LV_SYMBOL_EYE_OPEN, bright(), [app, bright] {
+            ui::NumberSpec s;
+            s.value = ui::brightness();
+            s.min = 5;
+            s.max = 100;
+            s.step = 5;
+            s.hasMin = s.hasMax = true;
+            s.unit = "%";
+            s.onChange = [](double v) { ui::setBrightness(int(v), false); };
+            ui::pickNumber(ui::tr("Brightness"), s, [app, bright](double v) {
+                ui::setBrightness(int(v));
+                app->setText(3, bright());
+            });
+        });
+    }
     return app;
 }
 ui::App* makeLanguageMenu();

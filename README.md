@@ -49,6 +49,7 @@ PlatformIO (pioarduino, Arduino-ESP32 3.x):
 ```
 pio run -e knob -t upload      # Knob
 pio run -e lilka -t upload     # Лілка
+pio run -e headless -t upload  # без екрана (голий ESP32-S3): оболонка, мережа, Lua, сервіси
 pio run -e knob -t uploadfs    # data/ -> /flash (перезаписує весь розділ)
 ```
 

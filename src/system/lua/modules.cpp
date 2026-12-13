@@ -20,6 +20,7 @@
 
 #include "runtime.h"
 #include "manifest.h"
+#if NILKA_HAS_DISPLAY
 #include "apps/luaconfig/luaconfig.h"
 #include "system/dialogs/ask.h"
 #include "system/dialogs/colorpicker.h"
@@ -27,9 +28,10 @@
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/menuapp.h"
+#include "system/statusbar.h"
+#endif
 #include "system/notify.h"
 #include "system/screenshot.h"
-#include "system/statusbar.h"
 #include "system/ui.h"
 #include "system/version.h"
 #include "system/svc.h"
@@ -815,6 +817,7 @@ int wifi_mac(lua_State* L) {
 }
 
 // ---------------------------------------------------------------- ui (блокуючі діалоги)
+#if NILKA_HAS_DISPLAY
 
 // Стан діалогу, спільний для Lua-таску і LVGL-таску
 struct Wait {
@@ -1190,6 +1193,57 @@ void openStatusbar(lua_State* L) {
     luaL_setfuncs(L, fns, 0);
     lua_setglobal(L, "statusbar");
 }
+
+#else // без екрана: екрана немає — повідомлення в термінал скрипта, діалоги — помилка
+
+void headlessPrint(lua_State* L, const std::string& s) {
+    Context* ctx = context(L);
+    if (ctx && ctx->out)
+        ctx->out->print(s + "\n");
+    else
+        nilka::os::log("[lua] %s\n", s.c_str());
+}
+
+int ui_notify(lua_State* L) {
+    headlessPrint(L, luaL_checkstring(L, 1));
+    return 0;
+}
+
+int ui_alert(lua_State* L) {
+    const std::string title = luaL_checkstring(L, 1);
+    const char* text = luaL_optstring(L, 2, "");
+    headlessPrint(L, *text ? title + ": " + text : title);
+    return 0;
+}
+
+int ui_noScreen(lua_State* L) {
+    return luaL_error(L, "no screen on this device");
+}
+
+#define ui_ask ui_noScreen
+#define ui_pick_file ui_noScreen
+#define ui_pick_folder ui_noScreen
+#define ui_menu ui_noScreen
+#define ui_input ui_noScreen
+#define ui_pick_color ui_noScreen
+#define ui_config ui_noScreen
+
+int sb_noop(lua_State* L) {
+    lua_newtable(L); // w:set / w:remove — нічого не роблять
+    lua_pushcfunction(L, [](lua_State*) { return 0; });
+    lua_setfield(L, -2, "set");
+    lua_pushcfunction(L, [](lua_State*) { return 0; });
+    lua_setfield(L, -2, "remove");
+    return 1;
+}
+
+void openStatusbar(lua_State* L) {
+    lua_newtable(L);
+    lua_pushcfunction(L, sb_noop);
+    lua_setfield(L, -2, "add");
+    lua_setglobal(L, "statusbar");
+}
+#endif
 
 void lib(lua_State* L, const char* name, const luaL_Reg* fns) {
     lua_newtable(L);

@@ -19,6 +19,7 @@ struct NumberSpec {
     bool hasMin = false, hasMax = false;
     std::string unit;
     std::string help;
+    std::function<void(double)> onChange; // кожна зміна (перегляд наживо); Back — ще раз з початковим значенням
 };
 
 using NumberCallback = std::function<void(double)>;

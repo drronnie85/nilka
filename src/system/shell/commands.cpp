@@ -11,9 +11,11 @@
 
 #include <nilka.h>
 
+#if NILKA_HAS_DISPLAY
 #include "apps/usbdrive/usbdriveapp.h"
-#include "system/procs.h"
 #include "system/appmanager.h"
+#endif
+#include "system/procs.h"
 #include "system/ui.h"
 #include "system/lua/runtime.h"
 #include "system/screen.h"
@@ -445,9 +447,11 @@ void cmdUsbdrive(Shell& sh, const Args&) {
     sh.o().printf("SD card -> USB drive. This console and /sd go away;\n"
                   "eject the drive on the PC and the device restarts.\n");
     nilka::os::sleepMs(300); // дати виводу дійти до ПК
+#if NILKA_HAS_DISPLAY // без екрана SD-картки немає (available() false)
     ui::post([] {
         ui::AppManager::open(new UsbDriveApp());
     });
+#endif
 }
 
 void cmdSleep(Shell& sh, const Args& a) {

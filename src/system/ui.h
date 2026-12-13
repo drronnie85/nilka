@@ -37,6 +37,12 @@ void post(std::function<void()> fn);
 int rotation();
 void setRotation(int r);
 
+// Яскравість підсвітки 5..100 % (prefs "display"/"bright"); save=false — лише показати (перегляд у діалозі).
+// Плата без керованої підсвітки (Лілка) — brightnessSupported() false, set нічого не робить.
+bool brightnessSupported();
+int brightness();
+void setBrightness(int percent, bool save = true);
+
 // Показати кадр повз рендер LVGL (копіювання шматками у внутрішні DMA-буфери). px — повний кадр розміру дисплея,
 // RGB565 у порядку байт панелі (LV_COLOR_FORMAT_RGB565_SWAPPED); передається лише прямокутник area (включно).
 // Лише якщо scr — активний екран без анімації; інакше false (тоді — lv_obj_invalidate). Блокує до кінця передачі,

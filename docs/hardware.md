@@ -39,6 +39,16 @@
 | Батарея | GPIO3, дільник 33k/100k |
 | Живлення периферії | GPIO46 = 1 (без нього чорний екран) |
 
+## Headless (`headless`)
+
+Будь-яка плата без екрана: `NILKA_HAS_DISPLAY` не задано — UI (застосунки, меню, статусбар, шпалери) не збирається,
+лишаються оболонка (USB-COM, telnet), мережа, FTP/web, Lua, сервіси, cron, пакети. Решта заліза — як завжди,
+через свої `NILKA_HAS_*`. Lua `display`/`image`/`controller` і діалоги `ui.*` дають помилку «no screen on this device»,
+`ui.notify`/`ui.alert` пишуть у термінал скрипта.
+
+Готова ціль — голий ESP32-S3 devkit N16R8 (16 МБ flash, 8 МБ OPI PSRAM; PSRAM обов'язкова): `pio run -e headless -t upload`.
+SD і роз'єму розширення немає (ext — модуль по ESP-NOW, Lua serial — зі своїми пінами).
+
 ## ПК-симулятор
 
 Windows, Win32 GDI. Обидва профілі: `powershell -File sim/run.ps1 [knob|lilka|both]`.

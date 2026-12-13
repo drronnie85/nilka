@@ -89,7 +89,7 @@ private:
         if (st == wifi::State::Connected && wifi::ssid() == ssid) {
             finish(true, LV_SYMBOL_OK, COLOR_OK, (ui::tr("Connected\n") + wifi::ip()).c_str());
         } else if (st == wifi::State::Disconnected || st == wifi::State::Off) {
-            finish(false, LV_SYMBOL_CLOSE, COLOR_ERR, wifi::toString(wifi::lastError()));
+            finish(false, LV_SYMBOL_CLOSE, COLOR_ERR, ui::tr(wifi::toString(wifi::lastError())));
         } else if (nilka::os::millis() - started > 20000) {
             network::disconnect();
             finish(false, LV_SYMBOL_CLOSE, COLOR_ERR, ui::tr("Timeout"));

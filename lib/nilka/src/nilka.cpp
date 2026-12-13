@@ -48,9 +48,13 @@ bool Display::isRound() const {
 }
 
 void begin(size_t maxTransferBytes) {
+#if NILKA_HAS_DISPLAY
     backlight.begin();
     display.setRotation(uint8_t(prefs::getInt("display", "rot", 0))); // ui::setRotation
     display.begin(maxTransferBytes);
+#else
+    (void)maxTransferBytes;
+#endif
 #if NILKA_HAS_TOUCH
     if (!touch.begin())
         os::log("[nilka] touch: CST816 not responding\n");

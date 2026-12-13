@@ -340,6 +340,16 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Тест UART — data/lua/extuart.lua; консоль модуля `spy` (за замовч. on) друкує UART_WRITE/UART_DATA. Модуль бере канал
   з маяка B хоста (сидів на сусідньому каналі — чув із втратами ~30%).
   Статусбар: віджет Extension (значок USB праворуч перед WiFi; зелений/сірий/синій) лише з `NILKA_STATUSBAR_EXT` (Knob).
+- Яскравість: `ui::brightness/setBrightness(p, save)` (prefs "display"/"bright", 5..100, застосовується з першим кадром замість 100),
+  `brightnessSupported()` = `NILKA_LCD_BL >= 0` (Лілка — ні); Settings -> Display -> Brightness — pickNumber з
+  `NumberSpec::onChange` (перегляд наживо; Back — onChange(початкове)).
+- Headless — плата без `NILKA_HAS_DISPLAY` (і лише це; інші NILKA_HAS_* — як у будь-якої плати; config.h: чого плата
+  не задала — 0). Env `headless` (`boards/headless.h`, голий ESP32-S3 N16R8): build_src_filter виключає apps/, widgets/, dialogs/,
+  ui/appmanager/menuapp/statusbar/notify/wallpaper/splash/icons/screenshot/jpegframe/fonts, lua/display.cpp; заглушки —
+  `src/system/headless.cpp` (ui::lock/post/notify -> лог/screenshot/brightness, Lua display/image/controller — помилка
+  «no screen on this device»); modules.cpp — ui-діалоги й statusbar під `#if NILKA_HAS_DISPLAY` (ui.notify/alert -> термінал).
+  LVGL лишається бібліотекою (lodepng/inflate для pkg). Прошивка 2.1 МБ. Lua controller на headless-платі з кнопками
+  поки не працює (живе в display.cpp). На залізі НЕ перевірено.
 - Документація для людей — `README.md`, `docs/lua-api.md`, `docs/shell.md`, `docs/hardware.md`, `docs/credits.md`,
   `LICENSE` (GPL-3.0-or-later). ПІДТРИМУВАТИ: нова Lua-функція/команда/плата/бібліотека — одразу правити відповідний docs/*.md.
 - Версія: `tools/build_number.py` (pre-script) при справжній збірці (не при індексації IDE) збільшує `tools/build_number.txt`
@@ -400,8 +410,12 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   cmd_proc.cpp (ps top jobs kill killall crontab), cmd_net.cpp (curl ping nslookup nc hostname date); хелпери —
   cmdutil.h (parseOpts, Input). `&` -> `shell::jobs::start` (таск "job" 24 КБ PSRAM, своя Shell, вивід у syslog).
   `procs` (system/procs.*) — таблиця процесів: Lua (`luart::open` реєструє, `close` прибирає, kill -> `ctx->killed`), job, cron, сеанс Terminal ("sh", kill -> `Shell::sig` 2 — закрити) і його команда ("cmd", sig 1 — як ^C; interrupted після setInput бачить sig).
-  `/proc` і `/dev/null` — `fs::addProc(name, gen)` + virtualList/Stat/Open на початку платформних list/stat/open (ESP fmemopen,
-  sim — тимчасовий файл "D"); генератори — `system/procfs.cpp`. `services/cron` — /etc/crontab щохвилини (час має бути
+  Віртуальні файли /proc /sys /dev — `fs::addVirtual(path, VirtualFile{read, write, stream})` (addProc — обгортка) +
+  virtualList/Stat/Open на початку платформних list/stat/open: read -> ESP fmemopen / sim тимчасовий файл "D"; write і
+  stream -> ESP fopencookie / sim `_pipe` + потік. Запис приймається при закритті: `fs::close(FILE*)` повертає результат
+  (sim чекає потік) — оболонка `>` ("sh: write error", $? 1) і Lua io.open (close -> nil, EIO). Наповнення — `system/procfs.cpp`
+  (addSys/addDev: backlight, power_supply, net, sound, vibro, tty/ttyS2/baud, /proc/sys/kernel/hostname; zero random urandom
+  ttyS2). Команди beep vibrate gpio i2cdetect — Lua у rom/bin (gpio/i2cdetect — поверх ext). `head -c`. `services/cron` — /etc/crontab щохвилини (час має бути
   синхронізований), команди через jobs. `net::resolve/ping` (ESP esp_ping, sim IcmpSendEcho + iphlpapi). `sys::tasks(&total)` —
   runTime для top (CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS у ядрі). Lua зі stdin конвеєра — `Context::termEcho = false`.
 - Мова оболонки (`shell/script.cpp`): lex (сегменти між ; && || & ;; і переносами; here-doc — тіла з наступних
@@ -544,17 +558,13 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - УВАГА: pio може перезаписати `.gitignore` (бачили після додавання lib_deps) — перевіряти `git status`.
 
 ## Далі
-Адаптивні компоненти: заголовок, редактор значення (дуга / слайдер), діалог;
-налаштування (яскравість). Переклад UI; Lua — графіка/ввід для ігор.
+Адаптивні компоненти: заголовок, редактор значення (дуга / слайдер), діалог; Lua — графіка/ввід для ігор.
 
-Лінуксове в оболонці (план, 12.2026): 1 і 2 зроблено (мова — `shell/script.cpp`, утиліти — `shell/cmd_more.cpp`), далі:
-3. /sys і /dev: /sys/class/backlight/brightness, батарея, /dev/random, /dev/zero, /dev/ttyS2 (UART);
-   i2cdetect, gpio read/write, beep, vibrate.
+Лінуксове в оболонці (план, 12.2026): 1-3 зроблено (мова — `shell/script.cpp`, утиліти — `shell/cmd_more.cpp`, /sys /dev), далі:
 4. Процеси/мережа: ^Z fg bg, nohup; mosquitto_pub/sub (mqtt вже є), ntpdate, iwlist scan, ip addr;
    `pkg install` — Lua-застосунки з HTTP-індексу.
 5. Кілька telnet-сеансів (2-3), who, wall.
 На потом (запит користувача, 12.2026):
-- Headless-ціль у platformio.ini: прошивка для голого ESP32-S3 без кнопок, дисплея й звуку (оболонка, мережа, Lua, сервіси).
 - Користувачі й групи (бо команди переїжджають у Lua — щоб ніхто не підмінив їхній код): за замовчуванням `nilka` (звичайний)
   і `root` (усі права), група `root` (у ній root). Звичайним — частина папок ro, root — усе rw. Має діяти для сервісів, Lua
   й утиліт. Паролі за замовч. nilka:nilka, root:nilka, зберігати не відкритим текстом (хеш, без надмірної безпеки).
@@ -564,6 +574,22 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (pkg, reset, service), решту — пакетами; (в) збірка без вмісту /rom (прапорець, напр. `-DNILKA_NO_ROM` або
   env-змінна для romfs.py): системні команди тоді лежать у /flash (data/ -> uploadfs), PATH/package.path
   їх і так знаходять (/flash/bin, /flash/lua).
+- Залежності пакетів від заліза (запит 12.2026): поле `requires = { "screen", "wifi", "uart|ext" }` в install.lua
+  ("|" — будь-що). Можливості: screen round touch encoder keys audio buzzer vibro btaudio wifi sd psram uart (serial) ext —
+  одна функція «чи є» (з sys.caps/sys.info/boards). pkg install (і C++ install з zip/GUI) — відмова «needs screen», -f — все
+  одно; build.py переносить requires в index.lua, pkg search позначає непридатні, pkg info — «Requires». Пакетам: tracker
+  {screen, wifi} (UART не обов'язковий), craters, climate, asteroids, cat. Другим кроком — `-- @requires` у маніфесті Lua:
+  лаунчер/робочий стіл ховають те, що не запуститься. Пов'язано з headless-ціллю.
+- QWERTY-клавіатура (запит 12.2026): Cardputer ADV, USB OTG, BLE. Порядок: (1) nilka::input — повні коди клавіш
+  (літери, Enter Esc Tab BS Del стрілки Home/End PgUp/PgDn F1-F12, модифікатори Ctrl/Alt/Shift/Fn), подія Text (UTF-8 з
+  розкладкою en/uk, перемикання), caps().keyboard; стрілки/Enter/Esc -> Next/Prev/Activate/Back; LVGL KEYPAD-indev + текст
+  у фокусне поле; TextInput без екранної клавіатури, коли є фізична; перевірка в sim (клавіатура ПК). (2) Застосунок
+  «Термінал» на екрані: shell::Terminal + текстовий екран з ANSI (кольори, курсор, alt-екран) — lc/nano/less/top на
+  пристрої; Lua controller + keyboard.read(), term.getkey. (3) BLE HID host (NimBLE) — Knob і Лілка без нового заліза.
+  (4) USB host (IDF usb_host + HID boot protocol): у S3 один USB — у host-режимі немає USB-консолі/прошивки; плата має
+  давати 5 В на VBUS (Knob/Лілка, схоже, ні — хаб з живленням / Y-кабель; перевірити схеми). (5) Cardputer як плата:
+  ST7789 240x135, клавіатура ADV — TCA8418 (I2C, переривання, шар Fn), звичайний — матриця через 74HC138.
+  ПЕРЕВІРИТИ: Stamp-S3A, здається, без PSRAM — ОС на неї спирається (LVGL, Lua, кадри, syslog), тоді потрібен легкий режим.
 - Репозиторій застосунків — nilka_pkgs (github drronnie85/nilka_pkgs); GUI apps/packages ще не вміє репозиторії (лише zip)
   і не перевіряє зворотні залежності при видаленні (це робить лише rom/bin/pkg.lua).
 

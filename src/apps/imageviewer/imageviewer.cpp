@@ -86,6 +86,8 @@ void decodeTask(void* arg) {
     } else if (!j->cancel) {
         FitSink sink(j.get());
         j->error = ui::image::decode(d, n, sink);
+        if (!j->error.empty())
+            j->error = ui::tr(j->error.c_str());
     }
     nilka::os::reallocLarge(d, 0);
     j->done = true;

@@ -7,6 +7,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 
 #include <vector>
@@ -303,8 +304,10 @@ int openVirtual(lua_State* L, const char* path, const char* mode, FILE** f) {
 
 int closeVirtualStream(lua_State* L) {
     luaL_Stream* p = static_cast<luaL_Stream*>(luaL_checkudata(L, 1, LUA_FILEHANDLE));
-    const int r = fclose(p->f);
-    return luaL_fileresult(L, r == 0, nullptr);
+    const bool ok = nilka::fs::close(p->f);
+    if (!ok)
+        errno = EIO;
+    return luaL_fileresult(L, ok, nullptr);
 }
 
 // Помістити FILE* у стандартний файловий об'єкт Lua (як io.open)
