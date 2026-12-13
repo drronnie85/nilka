@@ -1,14 +1,16 @@
 -- @name    pkg
 -- @desc    Package manager: install apps from repositories or zip, upgrade, remove
 -- @author  nilka
--- @version 1.1
+-- @version 1.2
 
 -- Команда оболонки (вбудована /rom/bin). Коди виходу: 0 — готово, 1 — помилка, 2 — неправильні аргументи.
 local getopt = require("getopt")
 
 -- Репозиторій — база URL з index.lua (return {packages = {{name, version, title, desc, author, depends, file,
 -- size, sha256}, ...}}); пакет — база .. "/" .. file. Список — /etc/pkg/sources.list (рядок — URL, # — коментар;
--- немає файлу — DEFAULT_SOURCES). Кеш індексів — /var/lib/pkg/lists/.
+-- немає файлу — створюється з DEFAULT_SOURCES). Кеш індексів — /var/lib/pkg/lists/.
+-- Залежності: depends = {"gps", "uart>=1.1"} — ставляться/оновлюються перед пакетом; видалити пакет, від якого
+-- залежать інші, можна лише з -f. Бібліотеки (lib/ архіву) — у pkg.dirs().lib, вона в package.path.
 local DEFAULT_SOURCES = {"https://raw.githubusercontent.com/drronnie85/nilka_pkgs/main"}
 local SOURCES = "/etc/pkg/sources.list"
 local LISTS = "/var/lib/pkg/lists"
@@ -19,8 +21,9 @@ usage: pkg update                 (download repository indexes)
        pkg install [-f] [--nodeps] NAME|FILE.zip...
        pkg upgrade [NAME...]
        pkg sources | pkg source add|rm URL
-       pkg remove NAME...     (app data kept)
-       pkg purge NAME...      (with app data)
+       pkg remove [-f] NAME...     (app data kept)
+       pkg purge [-f] NAME...      (with app data)
+       pkg autoremove         (libraries nothing depends on)
        pkg list
        pkg info NAME|FILE.zip
        pkg files NAME
@@ -51,9 +54,15 @@ local function readFile(p)
     return d
 end
 
+local saveSources
+
 local function sources()
     local text = readFile(SOURCES)
-    if not text then return {table.unpack(DEFAULT_SOURCES)} end
+    if not text then
+        -- перший запуск: файл із типовим репозиторієм — щоб було видно, що й де міняти
+        pcall(saveSources, DEFAULT_SOURCES, true)
+        return {table.unpack(DEFAULT_SOURCES)}
+    end
     local out = {}
     for line in text:gmatch("[^\r\n]+") do
         line = line:match("^%s*(.-)%s*$")
@@ -62,11 +71,15 @@ local function sources()
     return out
 end
 
-local function saveSources(list)
+function saveSources(list, quiet)
     fs.mkdir("/etc/pkg")
     local f = io.open(SOURCES, "w")
-    if not f then die("can't write " .. SOURCES) end
-    f:write("# nilka package repositories: one base URL per line (index.lua is fetched from it)\n")
+    if not f then
+        if quiet then return end
+        die("can't write " .. SOURCES)
+    end
+    f:write("# nilka package repositories: one base URL per line (BASE/index.lua, packages BASE/FILE)\n")
+    f:write("# edit by hand or: pkg source add|rm URL; then pkg update\n")
     for _i, u in ipairs(list) do f:write(u, "\n") end
     f:close()
 end
@@ -158,7 +171,7 @@ local function download(p)
         os.remove(dst)
         return nil, p.name .. ": size mismatch"
     end
-    if p.sha256 and crypto and crypto.sha256 then
+    if p.sha256 then
         local data = readFile(dst)
         if not data or crypto.sha256(data):lower() ~= p.sha256:lower() then
             os.remove(dst)
@@ -168,8 +181,29 @@ local function download(p)
     return dst
 end
 
--- Встановити з репозиторію разом із залежностями (глибина — від циклів)
-local function installNamed(name, avail, opts, seen)
+-- "uart>=1.1" -> "uart", ">=", "1.1"
+local function parseDep(d)
+    d = tostring(d)
+    local n = d:match("^%s*([%w_%-]+)")
+    if not n then return nil end
+    local op, v = d:sub(#d:match("^%s*") + #n + 1):match("^%s*([<>=]+)%s*(%S+)")
+    return n, op, v
+end
+
+local function satisfies(ver, op, v)
+    if not op then return true end
+    local c = pkg.compare(ver, v)
+    if op == ">=" then return c >= 0 elseif op == ">" then return c > 0
+    elseif op == "<=" then return c <= 0 elseif op == "<" then return c < 0 end
+    return c == 0
+end
+
+local function depsOf(t)
+    return type(t) == "table" and type(t.depends) == "table" and t.depends or {}
+end
+
+-- Встановити з репозиторію разом із залежностями (seen — від циклів)
+local function installNamed(name, avail, opts, seen, depth)
     seen = seen or {}
     if seen[name] then return true end
     seen[name] = true
@@ -177,15 +211,24 @@ local function installNamed(name, avail, opts, seen)
     if not p then return nil, name .. ": not found in repositories (pkg update?)" end
     local cur = pkg.info(name)
     if cur and not opts.force and pkg.compare(p.version, cur.version) <= 0 then
-        print(name .. " " .. cur.version .. " is already installed")
+        if not depth then print(name .. " " .. cur.version .. " is already installed") end
         return true
     end
     if not opts.nodeps then
-        for _i, d in ipairs(type(p.depends) == "table" and p.depends or {}) do
-            local dn = tostring(d):match("^[%w%-_%.]+")
-            if dn and not pkg.info(dn) then
-                local ok, err = installNamed(dn, avail, opts, seen)
-                if not ok then return nil, err end
+        for _i, d in ipairs(depsOf(p)) do
+            local dn, op, v = parseDep(d)
+            if dn then
+                local have = pkg.info(dn)
+                if not have or not satisfies(have.version, op, v) then
+                    local ap = avail[dn]
+                    if not ap then return nil, name .. ": needs " .. tostring(d) .. ", not in repositories" end
+                    if not satisfies(ap.version, op, v) then
+                        return nil, name .. ": needs " .. tostring(d) .. ", repositories have " .. ap.version
+                    end
+                    print((have and "Upgrading " or "Installing ") .. dn .. " (needed by " .. name .. ")")
+                    local ok, err = installNamed(dn, avail, {}, seen, (depth or 0) + 1)
+                    if not ok then return nil, err end
+                end
             end
         end
     end
@@ -206,6 +249,13 @@ local function printInfo(i)
     if i.app_dir then print("   Dir:     " .. i.app_dir) end
     if i.main then print("   Main:    " .. i.main) end
     if #i.depends > 0 then print("   Depends: " .. table.concat(i.depends, " ")) end
+    local need = {}
+    for _i, o in ipairs(pkg.list()) do
+        for _j, d in ipairs(depsOf(o)) do
+            if parseDep(d) == i.name then need[#need + 1] = o.name end
+        end
+    end
+    if #need > 0 then print("   Needed by: " .. table.concat(need, " ")) end
     if i.source then print("   Source:  " .. i.source) end
 end
 
@@ -324,17 +374,59 @@ elseif cmd == "sources" or cmd == "source" then
     end
 
 elseif cmd == "remove" or cmd == "rm" or cmd == "purge" then
-    local _o, names = getopt(rest, {usage = "pkg " .. cmd .. " NAME...", min = 1})
-    local failed = false
+    local o, names = getopt(rest, {usage = "pkg " .. cmd .. " [-f] NAME...", min = 1,
+        {"f", "force", "remove even if other packages depend on it"}})
+    local failed, removedAny = false, false
+    local removing = {}
+    for _i, n in ipairs(names) do removing[n] = true end
     for _i, n in ipairs(names) do
-        local ok, err = pkg.remove(n, cmd == "purge")
+        local need = {}
+        for _j, other in ipairs(pkg.list()) do
+            if not removing[other.name] then
+                for _k, d in ipairs(depsOf(other)) do
+                    if parseDep(d) == n then need[#need + 1] = other.name end
+                end
+            end
+        end
+        local ok, err
+        if #need > 0 and not o.force then
+            ok, err = nil, n .. ": needed by " .. table.concat(need, ", ") .. " (-f to remove anyway)"
+        else
+            ok, err = pkg.remove(n, cmd == "purge")
+            removedAny = removedAny or ok
+        end
         if not ok then
             io.stderr:write("pkg: ", err, "\n")
             failed = true
         end
     end
-    if cmd ~= "purge" then print("(app data kept; pkg purge NAME — delete it too)") end
+    if cmd ~= "purge" and removedAny then print("(app data kept; pkg purge NAME — delete it too)") end
     if failed then os.exit(1) end
+
+elseif cmd == "autoremove" then
+    getopt(rest, {usage = "pkg autoremove", max = 0})
+    -- бібліотеки (без застосунку й команд), від яких ніхто не залежить; по колу — ланцюжки gps -> uart
+    local n = 0
+    repeat
+        local list, needed, removed = pkg.list(), {}, false
+        for _i, p in ipairs(list) do
+            for _j, d in ipairs(depsOf(p)) do needed[parseDep(d) or ""] = true end
+        end
+        local lib = pkg.dirs().lib .. "/"
+        for _i, p in ipairs(list) do
+            if not needed[p.name] and not p.app_dir then
+                local onlyLib = true
+                for _j, r in ipairs(pkg.files(p.name)) do
+                    if r:sub(1, 1) == "f" and r:sub(3, 2 + #lib) ~= lib then onlyLib = false end
+                    if r:sub(1, 1) == "s" then onlyLib = false end
+                end
+                if onlyLib and pkg.remove(p.name, false) then
+                    n, removed = n + 1, true
+                end
+            end
+        end
+    until not removed
+    if n == 0 then print("nothing to remove") end
 
 elseif cmd == "info" or cmd == "show" then
     local _o, a = getopt(rest, {usage = "pkg info NAME|FILE.zip", min = 1, max = 1})

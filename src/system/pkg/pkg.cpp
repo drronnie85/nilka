@@ -30,9 +30,6 @@ struct ServiceDef {
 // Поля install.lua (те, що бачить менеджер без виконання хуків)
 struct Meta : Info {
     std::vector<std::string> desktop;
-    // Старі шляхи головного скрипта (до пакета, напр. /flash/lua/climate/climate.lua): при першому встановленні
-    // їхня папка даних (appdata: config, state) переноситься до нового застосунку
-    std::vector<std::string> migrate;
     std::vector<ServiceDef> services;
     bool hasInstall = false, hasUpgrade = false;
 };
@@ -214,7 +211,6 @@ int extractMeta(lua_State* L) {
     }
     strList(L, "depends", m->depends);
     strList(L, "desktop", m->desktop);
-    strList(L, "migrate", m->migrate);
     m->hasInstall = rawFunc(L, "install");
     m->hasUpgrade = rawFunc(L, "upgrade");
     m->hasRemoveHook = rawFunc(L, "remove");
@@ -696,6 +692,11 @@ void pushPkgTable(lua_State* L, Installer* in) {
         lua_pushlstring(L, b.data(), b.size());
     }
     lua_setfield(L, -2, "bin_dir");
+    {
+        const std::string b = libDir();
+        lua_pushlstring(L, b.data(), b.size());
+    }
+    lua_setfield(L, -2, "lib_dir");
     if (!in->old.empty()) {
         lua_pushstring(L, in->old.c_str());
         lua_setfield(L, -2, "old_version");
@@ -809,6 +810,10 @@ std::string binDir() {
     return fs::mounted(fs::HOME) ? std::string(fs::HOME) + "/bin" : std::string(fs::FLASH) + "/bin";
 }
 
+std::string libDir() {
+    return fs::mounted(fs::HOME) ? std::string(fs::HOME) + "/lib" : std::string(fs::FLASH) + "/lib";
+}
+
 int compareVersions(const std::string& a, const std::string& b) {
     size_t i = 0, j = 0;
     while (i < a.size() || j < b.size()) {
@@ -893,34 +898,6 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
     mkdirs(in.appDir);
     in.record("a " + in.appDir);
 
-    // Дані застосунку зі старого місця (лише нове встановлення; нова папка ще не існує)
-    if (!upgrade && !m.main.empty()) {
-        const std::string to = luart::appDir(absIn(in.appDir, m.main), false);
-        for (const std::string& old : m.migrate) {
-            const std::string from = luart::appDir(old, false);
-            fs::Entry e, e2;
-            if (from.empty() || to.empty() || from == to || !fs::stat(from, e) || !e.dir || fs::stat(to, e2))
-                continue;
-            mkdirs(fs::parent(to));
-            if (fs::rename(from, to))
-                in.say("data moved from " + from);
-        }
-        // Старі ярлики на робочому столі (на скрипт, якого вже немає) — прибрати; пакет додасть свій
-        std::vector<fs::Entry> links;
-        const std::string desk = fs::join(fs::HOME, "desktop");
-        if (fs::list(desk, links))
-            for (const fs::Entry& l : links) {
-                const std::string lp = fs::join(desk, l.name);
-                if (l.dir || !fs::isLink(lp))
-                    continue;
-                const std::string t = fs::readLink(lp);
-                for (const std::string& old : m.migrate)
-                    if (t == old) {
-                        fs::remove(lp);
-                        break;
-                    }
-            }
-    }
 
     bool ok = true;
     bool hadHook = false;
@@ -938,6 +915,11 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
                 return e.name.rfind("bin/", 0) == 0;
             }))
             ok = in.copy("bin", binDir());
+        // lib/ -> спільні Lua-бібліотеки (require з будь-якого скрипта): /home/lib, без картки /flash/lib
+        if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
+                return e.name.rfind("lib/", 0) == 0;
+            }))
+            ok = in.copy("lib", libDir());
         for (size_t i = 0; ok && i < m.desktop.size(); i++)
             ok = in.desktop(m.desktop[i], "");
         for (size_t i = 0; ok && i < m.services.size(); i++)

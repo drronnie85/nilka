@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <map>
 #include <string>
 #include <vector>
@@ -29,6 +30,9 @@ struct Context {
     // (консоль на екрані: io.read — діалог). Ставити до open().
     std::function<int(int timeoutMs)> readByte;
     bool termEcho = true; // повторювати введене (false — stdin з конвеєра)
+    // stdin з конвеєра / < як є (дані й позиція; readByte читає з тієї самої позиції): io.read("a") віддає байти без змін
+    std::shared_ptr<std::pair<std::string, size_t>> pipeIn;
+    bool outTty = false; // stdout — термінал (не конвеєр і не файл): term.isatty(1)
     uint32_t lastYield = 0;
     std::atomic<bool> hookOff{false}; // не взводити хук (збереження state наприкінці)
     // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted

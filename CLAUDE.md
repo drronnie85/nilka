@@ -124,7 +124,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   бо файловий I/O там під цим макросом). `src/system/lua/runtime.*` — `luart::open(Context{out, aborted, cwd})`, хук
   одноразовий: таск "lua watch" (2 КБ PSRAM, prio 5) раз на 100 мс взводить його всім станам (yield 1 мс + переривання;
   постійний хук LUA_MASKCOUNT робив Lua 5.4 вдвічі повільнішою), print/io.write -> `shell::Output`, os.exit, шляхи пристрою
-  в io.open/io.lines/dofile/loadfile/os.remove/os.rename, package.path = cwd, /flash/lua, /sd/lua.
+  в io.open/io.lines/dofile/loadfile/os.remove/os.rename (io.open/io.lines — і віртуальні /proc, /dev/null: fs::virtualOpen -> luaL_Stream), package.path = cwd, /flash/lua, /sd/lua.
   `modules.cpp`: sys (millis sleep log version board info reboot; `sys.log(...)` — у Serial), fs (list exists isdir size mkdir remove rename path cwd),
   wifi (state ip ssid rssi), ui (alert/menu/input — блокують скрипт; відкривають App, чекають `App::setOnClose`).
   `display.cpp`: полотно — перший виклик display.* відкриває CanvasApp; два буфери кадру в PSRAM (`os::allocFrame`,
@@ -358,7 +358,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Bind-монтування (`fs::bind/unbind/mounts/roots/isMountPoint/readOnly`, filesystem.cpp): будь-яка папка/файл з /flash чи /sd ->
   будь-який шлях, опційно ro (fs::open з w/a/+, remove, mkdir, rename відмовляють; Lua io.open — ні, бо native()). Таблиця —
   `/etc/fstab` ("SRC DST none bind[,ro]"); `/etc` — вбудований bind на `/sd/etc` (без картки `/flash/etc`, таблиця перечитується
-  при зміні стану SD); старий `/flash/etc/fstab` — запасне читання. `real()` — найглибша ціль; `list()` додає цілі, що лежать у
+  при зміні стану SD). `real()` — найглибша ціль; `list()` додає цілі, що лежать у
   папці (`addMountPoints`); корені (`fs::roots()`: home, sd, flash, потім цілі в корені — etc, mnt...) — у shell ls, Files, pickFile,
   FTP. `/home` (`fs::HOME`) є завжди (за замовч. `/sd/home`), `setHome` = bind. Shell `mount [-r|-o bind,ro] SRC DST`, `umount DST`.
 - `/tmp` (`fs::TMP`) — вбудований bind, як /etc: `/sd/tmp` (без картки `/flash/tmp`); кожен том очищується при першому
@@ -366,8 +366,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Маніфест Lua (`system/lua/manifest.*`, без Lua): коментарі `-- @name/@desc/@author/@version/@icon/@config` на початку
   скрипта; `@config KEY TYPE "Назва" default= help= options= min= max= step= unit= maxlen=` (text password bool select
   number color). Значення — `luart::dataPath(script, ".config")` = /home/appdata/<шлях без розширення>/config (key=value; state —
-  `.../state`; `luart::appDir` — застосунок-папка "x/x.lua" -> ".../x"; без /home — /flash/appdata; `data/` — `fs.data_dir()`;
-  `migrateAppData()` у startOs переносить старі /home/state/**), у Lua — глобальна `config` (`setConfig` у runFile), `ui.config()` -> `apps/luaconfig` (LuaConfigApp: поля,
+  `.../state`; `luart::appDir` — застосунок-папка "x/x.lua" -> ".../x"; без /home — /flash/appdata; `data/` — `fs.data_dir()`),
+  у Lua — глобальна `config` (`setConfig` у runFile), `ui.config()` -> `apps/luaconfig` (LuaConfigApp: поля,
   довгий тап — help, «Скинути»; `iconFor`, `aboutRows`). Діалог числа — `system/dialogs/numberinput.*` (`ui::pickNumber`).
   Іконка: `Menu::add(icon)` — символ або шлях картинки (починається з '/'): `system/icons.*` `ui::iconImage(path, size)` —
   зменшена під висоту шрифту пункту ARGB8888, кеш (ключ — шлях+розмір+розмір файлу); сусіди каруселі — image_opa.
@@ -412,7 +412,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   екранується для split; `$((...))` — `Arith`; `"$@"`. `split(line, &wild)` позначає слова з масками поза лапками ->
   `globArgs` після перенаправлень. `read` у циклі — `Shell::readInputLine` (курсор по `in`). break/continue/return —
   лічильники в Shell, `stopping()`. Утиліти `shell/cmd_more.cpp` (MORE_COMMANDS): sed, awk (свій інтерпретатор: лексер
-  з regex/ділення за попереднім токеном, дерево AExpr/AStmt), less, edit/nano (alt-екран, розмір через ESC[6n), diff
+  з regex/ділення за попереднім токеном, дерево AExpr/AStmt), less, diff
   (LCS після спільних префікса/суфікса, межа 4М клітинок), md5sum/sha256sum/cksum/base64, du, stat, ln -s (.link), watch,
   time, yes, rev, printf. Regex — `reFind/reMatch` з cmd_text.cpp (без груп).
 - Пакет `lc` (bin/lc.lua -> /home/bin, команда `lc [DIR [DIR2]]`, ліва панель — cwd) — Lua Commander: двопанельний mc на term/fs/io (копія/перенос
@@ -426,7 +426,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   enabled/setEnabled/status) і Lua-сервісів (`/etc/services.d/NAME`: exec, enabled, restart no|on-failure|always, desc).
   Lua-сервіс — таск "svc" 24 КБ PSRAM, перезапуски в тому самому таску (пауза 5..60 с); `Context::service/stopRequested/setStatus`;
   м'яка зупинка: stopRequested -> service.stopping(), luart::sleep прокидається, цикл прелюдії виходить, service.on_stop();
-  сторож "svc stop" через 5 с ставить kill (aborted). Лог — "[NAME] ...". `/home/autorun` переноситься в begin().
+  сторож "svc stop" через 5 с ставить kill (aborted). Лог — "[NAME] ...".
   Shell `service` (Lua `rom/bin/service.lua`): list, NAME status|start|stop|restart|enable|disable|log|restart-policy, add, remove, reload.
   Lua `service.*` — openService у modules.cpp. UI: `apps/services` (Settings -> Сервіси; ServiceApp — сторінка сервісу).
   Демо — `data/lua/heartbeat.lua`.
@@ -441,8 +441,15 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `sys::mountRom()` (src/system/romfs.cpp, після nilka::begin) -> `fs::setRom`; ESP: окремий VFS НЕ можна (CONFIG_VFS_MAX_COUNT 8,
   дев'ятий — abort у esp_vfs_lwip_sockets_register, цикл перезапусків), тож real("/rom/x") = "/flash/.rom/x" і проксі /flash
   віддає з rodata (fd 96..111); sim — папка `rom/` з кореня (hostPath).
-  `rom/bin` — у кінці PATH (системні Lua-команди: reset, lc, pkg, service, wget — C++-версії видалено), `rom/lua` —
-  у кінці package.path (getopt). Команда з PATH — `lua --shell-cwd FILE` (вставляє runSimple): cwd = папка оболонки, не скрипта.
+  `rom/bin` — у кінці PATH (системні Lua-команди: reset pkg service wget curl ping nslookup/host nc hostname wifi ifconfig ext
+  top crontab prefs screenshot lscpu lshw neofetch less/more md5sum sha256sum cksum base64 hexdump — C++-версії
+  видалено, cmd_ext.cpp теж; `help` дописує програми з PATH), `rom/lua` — у кінці package.path (getopt, termui).
+  На C++ лишились: вбудовані оболонки, файлові/текстові утиліти (ls cp cat grep sort sed awk diff find xargs test...), ps kill
+  jobs free df uptime reboot mount mkfs usbdrive dmesg date uname lua sh.
+  API для них: sys.heap/tasks/inputs/audio, sys.info (+os version compiler lvgl reset_reason width height round sd),
+  wifi.enabled/set_enabled/scan/connect/disconnect/forget/hostname/set_hostname/mac, net.resolve/ping, ext.status/set_enabled/
+  set_source/pair/pair_stop/forget, term.isatty/stdin; `Context::pipeIn` — stdin конвеєра як є (`io.read("a")` без
+  перекодування \n -> \r), `Context::outTty` — stdout на термінал. Команда з PATH — `lua --shell-cwd FILE` (вставляє runSimple): cwd = папка оболонки, не скрипта.
   Lua-команди: `io.stdout/io.stderr` (Context::err = sh.err()), `os.execute`/`io.popen` (`lua/procio.cpp`, `Shell::runChild` —
   нова Shell з копією cwd/env; popen "r" виконує одразу, "w" — при close), `$?` — exitCode / помилка 1 / інакше 0.
   Скидання — Lua `rom/bin/reset.lua` (команда `reset`, -k -y -r -n, getopt): наші простори prefs (не з '.', не phy/misc;
@@ -497,14 +504,20 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Shell `pkg` — Lua `rom/bin/pkg.lua`, Lua `pkg.*`/`desktop.*` (`lua/pkglua.cpp`, C++-об'єкти в userdata з __gc — `box<T>`),
   GUI `apps/packages` (Settings -> Пакети; дії в таску "pkg" 24 КБ PSRAM; Files: тап на .zip -> askInstall).
   Збирання — `tools/mkpkg.py DIR` (NAME-VERSION.zip), приклад `packages/hello`.
-  bin/ архіву -> `pkg::binDir()` (/home/bin, без SD /flash/bin; у хуках pkg.bin_dir). Поле `migrate = {старий шлях скрипта}` —
-  при новому встановленні appdata старого шляху переноситься (rename), ярлики на нього прибираються.
+  bin/ архіву -> `pkg::binDir()` (/home/bin, без SD /flash/bin; у хуках pkg.bin_dir). 
   Репозиторії (rom/bin/pkg.lua): /etc/pkg/sources.list (немає — https://raw.githubusercontent.com/drronnie85/nilka_pkgs/main),
   BASE/index.lua (лише дані, load з порожнім env; {packages = {{name, version, title, desc, author, depends, file, size, sha256}}}),
   кеш /var/lib/pkg/lists; update/search/install NAME (залежності, sha256 через crypto.sha256, /tmp)/upgrade/sources, source add|rm.
   Репозиторій — ../nilka_pkgs (github drronnie85/nilka_pkgs): packages/NAME/{install.lua, app/|bin/}, `python tools/build.py`
   -> відтворювані pkgs/*.zip + index.lua (фіксовані дати; LF через .gitattributes). Там: asteroids cat climate craters lc tracker
-  (прибрані з data/ і /rom).
+  (прибрані з data/ і /rom). Бібліотеки: `lib/` архіву -> `pkg::libDir()` (/home/lib, без SD /flash/lib; у package.path
+  після cwd, Lua `pkg.dirs()`). Користувач навів tracker -> gps -> uart лише як ПРИКЛАД ієрархії — такі пакети
+  не створювати (створив і прибрав; tracker 1.4 знову з власним libs/gps.lua). pkg.lua: залежності з версіями (ставить/оновлює ланцюжок), remove без -f
+  відмовляє, якщо потрібен іншим, autoremove, info «Needed by»; sources.list створюється з типовим URL при першому запуску.
+  Історія термінала — `Shell::historyFile()` ($HISTFILE / $HOME/.sh_history), Terminal::loadHistory після profile,
+  appendHistory на кожну команду; shell `history`. os.execute без захоплення/stdin віддає дочірній Shell термінал
+  батька (`runChild(..., tty)` — setInput поверх Context::readByte): lc F4 -> nano. nano — пакет `nano` у nilka_pkgs
+  (bin/, бере termui з /rom/lua), у /rom його немає.
 
 ## Статус
 - Knob: дисплей, тач, енкодер (1 клац = 1 крок) перевірені на залізі. Жести — не перевірені.
@@ -523,6 +536,11 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Lua: збирається (sim + обидва ESP), не перевірено.
 - УВАГА: НЕ перезаписувати файли через PowerShell Get-Content/Set-Content (UTF-8 без BOM читається як cp1252 —
   кракозябри). Правки — Edit або python з encoding=utf-8.
+- Симулятор: MSVC розкручує longjmp помилок Lua через кадри з C++-об'єктами (навіть у вкладеному блоці до lua_call) — псує
+  купу (так падав os.exit у dofile). У функціях, що кличуть lua_call/lua_error, C++-об'єкти — в окремій noinline-функції
+  (`replacePath` у runtime.cpp). На ESP (GCC) longjmp деструктори не кличе. Діагностика sim: падіння друкує стек (PDB, /Zi);
+  `NILKA_TRACE_EXIT=1` — винятки/exit зі стеком, `NILKA_HEAPCHECK=1` — HeapValidate на кожне виділення Lua (і CRT-перевірка в Debug).
+  Тести симулятора telnet-ом: перед запуском переконатися, що старого nilka_sim нема (інакше два на порту 23 — «обриви»).
 - УВАГА: pio може перезаписати `.gitignore` (бачили після додавання lib_deps) — перевіряти `git status`.
 
 ## Далі
@@ -546,5 +564,6 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (pkg, reset, service), решту — пакетами; (в) збірка без вмісту /rom (прапорець, напр. `-DNILKA_NO_ROM` або
   env-змінна для romfs.py): системні команди тоді лежать у /flash (data/ -> uploadfs), PATH/package.path
   їх і так знаходять (/flash/bin, /flash/lua).
-- Репозиторій застосунків — nilka_pkgs (github drronnie85/nilka_pkgs); GUI apps/packages ще не вміє репозиторії (лише zip).
+- Репозиторій застосунків — nilka_pkgs (github drronnie85/nilka_pkgs); GUI apps/packages ще не вміє репозиторії (лише zip)
+  і не перевіряє зворотні залежності при видаленні (це робить лише rom/bin/pkg.lua).
 

@@ -16,7 +16,9 @@ namespace shell {
 
 namespace {
 constexpr size_t MAX_LINE = 256;
-constexpr size_t HISTORY = 32;
+constexpr size_t HISTORY = 64; // у пам'яті (↑↓)
+constexpr size_t HISTFILE_KEEP = 300; // у файлі після обрізання
+constexpr size_t HISTFILE_MAX = 600; // довший — обрізати при вході
 constexpr int MAX_LOGIN_TRIES = 3;
 } // namespace
 
@@ -34,8 +36,10 @@ void Terminal::start() {
     pid = procs::add("sh", "-sh (" + name + ")", [s = sh.sig] { s->fetch_or(2); });
     sh.banner();
     login = password && !password().empty();
-    if (!login)
+    if (!login) {
         sh.profile();
+        loadHistory();
+    }
     promptNow();
 }
 
@@ -455,6 +459,7 @@ void Terminal::submit() {
             login = false;
             nilka::os::log("[%s] logged in\n", name.c_str());
             sh.profile();
+            loadHistory();
         } else if (++tries >= MAX_LOGIN_TRIES) {
             out.print("Login incorrect\n");
             nilka::os::log("[%s] wrong password\n", name.c_str());
@@ -471,6 +476,7 @@ void Terminal::submit() {
         history.push_back(l);
         if (history.size() > HISTORY)
             history.pop_front();
+        appendHistory(l);
     }
     sh.resetInput();
     const int cmdPid = procs::add("cmd", l.size() > 60 ? l.substr(0, 57) + "..." : l, [s = sh.sig] { s->fetch_or(1); }, pid);
@@ -482,6 +488,68 @@ void Terminal::submit() {
         return;
     }
     promptNow();
+}
+
+void Terminal::loadHistory() {
+    const std::string f = sh.historyFile();
+    if (f.empty())
+        return;
+    FILE* fp = nilka::fs::open(f, "r");
+    if (!fp)
+        return;
+    std::deque<std::string> last;
+    size_t total = 0;
+    char buf[MAX_LINE + 4];
+    while (fgets(buf, sizeof(buf), fp)) {
+        size_t n = strlen(buf);
+        while (n && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
+            buf[--n] = 0;
+        if (!n)
+            continue;
+        total++;
+        if (last.empty() || last.back() != buf) {
+            last.emplace_back(buf);
+            if (last.size() > HISTORY)
+                last.pop_front();
+        }
+    }
+    fclose(fp);
+    history = std::move(last);
+    if (total <= HISTFILE_MAX)
+        return;
+    // Обрізати: лишити останні HISTFILE_KEEP рядків (потоково, без копії файлу в пам'яті)
+    FILE* in = nilka::fs::open(f, "r");
+    const std::string tmp = f + ".tmp";
+    FILE* out = in ? nilka::fs::open(tmp, "w") : nullptr;
+    if (out) {
+        size_t i = 0;
+        while (fgets(buf, sizeof(buf), in)) {
+            const size_t n = strlen(buf);
+            if (n == 0 || buf[0] == '\n' || buf[0] == '\r')
+                continue;
+            if (i++ >= total - HISTFILE_KEEP)
+                fputs(buf, out);
+        }
+        fclose(out);
+    }
+    if (in)
+        fclose(in);
+    if (out && nilka::fs::remove(f))
+        nilka::fs::rename(tmp, f);
+}
+
+void Terminal::appendHistory(const std::string& l) {
+    // REPL Lua — не команди оболонки; рядок із пробілу на початку — не зберігати (як HISTCONTROL=ignorespace)
+    if (sh.mode || l[0] == ' ')
+        return;
+    const std::string f = sh.historyFile();
+    if (f.empty())
+        return;
+    if (FILE* fp = nilka::fs::open(f, "a")) {
+        fputs(l.c_str(), fp);
+        fputc('\n', fp);
+        fclose(fp);
+    }
 }
 
 void Terminal::historyStep(int dir) {

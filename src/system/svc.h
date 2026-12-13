@@ -9,7 +9,6 @@
 // Зупинка Lua-сервісу м'яка: service.stopping() стає true, sys.sleep прокидається, цикл nilka.update завершується,
 // викликається service.on_stop(); не завершився за 5 с — переривання (state однаково зберігається).
 // print і помилки — у системний лог з префіксом "[NAME] " (service NAME log, dmesg).
-// Колишній автозапуск (/home/autorun: *.lua і *.link) при старті переноситься сюди.
 #include <stdint.h>
 
 #include <string>
@@ -42,7 +41,7 @@ struct Info {
     }
 };
 
-void begin(); // перенести /home/autorun, прочитати DIR, запустити ввімкнені Lua-сервіси
+void begin(); // прочитати DIR, запустити ввімкнені Lua-сервіси
 void reload(); // перечитати DIR (нові/прибрані файли; запущені не зупиняються)
 
 std::vector<Info> list(); // вбудовані, потім Lua за іменем

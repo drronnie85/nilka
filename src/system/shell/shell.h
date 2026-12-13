@@ -124,11 +124,14 @@ public:
     // Файл команди за PATH: NAME, NAME.sh, NAME.lua у кожній папці; з '/' — сам шлях. "" — немає
     std::string which(const std::string& name) const;
     void profile(); // /etc/profile, $HOME/.profile (source), якщо є
+    // Файл історії команд: $HISTFILE, інакше $HOME/.sh_history; HISTFILE= (порожній) — не зберігати -> ""
+    std::string historyFile() const;
     // Команда в новій оболонці (як sh -c; Lua os.execute / io.popen): cwd і env — копії (env порожній — типовий),
     // out — stdout (nullptr — у term), term — помилки, input — stdin (nullptr — немає). -> $?
     static int runChild(const std::string& cmd, Output& term, Output* out, const std::string* input,
                         const std::string& cwd, const std::map<std::string, std::string>& env,
-                        std::function<bool()> interrupted);
+                        std::function<bool()> interrupted, std::function<int(int)> tty = nullptr);
+    // tty — readByte батька (os.execute з термінала): дочірня програма інтерактивна (nano з lc)
 
 private:
     friend struct Exec;

@@ -51,7 +51,6 @@ void startOs() {
     web::begin();
     serialconsole::begin();
 
-    luart::migrateAppData(); // /home/state -> /home/appdata (до першого Lua-скрипта: шпалер, автозапуску)
     ui::loadLanguage();
     ui::Lock l;
     ui::AppManager::start(new LauncherApp());

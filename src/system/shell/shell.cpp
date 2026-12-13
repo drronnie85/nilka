@@ -211,6 +211,14 @@ void Shell::profile() {
             runScript(p, {p}, false);
 }
 
+std::string Shell::historyFile() const {
+    const auto it = env.find("HISTFILE");
+    if (it != env.end())
+        return it->second;
+    const std::string home = getenv("HOME");
+    return home.empty() ? std::string() : home + "/.sh_history";
+}
+
 std::string Shell::prompt() const {
     if (mode)
         return modePrompt;
@@ -343,7 +351,7 @@ void Shell::cancelPending() {
 
 int Shell::runChild(const std::string& cmd, Output& term, Output* out, const std::string* input,
                     const std::string& cwd, const std::map<std::string, std::string>& env,
-                    std::function<bool()> interrupted) {
+                    std::function<bool()> interrupted, std::function<int(int)> tty) {
     Shell sh(term);
     sh.cwd = cwd.empty() ? "/" : cwd;
     if (!env.empty())
@@ -354,6 +362,26 @@ int Shell::runChild(const std::string& cmd, Output& term, Output* out, const std
         sh.piped = true;
     }
     sh.in = input;
+    if (tty && !input) {
+        // Байти від термінала батька: ^C батька (-2) — ^C дитини; перервали батька — розрив
+        std::function<bool()> stop = sh.interrupted;
+        sh.setInput([tty, stop](uint8_t* b, size_t n) -> int {
+            if (stop && stop())
+                return -1;
+            int got = 0;
+            while (size_t(got) < n) {
+                const int c = tty(0);
+                if (c == -2) {
+                    b[got++] = 0x03;
+                    break;
+                }
+                if (c < 0)
+                    break;
+                b[got++] = uint8_t(c);
+            }
+            return got;
+        });
+    }
     sh.runProgram(cmd);
     return sh.status;
 }

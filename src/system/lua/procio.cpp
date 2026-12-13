@@ -60,8 +60,12 @@ int l_exec(lua_State* L) {
         NullOut none;
         shell::Output* term = errOut(c) ? errOut(c) : &none;
         shell::Output* out = capture ? &so : c->out ? c->out : &none;
+        // Не захоплюємо й без stdin — дочірня програма отримує термінал (nano, less з lc)
+        std::function<int(int)> tty;
+        if (!capture && !inS && !c->pipeIn)
+            tty = c->readByte;
         code = shell::Shell::runChild(std::string(cmd, cn), *term, out, inS ? &input : nullptr, c->cwd, c->env,
-                                      c->aborted);
+                                      c->aborted, tty);
         if (capture)
             lua_pushlstring(L, so.data.data(), so.data.size());
         else

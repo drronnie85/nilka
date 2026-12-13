@@ -242,6 +242,13 @@ int readOne(lua_State* L, int arg) {
     const char* f = luaL_optstring(L, arg, "l");
     if (*f == '*')
         f++;
+    if (*f == 'a' && context(L)->pipeIn) { // конвеєр: байти як є (без перекодування рядків)
+        auto& p = *context(L)->pipeIn;
+        const size_t from = p.second < p.first.size() ? p.second : p.first.size();
+        lua_pushlstring(L, p.first.data() + from, p.first.size() - from);
+        p.second = p.first.size();
+        return 1;
+    }
     if (*f == 'a') {
         std::string all;
         while (readLine(L, line))
@@ -321,6 +328,21 @@ int t_readline(lua_State* L) {
     if (!readLine(L, line))
         return 0;
     lua_pushlstring(L, line.data(), line.size());
+    return 1;
+}
+
+// term.isatty([fd = 1]) -> bool: 0 — ввід з термінала (не конвеєр), 1 — вивід на термінал
+int t_isatty(lua_State* L) {
+    const int fd = int(luaL_optinteger(L, 1, 1));
+    Context* c = context(L);
+    lua_pushboolean(L, fd == 0 ? (bool(c->readByte) && !c->pipeIn) : c->outTty);
+    return 1;
+}
+
+// term.stdin() -> "tty" (термінал), "pipe" (конвеєр / <), "none" (немає вводу: фонова команда, консоль на екрані)
+int t_stdin(lua_State* L) {
+    Context* c = context(L);
+    lua_pushstring(L, c->pipeIn ? "pipe" : c->readByte ? "tty" : "none");
     return 1;
 }
 
@@ -498,7 +520,7 @@ void openTerm(lua_State* L) {
     static const luaL_Reg fns[] = {{"getkey", t_getkey}, {"readline", t_readline}, {"write", t_write}, {"size", t_size},
                                    {"clear", t_clear}, {"clear_line", t_clear_line}, {"move", t_move},
                                    {"cursor", t_cursor}, {"alt_screen", t_alt}, {"color", t_color}, {"style", t_style},
-                                   {"reset", t_reset}, {nullptr, nullptr}};
+                                   {"reset", t_reset}, {"isatty", t_isatty}, {"stdin", t_stdin}, {nullptr, nullptr}};
     luaL_newlib(L, fns);
     lua_pushboolean(L, interactive(L));
     lua_setfield(L, -2, "available");

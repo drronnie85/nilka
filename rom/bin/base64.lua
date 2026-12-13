@@ -1,0 +1,44 @@
+-- @name    base64
+-- @desc    Base64 encode or decode
+-- @author  nilka
+-- @version 1.0
+
+-- Команда оболонки (вбудована /rom/bin): base64 [-d] [FILE]
+local getopt = require("getopt")
+local opts, files = getopt(arg, {
+    usage = "base64 [-d] [FILE]",
+    desc = "Encode to Base64 (lines of 76) or decode with -d; without FILE - stdin",
+    {"d", "decode", "decode"},
+    max = 1,
+})
+local function readInput(name, prog)
+    if name == nil or name == "-" then
+        if term.stdin() == "none" then -- немає вводу (фонова команда): не відкривати діалог
+            io.stderr:write(prog, ": no input\n")
+            return nil
+        end
+        return io.read("a") or ""
+    end
+    local f, err = io.open(name, "rb")
+    if not f then
+        io.stderr:write(prog, ": ", name, ": ", tostring(err):gsub("^[^:]*: ", ""), "\n")
+        return nil
+    end
+    local d = f:read("a")
+    f:close()
+    return d
+end
+
+local d = readInput(files[1], "base64")
+if not d then os.exit(1) end
+if opts.decode then
+    local r = crypto.base64_decode((d:gsub("%s", "")))
+    if not r then
+        io.stderr:write("base64: invalid input\n")
+        os.exit(1)
+    end
+    io.write(r)
+else
+    local e = crypto.base64_encode(d)
+    for i = 1, #e, 76 do print(e:sub(i, i + 75)) end
+end

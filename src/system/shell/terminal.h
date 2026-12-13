@@ -37,6 +37,8 @@ private:
     void promptNow();
     void submit();
     void historyStep(int dir);
+    void loadHistory(); // після входу: останні рядки файлу історії; задовгий файл — обрізати
+    void appendHistory(const std::string& l);
     void escape(char final, int param);
     void insert(const std::string& s);
     void eraseRange(size_t from, size_t to); // байти [from, to) рядка, курсор — на from

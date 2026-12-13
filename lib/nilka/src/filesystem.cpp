@@ -26,7 +26,6 @@ bool under(const std::string& path, const char* root) {
 }
 
 constexpr const char* FSTAB = "/etc/fstab";
-constexpr const char* OLD_FSTAB = "/flash/etc/fstab"; // до перенесення /etc на SD
 constexpr const char* DEFAULT_HOME = "/sd/home";
 
 // Поля рядка fstab (пробіли/таби); коментар чи порожній — нуль полів
@@ -109,9 +108,7 @@ void ensureLoaded() {
     }
     loaded = true;
     loadedSd = mounted(SD);
-    std::vector<std::string> lines = readLines(FSTAB);
-    if (lines.empty())
-        lines = readLines(OLD_FSTAB);
+    const std::vector<std::string> lines = readLines(FSTAB);
     for (const std::string& l : lines) {
         const auto f = fields(l);
         // SRC DST TYPE OPTIONS: лише bind

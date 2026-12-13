@@ -72,9 +72,9 @@ Busybox-подібна оболонка. Однакова через:
 | `awk [-F SEP] [-v X=Y] 'PROG' [FILE...]` | `BEGIN/END`, `шаблон {дія}`, `a,b {}`; `$0 $1 NF NR FS OFS`; масиви `a[k]`, `for (k in a)`, `delete`; `if while do for`, `next exit`; `print`, `printf`; `length substr index split sub gsub match sprintf tolower toupper int sqrt ...`. Без `getline` і перенаправлень усередині |
 | `printf FORMAT [ARG...]` | `%s %d %x %f %c %%`, `\n \t \e`; формат повторюється, поки є аргументи |
 | `diff [-U N] F1 F2` | уніфікований формат (кольори в терміналі); код 1 — є відмінності |
-| `less [FILE]`, `more` | гортання: пробіл/b — сторінка, j/k/↑/↓, g/G, `/` — пошук, n — далі, q — вийти (у конвеєрі — як cat) |
+| `less [FILE...]`, `more` | (Lua) гортання: пробіл/b — сторінка, j/k/↑/↓, g/G, `/` — пошук (шаблон Lua; помилковий — як текст), n — далі, q — вийти (у конвеєрі — як cat) |
 | `rev`, `yes [TEXT]` | `yes` у конвеєрі — до 10000 рядків |
-| `md5sum`, `sha256sum`, `cksum` (CRC32), `base64 [-d]` | |
+| `md5sum`, `sha256sum`, `cksum` (CRC32), `base64 [-d]` | (Lua) файли або stdin, байти як є |
 
 ## Файли
 
@@ -82,10 +82,10 @@ Busybox-подібна оболонка. Однакова через:
 |---|---|
 | `ls [-lSr] [path]` | список за іменем (як у Linux, папки з `/`); `-S` — за розміром, `-r` — навпаки |
 | `cd [dir]`, `pwd` | |
-| `hexdump [-n BYTES] FILE` | |
+| `hexdump [-n BYTES] [-s OFFSET] [FILE]` | (Lua) за замовчуванням перші 512 байт, `-n 0` — увесь; без файлу — stdin |
 | `echo [-n] [-e] TEXT... [> FILE]` | `-e` — `\n \t \e \c` |
-| `edit FILE`, `nano FILE` | редактор у терміналі: стрілки, PgUp/PgDn, Home/End, ^S — зберегти, ^X — вийти, ^K / ^U — вирізати / вставити рядок, ^F — пошук, ^G — рядок |
-| `lc [DIR [DIR2]]` | Lua Commander — двопанельний файловий менеджер як mc (пакет `lc`: `pkg install lc`; ліва панель — поточна папка або DIR, права — DIR2 чи `/home`): Tab — панель, Enter — папка / перегляд, Space — позначити, F3/3 перегляд, F5/5 копія, F6/6 перенос/перейменування, F7/7 папка, F8/8 видалити, F10/0/q вихід; цифри — для терміналів без F-клавіш |
+| `nano FILE` | (пакет `nano`: `pkg install nano`) редактор у терміналі: стрілки, PgUp/PgDn, Home/End, ^S — зберегти, ^X — вийти, ^K / ^U — вирізати / вставити рядок, ^F — пошук, ^G — рядок |
+| `lc [DIR [DIR2]]` | Lua Commander — двопанельний файловий менеджер як mc (пакет `lc`: `pkg install lc`; ліва панель — поточна папка або DIR, права — DIR2 чи `/home`): Tab — панель, Enter — папка / перегляд, Space — позначити, F3/3 перегляд, F4/4 правка (`$EDITOR` або `nano`, якщо встановлено), F5/5 копія, F6/6 перенос/перейменування, F7/7 папка, F8/8 видалити, F10/0/q вихід; цифри — для терміналів без F-клавіш |
 | `du [-s] [-a] [-h] [PATH...]`, `stat PATH...` | розмір у КБ (`-h` — читабельно); `stat` — тип, розмір, ціль ярлика, справжній шлях |
 | `ln -s TARGET [LINK]` | ярлик `.link` (як на робочому столі; файловий менеджер відкриває ціль) |
 | `touch`, `mkdir`, `rm [-r]`, `rmdir`, `mv`, `cp` | |
@@ -95,23 +95,24 @@ Busybox-подібна оболонка. Однакова через:
 | `mount /sd`, `umount /sd` | змонтувати / відмонтувати картку (до перезавантаження) |
 | `prefs [list [NS]]`, `prefs get NS KEY`, `prefs set NS KEY VALUE`, `prefs rm NS [KEY]` | налаштування (NVS); простір і ключ — до 15 символів |
 | `reset [-k\|--keep-wifi] [-y] [-r\|--reboot] [-n\|--dry-run]` | скидання налаштувань — Lua-команда `/rom/bin/reset.lua` (його ж викликає Settings -> Скидання): наші простори prefs, `/etc/fstab`, `/etc/services.d`, `/etc/pkg`, встановлені пакети з даними (purge). Без `-y` питає (`yes`); `$?`: 0 — готово, 1 — скасовано, 2 — помилка аргументів |
+| `prefs [list [NS]]`, `prefs get NS KEY`, `prefs set NS KEY VALUE`, `prefs rm NS [KEY]` | (Lua) налаштування ОС (NVS); паролі в списку сховані (`get` показує) |
 | `prefs reset [--keep-wifi]` | те саме, що `reset -y`; далі `reboot` |
 | `mount [--bind] [-r \| -o bind,ro] SRC DST` | bind: папка чи файл з /flash або /sd -> будь-який шлях (крім `/`, `/flash`, `/sd`, `/etc`, `/tmp`; папка, де лежить DST, має існувати — у корені можна будь-яке ім'я, напр. `/mnt`). `-r` — лише читання (запис, видалення, mkdir відхиляються; Lua `io.open` це не перевіряє). Зберігається в `/etc/fstab` (`SRC DST none bind[,ro]`, можна правити руками). `mount SRC /home` — перенести домашню папку (вміст не копіюється) |
 | `umount DST` | прибрати bind (`umount /home` — назад на `/sd/home`) |
 | `/tmp` | вбудований bind: `/sd/tmp` (без картки — `/flash/tmp`), очищується після кожного старту; Lua `os.tmpname()` дає ім'я тут |
-| `/etc` | вбудований bind: `/sd/etc` (переживає `uploadfs`), без картки — `/flash/etc`; тут `fstab` (старий `/flash/etc/fstab` читається, якщо нового нема) |
+| `/etc` | вбудований bind: `/sd/etc` (переживає `uploadfs`), без картки — `/flash/etc`; тут `fstab` |
 
 ## Система
 
 | Команда | Опис |
 |---|---|
 | `uname [-a\|-s\|-n\|-r\|-v\|-m]` | ОС, плата, версія (`2026.12.11.3489` — дата збірки + номер), LVGL/компілятор, чип |
-| `lscpu` | чип, ядра, частота, flash, PSRAM |
-| `lshw` | плата, екран, ввід, звук, причина скидання, MAC |
-| `neofetch` | усе коротко з логотипом |
+| `lscpu` | (Lua) чип, ядра, частота, flash, PSRAM |
+| `lshw` | (Lua) плата, екран, ввід, звук, причина скидання, MAC |
+| `neofetch` | (Lua) усе коротко з логотипом |
 | `free` | внутрішня RAM і PSRAM: всього / вільно / мінімум / найбільший блок |
 | `ps [-T]` | процеси: сеанси оболонки (`sh` — telnet, консоль; `kill` закриває) і їхні команди (`cmd`), Lua-скрипти (консоль, автозапуск, шпалери), фонові команди, cron — PID, час, команда; `-T` — таски FreeRTOS (стек, використано, запас, RAM чи PSRAM) |
-| `top [-d SEC] [-n N]` | таски з навантаженням ядер (CPU%: одне ядро = 100%) і пам'ять; `q` / ^C — вийти |
+| `top [-d SEC] [-n N]` | (Lua) таски з навантаженням ядер (CPU%: одне ядро = 100%) і пам'ять; `q` / ^C — вийти |
 | `jobs`, `kill PID...`, `killall NAME...` | фонові команди (`cmd &`); `kill` — зупинити процес (Lua — перервати, команду — як ^C); `killall` — за іменем (`lua`, `service`) |
 | `service [list]` | (Lua-команда, `/rom/bin/service.lua`) усі сервіси: вбудовані (wifi, telnet, ftp, web, cron, syslogd) і Lua (`*`); `[ + ]` — увімкнено / запуск при старті |
 | `service NAME status\|start\|stop\|restart` | стан / керування (вбудовані запам'ятовують стан, як у Settings); `status` сервісу, що не працює, — `$?` = 3 |
@@ -123,15 +124,16 @@ Busybox-подібна оболонка. Однакова через:
 | `pkg install [-f] [--nodeps] NAME\|FILE.zip...` | встановити / оновити пакет з репозиторію (із залежностями, перевірка sha256) або з файлу (`-f` — ту саму чи старішу версію) |
 | `pkg upgrade [NAME...]` | оновити встановлені до версій з репозиторіїв |
 | `pkg sources`, `pkg source add\|rm URL` | репозиторії (`/etc/pkg/sources.list`; за замовч. github.com/drronnie85/nilka_pkgs) |
-| `pkg remove NAME`, `pkg purge NAME` | видалити пакет (purge — і дані застосунку в `/home/appdata`) |
+| `pkg remove [-f] NAME`, `pkg purge [-f] NAME` | видалити пакет (purge — і дані застосунку в `/home/appdata`); від пакета залежать інші — відмова без `-f` |
+| `pkg autoremove` | видалити бібліотеки (пакети лише з `lib/`), від яких ніхто не залежить |
 | `pkg list`, `pkg info NAME\|FILE.zip`, `pkg files NAME`, `pkg owner PATH` | встановлені / опис / файли пакета / чий файл (база — `/var/lib/pkg`) |
-| `crontab [-l]`, `crontab FILE`, `crontab -`, `crontab -r` | розклад `/etc/crontab` (див. нижче) |
+| `crontab [-l]`, `crontab FILE`, `crontab -`, `crontab -r` | (Lua) розклад `/etc/crontab` (див. нижче) |
 | `date [+FORMAT]`, `date -s "YYYY-MM-DD HH:MM[:SS]"` | формат як у strftime (`+%H:%M`); без синхронізації часу — попередження |
 | `uptime` | |
 | `reboot` | |
 | `usbdrive` | SD-картка як USB-флешка (див. нижче) |
 | `dmesg [-c] [-p] [-w] [-D\|-E]` | системний лог поточного запуску з часом від старту (`-c` — потім очистити); `-p` — останні рядки перед минулим скиданням (після panic / watchdog / reboot; після вимкнення живлення — нема); `-w` — стежити за новими (^C — вийти). Після старту ОС лог у USB-COM не друкується (лише в `dmesg`): `-E` — друкувати знову, `-D` — вимкнути (до перезапуску) |
-| `screenshot [FILE.png]` | знімок екрана (за замовчуванням `/home/screenshots/ДАТА_ЧАС.png`); на Лілці — Select+Start, на Knob — тримати палець на екрані й крутнути енкодер |
+| `screenshot [FILE.png]` | (Lua) знімок екрана (за замовчуванням `/home/screenshots/ДАТА_ЧАС.png`); на Лілці — Select+Start, на Knob — тримати палець на екрані й крутнути енкодер |
 
 ### /proc
 
@@ -162,7 +164,8 @@ Busybox-подібна оболонка. Однакова через:
 
 ## Мережа
 
-`ifconfig`; `wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID]`.
+`ifconfig`; `wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID]` (Lua; пароль запам'ятовується після
+успішного підключення, `connect SSID` без пароля — збережений). Усі мережеві команди нижче — теж Lua (`/rom/bin`).
 
 | Команда | Опис |
 |---|---|
@@ -184,6 +187,7 @@ Web (Settings -> Network -> Web): сторінка з інформацією й 
 ## Піни розширення — ext
 
 Модуль extbridge по ESP-NOW (Knob, будь-яка плата) або власні піни плати (Лілка: P3–P8) — [протокол](ext-protocol.md).
+Команда — Lua (`/rom/bin/ext.lua`) поверх `ext.*` (docs/lua-api.md).
 Номер піна — GPIO пристрою (`ext info`).
 
 | Команда | Опис |
@@ -215,8 +219,13 @@ Web (Settings -> Network -> Web): сторінка з інформацією й 
   Є `HOME`, `PATH`, `USER`, `SHELL`, `PWD`. `sh FILE` — змінні скрипта не виходять назовні, `source` — виходять.
 - `PATH` = `/home/bin:/sd/bin:/flash/bin:/rom/bin`: команда, якої нема серед вбудованих, шукається там як `NAME`, `NAME.sh`,
   `NAME.lua` — свої команди кладіть у `/home/bin` (переживає перезапис flash). `/rom` — вбудовані в прошивку файли
-  (лише читання): системні Lua-команди (`reset`, `pkg`, `service`, `wget`) і бібліотеки (`/rom/lua`); свій файл з тим самим іменем
+  (лише читання): системні Lua-команди (`reset`, `pkg`, `service`, `wget`, `curl`, `ping`, `wifi`, `ext`, `top`, `less`,
+  `md5sum`... — `help` показує список) і бібліотеки (`/rom/lua`: `getopt`, `termui`); свій файл з тим самим іменем
   раніше в PATH перекриває вбудований. `which NAME` — де вона. Tab доповнює і їх.
+- Історія (↑↓) зберігається у файл, як `~/.bash_history`: `$HISTFILE`, за замовчуванням `$HOME/.sh_history`
+  (`HISTFILE=` у `/etc/profile` чи `~/.profile` — не зберігати). Після входу підвантажуються останні 64 команди; файл
+  довший за 600 рядків обрізається до 300. Рядок, що починається з пробілу, у файл не пишеться; REPL `lua` — теж.
+  `history [N]` — нумерований список, `history -c` — очистити.
 - При вході (COM, telnet) виконуються `/etc/profile` і `$HOME/.profile` (як `source`): напр. `export PATH=...`, `cd /sd`.
 
 ## Інше

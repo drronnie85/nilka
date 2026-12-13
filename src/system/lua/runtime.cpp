@@ -3,6 +3,7 @@
 #include "manifest.h"
 #include "lang.h"
 #include "system/procs.h"
+#include "system/pkg/pkg.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -259,22 +260,107 @@ int l_exit(lua_State* L) {
 
 // Обгортка функції з шляхами: upvalue 1 — оригінал, upvalue 2 — бітова маска аргументів-шляхів.
 // Шлях -> абсолютний шлях пристрою -> native() (у симуляторі — папка на диску).
+// Окрема функція: у кадрі з lua_call (нижче) не лишається C++-об'єктів. MSVC розкручує longjmp помилки Lua
+// через кадри з таблицями розкрутки — з std::string у тому самому кадрі симулятор псував купу (os.exit у dofile).
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void replacePath(lua_State* L, int i) {
+    {
+        const std::string p = nilka::fs::native(resolve(L, lua_tostring(L, i)));
+        lua_pushlstring(L, p.data(), p.size()); // не кидає (крім браку пам'яті)
+    }
+    lua_replace(L, i);
+}
+
 int l_pathWrapper(lua_State* L) {
     const lua_Integer mask = lua_tointeger(L, lua_upvalueindex(2));
     const int n = lua_gettop(L);
     for (int i = 1; i <= n && i <= 8; i++) {
         if (!(mask & (1 << (i - 1))) || lua_type(L, i) != LUA_TSTRING)
             continue;
-        {
-            const std::string p = nilka::fs::native(resolve(L, lua_tostring(L, i)));
-            lua_pushlstring(L, p.data(), p.size()); // не кидає (крім браку пам'яті)
-        }
-        lua_replace(L, i);
+        replacePath(L, i);
     }
     lua_pushvalue(L, lua_upvalueindex(1));
     lua_insert(L, 1);
     lua_call(L, n, LUA_MULTRET);
     return lua_gettop(L);
+}
+
+// Віртуальні файли (/proc/*, /dev/null) — не на диску: io.open/io.lines відкривають їх через fs::virtualOpen.
+// 1 — віртуальний (f — FILE* або nullptr), 0 — звичайний шлях. Окрема функція: C++-об'єкти не в кадрі з lua_call.
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+int openVirtual(lua_State* L, const char* path, const char* mode, FILE** f) {
+    const std::string dev = resolve(L, path);
+    return nilka::fs::virtualOpen(dev, mode, *f) ? 1 : 0;
+}
+
+int closeVirtualStream(lua_State* L) {
+    luaL_Stream* p = static_cast<luaL_Stream*>(luaL_checkudata(L, 1, LUA_FILEHANDLE));
+    const int r = fclose(p->f);
+    return luaL_fileresult(L, r == 0, nullptr);
+}
+
+// Помістити FILE* у стандартний файловий об'єкт Lua (як io.open)
+void pushStream(lua_State* L, FILE* f) {
+    luaL_Stream* p = static_cast<luaL_Stream*>(lua_newuserdatauv(L, sizeof(luaL_Stream), 0));
+    p->closef = nullptr; // поки не готовий — __gc нічого не закриє
+    luaL_setmetatable(L, LUA_FILEHANDLE);
+    p->f = f;
+    p->closef = closeVirtualStream;
+}
+
+// io.open: upvalue 1 — обгортка шляхів (звичайні файли)
+int l_ioOpen(lua_State* L) {
+    const char* path = luaL_checkstring(L, 1);
+    const char* mode = luaL_optstring(L, 2, "r");
+    FILE* f = nullptr;
+    if (!openVirtual(L, path, mode, &f)) {
+        lua_pushvalue(L, lua_upvalueindex(1));
+        lua_insert(L, 1);
+        lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
+        return lua_gettop(L);
+    }
+    if (!f) {
+        lua_pushnil(L);
+        lua_pushfstring(L, "%s: cannot open", path);
+        return 2;
+    }
+    pushStream(L, f);
+    return 1;
+}
+
+// io.lines(path, ...): для віртуального — f:lines(...) (файл закриє __gc)
+int l_ioLines(lua_State* L) {
+    FILE* f = nullptr;
+    if (lua_type(L, 1) != LUA_TSTRING || !openVirtual(L, lua_tostring(L, 1), "r", &f)) {
+        lua_pushvalue(L, lua_upvalueindex(1));
+        lua_insert(L, 1);
+        lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
+        return lua_gettop(L);
+    }
+    if (!f)
+        return luaL_error(L, "%s: cannot open", lua_tostring(L, 1));
+    pushStream(L, f);
+    lua_replace(L, 1); // замість шляху — файл
+    lua_getfield(L, 1, "lines");
+    lua_insert(L, 1);
+    lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
+    return lua_gettop(L);
+}
+
+void wrapVirtual(lua_State* L, const char* name, lua_CFunction fn) {
+    lua_getglobal(L, "io");
+    lua_getfield(L, -1, name);
+    lua_pushcclosure(L, fn, 1);
+    lua_setfield(L, -2, name);
+    lua_pop(L, 1);
 }
 
 void wrap(lua_State* L, const char* table, const char* name, int mask) {
@@ -337,9 +423,9 @@ bool report(lua_State* L, int status) {
 void setPackagePath(lua_State* L, const std::string& scriptDir = "") {
     const std::string cwd = context(L)->cwd;
     std::string path;
-    // /rom/lua — вбудовані бібліотеки (getopt...), останні: файл на flash/sd перекриває
-    const std::string dirs[] = {scriptDir, cwd, "/flash/lua", "/sd/lua", "/rom/lua"};
-    for (size_t i = 0; i < 5; i++) {
+    // lib — бібліотеки з пакетів (pkg: lib/ архіву); /rom/lua — вбудовані (getopt...), останні: файл на flash/sd перекриває
+    const std::string dirs[] = {scriptDir, cwd, ::pkg::libDir(), "/flash/lua", "/sd/lua", "/rom/lua"};
+    for (size_t i = 0; i < 6; i++) {
         const std::string& dir = dirs[i];
         if (dir.empty() || (i > 0 && dir == scriptDir))
             continue;
@@ -464,10 +550,9 @@ read_state = function(path)
 end
 
 -- Як у Keira: немає файлу стану — state = nil (скрипт пише state = state or {...}); зберігається, якщо став таблицею.
--- old — де стан лежав раніше (поруч зі скриптом): читається, поки нового файлу ще немає
-local function load_state(path, old)
+local function load_state(path)
   statePath = path
-  local t = read_state(path) or (old and read_state(old))
+  local t = read_state(path)
   state = t and setmetatable(t, {__index = methods()}) or nil
   -- state = state or {...}: нова таблиця теж отримує save/load/reset (глобальний state ще порожній — спрацює __newindex)
   local mt = getmetatable(_G) or {}
@@ -512,17 +597,13 @@ return {load_state = load_state, save_state = save_state, loop = loop}
 )lua";
 
 // Викликати службову функцію з PRELUDE (через call: помилки друкуються)
-bool callPrelude(lua_State* L, const char* name, const std::string* arg = nullptr, const std::string* arg2 = nullptr) {
+bool callPrelude(lua_State* L, const char* name, const std::string* arg = nullptr) {
     lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
     lua_getfield(L, -1, name);
     lua_remove(L, -2);
-    int n = 0;
-    for (const std::string* a : {arg, arg2})
-        if (a) {
-            lua_pushlstring(L, a->data(), a->size());
-            n++;
-        }
-    return call(L, n, 0);
+    if (arg)
+        lua_pushlstring(L, arg->data(), arg->size());
+    return call(L, arg ? 1 : 0, 0);
 }
 
 } // namespace
@@ -559,6 +640,8 @@ lua_State* open(Context* ctx) {
 
     wrap(L, "io", "open", 1);
     wrap(L, "io", "lines", 1);
+    wrapVirtual(L, "open", l_ioOpen);
+    wrapVirtual(L, "lines", l_ioLines);
     wrap(L, nullptr, "dofile", 1);
     wrap(L, nullptr, "loadfile", 1);
     wrap(L, "os", "remove", 1);
@@ -715,14 +798,9 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
     context(L)->script = path;
     setConfig(L, path);
 
-    // Стан: /home/state/<шлях скрипта без розширення>.state ("/flash/lua/bounce.lua" ->
-    // "/home/state/flash/lua/bounce.state") — переживає перезапис flash. /home недоступна — поруч зі скриптом.
-    std::string oldState;
-    const std::string statePath = dataPath(path, ".state", &oldState);
-    if (statePath == oldState)
-        callPrelude(L, "load_state", &statePath);
-    else
-        callPrelude(L, "load_state", &statePath, &oldState);
+    // Стан: appdata/<шлях скрипта без розширення>/state — переживає перезапис flash
+    const std::string statePath = dataPath(path, ".state");
+    callPrelude(L, "load_state", &statePath);
 
     const std::string native = nilka::fs::native(path);
     bool ok = report(L, luaL_loadfile(L, native.c_str()));

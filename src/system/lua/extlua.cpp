@@ -104,6 +104,8 @@ int e_info(lua_State* L) {
         lua_setfield(L, -2, "adc");
         lua_pushboolean(L, p.caps & ext::CAP_PWM);
         lua_setfield(L, -2, "pwm");
+        lua_pushboolean(L, p.caps & ext::CAP_STRAP);
+        lua_setfield(L, -2, "strapping");
         lua_rawseti(L, -2, lua_Integer(k + 1));
     }
     lua_setfield(L, -2, "pins");
@@ -264,10 +266,86 @@ int e_shutdown(lua_State*) {
     return 0;
 }
 
+// ext.status() -> {enabled, source = "local"|"module", has_local, state, paired, mac, channel, rtt_ms, sent, resent,
+// received, dropped, pairings}
+int e_status(lua_State* L) {
+    lua_createtable(L, 0, 12);
+    lua_pushboolean(L, ext::enabled());
+    lua_setfield(L, -2, "enabled");
+    lua_pushstring(L, ext::source() == ext::Source::Local ? "local" : "module");
+    lua_setfield(L, -2, "source");
+    lua_pushboolean(L, ext::hasLocal());
+    lua_setfield(L, -2, "has_local");
+    lua_pushstring(L, ext::toString(ext::state()));
+    lua_setfield(L, -2, "state");
+    lua_pushboolean(L, ext::paired());
+    lua_setfield(L, -2, "paired");
+    {
+        const std::string mac = ext::pairedMac();
+        lua_pushstring(L, mac.c_str());
+    }
+    lua_setfield(L, -2, "mac");
+    const ext::LinkStats st = ext::stats();
+    lua_pushinteger(L, st.channel);
+    lua_setfield(L, -2, "channel");
+    lua_pushnumber(L, st.rttUs / 1000.0);
+    lua_setfield(L, -2, "rtt_ms");
+    lua_pushinteger(L, lua_Integer(st.sent));
+    lua_setfield(L, -2, "sent");
+    lua_pushinteger(L, lua_Integer(st.resent));
+    lua_setfield(L, -2, "resent");
+    lua_pushinteger(L, lua_Integer(st.received));
+    lua_setfield(L, -2, "received");
+    lua_pushinteger(L, lua_Integer(st.dropped));
+    lua_setfield(L, -2, "dropped");
+    lua_pushinteger(L, lua_Integer(ext::pairingCount()));
+    lua_setfield(L, -2, "pairings");
+    return 1;
+}
+
+int e_set_enabled(lua_State* L) {
+    ext::setEnabled(lua_toboolean(L, 1));
+    return 0;
+}
+
+// ext.set_source("local"|"module") -> bool (false — у плати немає власних пінів)
+int e_set_source(lua_State* L) {
+    const bool local = strcmp(luaL_checkstring(L, 1), "local") == 0;
+    if (local && !ext::hasLocal()) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    ext::setSource(local ? ext::Source::Local : ext::Source::Module);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// ext.pair() — почати сполучення (60 с), ext.pair_stop(); результат — ext.status().pairings зріс
+int e_pair(lua_State* L) {
+    ext::startPairing();
+    return 0;
+}
+
+int e_pair_stop(lua_State* L) {
+    ext::stopPairing();
+    return 0;
+}
+
+int e_forget(lua_State* L) {
+    ext::forget();
+    return 0;
+}
+
 } // namespace
 
 void openExt(lua_State* L) {
     static const luaL_Reg fns[] = {
+        {"status", e_status},
+        {"set_enabled", e_set_enabled},
+        {"set_source", e_set_source},
+        {"pair", e_pair},
+        {"pair_stop", e_pair_stop},
+        {"forget", e_forget},
         {"ready", e_ready},
         {"state", e_state},
         {"wait", e_wait},

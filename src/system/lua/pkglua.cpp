@@ -187,6 +187,18 @@ int pkg_compare(lua_State* L) {
     return 1;
 }
 
+// pkg.dirs() -> {apps, bin, lib} — куди ставляться застосунки, команди, бібліотеки
+int pkg_dirs(lua_State* L) {
+    lua_newtable(L);
+    const std::string d[] = {pkg::appsRoot(), pkg::binDir(), pkg::libDir()};
+    const char* k[] = {"apps", "bin", "lib"};
+    for (int i = 0; i < 3; i++) {
+        lua_pushlstring(L, d[i].data(), d[i].size());
+        lua_setfield(L, -2, k[i]);
+    }
+    return 1;
+}
+
 // ---------------------------------------------------------------- desktop
 
 std::string desktopDir() {
@@ -272,7 +284,7 @@ void openPkg(lua_State* L) {
     static const luaL_Reg pkgFns[] = {
         {"list", pkg_list},       {"info", pkg_info},       {"files", pkg_files},     {"install", pkg_install},
         {"remove", pkg_remove},   {"compare", pkg_compare}, {"owner", pkg_owner},
-        {"data_dirs", pkg_data_dirs}, {nullptr, nullptr},
+        {"data_dirs", pkg_data_dirs}, {"dirs", pkg_dirs}, {nullptr, nullptr},
     };
     luaL_newlib(L, pkgFns);
     lua_setglobal(L, "pkg");

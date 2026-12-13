@@ -33,6 +33,9 @@
 #include "system/ui.h"
 #include "system/version.h"
 #include "system/svc.h"
+#include "system/screen.h"
+#include "services/network/network.h"
+#include <lvgl.h>
 
 namespace luart {
 
@@ -128,7 +131,97 @@ int sys_info(lua_State* L) {
         setField(L, "heap_total", lua_Integer(nilka::sys::totalHeap()));
         setField(L, "psram_free", lua_Integer(i.freePsram));
         setField(L, "mac", i.mac.c_str());
+        setField(L, "os", NILKA_OS_NAME);
+        setField(L, "version", nilkaVersion());
+        setField(L, "compiler", nilkaCompiler());
+        setField(L, "reset_reason", i.resetReason ? i.resetReason : "");
+        {
+            char lv[16];
+            snprintf(lv, sizeof lv, "%d.%d.%d", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
+            setField(L, "lvgl", lv);
+        }
+        const ui::Screen& s = ui::screen();
+        setField(L, "width", lua_Integer(s.w));
+        setField(L, "height", lua_Integer(s.h));
+        lua_pushboolean(L, s.round);
+        lua_setfield(L, -2, "round");
+        lua_pushboolean(L, nilka::fs::mounted(nilka::fs::SD));
+        lua_setfield(L, -2, "sd");
     }
+    return 1;
+}
+
+void pushHeap(lua_State* L, const nilka::sys::Heap& h) {
+    lua_createtable(L, 0, 4);
+    setField(L, "total", lua_Integer(h.total));
+    setField(L, "free", lua_Integer(h.free));
+    setField(L, "min", lua_Integer(h.minFree));
+    setField(L, "block", lua_Integer(h.largest));
+}
+
+// sys.heap() -> {ram = {total, free, min, block}, psram = {...}}
+int sys_heap(lua_State* L) {
+    lua_createtable(L, 0, 2);
+    pushHeap(L, nilka::sys::heapInternal());
+    lua_setfield(L, -2, "ram");
+    pushHeap(L, nilka::sys::heapPsram());
+    lua_setfield(L, -2, "psram");
+    return 1;
+}
+
+// sys.tasks() -> {{name, core (-1 — будь-яке), priority, stack, stack_free, psram, runtime}...}, total_runtime
+// (лічильники — для CPU%: різниця runtime / різниця total; порожньо — немає даних, напр. симулятор)
+int sys_tasks(lua_State* L) {
+    auto* v = new (lua_newuserdatauv(L, sizeof(std::vector<nilka::sys::Task>), 0)) std::vector<nilka::sys::Task>();
+    uint32_t total = 0;
+    *v = nilka::sys::tasks(&total);
+    lua_createtable(L, int(v->size()), 0);
+    for (size_t k = 0; k < v->size(); k++) {
+        const nilka::sys::Task& t = (*v)[k];
+        lua_createtable(L, 0, 7);
+        setField(L, "name", t.name.c_str());
+        setField(L, "core", t.core);
+        setField(L, "priority", t.priority);
+        setField(L, "stack", lua_Integer(t.stack));
+        setField(L, "stack_free", lua_Integer(t.stackFree));
+        lua_pushboolean(L, t.psramStack);
+        lua_setfield(L, -2, "psram");
+        setField(L, "runtime", lua_Integer(t.runTime));
+        lua_rawseti(L, -2, lua_Integer(k + 1));
+    }
+    v->~vector();
+    lua_remove(L, -2);
+    lua_pushinteger(L, lua_Integer(total));
+    return 2;
+}
+
+// sys.inputs() -> "touch, encoder" ...;  sys.audio() -> "i2s, buzzer, vibro" | "-"
+int sys_inputs(lua_State* L) {
+    const ui::Screen& s = ui::screen();
+    luaL_Buffer b;
+    luaL_buffinit(L, &b);
+    bool first = true;
+    auto add = [&](const char* n) {
+        if (!first)
+            luaL_addstring(&b, ", ");
+        luaL_addstring(&b, n);
+        first = false;
+    };
+    if (s.has(nilka::CapTouch))
+        add("touch");
+    if (s.has(nilka::CapEncoder))
+        add("encoder");
+    if (s.has(nilka::CapKeys))
+        add("keys");
+    luaL_pushresult(&b);
+    return 1;
+}
+
+int sys_audio(lua_State* L) {
+    char b[48];
+    snprintf(b, sizeof b, "%s%s%s", nilka::audio::available() ? "i2s" : "-", nilka::buzzer::hardware() ? ", buzzer" : "",
+             nilka::vibro::available() ? ", vibro" : "");
+    lua_pushstring(L, b);
     return 1;
 }
 
@@ -605,6 +698,119 @@ int wifi_ssid(lua_State* L) {
 
 int wifi_rssi(lua_State* L) {
     lua_pushinteger(L, wifi::rssi());
+    return 1;
+}
+
+// wifi.enabled() / wifi.set_enabled(bool) — радіо через сервіс network (запам'ятовується)
+int wifi_enabled(lua_State* L) {
+    lua_pushboolean(L, network::enabled());
+    return 1;
+}
+
+int wifi_set_enabled(lua_State* L) {
+    network::setEnabled(lua_toboolean(L, 1));
+    return 0;
+}
+
+// wifi.scan() -> {{ssid, rssi, channel, security, secure, saved}...} | nil, err (блокує до ~10 с)
+int wifi_scan(lua_State* L) {
+    if (!wifi::startScan()) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "wifi is off");
+        return 2;
+    }
+    auto* v = new (lua_newuserdatauv(L, sizeof(std::vector<wifi::Network>), 0)) std::vector<wifi::Network>();
+    int n = -1;
+    for (int t = 0; t < 100 && (n = wifi::scanResult(*v)) == -1; t++) {
+        if (aborted(L))
+            break;
+        nilka::os::sleepMs(100);
+    }
+    if (n < 0) {
+        v->~vector();
+        lua_pushnil(L);
+        lua_pushliteral(L, "scan failed");
+        return 2;
+    }
+    lua_createtable(L, int(v->size()), 0);
+    for (size_t k = 0; k < v->size(); k++) {
+        const wifi::Network& w = (*v)[k];
+        lua_createtable(L, 0, 6);
+        setField(L, "ssid", w.ssid.c_str());
+        setField(L, "rssi", w.rssi);
+        setField(L, "channel", w.channel);
+        setField(L, "security", w.security ? w.security : "");
+        lua_pushboolean(L, w.secure);
+        lua_setfield(L, -2, "secure");
+        lua_pushboolean(L, network::isSaved(w.ssid));
+        lua_setfield(L, -2, "saved");
+        lua_rawseti(L, -2, lua_Integer(k + 1));
+    }
+    v->~vector();
+    lua_remove(L, -2);
+    return 1;
+}
+
+// wifi.connect(ssid [, password]) -> true | nil, причина. Без пароля — збережений (або відкрита мережа). Чекає до 20 с
+int wifi_connect(lua_State* L) {
+    {
+        const std::string ssid = luaL_checkstring(L, 1);
+        if (lua_isstring(L, 2))
+            network::connect(ssid, lua_tostring(L, 2));
+        else if (!network::connectSaved(ssid))
+            network::connect(ssid, "");
+    }
+    for (int t = 0; t < 200 && wifi::state() != wifi::State::Connected; t++) {
+        if (aborted(L))
+            break;
+        if (t > 5 && wifi::state() != wifi::State::Connecting)
+            break;
+        nilka::os::sleepMs(100);
+    }
+    if (wifi::state() == wifi::State::Connected) {
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    lua_pushnil(L);
+    lua_pushstring(L, wifi::toString(wifi::lastError()));
+    return 2;
+}
+
+int wifi_disconnect(lua_State* L) {
+    network::disconnect();
+    return 0;
+}
+
+int wifi_forget(lua_State* L) {
+    {
+        const std::string s = luaL_checkstring(L, 1);
+        network::forget(s);
+    }
+    return 0;
+}
+
+// wifi.hostname() / wifi.set_hostname(name) ("" — за замовчуванням, nilka-xxyyzz)
+int wifi_hostname(lua_State* L) {
+    {
+        const std::string h = wifi::hostname();
+        lua_pushstring(L, h.c_str());
+    }
+    return 1;
+}
+
+int wifi_set_hostname(lua_State* L) {
+    {
+        const std::string h = luaL_checkstring(L, 1);
+        network::setHostname(h);
+    }
+    return 0;
+}
+
+int wifi_mac(lua_State* L) {
+    {
+        const nilka::sys::Info i = nilka::sys::info();
+        lua_pushstring(L, i.mac.c_str());
+    }
     return 1;
 }
 
@@ -1105,6 +1311,10 @@ void openModules(lua_State* L) {
         {"reboot", sys_reboot},
         {"env", sys_env},
         {"screenshot", sys_screenshot},
+        {"heap", sys_heap},
+        {"tasks", sys_tasks},
+        {"inputs", sys_inputs},
+        {"audio", sys_audio},
         {"syslog", sys_syslog},
         {nullptr, nullptr},
     };
@@ -1132,6 +1342,15 @@ void openModules(lua_State* L) {
         {"ip", wifi_ip},
         {"ssid", wifi_ssid},
         {"rssi", wifi_rssi},
+        {"enabled", wifi_enabled},
+        {"set_enabled", wifi_set_enabled},
+        {"scan", wifi_scan},
+        {"connect", wifi_connect},
+        {"disconnect", wifi_disconnect},
+        {"forget", wifi_forget},
+        {"hostname", wifi_hostname},
+        {"set_hostname", wifi_set_hostname},
+        {"mac", wifi_mac},
         {nullptr, nullptr},
     };
     static const luaL_Reg uil[] = {

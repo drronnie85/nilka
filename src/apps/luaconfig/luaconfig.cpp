@@ -33,19 +33,14 @@ std::string LuaConfigApp::iconFor(const luart::Manifest& m) {
 }
 
 bool LuaConfigApp::hasState(const std::string& script) {
-    std::string old;
-    const std::string p = luart::dataPath(script, ".state", &old);
     nilka::fs::Entry e;
-    return nilka::fs::stat(p, e) || nilka::fs::stat(old, e);
+    return nilka::fs::stat(luart::dataPath(script, ".state"), e);
 }
 
 void LuaConfigApp::askResetState(const std::string& script, const std::string& title, std::function<void(bool)> done) {
     ui::ask(ui::tr("Reset state?"), title + "\n" + ui::tr("Progress and records will be deleted"), [script, done](bool yes) {
         if (yes) {
-            std::string old;
-            const std::string p = luart::dataPath(script, ".state", &old);
-            nilka::fs::remove(p);
-            nilka::fs::remove(old);
+            nilka::fs::remove(luart::dataPath(script, ".state"));
             ui::notify(ui::tr("State reset"));
         }
         if (done)

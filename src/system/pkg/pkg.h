@@ -33,6 +33,7 @@ struct Info {
 
 std::string appsRoot(); // /home/apps або /flash/apps
 std::string binDir(); // команди пакетів (bin/ архіву, pkg.bin_dir у хуках): /home/bin, без картки /flash/bin
+std::string libDir(); // спільні Lua-бібліотеки (lib/ архіву, pkg.lib_dir; у package.path): /home/lib або /flash/lib
 // <0 / 0 / >0 — як strcmp, по числах через крапку ("1.10" > "1.9")
 int compareVersions(const std::string& a, const std::string& b);
 

@@ -29,7 +29,6 @@ namespace fs = nilka::fs;
 
 constexpr uint32_t STACK = 24 * 1024; // як luarunner: парсер Lua рекурсивний
 constexpr uint32_t STOP_TIMEOUT = 5000; // м'яка зупинка, далі — переривання
-constexpr const char* OLD_AUTORUN = "/home/autorun";
 
 // ---------------------------------------------------------------- вбудовані
 
@@ -369,40 +368,6 @@ bool endsWith(const std::string& s, const char* suf) {
     return s.size() >= n && s.compare(s.size() - n, n, suf) == 0;
 }
 
-// /home/autorun (*.lua, *.link -> ціль) -> /etc/services.d; посилання видаляються, скрипти лишаються на місці
-void migrateAutorun() {
-    std::vector<fs::Entry> es;
-    if (!fs::list(OLD_AUTORUN, es))
-        return;
-    for (const fs::Entry& e : es) {
-        if (e.dir)
-            continue;
-        const std::string p = fs::join(OLD_AUTORUN, e.name);
-        std::string target;
-        if (endsWith(e.name, ".lua"))
-            target = p;
-        else if (endsWith(e.name, ".link"))
-            target = fs::readLink(p);
-        if (target.empty())
-            continue;
-        if (serviceFor(target).empty()) {
-            std::string err;
-            Unit u;
-            u.exec = target;
-            u.name = baseName(target);
-            for (int n = 2; builtin(u.name) || units().count(u.name); n++)
-                u.name = baseName(target) + "-" + std::to_string(n);
-            if (!writeUnit(u))
-                continue;
-            Guard g;
-            units()[u.name] = u;
-            os::log("[svc] autorun %s -> service %s\n", target.c_str(), u.name.c_str());
-        }
-        if (endsWith(e.name, ".link"))
-            fs::remove(p);
-    }
-    fs::remove(OLD_AUTORUN); // лише якщо порожня
-}
 
 Info infoOf(const Unit& u) {
     Info i;
@@ -470,7 +435,6 @@ const char* stateName(State s) {
 
 void begin() {
     loadAll();
-    migrateAutorun();
     Guard g;
     for (auto& kv : units())
         if (kv.second.enabled)

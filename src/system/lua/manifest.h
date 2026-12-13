@@ -57,11 +57,8 @@ bool readManifest(const std::string& script, Manifest& m);
 // не створювати (порожніх папок в appdata не лишати; state/config створюють папку при записі).
 std::string appDir(const std::string& script, bool create = true);
 std::string dataDir(const std::string& script); // appDir + "/data" (створюється)
-// Файл у папці застосунку: ext ".state" -> appDir/state, ".config" -> appDir/config. Старий файл з
-// /home/state/<шлях><ext> переноситься сюди. old — ще старіше місце: <шлях без розширення><ext> поруч зі скриптом.
-std::string dataPath(const std::string& script, const char* ext, std::string* old = nullptr);
-// Старт: /home/state/** (стани й налаштування до appdata) -> /home/appdata/... ; немає — нічого
-void migrateAppData();
+// Файл у папці застосунку: ext ".state" -> appDir/state, ".config" -> appDir/config
+std::string dataPath(const std::string& script, const char* ext);
 
 using ConfigValues = std::map<std::string, std::string>;
 // Збережені значення поверх значень за замовчуванням (ключі лише з маніфесту)

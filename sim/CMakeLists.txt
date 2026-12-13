@@ -19,7 +19,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if(MSVC)
     # /utf-8 — у коді українські рядки; /MP — паралельна компіляція
-    add_compile_options(/utf-8 /MP /W3 /wd4244 /wd4267 /wd4305 /wd4996)
+    add_compile_options(/utf-8 /MP /W3 /wd4244 /wd4267 /wd4305 /wd4996 /Zi)
+    add_link_options(/DEBUG /OPT:REF /OPT:ICF) # PDB для стека падіння (sim_win32.cpp crashFilter)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 endif()
 
@@ -57,7 +58,7 @@ function(nilka_sim target board)
     add_executable(${target} ${NILKA_SOURCES} ${APP_SOURCES})
     target_include_directories(${target} PRIVATE "${ROOT}/lib/nilka/src" "${ROOT}/lib/nilkaext/src" "${ROOT}/src")
     target_compile_definitions(${target} PRIVATE NILKA_SIM ${board})
-    target_link_libraries(${target} PRIVATE lvgl lua user32 gdi32 ws2_32 iphlpapi winmm winhttp bcrypt mfplat mfreadwrite mfuuid ole32)
+    target_link_libraries(${target} PRIVATE lvgl lua user32 gdi32 ws2_32 iphlpapi winmm winhttp bcrypt mfplat mfreadwrite mfuuid ole32 dbghelp)
 endfunction()
 
 nilka_sim(nilka_sim_knob NILKA_BOARD_KNOB)

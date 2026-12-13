@@ -9,8 +9,7 @@ Lua 5.4. Скрипт запускається з файлового менед�
 Settings (свайп справа наліво / D) відкриває налаштування поверх (з `capture_back` — обидва йдуть у гру). Back (свайп від верху на Knob,
 B на Лілці) закриває полотно і зупиняє скрипт.
 
-**Сервіси** — фонові скрипти (див. розділ [service](#service--фонові-сервіси)); колишній автозапуск `/home/autorun`
-переноситься в сервіси сам. **Пакети** — zip з застосунком, перекладами, ярликами й сервісами (див. [pkg](#pkg--пакети)).
+**Сервіси** — фонові скрипти (див. розділ [service](#service--фонові-сервіси)). **Пакети** — zip з застосунком, перекладами, ярликами й сервісами (див. [pkg](#pkg--пакети)).
 
 **Аргументи** — глобальна `arg` (`arg[0]` — шлях скрипта, `arg[1]...`) і `...` головного чанка. Звідки:
 `lua FILE A "B C"` в оболонці; ярлик робочого столу — другий рядок файлу `.link` (`desktop.add(target, "A \"B C\"")`);
@@ -53,7 +52,7 @@ function nilka.draw() end         -- після draw — display.render() авт
 
 `fs.data_dir([script]) -> path` — папка `data/` (створюється); без аргументу — для поточного скрипта,
 з аргументом — іншого (`fs.data_dir("/flash/lua/tracker/tracker.lua")`). `fs.app_dir([script])` — сама папка застосунку (лише шлях, не створює).
-Без картки (`/home` недоступна) — `/flash/appdata/...`. Старі `/home/state/**` переносяться сюди при старті.
+Без картки (`/home` недоступна) — `/flash/appdata/...`.
 Папка з'являється лише тоді, коли застосунку є що зберегти: `state` (непорожній), налаштування (`@config`) чи
 `fs.data_dir()`; порожні папки в appdata прибираються при старті.
 
@@ -163,10 +162,16 @@ function service.on_stop() print("бувай") end
 Пакет — zip-архів: `install.lua` + файли застосунку. Встановлення — з репозиторію `pkg install NAME`, з файлу
 `pkg install FILE.zip`, Settings -> Пакети -> Встановити з файлу, тап на `.zip` у Files, або `pkg.install(path)`.
 Застосунок ставиться в `/home/apps/NAME` (без картки — `/flash/apps/NAME`), команди з `bin/` архіву — у `/home/bin`
-(без картки `/flash/bin`; це `PATH`).
+(без картки `/flash/bin`; це `PATH`), бібліотеки з `lib/` — у `/home/lib` (без картки `/flash/lib`; ця папка є в
+`package.path` кожного скрипта, тож `require("NAME")` працює звідусіль). `pkg.dirs()` -> `{apps, bin, lib}`.
 
-Репозиторії — `/etc/pkg/sources.list` (рядок — базовий URL; немає файлу — https://github.com/drronnie85/nilka_pkgs,
-`raw.githubusercontent.com/drronnie85/nilka_pkgs/main`). У корені репозиторію — `index.lua`, лише дані:
+Бібліотека — пакет лише з `lib/`. Застосунок оголошує `depends = { "mylib>=1.0" }`: `pkg install` ставить/оновлює
+ланцюжок залежностей (напр. застосунок -> бібліотека -> її бібліотека), `pkg remove` відмовляє, поки від пакета хтось залежить (`-f` — все одно), `pkg autoremove`
+прибирає бібліотеки, які більше нікому не потрібні; `pkg info` показує «Needed by».
+
+Репозиторії — `/etc/pkg/sources.list` (рядок — базовий URL, `#` — коментар; при першому запуску pkg створює файл
+з https://github.com/drronnie85/nilka_pkgs — `raw.githubusercontent.com/drronnie85/nilka_pkgs/main`; правити руками
+або `pkg source add|rm URL`). У корені репозиторію — `index.lua`, лише дані:
 
 ```lua
 return { packages = {
@@ -186,6 +191,7 @@ hello-1.0.zip
   app/beat.lua
   app/lang/uk.lua         -- переклади (див. «Переклади»)
   bin/hi.lua              -> /home/bin/hi.lua (команда оболонки `hi`; лише типове встановлення)
+  lib/hello_util.lua      -> /home/lib/hello_util.lua (require("hello_util") з будь-якого скрипта)
 ```
 
 ```lua
@@ -198,8 +204,6 @@ return {
     depends = { "other>=1.2" },                      -- >= > = <= <; немає — відмова (pkg install --nodeps)
     -- Без install() — типова дія: app/ -> app_dir, desktop -> ярлики, services -> сервіси:
     desktop = "hello.lua",
-    migrate = { "/flash/lua/hello/hello.lua" },      -- старе місце скрипта: дані (config, state) переносяться,
-                                                     -- старі ярлики на нього прибираються (лише нове встановлення)
     services = { { name = "hello-beat", script = "beat.lua", enabled = false, restart = "on-failure" } },
 
     install = function(pkg)                          -- нове встановлення
@@ -298,7 +302,12 @@ Lua API менеджера:
 ## sys
 
 `sys.millis()`, `sys.sleep(ms)`, `sys.version()`, `sys.board()`, `sys.log(...)` (у Serial),
-`sys.info() -> {chip, cores, mhz, flash, psram, heap_free, heap_total, psram_free, mac}`,
+`sys.info() -> {chip, cores, mhz, flash, psram, heap_free, heap_total, psram_free, mac, os, version, compiler, lvgl,
+  reset_reason, width, height, round, sd}`,
+`sys.heap() -> {ram = {total, free, min, block}, psram = {...}}` (min — найменше вільне з початку роботи, block — найбільший блок),
+`sys.tasks() -> {{name, core, priority, stack, stack_free, psram, runtime}...}, total_runtime` (таски FreeRTOS; CPU% —
+  різниця `runtime` / різниця `total_runtime` між двома викликами; у симуляторі — порожньо),
+`sys.inputs()` (`"touch, encoder"`), `sys.audio()` (`"i2s, buzzer, vibro"`),
 `sys.caps() -> {keys, encoder, touch, round, audio, buzzer, vibro}`, `sys.reboot()`,
 `sys.syslog()` — текст системного журналу поточного запуску (як `dmesg`),
 `sys.screenshot([path]) -> path | nil, err` — PNG екрана (за замовчуванням `/home/screenshots/ДАТА_ЧАС.png`).
@@ -337,17 +346,29 @@ Lua API менеджера:
 | `fs.random_name([ext])` | лише випадкове ім'я (`k3x9a0qz.ext`), нічого не створює |
 | `os.tmpname()` | унікальне ім'я в `/tmp`, файл не створюється |
 
-Стандартні `io.open`, `io.lines`, `dofile`, `loadfile`, `os.remove`, `os.rename` розуміють шляхи пристрою.
+Стандартні `io.open`, `io.lines`, `dofile`, `loadfile`, `os.remove`, `os.rename` розуміють шляхи пристрою; `io.open`/`io.lines`
+читають і віртуальні `/proc/*`, `/dev/null`.
 
 ## wifi
 
-`wifi.state()` — `"off"`/`"disconnected"`/`"connecting"`/`"connected"`; `wifi.ip()`, `wifi.ssid()`, `wifi.rssi()`.
+`wifi.state()` — `"off"`/`"disconnected"`/`"connecting"`/`"connected"`; `wifi.ip()`, `wifi.ssid()`, `wifi.rssi()`, `wifi.mac()`.
+
+Керування (через сервіс мережі — як Settings: стан і паролі запам'ятовуються):
+
+- `wifi.enabled()`, `wifi.set_enabled(bool)`;
+- `wifi.scan() -> {{ssid, rssi, channel, security, secure, saved}...} | nil, err` — блокує до ~10 с;
+- `wifi.connect(ssid [, password]) -> true | nil, причина` — чекає до 20 с; без пароля — збережений (або відкрита мережа);
+  пароль запам'ятовується після успішного підключення;
+- `wifi.disconnect()` (без автопідключення, доки не попросять), `wifi.forget(ssid)`;
+- `wifi.hostname()`, `wifi.set_hostname(name)` (`""` — за замовчуванням `nilka-xxyyzz`).
 
 ## Lua-команди оболонки
 
 Скрипт у `PATH` (`/home/bin:/sd/bin:/flash/bin:/rom/bin`) — звичайна команда: `NAME` замість `lua NAME.lua`.
-Системні команди (`reset`, `pkg`, `service`, `wget`) вбудовані в прошивку — `/rom/bin` (лише читання; файл з тим самим іменем
-раніше в `PATH` перекриває вбудований).
+Системні команди вбудовані в прошивку — `/rom/bin` (лише читання; файл з тим самим іменем раніше в `PATH` перекриває
+вбудований): `reset`, `pkg`, `service`, `wget`, `curl`, `ping`, `nslookup`/`host`, `nc`, `hostname`, `wifi`, `ifconfig`,
+`ext`, `top`, `crontab`, `prefs`, `screenshot`, `lscpu`, `lshw`, `neofetch`, `less`/`more`, `md5sum`,
+`sha256sum`, `cksum`, `base64`, `hexdump` — їхній код можна брати за приклад.
 
 - `arg[1..n]` — аргументи, `arg[0]` — шлях скрипта.
 - `print` / `io.write` / `io.stdout:write` — stdout (конвеєр, `>`); `io.stderr:write` — помилки (`2>`, `2>&1`).
@@ -380,6 +401,13 @@ local opts, args = getopt(arg, {
 `-h`/`--help` (якщо не зайняті) — довідка і `os.exit(0)`; помилка — повідомлення в stderr і `os.exit(2)`.
 `getopt.parse(arg, spec) -> opts, args | nil, err` — без виходу; `getopt.help(spec) -> текст`.
 
+### termui — повноекранні консольні програми
+
+`local tu = require("termui")` (`/rom/lua`, на ньому `less` і пакет `nano`): `tu.next(s, i)` / `tu.prev(s, i)` — межі символів
+UTF-8, `tu.col(s, i)` — видима ширина до байта `i` (табуляція — до кратного 4), `tu.clip(s, off, w)` — шматок рядка з
+видимого стовпця, `tu.prompt(row, question) -> text | nil` — запит унизу екрана (Esc/^C — nil), `tu.lines(text) -> {рядки}, \n_в_кінці`,
+`tu.char(key)` — клавіша є друкованим символом.
+
 ## Консольні програми: io.read і term
 
 Скрипт, запущений з консолі (telnet або USB-COM: `lua FILE`, `FILE.lua`, команда з `PATH`), читає клавіатуру
@@ -389,7 +417,10 @@ local opts, args = getopt(arg, {
   стільки символів. Відлуння й Backspace робить nilka; ^D на порожньому рядку — `nil` (кінець вводу), ^C — переривання.
   `io.lines()` без файлу — рядки з термінала. Без термінала (запуск з Files) `io.read` відкриває діалог вводу.
   У конвеєрі (`cat data.txt | lua filter.lua`) `io.read`/`io.lines()` читають stdin без відлуння, `print` — у наступну
-  стадію. Кожен запущений скрипт видно в `ps`; `kill PID` перериває його (як ^C).
+  стадію; `io.read("a")` віддає stdin конвеєра байт у байт (для хешів, base64). Кожен запущений скрипт видно в `ps`;
+  `kill PID` перериває його (як ^C).
+- `term.isatty([fd = 1])` — `0`: ввід з термінала (не конвеєр), `1`: вивід на термінал (не `|` і не `>`);
+  `term.stdin()` -> `"tty"` / `"pipe"` / `"none"` (немає вводу: фонова команда `&`, запуск з Files — `io.read` відкрив би діалог).
 - `term.available` — є термінал (інакше `getkey` — помилка).
 - `term.getkey([timeout_ms]) -> key | nil` — одна клавіша без Enter; `nil` — час вийшов (`0` — лише перевірити).
   Клавіші: символ (`"a"`, `"я"`, `" "`), `"enter"`, `"backspace"`, `"tab"`, `"esc"`, `"up"`, `"down"`, `"left"`,
@@ -460,7 +491,7 @@ GPIO, ШІМ, АЦП, I2C, UART — однаково, звідки б не бу�
 |---|---|
 | `ext.available` | є джерело пінів |
 | `ext.ready()`, `ext.state()`, `ext.wait([сек])` | на зв'язку; `"off"`/`"searching"`/`"connected"`/`"pairing"`; дочекатися (5 с) |
-| `ext.info()` | `{chip, firmware, mac, i2c, uart, pins = {{gpio, name, input, output, adc, pwm}}}` або nil |
+| `ext.info()` | `{chip, firmware, mac, i2c, uart, pins = {{gpio, name, input, output, adc, pwm, strapping}}}` або nil |
 | `ext.find(name)` | GPIO за підписом (`"LED"` на C3, `"P3"` на Лілці) |
 | `ext.mode(pin, "in"\|"out"\|"pullup"\|"pulldown"\|"od" [, рівень])` | режим піна |
 | `ext.write(pin, 0\|1\|bool [, at])`, `ext.read(pin)` | рівень; `at` — `ext.micros()`, коли перемкнути (точно, за годинником модуля) |
@@ -470,6 +501,9 @@ GPIO, ШІМ, АЦП, I2C, UART — однаково, звідки б не бу�
 | `ext.i2c_begin(bus, sda, scl [, hz])`, `ext.i2c_scan(bus)`, `ext.i2c(bus, addr, wr, n)` | I2C: транзакція -> статус (0 — ок), прочитане |
 | `ext.uart_begin(port, rx, tx, baud)`, `ext.uart_write`, `ext.uart_available`, `ext.uart_read(port [, n])` | UART |
 | `ext.error()`, `ext.shutdown()` | остання помилка; усі піни — входи |
+| `ext.status()` | `{enabled, source = "local"\|"module", has_local, state, paired, mac, channel, rtt_ms, sent, resent, received, dropped, pairings}` |
+| `ext.set_enabled(bool)`, `ext.set_source("local"\|"module")` | модуль увімк./вимк.; Лілка: свої піни чи модуль (false — у плати нема пінів) |
+| `ext.pair()`, `ext.pair_stop()`, `ext.forget()` | сполучення 60 с (успіх — зріс `status().pairings`) / зупинити / забути модуль |
 
 Помилка — `false`/`nil` і текст у `ext.error()`. Налаштування пінів живуть і після скрипта; після обриву зв'язку модуль
 повторює їх сам. Приклад — `data/lua/c3led.lua` (світлодіод на C3: тап — увімк./вимк.).
@@ -491,6 +525,7 @@ HTTPS перевіряється вбудованим набором корен�
 - `net.send(fd, data) -> n | nil, err`
 - `net.receive(fd [, max = 1024 [, timeout_ms]]) -> data | nil, "timeout" | "connection closed"`
 - `net.settimeout(fd, ms)` (за замовчуванням 5000), `net.close(fd)`.
+- `net.resolve(host) -> ip | nil`, `net.ping(ip [, timeout_ms = 1000]) -> rtt_ms, ttl | nil` (ICMP echo).
 Сокети, не закриті скриптом, закриваються, коли він завершується.
 
 ## httpserver

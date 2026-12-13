@@ -13,10 +13,7 @@
 
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/procs.h"
-#include "services/network/network.h"
 #include "system/appmanager.h"
-#include "system/factoryreset.h"
-#include "system/screenshot.h"
 #include "system/ui.h"
 #include "system/lua/runtime.h"
 #include "system/screen.h"
@@ -192,34 +189,6 @@ void cmdCd(Shell& sh, const Args& a) {
 
 void cmdPwd(Shell& sh, const Args&) {
     sh.o().printf("%s\n", sh.cwd.c_str());
-}
-
-void cmdHexdump(Shell& sh, const Args& a) {
-    const Opts o = parse(a, true);
-    if (o.rest.empty())
-        return (void)need(sh, a, 99);
-    FILE* f = openOrComplain(sh, sh.resolve(o.rest[0]), "rb");
-    if (!f)
-        return;
-    const long limit = o.n < 0 ? 512 : o.n;
-    unsigned char b[16];
-    long off = 0;
-    size_t n;
-    while (off < limit && (n = fread(b, 1, sizeof(b), f)) > 0) {
-        if (long(n) > limit - off)
-            n = size_t(limit - off);
-        char line[80];
-        int p = snprintf(line, sizeof(line), "%08lx ", off);
-        for (size_t i = 0; i < 16; i++)
-            p += i < n ? snprintf(line + p, sizeof(line) - p, " %02x", b[i]) : snprintf(line + p, sizeof(line) - p, "   ");
-        p += snprintf(line + p, sizeof(line) - p, "  ");
-        for (size_t i = 0; i < n; i++)
-            line[p++] = (b[i] >= 32 && b[i] < 127) ? char(b[i]) : '.';
-        line[p] = 0;
-        sh.o().printf("%s\n", line);
-        off += long(n);
-    }
-    fclose(f);
 }
 
 void cmdEcho(Shell& sh, const Args& a) {
@@ -404,43 +373,6 @@ void cmdUmount(Shell& sh, const Args& a) {
     }
 }
 
-// prefs — налаштування (NVS): list [NS] | get NS KEY | set NS KEY VALUE | rm NS [KEY] | reset [--keep-wifi]
-void cmdPrefs(Shell& sh, const Args& a) {
-    namespace prefs = nilka::prefs;
-    const std::string op = a.size() > 1 ? a[1] : "list";
-    if (op == "list" || op == "ls") {
-        for (const prefs::Item& i : prefs::list(a.size() > 2 ? a[2].c_str() : nullptr)) {
-            // Паролі (wifi p<хеш>, telnet/ftp pass) — сховані; prefs get показує
-            const bool secret = i.key == "pass" || (i.ns == "wifi" && i.key.size() > 1 && i.key[0] == 'p' && isxdigit(uint8_t(i.key[1])));
-            sh.o().printf("%s %s = %s\n", i.ns.c_str(), i.key.c_str(), secret ? "******" : i.value.c_str());
-        }
-    } else if (op == "get" && a.size() == 4) {
-        if (!prefs::has(a[2].c_str(), a[3].c_str()))
-            sh.fail("prefs: %s %s: not set\n", a[2].c_str(), a[3].c_str());
-        else
-            sh.o().printf("%s\n", prefs::getString(a[2].c_str(), a[3].c_str()).c_str());
-    } else if (op == "set" && a.size() >= 5) {
-        if (a[2].size() > 15 || a[3].size() > 15) {
-            sh.o().print("prefs: namespace and key - up to 15 chars\n");
-            return;
-        }
-        std::string v = a[4];
-        for (size_t i = 5; i < a.size(); i++)
-            v += " " + a[i];
-        if (!prefs::putString(a[2].c_str(), a[3].c_str(), v))
-            sh.fail("prefs: can't write\n");
-    } else if (op == "rm" && (a.size() == 3 || a.size() == 4)) {
-        const bool ok = a.size() == 4 ? prefs::remove(a[2].c_str(), a[3].c_str()) : prefs::clear(a[2].c_str());
-        if (!ok)
-            sh.o().print("prefs: nothing removed\n");
-    } else if (op == "reset" && (a.size() == 2 || (a.size() == 3 && a[2] == "--keep-wifi"))) {
-        // Скидання — Lua-скрипт reset (тут без підтвердження й перезавантаження, як раніше)
-        sh.runLine(std::string("reset -y") + (a.size() == 3 ? " --keep-wifi" : ""));
-    } else {
-        sh.fail("usage: prefs [list [NS]] | get NS KEY | set NS KEY VALUE | rm NS [KEY] | reset [--keep-wifi]\n");
-    }
-}
-
 void cmdFree(Shell& sh, const Args&) {
     // min — найменше вільне з моменту старту, block — найбільший суцільний шматок
     auto row = [&sh](const char* name, const nilka::sys::Heap& h) {
@@ -467,42 +399,9 @@ void cmdMkfs(Shell& sh, const Args& a) {
         sh.fail("mkfs: failed\n");
 }
 
-void cmdScreenshot(Shell& sh, const Args& a) {
-    std::string err;
-    const std::string p = ui::screenshot(a.size() > 1 ? sh.resolve(a[1]) : std::string(), &err);
-    if (p.empty())
-        sh.o().printf("screenshot: %s\n", err.c_str());
-    else
-        sh.o().printf("%s\n", p.c_str());
-}
-
 void cmdUptime(Shell& sh, const Args&) {
     const uint32_t s = nilka::os::millis() / 1000;
     sh.o().printf("up %u days, %02u:%02u:%02u\n", unsigned(s / 86400), unsigned(s / 3600 % 24), unsigned(s / 60 % 60), unsigned(s % 60));
-}
-
-// Відомості з About (Program / Board) у стилі Linux: uname, lscpu, lshw, neofetch
-std::string inputs() {
-    const ui::Screen& s = ui::screen();
-    std::string in;
-    auto add = [&in](const char* n) {
-        if (!in.empty())
-            in += ", ";
-        in += n;
-    };
-    if (s.has(nilka::CapTouch))
-        add("touch");
-    if (s.has(nilka::CapEncoder))
-        add("encoder");
-    if (s.has(nilka::CapKeys))
-        add("keys");
-    return in;
-}
-
-std::string mib(uint32_t bytes) {
-    char buf[16];
-    snprintf(buf, sizeof(buf), "%u MiB", unsigned(bytes / (1024 * 1024)));
-    return buf;
 }
 
 // uname [-a|-s|-n|-r|-v|-m]: ім'я ОС, вузол (плата), версія (дата.номер збірки), збірка, апаратура (чип)
@@ -537,38 +436,6 @@ void cmdUname(Shell& sh, const Args& a) {
     sh.o().printf("%s\n", out.c_str());
 }
 
-void cmdLscpu(Shell& sh, const Args&) {
-    const nilka::sys::Info i = nilka::sys::info();
-    sh.o().printf("Model name:   %s\n", i.chip.c_str());
-    sh.o().printf("CPU(s):       %d\n", i.cores);
-    if (i.cpuMhz)
-        sh.o().printf("CPU MHz:      %d\n", i.cpuMhz);
-    if (i.flash)
-        sh.o().printf("Flash:        %s\n", mib(i.flash).c_str());
-    if (i.psram)
-        sh.o().printf("PSRAM:        %s\n", mib(i.psram).c_str());
-    sh.o().printf("RAM:          %u KiB\n", unsigned(nilka::sys::totalHeap() / 1024));
-}
-
-void cmdLshw(Shell& sh, const Args&) {
-    const nilka::sys::Info i = nilka::sys::info();
-    const ui::Screen& s = ui::screen();
-    sh.o().printf("board     %s\n", i.board);
-    sh.o().printf("cpu       %s, %d cores", i.chip.c_str(), i.cores);
-    if (i.cpuMhz)
-        sh.o().printf(", %d MHz", i.cpuMhz);
-    sh.o().printf("\n");
-    sh.o().printf("display   %dx%d%s\n", int(s.w), int(s.h), s.round ? " round" : "");
-    sh.o().printf("input     %s\n", inputs().c_str());
-    sh.o().printf("audio     %s%s%s\n", nilka::audio::available() ? "i2s" : "-", nilka::buzzer::hardware() ? ", buzzer" : "",
-                  nilka::vibro::available() ? ", vibro" : "");
-    if (!i.mac.empty())
-        sh.o().printf("network   wifi %s\n", i.mac.c_str());
-    sh.o().printf("storage   flash%s\n", fs::mounted(fs::SD) ? ", sd" : "");
-    if (i.resetReason && i.resetReason[0])
-        sh.o().printf("reset     %s\n", i.resetReason);
-}
-
 // SD-картка як USB-флешка (як Files -> USB drive): COM-порт і /sd зникнуть; «витягти» на ПК — перезапуск
 void cmdUsbdrive(Shell& sh, const Args&) {
     if (!nilka::usbdrive::available()) {
@@ -581,78 +448,6 @@ void cmdUsbdrive(Shell& sh, const Args&) {
     ui::post([] {
         ui::AppManager::open(new UsbDriveApp());
     });
-}
-
-void cmdNeofetch(Shell& sh, const Args&) {
-    const nilka::sys::Info i = nilka::sys::info();
-    const ui::Screen& s = ui::screen();
-    const uint32_t up = nilka::os::millis() / 1000;
-    const nilka::sys::Heap ram = nilka::sys::heapInternal(), ps = nilka::sys::heapPsram();
-    char line[10][72];
-    snprintf(line[0], sizeof(line[0]), "%s@%s", NILKA_OS_NAME, i.board);
-    snprintf(line[1], sizeof(line[1]), "OS:      %s %s", NILKA_OS_NAME, nilkaVersion());
-    snprintf(line[2], sizeof(line[2]), "Host:    %s", i.board);
-    snprintf(line[3], sizeof(line[3]), "Kernel:  LVGL %d.%d.%d, %s", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH,
-             nilkaCompiler());
-    snprintf(line[4], sizeof(line[4]), "Uptime:  %uh %02um %02us", unsigned(up / 3600), unsigned(up / 60 % 60), unsigned(up % 60));
-    snprintf(line[5], sizeof(line[5]), "CPU:     %s x%d", i.chip.c_str(), i.cores);
-    if (i.cpuMhz)
-        snprintf(line[5] + strlen(line[5]), sizeof(line[5]) - strlen(line[5]), " @ %d MHz", i.cpuMhz);
-    snprintf(line[6], sizeof(line[6]), "Memory:  %u / %u KiB", unsigned((ram.total - ram.free) / 1024), unsigned(ram.total / 1024));
-    snprintf(line[7], sizeof(line[7]), "PSRAM:   %u / %u KiB", unsigned((ps.total - ps.free) / 1024), unsigned(ps.total / 1024));
-    snprintf(line[8], sizeof(line[8]), "Display: %dx%d%s", int(s.w), int(s.h), s.round ? " round" : "");
-    snprintf(line[9], sizeof(line[9]), "Input:   %s", inputs().c_str());
-    static const char* const LOGO[] = {"   .-\"\"\"-.  ", "  /  _ _  \\ ", " |  (o o)  |", " |   \\_/   |",
-                                       "  \\       / ", "   '-...-'  ", "            ", "            ",
-                                       "            ", "            "};
-    for (int k = 0; k < 10; k++)
-        sh.o().printf("%s  %s\n", LOGO[k], line[k]);
-}
-
-void cmdIfconfig(Shell& sh, const Args&) {
-    const nilka::sys::Info i = nilka::sys::info();
-    sh.o().printf("wlan0  %s\n", wifi::toString(wifi::state()));
-    if (!i.mac.empty())
-        sh.o().printf("       HWaddr %s\n", i.mac.c_str());
-    if (wifi::state() == wifi::State::Connected)
-        sh.o().printf("       inet %s  ssid %s  rssi %d dBm\n", wifi::ip().c_str(), wifi::ssid().c_str(), wifi::rssi());
-}
-
-void cmdWifi(Shell& sh, const Args& a) {
-    const std::string sub = a.size() > 1 ? a[1] : "status";
-    if (sub == "status") {
-        cmdIfconfig(sh, a);
-    } else if (sub == "on" || sub == "off") {
-        network::setEnabled(sub == "on");
-    } else if (sub == "scan") {
-        if (!wifi::startScan())
-            return sh.o().print("wifi: off (wifi on)\n");
-        std::vector<wifi::Network> nets;
-        int n = -1;
-        for (int t = 0; t < 100 && (n = wifi::scanResult(nets)) == -1; t++)
-            nilka::os::sleepMs(100);
-        if (n < 0)
-            return sh.fail("wifi: scan failed\n");
-        for (auto& w : nets)
-            sh.o().printf("%4d dBm  ch%-2u  %-9s %s%s\n", w.rssi, w.channel, w.security, w.ssid.c_str(), network::isSaved(w.ssid) ? "  [saved]" : "");
-    } else if (sub == "connect" && a.size() > 2) {
-        if (a.size() > 3)
-            network::connect(a[2], a[3]);
-        else if (!network::connectSaved(a[2]))
-            network::connect(a[2], "");
-        for (int t = 0; t < 200 && wifi::state() == wifi::State::Connecting; t++)
-            nilka::os::sleepMs(100);
-        if (wifi::state() == wifi::State::Connected)
-            sh.o().printf("connected, ip %s\n", wifi::ip().c_str());
-        else
-            sh.fail("wifi: %s\n", wifi::toString(wifi::lastError()));
-    } else if (sub == "disconnect") {
-        network::disconnect();
-    } else if (sub == "forget" && a.size() > 2) {
-        network::forget(a[2]);
-    } else {
-        sh.fail("usage: wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID]\n");
-    }
 }
 
 void cmdSleep(Shell& sh, const Args& a) {
@@ -705,6 +500,7 @@ void cmdLua(Shell& sh, const Args& args) {
         // stdin з конвеєра: io.read читає його; кінець — як ^D
         vm->ctx.termEcho = false;
         auto data = std::make_shared<std::pair<std::string, size_t>>(*sh.in, 0);
+        vm->ctx.pipeIn = data;
         vm->ctx.readByte = [data](int) {
             if (data->second >= data->first.size())
                 return 4;
@@ -717,6 +513,7 @@ void cmdLua(Shell& sh, const Args& args) {
             return s->readByte(timeoutMs);
         };
     }
+    vm->ctx.outTty = sh.interactive() && !sh.piped && &sh.o() == &sh.term();
     vm->L = luart::open(&vm->ctx);
     if (!vm->L)
         return sh.fail("lua: out of memory\n");
@@ -791,6 +588,33 @@ void cmdEnv(Shell& sh, const Args& a) {
     }
 }
 
+// history [N] — команди з файлу історії (нумеровані); history -c — очистити файл
+void cmdHistory(Shell& sh, const Args& a) {
+    const std::string f = sh.historyFile();
+    if (f.empty())
+        return sh.fail("history: HISTFILE is empty (history is not saved)\n");
+    if (a.size() > 1 && a[1] == "-c") {
+        nilka::fs::remove(f);
+        return;
+    }
+    const long want = a.size() > 1 ? atol(a[1].c_str()) : 0;
+    std::vector<std::string> lines;
+    if (FILE* fp = nilka::fs::open(f, "r")) {
+        char buf[300];
+        while (fgets(buf, sizeof(buf), fp)) {
+            size_t n = strlen(buf);
+            while (n && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
+                buf[--n] = 0;
+            if (n)
+                lines.emplace_back(buf);
+        }
+        fclose(fp);
+    }
+    const size_t from = want > 0 && size_t(want) < lines.size() ? lines.size() - size_t(want) : 0;
+    for (size_t i = from; i < lines.size(); i++)
+        sh.o().printf("%5u  %s\n", unsigned(i + 1), lines[i].c_str());
+}
+
 void cmdUnset(Shell& sh, const Args& a) {
     for (size_t i = 1; i < a.size(); i++)
         sh.env.erase(a[i]);
@@ -860,7 +684,6 @@ const Command COMMANDS[] = {
     {"ls", "ls [-lSr] [path]", cmdLs},
     {"cd", "cd [dir]", cmdCd},
     {"pwd", "pwd", cmdPwd},
-    {"hexdump", "hexdump [-n BYTES] FILE", cmdHexdump},
     {"echo", "echo [-n] [-e] TEXT... [> FILE]", cmdEcho},
     {"touch", "touch FILE...", cmdTouch},
     {"mkdir", "mkdir DIR...", cmdMkdir},
@@ -871,18 +694,11 @@ const Command COMMANDS[] = {
     {"df", "df", cmdDf},
     {"mount", "mount [/sd | [--bind] [-r] SRC DST]", cmdMount},
     {"umount", "umount /sd | DST", cmdUmount},
-    {"prefs", "prefs [list [NS]] | get NS KEY | set NS KEY VAL | rm NS [KEY] | reset [--keep-wifi]", cmdPrefs},
     {"free", "free", cmdFree},
     {"uptime", "uptime", cmdUptime},
-    {"screenshot", "screenshot [file.png]", cmdScreenshot},
     {"mkfs", "mkfs /sd", cmdMkfs},
     {"uname", "uname [-a|-s|-n|-r|-v|-m]", cmdUname},
-    {"lscpu", "lscpu", cmdLscpu},
-    {"lshw", "lshw", cmdLshw},
-    {"neofetch", "neofetch", cmdNeofetch},
     {"usbdrive", "usbdrive  (SD card as a USB drive until ejected)", cmdUsbdrive},
-    {"ifconfig", "ifconfig", cmdIfconfig},
-    {"wifi", "wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID]", cmdWifi},
     {"sleep", "sleep SECONDS", cmdSleep},
     {"clear", "clear", cmdClear},
     {"reboot", "reboot", cmdReboot},
@@ -894,6 +710,7 @@ const Command COMMANDS[] = {
     {"env", "env", cmdEnv},
     {"export", "export [NAME=VALUE]...  (also NAME=VALUE; use $NAME / ${NAME})", cmdEnv},
     {"unset", "unset NAME...", cmdUnset},
+    {"history", "history [N] | history -c  (saved in $HISTFILE, default $HOME/.sh_history)", cmdHistory},
     {"which", "which NAME...  (PATH: NAME, NAME.sh, NAME.lua)", cmdWhich},
     {"exit", "exit", cmdExit},
     {"logout", "logout", cmdExit},
@@ -906,6 +723,54 @@ void cmdHelp(Shell& sh, const Args&) {
     const Command* all = commands(n);
     for (size_t i = 0; i < n; i++)
         sh.o().printf("  %s\n", all[i].usage);
+    // Програми з PATH (Lua/sh: системні в /rom/bin, пакети в /home/bin): лише імена, довідка — NAME --help
+    const std::string path = sh.getenv("PATH");
+    std::vector<std::string> seen;
+    size_t from = 0;
+    while (from <= path.size()) {
+        size_t c = path.find(':', from);
+        if (c == std::string::npos)
+            c = path.size();
+        const std::string dir = path.substr(from, c - from);
+        from = c + 1;
+        if (dir.empty())
+            continue;
+        std::vector<fs::Entry> list;
+        if (!fs::list(sh.resolve(dir), list))
+            continue;
+        std::string line;
+        for (const fs::Entry& e : list) {
+            if (e.dir)
+                continue;
+            std::string name = e.name;
+            for (const char* ext : {".lua", ".sh"})
+                if (name.size() > strlen(ext) && name.compare(name.size() - strlen(ext), std::string::npos, ext) == 0)
+                    name.resize(name.size() - strlen(ext));
+            if (std::find(seen.begin(), seen.end(), name) != seen.end())
+                continue;
+            seen.push_back(name);
+            line += (line.empty() ? "" : " ") + name;
+        }
+        if (line.empty())
+            continue;
+        sh.o().printf("Programs in %s (NAME --help):\n", dir.c_str());
+        size_t col = 0;
+        std::string word;
+        for (size_t i = 0; i <= line.size(); i++) { // переносимо за ~76 символів
+            if (i < line.size() && line[i] != ' ') {
+                word += line[i];
+                continue;
+            }
+            if (col + word.size() + 1 > 76) {
+                sh.o().print("\n");
+                col = 0;
+            }
+            sh.o().printf("%s%s", col ? " " : "  ", word.c_str());
+            col += word.size() + (col ? 1 : 2);
+            word.clear();
+        }
+        sh.o().print("\n");
+    }
 }
 
 } // namespace
@@ -916,8 +781,6 @@ extern const Command PROC_COMMANDS[];
 extern const size_t PROC_COMMANDS_COUNT;
 extern const Command NET_COMMANDS[];
 extern const size_t NET_COMMANDS_COUNT;
-extern const Command EXT_COMMANDS[];
-extern const size_t EXT_COMMANDS_COUNT;
 extern const Command MORE_COMMANDS[];
 extern const size_t MORE_COMMANDS_COUNT;
 
@@ -928,7 +791,6 @@ const Command* commands(size_t& count) {
         v.insert(v.begin() + 2 + long(TEXT_COMMANDS_COUNT), MORE_COMMANDS, MORE_COMMANDS + MORE_COMMANDS_COUNT);
         v.insert(v.end() - 2, PROC_COMMANDS, PROC_COMMANDS + PROC_COMMANDS_COUNT); // перед exit/logout
         v.insert(v.end() - 2, NET_COMMANDS, NET_COMMANDS + NET_COMMANDS_COUNT);
-        v.insert(v.end() - 2, EXT_COMMANDS, EXT_COMMANDS + EXT_COMMANDS_COUNT);
         return v;
     }();
     count = all.size();

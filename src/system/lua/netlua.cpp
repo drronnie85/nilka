@@ -162,6 +162,34 @@ int n_close(lua_State* L) {
     return 0;
 }
 
+// net.resolve(host) -> ip | nil
+int n_resolve(lua_State* L) {
+    {
+        const std::string ip = net::resolve(luaL_checkstring(L, 1));
+        if (ip.empty())
+            lua_pushnil(L);
+        else
+            lua_pushstring(L, ip.c_str());
+    }
+    return 1;
+}
+
+// net.ping(ip [, timeout_ms = 1000]) -> rtt_ms, ttl | nil (ICMP echo)
+int n_ping(lua_State* L) {
+    int rtt, ttl = 0;
+    {
+        const std::string ip = luaL_checkstring(L, 1);
+        rtt = net::ping(ip, uint32_t(luaL_optinteger(L, 2, 1000)), &ttl);
+    }
+    if (rtt < 0) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushinteger(L, rtt);
+    lua_pushinteger(L, ttl);
+    return 2;
+}
+
 // ---------------------------------------------------------------- mqtt
 
 const char* const MQTT = "nilka.mqtt";
@@ -649,7 +677,7 @@ void openNet(lua_State* L) {
 
     static const luaL_Reg netFns[] = {
         {"connect", n_connect}, {"listen", n_listen}, {"accept", n_accept}, {"send", n_send},
-        {"receive", n_receive}, {"settimeout", n_settimeout}, {"close", n_close}, {nullptr, nullptr},
+        {"receive", n_receive}, {"settimeout", n_settimeout}, {"close", n_close}, {"resolve", n_resolve}, {"ping", n_ping}, {nullptr, nullptr},
     };
     luaL_newlib(L, netFns);
     lua_setglobal(L, "net");

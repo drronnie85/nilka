@@ -288,82 +288,11 @@ std::string dataDir(const std::string& script) {
     return d;
 }
 
-std::string dataPath(const std::string& script, const char* ext, std::string* old) {
-    const std::string base = scriptBase(script);
-    if (old)
-        *old = base + ext; // найстаріше місце — поруч зі скриптом
+std::string dataPath(const std::string& script, const char* ext) {
     // Папка не створюється: її створює той, хто пише (saveConfig, state.save), — порожніх папок в appdata не лишати
-    const std::string p = appDir(script, false) + "/" + (ext[0] == '.' ? ext + 1 : ext); // ".state" -> .../state
-    // Перенести з попереднього місця (/home/state/<шлях><ext>)
-    fs::Entry e;
-    if (!fs::stat(p, e)) {
-        const std::string prev = std::string(fs::HOME) + "/state" + base + ext;
-        if (fs::stat(prev, e) && !e.dir) {
-            mkdirs(fs::parent(p));
-            fs::rename(prev, p);
-        }
-    }
-    return p;
+    return appDir(script, false) + "/" + (ext[0] == '.' ? ext + 1 : ext); // ".state" -> .../state
 }
 
-namespace {
-
-// Обійти стару папку: файли <шлях>.state/.config -> appDir(<шлях>.lua)/state|config; порожні папки — геть
-void migrateDir(const std::string& dir, const std::string& rel) {
-    std::vector<fs::Entry> v;
-    if (!fs::list(dir, v))
-        return;
-    for (const fs::Entry& e : v) {
-        const std::string path = dir + "/" + e.name;
-        if (e.dir) {
-            migrateDir(path, rel + "/" + e.name);
-            continue;
-        }
-        const size_t dot = e.name.rfind('.');
-        const std::string ext = dot == std::string::npos ? "" : e.name.substr(dot);
-        if (ext != ".state" && ext != ".config")
-            continue;
-        const std::string target = appDir(rel + "/" + e.name.substr(0, dot) + ".lua") + "/" + ext.substr(1);
-        fs::Entry st;
-        if (fs::stat(target, st))
-            fs::remove(path); // новий уже є — старий не потрібен
-        else
-            fs::rename(path, target);
-    }
-    fs::remove(dir); // лише якщо порожня
-}
-
-} // namespace
-
-namespace {
-// Порожні папки (раніше appDir створював папку застосунку при кожному запуску) — прибрати; true — папка порожня
-bool pruneEmpty(const std::string& dir) {
-    std::vector<fs::Entry> v;
-    if (!fs::list(dir, v))
-        return false;
-    bool empty = true;
-    for (const fs::Entry& e : v) {
-        const std::string p = dir + "/" + e.name;
-        if (e.dir && pruneEmpty(p))
-            fs::remove(p);
-        else
-            empty = false;
-    }
-    return empty;
-}
-} // namespace
-
-void migrateAppData() {
-    pruneEmpty(std::string(fs::mounted(fs::HOME) ? fs::HOME : fs::FLASH) + "/appdata");
-    if (!fs::mounted(fs::HOME))
-        return;
-    const std::string old = std::string(fs::HOME) + "/state";
-    fs::Entry e;
-    if (fs::stat(old, e) && e.dir) {
-        nilka::os::log("[appdata] moving %s -> %s/appdata\n", old.c_str(), fs::HOME);
-        migrateDir(old, "");
-    }
-}
 
 std::string normalize(const ConfigField& f, const std::string& value) {
     const std::string v = f.type == "text" || f.type == "password" ? value : trim(value);
@@ -425,11 +354,7 @@ ConfigValues loadConfig(const Manifest& m) {
         v[f.key] = f.def;
     if (m.config.empty())
         return v;
-    std::string old;
-    const std::string path = dataPath(m.script, ".config", &old);
-    FILE* f = fs::open(path, "r");
-    if (!f && old != path)
-        f = fs::open(old, "r");
+    FILE* f = fs::open(dataPath(m.script, ".config"), "r");
     if (!f)
         return v;
     char buf[512];

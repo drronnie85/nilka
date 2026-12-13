@@ -17,11 +17,17 @@
 #endif
 #include <windows.h>
 #include <windowsx.h>
+#include <dbghelp.h>
+#ifdef _DEBUG
+#include <crtdbg.h>
+#endif
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
 #include <cstdarg>
+#include <exception>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -81,6 +87,12 @@ void consoleWrite(const char* s, size_t n) {
 }
 
 void* reallocLarge(void* p, size_t n) {
+    static const bool check = getenv("NILKA_HEAPCHECK") != nullptr; // діагностика: перевірка всієї купи
+    if (check && !HeapValidate(GetProcessHeap(), 0, nullptr)) {
+        fprintf(stderr, "\n*** HeapValidate failed in reallocLarge, thread %lu\n", GetCurrentThreadId());
+        fflush(stderr);
+        DebugBreak();
+    }
     if (n == 0) {
         free(p);
         return nullptr;
@@ -317,6 +329,31 @@ void setTouch(LPARAM lp) {
     touchY = y;
 }
 
+// Стек поточного потоку (exit/abort/terminate — без винятку SEH)
+void printStack(const char* why) {
+    HANDLE proc = GetCurrentProcess();
+    SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
+    SymInitialize(proc, nullptr, TRUE);
+    void* frames[48];
+    const USHORT n = CaptureStackBackTrace(1, 48, frames, nullptr);
+    fprintf(stderr, "\n*** %s, thread %lu\n", why, GetCurrentThreadId());
+    for (USHORT i = 0; i < n; i++) {
+        char buf[sizeof(SYMBOL_INFO) + 256] = {};
+        auto* sym = reinterpret_cast<SYMBOL_INFO*>(buf);
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym->MaxNameLen = 255;
+        DWORD64 d = 0;
+        IMAGEHLP_LINE64 line = {sizeof(line)};
+        DWORD ld = 0;
+        const DWORD64 a = reinterpret_cast<DWORD64>(frames[i]);
+        const bool hasSym = SymFromAddr(proc, a, &d, sym);
+        const bool hasLine = SymGetLineFromAddr64(proc, a, &ld, &line);
+        fprintf(stderr, "  %p %s%s%s:%lu\n", frames[i], hasSym ? sym->Name : "?", hasLine ? "  " : "",
+                hasLine ? line.FileName : "", hasLine ? line.LineNumber : 0);
+    }
+    fflush(stderr);
+}
+
 LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_PAINT: {
@@ -379,6 +416,8 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_DESTROY:
+            if (getenv("NILKA_TRACE_EXIT"))
+                printStack("WM_DESTROY");
             PostQuitMessage(0);
             return 0;
         default:
@@ -584,7 +623,78 @@ void runScript(std::string script) {
 // ---------------------------------------------------------------- вікно
 namespace sim {
 
+// Падіння: код, адреса й стек (з PDB — імена функцій і рядки) у stderr, бо Release-збірка падає мовчки
+LONG WINAPI crashFilter(EXCEPTION_POINTERS* ep) {
+    HANDLE proc = GetCurrentProcess(), thread = GetCurrentThread();
+    fprintf(stderr, "\n*** crash: exception 0x%08lx at %p\n", ep->ExceptionRecord->ExceptionCode,
+            ep->ExceptionRecord->ExceptionAddress);
+    SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
+    SymInitialize(proc, nullptr, TRUE);
+    CONTEXT ctx = *ep->ContextRecord;
+    STACKFRAME64 f = {};
+    f.AddrPC.Offset = ctx.Rip;
+    f.AddrFrame.Offset = ctx.Rbp;
+    f.AddrStack.Offset = ctx.Rsp;
+    f.AddrPC.Mode = f.AddrFrame.Mode = f.AddrStack.Mode = AddrModeFlat;
+    for (int i = 0; i < 40 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, proc, thread, &f, &ctx, nullptr,
+                                          SymFunctionTableAccess64, SymGetModuleBase64, nullptr); i++) {
+        char buf[sizeof(SYMBOL_INFO) + 256] = {};
+        auto* sym = reinterpret_cast<SYMBOL_INFO*>(buf);
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym->MaxNameLen = 255;
+        DWORD64 d = 0;
+        IMAGEHLP_LINE64 line = {sizeof(line)};
+        DWORD ld = 0;
+        const bool hasSym = SymFromAddr(proc, f.AddrPC.Offset, &d, sym);
+        const bool hasLine = SymGetLineFromAddr64(proc, f.AddrPC.Offset, &ld, &line);
+        fprintf(stderr, "  %p %s%s%s:%lu\n", reinterpret_cast<void*>(f.AddrPC.Offset), hasSym ? sym->Name : "?",
+                hasLine ? "  " : "", hasLine ? line.FileName : "", hasLine ? line.LineNumber : 0);
+    }
+    fflush(stderr);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+
 void init(int argc, char** argv) {
+    SetUnhandledExceptionFilter(crashFilter);
+#ifdef _DEBUG
+    // Debug-збірка: перевірка купи на кожному виділенні (NILKA_HEAPCHECK=1), звіт CRT — у stderr зі стеком
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+    _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
+    _CrtSetReportHook2(_CRT_RPTHOOK_INSTALL, [](int, char* msg, int*) -> int {
+        fputs(msg, stderr);
+        printStack("CRT report");
+        return FALSE;
+    });
+    if (getenv("NILKA_HEAPCHECK"))
+        _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_CHECK_ALWAYS_DF);
+#endif
+    if (getenv("NILKA_TRACE_EXIT")) {
+        AddVectoredExceptionHandler(1, [](EXCEPTION_POINTERS* ep) -> LONG {
+            const DWORD c = ep->ExceptionRecord->ExceptionCode;
+            if ((c & 0xF0000000) == 0xC0000000) {
+                char b[96];
+                const int n = snprintf(b, sizeof b, "\n*** exception 0x%08lx at %p, thread %lu\n", c,
+                                       ep->ExceptionRecord->ExceptionAddress, GetCurrentThreadId());
+                DWORD w;
+                WriteFile(GetStdHandle(STD_ERROR_HANDLE), b, DWORD(n), &w, nullptr);
+                if (c == 0xC0000374)
+                    printStack("heap corruption");
+            }
+            return EXCEPTION_CONTINUE_SEARCH;
+        });
+    }
+    signal(SIGABRT, [](int) { printStack("abort"); });
+    std::set_terminate([] {
+        printStack("std::terminate");
+        _exit(3);
+    });
+    if (getenv("NILKA_TRACE_EXIT"))
+        atexit([] { printStack("exit"); });
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--zoom") && i + 1 < argc)
             zoom = atoi(argv[++i]);
@@ -625,6 +735,8 @@ int run() {
         DispatchMessageA(&msg);
     }
     // Робочі потоки (lvgl, input) нескінченні й від'єднані — завершуємо процес без деструкторів статиків
+    if (getenv("NILKA_TRACE_EXIT"))
+        fprintf(stderr, "*** message loop ended (wParam %d)\n", int(msg.wParam));
     fflush(stdout);
     std::_Exit(0);
 }
