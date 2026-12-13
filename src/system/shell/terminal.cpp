@@ -138,6 +138,7 @@ void Terminal::key(uint8_t c) {
             complete();
             return;
         case 0x03: // ^C
+            sh.cancelPending();
             line.clear();
             cur = 0;
             histPos = -1;

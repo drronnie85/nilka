@@ -19,8 +19,8 @@ namespace {
 
 constexpr uint32_t TICK_MS = 1000;
 constexpr uint32_t BATTERY_EVERY = 1; // тіків між вимірами батареї (щосекунди — щоб швидко помітити USB)
-constexpr int32_t GAP = 10; // між віджетами, px
-constexpr float GROUP_GAP = 0.16f; // круглий: між групами, рад
+constexpr int32_t GAP = 4; // між віджетами, px
+constexpr float GROUP_GAP = 0.07f; // круглий: між групами, рад
 constexpr const char* NS = "statusbar";
 const char* const KEYS[WidgetCount] = {"mem", "fps", "clock", "ext", "net", "bt", "bat"}; // ключі prefs
 const char* const NAMES[WidgetCount] = {"Memory", "FPS", "Clock", "Extension", "Network", "Bluetooth", "Battery"};
@@ -151,7 +151,7 @@ void backdrop(lv_obj_t* o) {
     lv_obj_set_style_bg_color(o, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(o, LV_OPA_50, 0);
     lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_pad_hor(o, 7, 0);
+    lv_obj_set_style_pad_hor(o, 5, 0);
     lv_obj_set_style_pad_ver(o, 3, 0);
 }
 

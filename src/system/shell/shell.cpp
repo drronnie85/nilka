@@ -25,18 +25,27 @@ void Output::printf(const char* fmt, ...) {
         write(buf, size_t(n) < sizeof(buf) ? size_t(n) : sizeof(buf) - 1);
 }
 
-Args split(const std::string& line) {
+Args split(const std::string& line, std::vector<bool>* wild) {
     Args out;
     std::string cur;
-    bool any = false;
+    bool any = false, w = false;
     char quote = 0;
+    auto push = [&] {
+        out.push_back(cur);
+        if (wild)
+            wild->push_back(w);
+    };
     for (size_t i = 0; i < line.size(); i++) {
         const char c = line[i];
         if (quote) {
             if (c == quote)
                 quote = 0;
-            else if (c == '\\' && quote == '"' && i + 1 < line.size())
+            else if (c == '\\' && quote == '"' && i + 1 < line.size()) {
+                // у "..." \ знімається лише перед $ ` " \ ' (інакше лишається: "a\nb" -> a\nb, як у sh)
+                if (!strchr("$`\"\\'", line[i + 1]))
+                    cur += c;
                 cur += line[++i];
+            }
             else
                 cur += c;
         } else if (c == '"' || c == '\'') {
@@ -45,17 +54,19 @@ Args split(const std::string& line) {
         } else if (c == '\\' && i + 1 < line.size()) {
             cur += line[++i];
             any = true;
-        } else if (c == ' ' || c == '\t') {
+        } else if (c == ' ' || c == '\t' || c == '\n') {
             if (any || !cur.empty())
-                out.push_back(cur);
+                push();
             cur.clear();
-            any = false;
+            any = w = false;
         } else {
+            if (c == '*' || c == '?' || c == '[')
+                w = true;
             cur += c;
         }
     }
     if (any || !cur.empty())
-        out.push_back(cur);
+        push();
     return out;
 }
 
@@ -82,11 +93,12 @@ std::string resolvePath(const std::string& cwd, const std::string& path) {
     return r.empty() ? "/" : r;
 }
 
-Shell::Shell(Output& out) : out(&out), termOut(&out) {
-    env["HOME"] = nilka::fs::HOME;
-    env["PATH"] = "/home/bin:/sd/bin:/flash/bin";
-    env["USER"] = "root";
-    env["SHELL"] = "sh";
+std::map<std::string, std::string> Shell::defaultEnv() {
+    return {{"HOME", nilka::fs::HOME}, {"PATH", "/home/bin:/sd/bin:/flash/bin"}, {"USER", "root"}, {"SHELL", "sh"},
+            {"TMPDIR", nilka::fs::TMP}};
+}
+
+Shell::Shell(Output& out) : out(&out), termOut(&out), env(defaultEnv()) {
 }
 
 void Shell::setInput(std::function<int(uint8_t*, size_t)> raw) {
@@ -164,48 +176,6 @@ static bool nameChar(char c, bool first) {
     return c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (!first && c >= '0' && c <= '9');
 }
 
-std::string Shell::expand(const std::string& line) const {
-    std::string r;
-    char quote = 0;
-    for (size_t i = 0; i < line.size(); i++) {
-        const char c = line[i];
-        if (quote == '\'') {
-            if (c == '\'')
-                quote = 0;
-            r += c;
-        } else if (c == '\\' && i + 1 < line.size()) {
-            r += c;
-            r += line[++i]; // \$ — лишається для split
-        } else if (c == '\'' && !quote) {
-            quote = c;
-            r += c;
-        } else if (c == '"') {
-            quote = quote ? 0 : c;
-            r += c;
-        } else if (c == '$' && i + 1 < line.size() && line[i + 1] == '{') {
-            const size_t e = line.find('}', i + 2);
-            if (e == std::string::npos) {
-                r += c;
-                continue;
-            }
-            r += getenv(line.substr(i + 2, e - i - 2));
-            i = e;
-        } else if (c == '$' && i + 1 < line.size() && line[i + 1] == '?') {
-            r += std::to_string(status);
-            i++;
-        } else if (c == '$' && i + 1 < line.size() && nameChar(line[i + 1], true)) {
-            size_t e = i + 1;
-            while (e < line.size() && nameChar(line[e], false))
-                e++;
-            r += getenv(line.substr(i + 1, e - i - 1));
-            i = e - 1;
-        } else {
-            r += c;
-        }
-    }
-    return r;
-}
-
 std::string Shell::which(const std::string& name) const {
     nilka::fs::Entry e;
     if (name.empty())
@@ -243,6 +213,8 @@ void Shell::profile() {
 std::string Shell::prompt() const {
     if (mode)
         return modePrompt;
+    if (!pending.empty())
+        return "> "; // незакінчена конструкція — продовження
     return std::string(NILKA_OS_NAME) + ":" + cwd + "$ ";
 }
 
@@ -280,98 +252,6 @@ public:
     }
     std::string data;
 };
-
-// Частина рядка до оператора: ';' (або кінець), '&' — фоном, 'A' — &&, 'O' — ||
-struct Part {
-    std::string text;
-    char op;
-};
-
-// Розбити за ; && || & (поза лапками і не після \); '|' лишається для runPipeline
-std::vector<Part> splitList(const std::string& line) {
-    std::vector<Part> parts;
-    std::string cur;
-    char quote = 0;
-    for (size_t i = 0; i < line.size(); i++) {
-        const char c = line[i];
-        if (quote) {
-            if (c == quote) {
-                quote = 0;
-            } else if (c == '\\' && quote == '"' && i + 1 < line.size()) {
-                cur += c;
-                cur += line[++i];
-                continue;
-            }
-            cur += c;
-            continue;
-        }
-        if (c == '\\' && i + 1 < line.size()) {
-            cur += c;
-            cur += line[++i];
-            continue;
-        }
-        if (c == '\'' || c == '"') {
-            quote = c;
-            cur += c;
-            continue;
-        }
-        if (c == '#' && (cur.empty() || cur.back() == ' ' || cur.back() == '\t')) // коментар
-            break;
-        char op = 0;
-        if (c == ';') {
-            op = ';';
-        } else if (c == '&' && i + 1 < line.size() && line[i + 1] == '&') {
-            op = 'A';
-            i++;
-        } else if (c == '|' && i + 1 < line.size() && line[i + 1] == '|') {
-            op = 'O';
-            i++;
-        } else if (c == '&' && !(i > 0 && line[i - 1] == '>') && !(i + 1 < line.size() && line[i + 1] == '>')) {
-            op = '&'; // не 2>&1
-        }
-        if (op) {
-            parts.push_back({cur, op});
-            cur.clear();
-        } else {
-            cur += c;
-        }
-    }
-    if (cur.find_first_not_of(" \t") != std::string::npos)
-        parts.push_back({cur, ';'});
-    return parts;
-}
-
-// Розбити конвеєр за '|' (поза лапками)
-std::vector<std::string> splitPipe(const std::string& text) {
-    std::vector<std::string> st;
-    std::string cur;
-    char quote = 0;
-    for (size_t i = 0; i < text.size(); i++) {
-        const char c = text[i];
-        if (quote) {
-            if (c == quote) {
-                quote = 0;
-            } else if (c == '\\' && quote == '"' && i + 1 < text.size()) {
-                cur += c;
-                cur += text[++i];
-                continue;
-            }
-        } else if (c == '\\' && i + 1 < text.size()) {
-            cur += c;
-            cur += text[++i];
-            continue;
-        } else if (c == '\'' || c == '"') {
-            quote = c;
-        } else if (c == '|') {
-            st.push_back(cur);
-            cur.clear();
-            continue;
-        }
-        cur += c;
-    }
-    st.push_back(cur);
-    return st;
-}
 
 bool blank(const std::string& s) {
     return s.find_first_not_of(" \t") == std::string::npos;
@@ -445,36 +325,27 @@ bool Shell::exec(const std::string& line) {
             mode = nullptr;
         return !quit;
     }
-    runList(line);
+    // Незакінчена конструкція (if ... без fi, лапки, here-doc) — чекати наступні рядки
+    const std::string text = pending.empty() ? line : pending + "\n" + line;
+    if (needsMore(text)) {
+        pending = text;
+        return true;
+    }
+    pending.clear();
+    runProgram(text);
     return !quit;
 }
 
-void Shell::runLine(const std::string& line) {
-    runList(line);
+void Shell::cancelPending() {
+    pending.clear();
 }
 
-void Shell::runList(const std::string& line) {
-    char prev = ';';
-    for (const Part& p : splitList(line)) {
-        const bool skip = (prev == 'A' && status != 0) || (prev == 'O' && status == 0);
-        prev = p.op;
-        if (skip || blank(p.text))
-            continue;
-        if (p.op == '&') {
-            const int pid = jobs::start(p.text, cwd, env);
-            if (pid)
-                termOut->printf("[%d]\n", pid);
-            status = pid ? 0 : 1;
-        } else {
-            runPipeline(p.text);
-        }
-        if (quit || (interrupted && interrupted()))
-            break;
-    }
+void Shell::runLine(const std::string& line) {
+    runProgram(line);
 }
 
 void Shell::runPipeline(const std::string& text) {
-    const std::vector<std::string> stages = splitPipe(text);
+    const std::vector<std::string> stages = splitPipeline(text);
     if (stages.size() == 1)
         return runSimple(stages[0], in, out, true);
     std::string buf[2];
@@ -499,7 +370,8 @@ void Shell::runPipeline(const std::string& text) {
 }
 
 void Shell::runSimple(const std::string& text, const std::string* input, Output* target, bool last) {
-    Args args = split(expand(text));
+    std::vector<bool> wild;
+    Args args = split(expand(text), &wild);
     if (args.empty())
         return;
     // NAME=VALUE — змінна оболонки
@@ -540,6 +412,7 @@ void Shell::runSimple(const std::string& text, const std::string* input, Output*
         if (!strcmp(op, "2>&1")) {
             errToOut = true;
             args.erase(args.begin() + long(i));
+            wild.erase(wild.begin() + long(i));
             continue;
         }
         std::string file = t.substr(strlen(op));
@@ -553,6 +426,7 @@ void Shell::runSimple(const std::string& text, const std::string* input, Output*
             n = 2;
         }
         args.erase(args.begin() + long(i), args.begin() + long(i + n));
+        wild.erase(wild.begin() + long(i), wild.begin() + long(i + n));
         const bool isNull = file == "/dev/null";
         const std::string path = resolve(file);
         if (!strcmp(op, "<")) {
@@ -599,10 +473,12 @@ void Shell::runSimple(const std::string& text, const std::string* input, Output*
         return;
     }
 
-    const Command* cmd = findCommand(args[0]);
+    args = globArgs(*this, args, wild); // маски * ? [...] (без збігу — як є)
+    const auto fn = functions.find(args[0]);
+    const Command* cmd = fn == functions.end() ? findCommand(args[0]) : nullptr;
     // Не команда — файл: x.sh / ./x.sh — скрипт, x.lua — Lua; ім'я без '/' — пошук у PATH
     Args fileArgs;
-    if (!cmd) {
+    if (!cmd && fn == functions.end()) {
         std::string file;
         nilka::fs::Entry e;
         if (args[0].find('/') == std::string::npos && nilka::fs::stat(resolve(args[0]), e) && !e.dir &&
@@ -638,7 +514,10 @@ void Shell::runSimple(const std::string& text, const std::string* input, Output*
     else if (errToOut)
         errTo = target2;
     cmdName = run[0];
-    if (!cmd) {
+    if (fn != functions.end()) {
+        const auto f = fn->second; // копія: функція може перевизначити себе
+        runFunction(*this, f, args);
+    } else if (!cmd) {
         fail("sh: %s: not found\n", args[0].c_str());
         status = 127;
     } else {
@@ -656,40 +535,6 @@ void Shell::runSimple(const std::string& text, const std::string* input, Output*
         fclose(errFile);
 }
 
-namespace {
-// $0..$9, $#, $@ (\$ — сам символ)
-std::string substitute(const std::string& line, const Args& args) {
-    std::string r;
-    for (size_t i = 0; i < line.size(); i++) {
-        const char c = line[i];
-        if (c == '\\' && i + 1 < line.size() && line[i + 1] == '$') {
-            r += "\\$"; // split зніме екранування
-            i++;
-        } else if (c == '$' && i + 1 < line.size()) {
-            const char n = line[i + 1];
-            if (n >= '0' && n <= '9') {
-                const size_t k = size_t(n - '0');
-                if (k < args.size())
-                    r += args[k];
-                i++;
-            } else if (n == '#') {
-                r += std::to_string(args.empty() ? 0 : args.size() - 1);
-                i++;
-            } else if (n == '@') {
-                for (size_t k = 1; k < args.size(); k++)
-                    r += (k > 1 ? " " : "") + args[k];
-                i++;
-            } else {
-                r += c;
-            }
-        } else {
-            r += c;
-        }
-    }
-    return r;
-}
-} // namespace
-
 bool Shell::runScript(const std::string& path, const Args& args, bool subshell) {
     FILE* f = nilka::fs::open(path, "rb");
     if (!f)
@@ -699,33 +544,27 @@ bool Shell::runScript(const std::string& path, const Args& args, bool subshell) 
         out->print("sh: scripts nested too deep\n");
         return true;
     }
+    std::string text;
+    char b[512];
+    size_t k;
+    while ((k = fread(b, 1, sizeof b, f)) > 0)
+        text.append(b, k);
+    fclose(f);
     depth++;
     const std::string savedCwd = cwd;
     const auto savedEnv = env;
-    std::string line;
-    int ch;
-    bool done = false;
-    while (!done) {
-        ch = fgetc(f);
-        if (ch != EOF && ch != '\n') {
-            if (ch != '\r')
-                line += char(ch);
-            continue;
-        }
-        size_t s = line.find_first_not_of(" \t");
-        if (s != std::string::npos && line[s] != '#') // коментар і #!
-            exec(substitute(line.substr(s), args));
-        line.clear();
-        if (ch == EOF || quit || (interrupted && interrupted()))
-            done = true;
-    }
-    fclose(f);
+    const Args savedParams = params;
+    params = args; // $0 — ім'я скрипта
+    runProgram(text);
+    params = savedParams;
     depth--;
     if (subshell) {
         cwd = savedCwd;
         env = savedEnv; // sh — змінні не виходять назовні (як підоболонка)
     }
     quit = false; // exit у скрипті (і в source) завершує скрипт, не сесію
+    returning = false;
+    breakN = continueN = 0;
     return true;
 }
 

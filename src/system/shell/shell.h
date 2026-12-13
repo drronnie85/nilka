@@ -7,12 +7,16 @@
 // Код завершення ($?): 0 — успіх; помилки команди пишуть через fail() (у термінал, повз конвеєр) — статус 1.
 // Змінні: $NAME / ${NAME} (не в '...'), NAME=VALUE, export, unset, env. PATH — де шукати команди-файли
 // (NAME, NAME.sh, NAME.lua): /home/bin:/sd/bin:/flash/bin. Вхід (Terminal) — source /etc/profile і $HOME/.profile.
+// Мова (script.cpp): if/elif/else/fi, for/while/until ... do/done, case/esac, функції f() { }, { ...; }, break/continue/
+// return/shift/local; $(...) `...` $((...)), $0..$9 $# $@ $*, ${X:-y} ${#X}; маски * ? [...]; here-doc <<EOF.
+// Незакінчена конструкція в терміналі — рядки збираються далі (запрошення "> ").
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -34,6 +38,7 @@ public:
 };
 
 using Args = std::vector<std::string>;
+struct Node; // вузол програми (script.cpp)
 
 // Абсолютний нормалізований шлях (cwd — для відносних; "." і ".." враховуються)
 std::string resolvePath(const std::string& cwd, const std::string& path);
@@ -100,15 +105,32 @@ public:
 
     // Змінні середовища
     std::map<std::string, std::string> env;
+    static std::map<std::string, std::string> defaultEnv(); // HOME PATH USER SHELL — нова оболонка, Lua без оболонки
     std::string getenv(const std::string& name) const; // PWD — cwd; немає — ""
-    std::string expand(const std::string& line) const; // $NAME, ${NAME}
+    // $NAME ${NAME} $1 $# $@ $? $(...) `...` $((...)); результати підстановок екрановано для split (лапки, \)
+    std::string expand(const std::string& line);
+    Args params; // $0 $1 ... (скрипт, функція)
+    std::map<std::string, std::shared_ptr<Node>> functions;
+    // Виконати програму (кілька рядків, керувальні конструкції). false — синтаксична помилка (повідомлено)
+    bool runProgram(const std::string& text);
+    bool needsMore(const std::string& text); // конструкція не закінчена (if без fi, лапки...)
+    void cancelPending(); // ^C у терміналі — відкинути зібрані рядки незакінченої конструкції
+    // Рядок stdin для read (у циклі while read ... done < файл — читає далі, а не з початку)
+    bool readInputLine(std::string& line);
     // Файл команди за PATH: NAME, NAME.sh, NAME.lua у кожній папці; з '/' — сам шлях. "" — немає
     std::string which(const std::string& name) const;
     void profile(); // /etc/profile, $HOME/.profile (source), якщо є
 
 private:
+    friend struct Exec;
+    friend void runFunction(Shell& sh, const std::shared_ptr<Node>& f, const Args& args);
+    std::string pending; // незакінчена конструкція в терміналі (рядки до done/fi/...)
+    int breakN = 0, continueN = 0, loopDepth = 0, funcDepth = 0;
+    bool returning = false;
+    const std::string* cursorFor = nullptr; // readInputLine: для якого in рахується позиція
+    size_t cursorPos = 0;
+    bool stopping();
     void pumpInput();
-    void runList(const std::string& line);
     void runPipeline(const std::string& text);
     void runSimple(const std::string& text, const std::string* input, Output* target, bool last);
     Output* out;
@@ -129,7 +151,14 @@ private:
     uint32_t inPeek = 0, inStart = 0;
 };
 
-// Розбити рядок на слова (лапки "..." і '...', \ екранує)
-Args split(const std::string& line);
+// Розбити рядок на слова (лапки "..." і '...', \ екранує). wild — на кожне слово: є * ? [ поза лапками
+Args split(const std::string& line, std::vector<bool>* wild = nullptr);
+
+// script.cpp
+size_t skipSubst(const std::string& s, size_t i); // кінець $(...) / $((...)) / `...` від i; npos — не закрита
+std::vector<std::string> splitPipeline(const std::string& text); // за | поза лапками й підстановками
+Args globArgs(Shell& sh, const Args& args, const std::vector<bool>& wild); // маски -> файли (нема збігу — як є)
+bool globMatch(const std::string& pattern, const std::string& s); // * ? [...]
+void runFunction(Shell& sh, const std::shared_ptr<Node>& f, const Args& args);
 
 } // namespace shell

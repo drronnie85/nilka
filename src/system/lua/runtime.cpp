@@ -119,12 +119,41 @@ int l_write(lua_State* L) {
     return 0;
 }
 
+} // namespace
+
+std::string randomName(const char* prefix, const char* ext) {
+    static const char ABC[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+    uint8_t r[8];
+    nilka::crypto::random(r, sizeof(r));
+    std::string s = prefix;
+    for (uint8_t b : r)
+        s += ABC[b % 36];
+    return s + ext;
+}
+
+namespace {
+
 // os.tmpname() — унікальне ім'я в /tmp (очищується при старті); файл не створюється
 int l_tmpname(lua_State* L) {
-    static uint32_t counter = 0;
-    char b[48];
-    snprintf(b, sizeof(b), "%s/lua_%08x_%u", nilka::fs::TMP, unsigned(nilka::os::millis()), unsigned(++counter));
+    char b[64];
+    snprintf(b, sizeof(b), "%s/%s", nilka::fs::TMP, randomName("lua_", "").c_str());
     lua_pushstring(L, b);
+    return 1;
+}
+
+// os.getenv(name) — зі змінних оболонки, що запустила скрипт (PWD — поточна папка)
+int l_getenv(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    Context* c = context(L);
+    if (!strcmp(name, "PWD")) {
+        lua_pushstring(L, c->cwd.c_str());
+        return 1;
+    }
+    auto it = c->env.find(name);
+    if (it == c->env.end())
+        lua_pushnil(L);
+    else
+        lua_pushlstring(L, it->second.data(), it->second.size());
     return 1;
 }
 
@@ -392,6 +421,8 @@ lua_State* open(Context* ctx) {
         return nullptr;
     *static_cast<Context**>(lua_getextraspace(L)) = ctx;
     ctx->lastYield = nilka::os::millis();
+    if (ctx->env.empty())
+        ctx->env = shell::Shell::defaultEnv();
     luaL_openlibs(L);
 
     lua_register(L, "print", l_print);
@@ -400,6 +431,8 @@ lua_State* open(Context* ctx) {
     lua_setfield(L, -2, "exit");
     lua_pushcfunction(L, l_tmpname);
     lua_setfield(L, -2, "tmpname");
+    lua_pushcfunction(L, l_getenv);
+    lua_setfield(L, -2, "getenv");
     lua_pushnil(L);
     lua_setfield(L, -2, "execute");
     lua_pop(L, 1);

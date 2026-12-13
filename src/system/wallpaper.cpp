@@ -15,7 +15,7 @@
 #include "system/ui.h"
 #include "system/widgets/menu.h"
 
-#include "src/libs/gif/lv_gif_private.h"
+#include "src/libs/gif/gifdec.h"
 
 namespace ui {
 namespace wallpaper {
@@ -54,13 +54,10 @@ const void* src = nullptr;
 Mode curMode = Mode::None; // з apply() — щоб не читати NVS на кожну анімацію // lv_draw_buf_t* (зображення, кадр Lua) або lv_image_dsc_t* (кадр GIF)
 uint32_t scaleX = 256, scaleY = 256;
 lv_draw_buf_t* buf = nullptr; // декодоване зображення
-lv_obj_t* gifObj = nullptr; // прихований lv_gif — декодує кадри; показують view
-uint8_t* gifData = nullptr;
-lv_image_dsc_t gifDsc{};
-uint32_t gifLast = 0;
+bool streamed = false; // Lua або GIF: кадри напряму (ui::pushWallpaper), меню й переходи без анімацій
 std::shared_ptr<DecodeJob> job;
 std::shared_ptr<LuaJob> lua;
-lv_timer_t* timer = nullptr; // очікування декодування / кадри GIF
+lv_timer_t* timer = nullptr; // очікування декодування
 
 // Відображення однієї осі: d (0..dst-1) -> s (0..src-1) або -1
 void buildMap(std::vector<int>& m, int dst, int src, Fit fit, int64_t num, int64_t den) {
@@ -262,16 +259,10 @@ void clear() {
         lv_timer_delete(timer);
         timer = nullptr;
     }
-    if (gifObj) {
-        lv_obj_delete(gifObj);
-        gifObj = nullptr;
-    }
     if (buf) {
         lv_draw_buf_destroy(buf);
         buf = nullptr;
     }
-    os::reallocLarge(gifData, 0);
-    gifData = nullptr;
 }
 
 void onDecodeTimer(lv_timer_t*) {
@@ -289,49 +280,6 @@ void onDecodeTimer(lv_timer_t*) {
     for (int y = 0; y < j->h; y++)
         memcpy(static_cast<uint8_t*>(buf->data) + size_t(y) * buf->header.stride, j->px + size_t(y) * j->w, size_t(j->w) * 2);
     setSource(buf);
-}
-
-// Новий кадр GIF (lv_gif прихований — сам нічого не перемальовує)
-void onGifTimer(lv_timer_t*) {
-    if (!gifObj)
-        return;
-    auto* g = reinterpret_cast<lv_gif_t*>(gifObj);
-    if (g->last_call == gifLast)
-        return;
-    gifLast = g->last_call;
-    lv_image_cache_drop(src);
-    invalidateActive();
-}
-
-void showGif(const std::string& p, int w, int h) {
-    size_t n = 0;
-    gifData = image::readFile(p, n);
-    if (!gifData)
-        return;
-    gifDsc = {};
-    gifDsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    gifDsc.header.cf = LV_COLOR_FORMAT_RAW;
-    gifDsc.data = gifData;
-    gifDsc.data_size = uint32_t(n);
-    gifObj = lv_gif_create(lv_layer_bottom());
-    lv_obj_add_flag(gifObj, LV_OBJ_FLAG_HIDDEN);
-    lv_gif_set_src(gifObj, &gifDsc);
-    const int32_t gw = lv_image_get_src_width(gifObj), gh = lv_image_get_src_height(gifObj);
-    if (gw <= 0 || gh <= 0)
-        return;
-    uint32_t sx = 256, sy = 256;
-    const Fit f = fit();
-    if (f == Fit::Stretch) {
-        sx = uint32_t(w * 256 / gw);
-        sy = uint32_t(h * 256 / gh);
-    } else if (f == Fit::Fit || f == Fit::Fill) {
-        const bool wider = int64_t(w) * gh < int64_t(h) * gw;
-        const bool byWidth = f == Fit::Fit ? wider : !wider;
-        sx = sy = uint32_t(byWidth ? w * 256 / gw : h * 256 / gh);
-    }
-    // Center і Tile (GIF не мостимо) — 1:1, по центру
-    setSource(lv_image_get_src(gifObj), sx, sy);
-    timer = lv_timer_create(onGifTimer, 20, nullptr);
 }
 
 // Кадр Lua-полотна (під ui::Lock, з таску скрипта)
@@ -474,6 +422,110 @@ const char* fitName(Fit f) {
     }
 }
 
+// GIF: власний таск декодує кадри (gifdec LVGL), масштабує під екран у RGB565_SWAPPED і віддає тим самим шляхом,
+// що й кадр Lua (luaFrame -> pushWallpaper: кадр напряму, нерухоме меню — знімком). Через LVGL (lv_gif + lv_image
+// на lv_layer_bottom) кожен кадр перемальовував увесь екран з PSRAM — гальмували і меню, і анімації.
+struct GifStart {
+    std::shared_ptr<LuaJob> job;
+    std::string path;
+    Fit fit;
+    int w, h;
+    uint16_t bg; // RGB565_SWAPPED
+};
+
+inline uint16_t swapped565(uint8_t r, uint8_t g, uint8_t b) {
+    const uint16_t v = uint16_t(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+    return uint16_t((v >> 8) | (v << 8));
+}
+
+void gifTask(void* arg) {
+    std::unique_ptr<GifStart> st(static_cast<GifStart*>(arg));
+    const std::shared_ptr<LuaJob> job = st->job;
+    const int w = st->w, h = st->h;
+    size_t n = 0;
+    uint8_t* data = image::readFile(st->path, n);
+    gd_GIF* gif = data ? gd_open_gif_data(data) : nullptr;
+    const size_t bytes = size_t(w) * h * 2;
+    uint8_t* canvas = gif ? static_cast<uint8_t*>(os::reallocLarge(nullptr, size_t(gif->width) * gif->height * 4)) : nullptr;
+    uint16_t* mem[2] = {static_cast<uint16_t*>(os::allocFrame(bytes)), static_cast<uint16_t*>(os::allocFrame(bytes))};
+    lv_draw_buf_t frame{};
+    if (gif && canvas && mem[0] && mem[1]) {
+        const int gw = gif->width, gh = gif->height;
+        int64_t num = 1, den = 1;
+        Fit fit = st->fit == Fit::Tile ? Fit::Center : st->fit; // GIF не мостимо
+        if (fit == Fit::Fit || fit == Fit::Fill) {
+            const bool wider = int64_t(w) * gh < int64_t(h) * gw;
+            const bool byWidth = fit == Fit::Fit ? wider : !wider;
+            num = byWidth ? w : h;
+            den = byWidth ? gw : gh;
+        }
+        std::vector<int> mapX, mapY;
+        buildMap(mapX, w, gw, fit, num, den);
+        buildMap(mapY, h, gh, fit, num, den);
+        memset(canvas, 0, size_t(gw) * gh * 4);
+        lv_draw_buf_init(&frame, uint32_t(w), uint32_t(h), LV_COLOR_FORMAT_RGB565_SWAPPED, uint32_t(w) * 2, mem[0], bytes);
+        int back = 1;
+        uint32_t due = os::millis();
+        while (!job->stop) {
+            if (gd_get_frame(gif) <= 0) { // кінець (останній повтор) або помилка — по колу
+                gd_rewind(gif);
+                if (gd_get_frame(gif) <= 0)
+                    break;
+            }
+            gd_render_frame(gif, canvas);
+            const uint32_t delay = LV_MAX(uint32_t(gif->gce.delay) * 10, 20u);
+            // Кадр під екран: найближчий піксель, поза зображенням — тло
+            uint16_t* out = mem[back];
+            for (int y = 0; y < h; y++) {
+                const int sy = mapY[size_t(y)];
+                uint16_t* row = out + size_t(y) * w;
+                if (sy < 0) {
+                    for (int x = 0; x < w; x++)
+                        row[x] = st->bg;
+                    continue;
+                }
+                const uint8_t* src = canvas + size_t(sy) * gw * 4;
+                for (int x = 0; x < w; x++) {
+                    const int sx = mapX[size_t(x)];
+                    if (sx < 0) {
+                        row[x] = st->bg;
+                        continue;
+                    }
+                    const uint8_t* p = src + size_t(sx) * 4; // B G R A
+                    row[x] = p[3] ? swapped565(p[2], p[1], p[0]) : st->bg;
+                }
+            }
+            {
+                Lock lock;
+                frame.data = reinterpret_cast<uint8_t*>(out); // задній стає видимим; LVGL бачить лише frame.data
+                frame.unaligned_data = frame.data;
+            }
+            back ^= 1;
+            due += delay;
+            const int32_t wait = int32_t(due - os::millis());
+            if (wait > 0)
+                os::sleepMs(uint32_t(wait));
+            else if (wait < -200)
+                due = os::millis(); // відстали (екран перекрито, повільний кадр) — без надолужування
+            while (!job->stop && !luaFrame(job, &frame, nullptr))
+                os::sleepMs(100); // шпалер не видно (відкрито fullscreen) — чекати
+        }
+    } else {
+        os::log("[wallpaper] gif: can't open %s\n", st->path.c_str());
+    }
+    {
+        Lock lock;
+        if (src == &frame)
+            setSource(nullptr);
+    }
+    if (gif)
+        gd_close_gif(gif);
+    os::reallocLarge(canvas, 0);
+    os::reallocLarge(data, 0);
+    os::freeFrame(mem[0]);
+    os::freeFrame(mem[1]);
+}
+
 void attach(lv_obj_t* scr) {
     screens.push_back(scr);
     lv_obj_add_event_cb(scr, onScreenDeleted, LV_EVENT_DELETE, nullptr);
@@ -485,15 +537,16 @@ bool active() {
 }
 
 bool animated() {
-    return curMode != Mode::Lua;
+    return !streamed;
 }
 
 void apply() {
     clear();
     curMode = mode();
+    streamed = curMode == Mode::Lua || (curMode == Mode::Image && image::isGifPath(imagePath()));
     applyLayer();
     Menu::setBackdrops(curMode != Mode::None); // на картинці білий текст пунктів інакше може не читатись
-    Menu::setAnimations(curMode != Mode::Lua); // під Lua-шпалерами нерухоме меню передається знімком (ui::pushWallpaper)
+    Menu::setAnimations(!streamed); // під Lua/GIF-шпалерами нерухоме меню передається знімком (ui::pushWallpaper)
     for (lv_obj_t* scr : screens)
         applyBg(scr);
     const Mode m = curMode;
@@ -510,7 +563,10 @@ void apply() {
         return;
     }
     if (image::isGifPath(p)) {
-        showGif(p, w, h);
+        lua = std::make_shared<LuaJob>(); // той самий шлях кадрів, що в Lua (luaFrame)
+        const uint16_t bg = lv_color_to_u16(lv_color_hex(color()));
+        os::startTask("wallpaper", gifTask, new GifStart{lua, p, fit(), w, h, uint16_t((bg >> 8) | (bg << 8))}, 6144, 1,
+                      0, true); // стек у PSRAM (файл — через fs)
         return;
     }
     job = std::make_shared<DecodeJob>();

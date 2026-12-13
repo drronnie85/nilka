@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,8 @@ struct Context {
     shell::Output* out = nullptr;
     std::function<bool()> aborted; // true — перервати (^C у telnet, закриття консолі)
     std::string cwd = "/"; // для відносних шляхів
+    // Змінні середовища (os.getenv, sys.env): з оболонки, що запустила скрипт; порожньо — Shell::defaultEnv(). PWD — cwd
+    std::map<std::string, std::string> env;
     // Ввід з термінала (telnet, USB-COM): байт або -1 (час вийшов), -2 (^C / розрив). Порожньо — термінала немає
     // (консоль на екрані: io.read — діалог). Ставити до open().
     std::function<int(int timeoutMs)> readByte;
@@ -56,6 +59,8 @@ void replLine(lua_State* L, const std::string& line);
 // Шлях пристрою (абсолютний). Абсолютний поза /flash і /sd — від кореня SD, як у Keira ("/gps/x" -> "/sd/gps/x")
 std::string resolve(lua_State* L, const char* path);
 bool aborted(lua_State* L);
+// Випадкове ім'я файлу: prefix + 8 символів [a-z0-9] + ext (як Path.GetRandomFileName у .NET)
+std::string randomName(const char* prefix = "", const char* ext = "");
 void sleep(lua_State* L, uint32_t ms); // з перевіркою переривання (кидає Lua-помилку)
 
 void openModules(lua_State* L); // modules.cpp

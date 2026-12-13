@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <atomic>
 #include <mutex>
 
 #include "os.h"
@@ -48,7 +49,7 @@ struct Guard {
     }
 };
 
-vprintf_like_t idfVprintf = nullptr;
+vprintf_like_t idfVprintf = nullptr; // оригінальний вивід ESP_LOGx (UART/USB)
 int idfLog(const char* fmt, va_list ap) {
     char buf[256];
     va_list ap2;
@@ -57,7 +58,7 @@ int idfLog(const char* fmt, va_list ap) {
     va_end(ap2);
     if (n > 0)
         write(buf, size_t(n) < sizeof(buf) ? size_t(n) : sizeof(buf) - 1);
-    return idfVprintf ? idfVprintf(fmt, ap) : n;
+    return idfVprintf && console() ? idfVprintf(fmt, ap) : n;
 }
 #else
 std::mutex mtx;
@@ -70,6 +71,8 @@ struct Guard {
     }
 };
 #endif
+
+std::atomic<bool> consoleOn{true};
 
 void init() {
     ring = static_cast<char*>(os::reallocLarge(nullptr, RING));
@@ -105,6 +108,14 @@ inline void put(char c) {
 }
 
 } // namespace
+
+void setConsole(bool on) {
+    consoleOn = on;
+}
+
+bool console() {
+    return consoleOn;
+}
 
 void write(const char* s, size_t n) {
     std::call_once(initOnce, init);

@@ -113,9 +113,32 @@ std::string targetPath(const std::string& src, const std::string& dst) {
 
 void cmdHelp(Shell& sh, const Args&);
 
+void lsOne(Shell& sh, const Opts& o, const std::string& arg, bool header);
+
+// ls [-l] [-S] [-r] [PATH...] — кілька операндів (маски): спершу файли, потім папки із заголовком
 void cmdLs(Shell& sh, const Args& a) {
     const Opts o = parse(a);
-    const std::string p = sh.resolve(o.rest.empty() ? "." : o.rest[0]);
+    if (o.rest.size() <= 1)
+        return lsOne(sh, o, o.rest.empty() ? "." : o.rest[0], false);
+    std::vector<std::string> dirs;
+    for (const std::string& r : o.rest) {
+        fs::Entry e;
+        const std::string p = sh.resolve(r);
+        if (isRoot(p) || (fs::stat(p, e) && e.dir))
+            dirs.push_back(r);
+        else if (!fs::stat(p, e))
+            sh.fail("ls: %s: no such file or directory\n", r.c_str());
+        else if (has(o, 'l'))
+            sh.o().printf("- %10s  %s\n", fs::formatSize(e.size).c_str(), r.c_str());
+        else
+            sh.o().printf("%s\n", r.c_str());
+    }
+    for (const std::string& d : dirs)
+        lsOne(sh, o, d, true);
+}
+
+void lsOne(Shell& sh, const Opts& o, const std::string& arg, bool header) {
+    const std::string p = sh.resolve(arg);
     std::vector<fs::Entry> list;
     if (isRoot(p)) {
         for (const std::string& r : fs::roots())
@@ -130,7 +153,10 @@ void cmdLs(Shell& sh, const Args& a) {
             list.push_back(e);
         else
             return sh.fail("ls: %s: no such file or directory\n", p.c_str());
+        list.back().name = arg; // файл — як його назвали
     }
+    if (header)
+        sh.o().printf("\n%s:\n", arg.c_str());
     // Як у Linux: за іменем (без регістру, папки разом з файлами); -S — за розміром (більші першими), -r — навпаки
     auto lessName = [](const fs::Entry& x, const fs::Entry& y) {
         const size_t n = std::min(x.name.size(), y.name.size());
@@ -198,13 +224,35 @@ void cmdHexdump(Shell& sh, const Args& a) {
 
 void cmdEcho(Shell& sh, const Args& a) {
     size_t i = 1;
-    bool newline = true;
-    if (i < a.size() && a[i] == "-n") {
-        newline = false;
+    bool newline = true, esc = false;
+    while (i < a.size() && a[i].size() > 1 && a[i][0] == '-' && a[i].find_first_not_of("neE", 1) == std::string::npos) {
+        for (char f : a[i].substr(1)) {
+            newline = newline && f != 'n';
+            esc = f == 'e' ? true : f == 'E' ? false : esc;
+        }
         i++;
     }
     for (; i < a.size(); i++) {
-        sh.o().print(a[i]);
+        if (esc) { // echo -e: \n \t \\ \e \c
+            std::string s;
+            for (size_t k = 0; k < a[i].size(); k++) {
+                if (a[i][k] != '\\' || k + 1 >= a[i].size()) {
+                    s += a[i][k];
+                    continue;
+                }
+                const char c = a[i][++k];
+                if (c == 'c') {
+                    sh.o().print(s);
+                    return;
+                }
+                s += c == 'n' ? '\n' : c == 't' ? '\t' : c == 'r' ? '\r' : c == 'e' ? '\x1b' : c == 'a' ? '\a' : c;
+                if (!strchr("ntreac\\", c))
+                    s.insert(s.size() - 1, 1, '\\');
+            }
+            sh.o().print(s);
+        } else {
+            sh.o().print(a[i]);
+        }
         if (i + 1 < a.size())
             sh.o().print(" ");
     }
@@ -608,8 +656,17 @@ void cmdWifi(Shell& sh, const Args& a) {
 }
 
 void cmdSleep(Shell& sh, const Args& a) {
-    if (need(sh, a, 1))
-        nilka::os::sleepMs(uint32_t(atof(a[1].c_str()) * 1000));
+    if (!need(sh, a, 1))
+        return;
+    const uint32_t ms = uint32_t(atof(a[1].c_str()) * 1000), t0 = nilka::os::millis();
+    while (nilka::os::millis() - t0 < ms) { // ^C — перервати
+        if (sh.interrupted && sh.interrupted()) {
+            sh.status = 130;
+            return;
+        }
+        const uint32_t left = ms - (nilka::os::millis() - t0);
+        nilka::os::sleepMs(left < 50 ? left : 50);
+    }
 }
 
 void cmdClear(Shell& sh, const Args&) {
@@ -636,6 +693,7 @@ void cmdLua(Shell& sh, const Args& a) {
     auto vm = std::make_shared<Vm>();
     vm->ctx.out = &sh.o();
     vm->ctx.cwd = sh.cwd;
+    vm->ctx.env = sh.env;
     vm->ctx.aborted = sh.interrupted;
     if (sh.in) {
         // stdin з конвеєра: io.read читає його; кінець — як ^D
@@ -746,16 +804,32 @@ void cmdWhich(Shell& sh, const Args& a) {
 
 // dmesg [-c] [-p]: лог поточного запуску (-c — потім очистити), -p — хвіст попереднього (до скидання)
 void cmdDmesg(Shell& sh, const Args& a) {
-    bool clear = false, prev = false;
+    bool clear = false, prev = false, follow = false;
     for (size_t i = 1; i < a.size(); i++) {
         if (a[i] == "-c")
             clear = true;
         else if (a[i] == "-p")
             prev = true;
-        else {
-            sh.fail("usage: dmesg [-c] [-p]\n");
+        else if (a[i] == "-w")
+            follow = true;
+        else if (a[i] == "-D" || a[i] == "-E") { // лог у консоль (Serial): вимкнути / увімкнути
+            nilka::syslog::setConsole(a[i] == "-E");
+            return;
+        } else {
+            sh.fail("usage: dmesg [-c] [-p] [-w] [-D|-E]\n");
             return;
         }
+    }
+    if (follow) { // як tail -f: нове — по мірі появи, ^C — вийти
+        uint64_t pos = 0;
+        while (!(sh.interrupted && sh.interrupted())) {
+            std::string chunk;
+            nilka::syslog::readFrom(pos, chunk);
+            if (!chunk.empty())
+                sh.o().print(chunk);
+            nilka::os::sleepMs(200);
+        }
+        return;
     }
     if (prev) {
         const std::string p = nilka::syslog::previousBoot();
@@ -777,7 +851,7 @@ const Command COMMANDS[] = {
     {"cd", "cd [dir]", cmdCd},
     {"pwd", "pwd", cmdPwd},
     {"hexdump", "hexdump [-n BYTES] FILE", cmdHexdump},
-    {"echo", "echo [-n] TEXT... [> FILE]", cmdEcho},
+    {"echo", "echo [-n] [-e] TEXT... [> FILE]", cmdEcho},
     {"touch", "touch FILE...", cmdTouch},
     {"mkdir", "mkdir DIR...", cmdMkdir},
     {"rm", "rm [-r] PATH...", cmdRm},
@@ -806,7 +880,7 @@ const Command COMMANDS[] = {
     {"sh", "sh FILE [ARG...]  (or ./FILE.sh)", cmdSh},
     {"source", "source FILE [ARG...]  (or . FILE)", cmdSource},
     {".", ". FILE [ARG...]", cmdSource},
-    {"dmesg", "dmesg [-c] [-p]  (system log; -p - before the last reset; files: /var/log)", cmdDmesg},
+    {"dmesg", "dmesg [-c] [-p] [-w] [-D|-E]  (system log; -p before the last reset, -w follow, -E/-D to console on/off; files: /var/log)", cmdDmesg},
     {"env", "env", cmdEnv},
     {"export", "export [NAME=VALUE]...  (also NAME=VALUE; use $NAME / ${NAME})", cmdEnv},
     {"unset", "unset NAME...", cmdUnset},
@@ -834,11 +908,14 @@ extern const Command NET_COMMANDS[];
 extern const size_t NET_COMMANDS_COUNT;
 extern const Command EXT_COMMANDS[];
 extern const size_t EXT_COMMANDS_COUNT;
+extern const Command MORE_COMMANDS[];
+extern const size_t MORE_COMMANDS_COUNT;
 
 const Command* commands(size_t& count) {
     static std::vector<Command> all = [] {
         std::vector<Command> v(COMMANDS, COMMANDS + sizeof(COMMANDS) / sizeof(COMMANDS[0]));
         v.insert(v.begin() + 2, TEXT_COMMANDS, TEXT_COMMANDS + TEXT_COMMANDS_COUNT);
+        v.insert(v.begin() + 2 + long(TEXT_COMMANDS_COUNT), MORE_COMMANDS, MORE_COMMANDS + MORE_COMMANDS_COUNT);
         v.insert(v.end() - 2, PROC_COMMANDS, PROC_COMMANDS + PROC_COMMANDS_COUNT); // перед exit/logout
         v.insert(v.end() - 2, NET_COMMANDS, NET_COMMANDS + NET_COMMANDS_COUNT);
         v.insert(v.end() - 2, EXT_COMMANDS, EXT_COMMANDS + EXT_COMMANDS_COUNT);

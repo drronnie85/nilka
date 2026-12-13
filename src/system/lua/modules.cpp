@@ -144,6 +144,19 @@ int sys_screenshot(lua_State* L) {
     return 1;
 }
 
+// sys.env() -> таблиця змінних середовища (копія; читати одну — os.getenv)
+int sys_env(lua_State* L) {
+    Context* c = context(L);
+    lua_createtable(L, 0, int(c->env.size()) + 1);
+    for (const auto& kv : c->env) {
+        lua_pushlstring(L, kv.second.data(), kv.second.size());
+        lua_setfield(L, -2, kv.first.c_str());
+    }
+    lua_pushstring(L, c->cwd.c_str());
+    lua_setfield(L, -2, "PWD");
+    return 1;
+}
+
 int sys_reboot(lua_State*) {
     nilka::sys::reboot();
     return 0;
@@ -233,6 +246,95 @@ int fs_path(lua_State* L) {
 
 int fs_cwd(lua_State* L) {
     lua_pushstring(L, context(L)->cwd.c_str());
+    return 1;
+}
+
+// Скрипт, для якого папка даних: аргумент (шлях іншого скрипта) або поточний
+const char* scriptArg(lua_State* L, int i) {
+    if (!lua_isnoneornil(L, i))
+        return argPath(L, i);
+    const std::string& s = context(L)->script;
+    if (s.empty())
+        luaL_error(L, "no script (run from a file)");
+    return s.c_str();
+}
+
+// fs.data_dir([script]) -> /home/appdata/<шлях скрипта>/data — папка для даних застосунку (створюється)
+int fs_data_dir(lua_State* L) {
+    const char* s = scriptArg(L, 1);
+    char b[256];
+    snprintf(b, sizeof(b), "%s", luart::dataDir(s).c_str());
+    lua_pushstring(L, b);
+    return 1;
+}
+
+// fs.app_dir([script]) -> /home/appdata/<шлях скрипта> (state, config, data/)
+int fs_app_dir(lua_State* L) {
+    const char* s = scriptArg(L, 1);
+    char b[256];
+    snprintf(b, sizeof(b), "%s", luart::appDir(s).c_str());
+    lua_pushstring(L, b);
+    return 1;
+}
+
+// fs.temp_path() -> "/tmp" (очищується при старті)
+int fs_temp_path(lua_State* L) {
+    lua_pushstring(L, fs::TMP);
+    return 1;
+}
+
+// fs.random_name([ext]) -> "k3x9a0qz.ext" (лише ім'я, нічого не створює)
+int fs_random_name(lua_State* L) {
+    const char* ext = luaL_optstring(L, 1, "");
+    char e[32];
+    snprintf(e, sizeof(e), "%s%s", ext[0] && ext[0] != '.' ? "." : "", ext);
+    char b[64];
+    snprintf(b, sizeof(b), "%s", luart::randomName("", e).c_str());
+    lua_pushstring(L, b);
+    return 1;
+}
+
+// fs.temp_file([ext]) -> шлях нового порожнього файлу в /tmp
+int fs_temp_file(lua_State* L) {
+    const char* ext = luaL_optstring(L, 1, ".tmp");
+    char e[32];
+    snprintf(e, sizeof(e), "%s%s", ext[0] && ext[0] != '.' ? "." : "", ext);
+    char b[96];
+    bool ok = false;
+    for (int i = 0; i < 4 && !ok; i++) {
+        snprintf(b, sizeof(b), "%s/%s", fs::TMP, luart::randomName("tmp", e).c_str());
+        fs::Entry st;
+        if (fs::stat(b, st))
+            continue;
+        if (FILE* f = fs::open(b, "wb")) {
+            fclose(f);
+            ok = true;
+        }
+    }
+    if (!ok) {
+        lua_pushnil(L);
+        lua_pushstring(L, "can't create a temp file");
+        return 2;
+    }
+    lua_pushstring(L, b);
+    return 1;
+}
+
+// fs.temp_dir() -> шлях нової порожньої папки в /tmp
+int fs_temp_dir(lua_State* L) {
+    char b[96];
+    bool ok = false;
+    for (int i = 0; i < 4 && !ok; i++) {
+        snprintf(b, sizeof(b), "%s/%s", fs::TMP, luart::randomName("tmp", "").c_str());
+        fs::Entry st;
+        ok = !fs::stat(b, st) && fs::mkdir(b);
+    }
+    if (!ok) {
+        lua_pushnil(L);
+        lua_pushstring(L, "can't create a temp folder");
+        return 2;
+    }
+    lua_pushstring(L, b);
     return 1;
 }
 
@@ -660,6 +762,7 @@ void openModules(lua_State* L) {
         {"info", sys_info},
         {"caps", sys_caps},
         {"reboot", sys_reboot},
+        {"env", sys_env},
         {"screenshot", sys_screenshot},
         {nullptr, nullptr},
     };
@@ -673,6 +776,12 @@ void openModules(lua_State* L) {
         {"rename", fs_rename},
         {"path", fs_path},
         {"cwd", fs_cwd},
+        {"data_dir", fs_data_dir},
+        {"app_dir", fs_app_dir},
+        {"temp_path", fs_temp_path},
+        {"temp_file", fs_temp_file},
+        {"temp_dir", fs_temp_dir},
+        {"random_name", fs_random_name},
         {nullptr, nullptr},
     };
     static const luaL_Reg wifil[] = {

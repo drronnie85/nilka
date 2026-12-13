@@ -31,7 +31,8 @@ void log(const char* fmt, ...) {
     va_start(ap, fmt);
     const int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    Serial.print(buf);
+    if (syslog::console())
+        Serial.print(buf);
     if (n > 0)
         syslog::write(buf, size_t(n) < sizeof(buf) ? size_t(n) : sizeof(buf) - 1);
 }

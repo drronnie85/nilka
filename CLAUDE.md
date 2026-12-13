@@ -161,8 +161,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `nilka/climate/<id>/state` retain рядками key=value, команди `.../set/hvac_mode|temperature|fan_mode` з затримкою 700 мс,
   `nilka/climate/refresh`; міст у HA — автоматизація `ha_automation.yaml`; у HA користувача: climate.livingroom_ac,
   climate.bedroom_ac — SmartIR/Broadlink, Mosquitto). Гра `data/lua/asteroids` (Keira, автор and3rson) — майже без змін + керування Knob
-  (енкодер — поворот, тап — постріл/старт, утримання — тяга). `data/lua/craters` — карта OSM (кеш тайлів спільний з GPS-трекером,
-  /home/gps/tiles) + вибух за тапом, воронки в state {lat, lon, r у метрах}; capture_back (C/D — масштаб). luarunner закриває консоль після скрипта з полотном.
+  (енкодер — поворот, тап — постріл/старт, утримання — тяга). `data/lua/craters` — карта OSM (кеш тайлів —
+  fs.data_dir()/tiles) + вибух за тапом, воронки в state {lat, lon, r у метрах}; capture_back (C/D — масштаб). luarunner закриває консоль після скрипта з полотном.
   `controller` (теж у display.cpp, бо події отримує CanvasApp::onEvent -> InputState під ui::Lock): лише опитування, як у
   Keira — get_state() (відкриває полотно) -> up..start {pressed, just_pressed, just_released} з попереднього виклику,
   rotate, touch {.., x, y}, gesture ("tap", "from_top"...), swipe (напрямок), next/prev (кроки, числа),
@@ -210,7 +210,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   мертве — повтор на новому; `http::closeIdle` наприкінці скрипта){url, method, body, file} як у Keira; console.print -> sys.log.
   Сумісність з Keira: абсолютні шляхи поза /flash і /sd — від кореня SD ("/gps" -> "/sd/gps"); `state` = nil, якщо файлу стану
   немає (скрипти пишуть `state = state or {...}`); шрифт print за замовч. 20 (10x20). GPS-трекер користувача (не в репо) —
-  sdcard/lua/gps/gps_tracker.lua (-> /sd/lua/gps), кеш тайлів OSM — /home/gps/tiles (TILES_DIR у modules/tracker.lua).
+  sdcard/lua/gps/gps_tracker.lua (-> /sd/lua/gps), кеш тайлів OSM — fs.data_dir()/tiles (TILES_DIR у modules/tracker.lua; старий /home/gps/tiles переноситься; без fs.data_dir — як у Keira).
 - Поворот екрана: `display.setRotation(0..3)` — апаратно (MADCTL; таблиці `NILKA_LCD_MADCTL_ROT`/`XOFF`/`YOFF` у boards/*.h),
   тач — `touchToLogical` у input; width/height міняються на 90/270. `ui::setRotation` (prefs "display"/"rot", читається в
   nilka::begin до display.begin), наживо: прямокутний на 90/270 — lv_display_set_resolution + refreshScreen +
@@ -363,8 +363,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   зверненні після старту (`prepareTmp` у ensureLoaded). Lua `os.tmpname()`; Lua resolve лишає як є шляхи під `fs::roots()`.
 - Маніфест Lua (`system/lua/manifest.*`, без Lua): коментарі `-- @name/@desc/@author/@version/@icon/@config` на початку
   скрипта; `@config KEY TYPE "Назва" default= help= options= min= max= step= unit= maxlen=` (text password bool select
-  number color). Значення — `luart::dataPath(script, ".config")` = /home/state/<шлях>.config (key=value; state — так само
-  `.state`), у Lua — глобальна `config` (`setConfig` у runFile), `ui.config()` -> `apps/luaconfig` (LuaConfigApp: поля,
+  number color). Значення — `luart::dataPath(script, ".config")` = /home/appdata/<шлях без розширення>/config (key=value; state —
+  `.../state`; `luart::appDir` — застосунок-папка "x/x.lua" -> ".../x"; без /home — /flash/appdata; `data/` — `fs.data_dir()`;
+  `migrateAppData()` у startOs переносить старі /home/state/**), у Lua — глобальна `config` (`setConfig` у runFile), `ui.config()` -> `apps/luaconfig` (LuaConfigApp: поля,
   довгий тап — help, «Скинути»; `iconFor`, `aboutRows`). Діалог числа — `system/dialogs/numberinput.*` (`ui::pickNumber`).
   Іконка: `Menu::add(icon)` — символ або шлях картинки (починається з '/'): `system/icons.*` `ui::iconImage(path, size)` —
   зменшена під висоту шрифту пункту ARGB8888, кеш (ключ — шлях+розмір+розмір файлу); сусіди каруселі — image_opa.
@@ -373,7 +374,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (про застосунок, Налаштування, Прибрати).
 - Лог: `nilka::syslog` (lib, спільний): os::log (і ESP_LOGx через esp_log_set_vprintf) -> кільце 32 КБ PSRAM з часом
   "[  12.345] " + хвіст 3 КБ у RTC_NOINIT (переживає panic/reboot -> `previousBoot()`), `crashReport()` — coredump з flash
-  (розділ coredump є в default_16MB, ядро пише ELF; summary + panic reason), `eraseCrash()`. `/var` — вбудований bind як /tmp,
+  (розділ coredump є в default_16MB, ядро пише ELF; summary + panic reason), `eraseCrash()`. Після старту (кінець startOs, лише ESP) `syslog::setConsole(false)` —
+  os::log і ESP_LOGx більше не йдуть у Serial (shell `dmesg -E/-D`, `dmesg -w` — стежити). `/var` — вбудований bind як /tmp,
   не очищується. `services/syslogd` (таск PSRAM-стек; coredump — os::runInternal): старт після падіння / є coredump ->
   /var/log/crash.log + notify; кільце -> /var/log/messages раз на 5 с (flash — 30 с), ротація 256 КБ. Shell `dmesg [-c] [-p]`.
 - Shell: `env` (HOME PATH USER SHELL; PWD = cwd), `$NAME`/`${NAME}` (expand до split; не в '...'), `NAME=V`, export/unset/
@@ -400,6 +402,22 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   sim — тимчасовий файл "D"); генератори — `system/procfs.cpp`. `services/cron` — /etc/crontab щохвилини (час має бути
   синхронізований), команди через jobs. `net::resolve/ping` (ESP esp_ping, sim IcmpSendEcho + iphlpapi). `sys::tasks(&total)` —
   runTime для top (CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS у ядрі). Lua зі stdin конвеєра — `Context::termEcho = false`.
+- Мова оболонки (`shell/script.cpp`): lex (сегменти між ; && || & ;; і переносами; here-doc — тіла з наступних
+  рядків) -> Parser у дерево `Node` (Simple/If/While/Until/For/Case/Func/Group; `head` — конвеєр перед складеною
+  командою, `tail` — перенаправлення / `| далі` після done/fi/esac/}) -> `Exec`. Проста команда — як раніше runPipeline/
+  runSimple. `Shell::exec` збирає незакінчене в `pending` (prompt "> "), `runScript` виконує файл цілком (`params`
+  зберігаються/відновлюються). `expand` (не const): `$(...)`/`` ` `` — рекурсивно `runProgram` у StringOut, результат
+  екранується для split; `$((...))` — `Arith`; `"$@"`. `split(line, &wild)` позначає слова з масками поза лапками ->
+  `globArgs` після перенаправлень. `read` у циклі — `Shell::readInputLine` (курсор по `in`). break/continue/return —
+  лічильники в Shell, `stopping()`. Утиліти `shell/cmd_more.cpp` (MORE_COMMANDS): sed, awk (свій інтерпретатор: лексер
+  з regex/ділення за попереднім токеном, дерево AExpr/AStmt), less, edit/nano (alt-екран, розмір через ESC[6n), diff
+  (LCS після спільних префікса/суфікса, межа 4М клітинок), md5sum/sha256sum/cksum/base64, du, stat, ln -s (.link), watch,
+  time, yes, rev, printf. Regex — `reFind/reMatch` з cmd_text.cpp (без груп).
+- `data/bin/lc.lua` -> /flash/bin (у PATH, команда `lc`) — Lua Commander: двопанельний mc на term/fs/io (копія/перенос
+  рекурсивно, між томами — копія+видалення; перегляд до 256 КБ). Цифри 1-8/0 дублюють F-клавіші. Вивід буферизований:
+  свій ANSI (обгортка `term` у скрипті), кадр — одним term.write перед getkey (кожен term.* — окремий пакет telnet).
+- GIF-шпалери — як Lua-шпалери: свій таск "wallpaper" декодує gifdec LVGL (`gd_*`) у два буфери RGB565_SWAPPED і віддає
+  `luaFrame()` -> `ui::pushWallpaper`; `streamed` — без анімацій меню й переходів (`wallpaper::animated()` false).
 - «Скинути стан» Lua (`LuaConfigApp::hasState/askResetState`) — у довгому тапі на робочому столі і в деталях Files.
 - `apps/textviewer` — текстові файли (до 64 КБ; `isTextFile` — без NUL, мало керівних), Files відкриває невідоме, якщо текст.
 - `services/autorun` — папка `/home/autorun`: `*.lua` і посилання `NAME.link` (текст — шлях цілі), таски 24 КБ при старті.
@@ -466,16 +484,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 Адаптивні компоненти: заголовок, редактор значення (дуга / слайдер), діалог;
 налаштування (яскравість). Переклад UI; Lua — графіка/ввід для ігор.
 
-Лінуксове в оболонці (план, 12.2026; порядок — пропозиція: 1, потім sed/awk і редактор):
-1. Мова оболонки: маски `* ? [a-z]`, `$(...)`, `$((...))`, if/then/else/fi, for/while/case, функції `f() {}`, here-doc `<<EOF`.
-2. Утиліти: sed (s///, -n p, d), awk ({print $2}, -F), less/more, diff, md5sum/sha256sum/base64 (є nilka::crypto),
-   du, stat, ln -s (.link), watch, time, yes, rev; nano-подібний редактор у терміналі (стрілки, ^S, ^X).
+Лінуксове в оболонці (план, 12.2026): 1 і 2 зроблено (мова — `shell/script.cpp`, утиліти — `shell/cmd_more.cpp`), далі:
 3. /sys і /dev: /sys/class/backlight/brightness, батарея, /dev/random, /dev/zero, /dev/ttyS2 (UART);
    i2cdetect, gpio read/write, beep, vibrate.
 4. Процеси/мережа: ^Z fg bg, nohup; mosquitto_pub/sub (mqtt вже є), ntpdate, iwlist scan, ip addr;
    `pkg install` — Lua-застосунки з HTTP-індексу.
 5. Кілька telnet-сеансів (2-3), who, wall.
 
-Баг (12.2026): GIF-шпалери гальмують — і сам інтерфейс над ними, і анімації (меню, переходи). Імовірно, кадр GIF
-іде через LVGL (lv_image на lv_layer_bottom, повна перемальовка з PSRAM). Ідея: той самий шлях, що в Lua-шпалер —
-кадр напряму (pushWallpaper + знімок екрана накладкою, Menu::setAnimations(false) / переходи NONE, wallpaper::animated()).

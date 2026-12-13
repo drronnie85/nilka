@@ -95,11 +95,12 @@ bool atomMatch(const char* re, size_t len, unsigned char c, bool ic) {
     return m != neg;
 }
 
-bool matchHere(const char* re, const char* t, bool ic) {
+// Кінець збігу re з початку t (жадібно); nullptr — немає
+const char* matchEnd(const char* re, const char* t, bool ic) {
     if (!*re)
-        return true;
+        return t;
     if (re[0] == '$' && !re[1])
-        return !*t;
+        return *t ? nullptr : t;
     const size_t L = atomLen(re);
     const char q = re[L];
     if (q == '*' || q == '+' || q == '?') {
@@ -109,16 +110,21 @@ bool matchHere(const char* re, const char* t, bool ic) {
             n++;
         const size_t min = q == '+' ? 1 : 0;
         for (;;) {
-            if (n >= min && matchHere(rest, t + n, ic))
-                return true;
+            if (n >= min)
+                if (const char* e = matchEnd(rest, t + n, ic))
+                    return e;
             if (n == 0)
-                return false;
+                return nullptr;
             n--;
         }
     }
     if (*t && atomMatch(re, L, uint8_t(*t), ic))
-        return matchHere(re + L, t + 1, ic);
-    return false;
+        return matchEnd(re + L, t + 1, ic);
+    return nullptr;
+}
+
+bool matchHere(const char* re, const char* t, bool ic) {
+    return matchEnd(re, t, ic) != nullptr;
 }
 
 // Регулярний вираз (. * + ? [] ^ $ | \d \w \s) — є збіг десь у рядку
@@ -154,6 +160,53 @@ bool reSearch(const std::string& re, const std::string& text, bool ic) {
     }
     return false;
 }
+
+} // namespace
+
+// Перший збіг re у text від from: [s, e). Для sed/awk (cmd_more.cpp)
+bool reFind(const std::string& re, const std::string& text, size_t from, bool ic, size_t& s, size_t& e) {
+    std::vector<std::string> alts;
+    size_t a = 0;
+    int depth = 0;
+    for (size_t i = 0; i <= re.size(); i++) {
+        if (i < re.size()) {
+            if (re[i] == '\\') {
+                i++;
+                continue;
+            }
+            if (re[i] == '[')
+                depth = 1;
+            else if (re[i] == ']')
+                depth = 0;
+            if (re[i] != '|' || depth)
+                continue;
+        }
+        alts.push_back(re.substr(a, i - a));
+        a = i + 1;
+    }
+    for (size_t p = from; p <= text.size(); p++) {
+        for (const std::string& alt : alts) {
+            const char* r = alt.c_str();
+            if (*r == '^') {
+                if (p != 0)
+                    continue;
+                r++;
+            }
+            if (const char* end = matchEnd(r, text.c_str() + p, ic)) {
+                s = p;
+                e = size_t(end - text.c_str());
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool reMatch(const std::string& re, const std::string& text, bool ic) {
+    return reSearch(re, text, ic);
+}
+
+namespace {
 
 std::string lower(std::string s) {
     for (char& c : s)
@@ -1004,9 +1057,7 @@ void cmdRead(Shell& sh, const Args& a) {
     std::string line;
     bool ok;
     if (sh.in) {
-        const size_t e = sh.in->find('\n');
-        line = sh.in->substr(0, e);
-        ok = !sh.in->empty();
+        ok = sh.readInputLine(line); // while read x; do ...; done < файл — рядок за рядком
     } else {
         sh.term().print(prompt);
         ok = sh.readLine(line);

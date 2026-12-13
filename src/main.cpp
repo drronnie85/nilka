@@ -16,6 +16,7 @@
 #include "system/appmanager.h"
 #include "system/feedback.h"
 #include "system/i18n.h"
+#include "system/lua/manifest.h"
 #include "system/ui.h"
 
 namespace {
@@ -41,6 +42,7 @@ void startOs() {
     web::begin();
     serialconsole::begin();
 
+    luart::migrateAppData(); // /home/state -> /home/appdata (до першого Lua-скрипта: шпалер, автозапуску)
     ui::loadLanguage();
     ui::Lock l;
     ui::AppManager::start(new LauncherApp());
@@ -51,6 +53,11 @@ void startOs() {
     autorun::begin(); // скрипти зі списку (можуть відкрити полотно — лаунчер уже є)
     procfs::begin(); // /proc
     cron::begin(); // /etc/crontab
+#ifndef NILKA_SIM
+    // Далі лог — лише в dmesg / /var/log: не змішується з консоллю (USB-COM). `dmesg -E` — повернути
+    nilka::os::log("[nilka] started; log continues in dmesg (dmesg -E — also to console)\n");
+    nilka::syslog::setConsole(false);
+#endif
 }
 
 } // namespace

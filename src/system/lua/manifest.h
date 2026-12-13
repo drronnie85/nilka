@@ -14,7 +14,7 @@
 //   -- @config  tint color  "Колір"  default=#2E9BFF
 //
 // Читається лише суцільний блок коментарів/порожніх рядків на початку файлу (#! першим рядком — можна).
-// Значення налаштувань — /home/state/<шлях скрипта>.config (рядки key=value), у Lua — глобальна таблиця config.
+// Значення налаштувань — /home/appdata/<шлях скрипта>/config (рядки key=value), у Lua — глобальна таблиця config.
 // Без Lua (LVGL — лише символи): цим користуються й Files / робочий стіл.
 #include <map>
 #include <string>
@@ -50,9 +50,16 @@ struct Manifest {
 // false — файл не відкрився (порожній маніфест — true)
 bool readManifest(const std::string& script, Manifest& m);
 
-// Шлях даних скрипта: /home/state/<шлях без розширення><ext> (папки створюються); /home недоступна —
-// поруч зі скриптом (old — завжди «поруч»)
+// Папка застосунку: /home/appdata/<шлях скрипта без розширення> ("/flash/lua/bounce.lua" ->
+// /home/appdata/flash/lua/bounce; застосунок-папка "climate/climate.lua" -> .../climate); /home недоступна —
+// /flash/appdata/... Усередині: state, config (файли) і data/ (дані застосунку, Lua fs.data_dir()). Створюється.
+std::string appDir(const std::string& script);
+std::string dataDir(const std::string& script); // appDir + "/data" (створюється)
+// Файл у папці застосунку: ext ".state" -> appDir/state, ".config" -> appDir/config. Старий файл з
+// /home/state/<шлях><ext> переноситься сюди. old — ще старіше місце: <шлях без розширення><ext> поруч зі скриптом.
 std::string dataPath(const std::string& script, const char* ext, std::string* old = nullptr);
+// Старт: /home/state/** (стани й налаштування до appdata) -> /home/appdata/... ; немає — нічого
+void migrateAppData();
 
 using ConfigValues = std::map<std::string, std::string>;
 // Збережені значення поверх значень за замовчуванням (ключі лише з маніфесту)

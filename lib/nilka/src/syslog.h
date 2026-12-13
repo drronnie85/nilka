@@ -14,6 +14,10 @@ namespace nilka {
 namespace syslog {
 
 void write(const char* s, size_t n); // з os::log; потокобезпечно
+// Дублювати лог у консоль (Serial / stdout симулятора). Після старту ОС вимикається — лог лише в dmesg
+// (shell `dmesg -E` / `-D`; `dmesg -w` — стежити).
+void setConsole(bool on);
+bool console();
 std::string read(); // поточний запуск (що вміщається в кільце)
 void clear();
 // Нове з позиції pos (лічильник байтів від старту): дописує в out, pos — на кінець. Витіснене — пропускається.

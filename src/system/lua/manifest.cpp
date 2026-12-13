@@ -228,19 +228,98 @@ bool readManifest(const std::string& script, Manifest& m) {
     return true;
 }
 
-std::string dataPath(const std::string& script, const char* ext, std::string* old) {
+namespace {
+
+// Шлях скрипта без розширення
+std::string scriptBase(const std::string& script) {
     const size_t dot = script.rfind('.');
     const size_t slash = script.rfind('/');
-    const std::string base = dot != std::string::npos && (slash == std::string::npos || dot > slash) ? script.substr(0, dot) : script;
-    const std::string near = base + ext;
+    return dot != std::string::npos && (slash == std::string::npos || dot > slash) ? script.substr(0, dot) : script;
+}
+
+// Створити всі папки шляху p (сам p — теж)
+void mkdirs(const std::string& p) {
+    for (size_t i = 1; i <= p.size(); i++)
+        if (i == p.size() || p[i] == '/')
+            fs::mkdir(p.substr(0, i));
+}
+
+} // namespace
+
+std::string appDir(const std::string& script) {
+    std::string key = scriptBase(script);
+    // Застосунок-папка ("/flash/lua/climate/climate.lua") — сама папка: /home/appdata/flash/lua/climate
+    const size_t slash = key.rfind('/');
+    if (slash != std::string::npos && slash > 0) {
+        const size_t prev = key.rfind('/', slash - 1);
+        if (prev != std::string::npos && key.compare(prev + 1, slash - prev - 1, key, slash + 1, std::string::npos) == 0)
+            key.erase(slash);
+    }
+    const std::string root = fs::mounted(fs::HOME) ? std::string(fs::HOME) + "/appdata" : std::string(fs::FLASH) + "/appdata";
+    const std::string dir = root + key;
+    mkdirs(dir);
+    return dir;
+}
+
+std::string dataDir(const std::string& script) {
+    const std::string d = appDir(script) + "/data";
+    fs::mkdir(d);
+    return d;
+}
+
+std::string dataPath(const std::string& script, const char* ext, std::string* old) {
+    const std::string base = scriptBase(script);
     if (old)
-        *old = near;
-    if (!fs::mounted(fs::HOME))
-        return near;
-    const std::string p = std::string(fs::HOME) + "/state" + base + ext;
-    for (size_t i = strlen(fs::HOME) + 1; (i = p.find('/', i)) != std::string::npos; i++)
-        fs::mkdir(p.substr(0, i));
+        *old = base + ext; // найстаріше місце — поруч зі скриптом
+    const std::string p = appDir(script) + "/" + (ext[0] == '.' ? ext + 1 : ext); // ".state" -> .../state
+    // Перенести з попереднього місця (/home/state/<шлях><ext>)
+    fs::Entry e;
+    if (!fs::stat(p, e)) {
+        const std::string prev = std::string(fs::HOME) + "/state" + base + ext;
+        if (fs::stat(prev, e) && !e.dir)
+            fs::rename(prev, p);
+    }
     return p;
+}
+
+namespace {
+
+// Обійти стару папку: файли <шлях>.state/.config -> appDir(<шлях>.lua)/state|config; порожні папки — геть
+void migrateDir(const std::string& dir, const std::string& rel) {
+    std::vector<fs::Entry> v;
+    if (!fs::list(dir, v))
+        return;
+    for (const fs::Entry& e : v) {
+        const std::string path = dir + "/" + e.name;
+        if (e.dir) {
+            migrateDir(path, rel + "/" + e.name);
+            continue;
+        }
+        const size_t dot = e.name.rfind('.');
+        const std::string ext = dot == std::string::npos ? "" : e.name.substr(dot);
+        if (ext != ".state" && ext != ".config")
+            continue;
+        const std::string target = appDir(rel + "/" + e.name.substr(0, dot) + ".lua") + "/" + ext.substr(1);
+        fs::Entry st;
+        if (fs::stat(target, st))
+            fs::remove(path); // новий уже є — старий не потрібен
+        else
+            fs::rename(path, target);
+    }
+    fs::remove(dir); // лише якщо порожня
+}
+
+} // namespace
+
+void migrateAppData() {
+    if (!fs::mounted(fs::HOME))
+        return;
+    const std::string old = std::string(fs::HOME) + "/state";
+    fs::Entry e;
+    if (fs::stat(old, e) && e.dir) {
+        nilka::os::log("[appdata] moving %s -> %s/appdata\n", old.c_str(), fs::HOME);
+        migrateDir(old, "");
+    }
 }
 
 std::string normalize(const ConfigField& f, const std::string& value) {

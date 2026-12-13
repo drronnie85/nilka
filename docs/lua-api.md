@@ -35,10 +35,28 @@ function nilka.draw() end         -- після draw — display.render() авт
 ### Збереження стану
 `state` — таблиця з файлу стану (`return {...}`), або `nil`, якщо файлу немає
 (пишіть `state = state or {...}`). Зберігається автоматично при виході, навіть після помилки.
-Файл — у домашній папці з повним шляхом скрипта: `/sd/lua/asteroids/asteroids.lua` ->
-`/home/state/sd/lua/asteroids/asteroids.state` (переживає перезапис flash). Поки його немає, читається старий
-`<скрипт>.state` поруч зі скриптом; /home недоступна (нема картки) — стан поруч зі скриптом.
+Файл — `state` у папці застосунку (див. нижче). Поки його немає, читається старий `<скрипт>.state` поруч зі скриптом.
 `state.save([path])`, `state.load([path]) -> bool`, `state.reset()`.
+
+### Папка застосунку (appdata)
+Усе, що застосунок зберігає, лежить у `/home/appdata/<шлях скрипта без розширення>` (переживає перезапис flash):
+
+```
+/flash/lua/bounce.lua            -> /home/appdata/flash/lua/bounce/
+/sd/lua/asteroids/asteroids.lua  -> /home/appdata/sd/lua/asteroids/      (застосунок-папка: ім'я = папка)
+    state     — таблиця state
+    config    — значення @config
+    data/     — власні файли застосунку: fs.data_dir()
+```
+
+`fs.data_dir([script]) -> path` — папка `data/` (створюється); без аргументу — для поточного скрипта,
+з аргументом — іншого (`fs.data_dir("/sd/lua/gps/gps_tracker.lua")`). `fs.app_dir([script])` — сама папка застосунку.
+Без картки (`/home` недоступна) — `/flash/appdata/...`. Старі `/home/state/**` переносяться сюди при старті.
+
+```lua
+local f = io.open(fs.data_dir() .. "/scores.txt", "a")
+f:write(os.date() .. " " .. score .. "\n"); f:close()
+```
 
 ### Маніфест і налаштування
 Коментарі на початку скрипта (суцільний блок до першого рядка коду) описують застосунок:
@@ -63,7 +81,7 @@ function nilka.draw() end         -- після draw — display.render() авт
   «Скинути стан» (якщо є збережений `state`; з підтвердженням — видаляє файл стану).
   Там кожне поле редагується (енкодер / ←→ для чисел), довгий тап на полі — `help`; «Скинути до типових».
 - У скрипті — глобальна таблиця `config` (`config.port` — число, `bool` — true/false, `color` — 0xRRGGBB,
-  решта — рядки). Значення зберігаються в `/home/state/<шлях скрипта>.config` (рядки `key=value`), поруч зі state.
+  решта — рядки). Значення зберігаються в файлі `config` папки застосунку (рядки `key=value`), поруч зі `state`.
 - `ui.config() -> changed` — відкрити ці налаштування зі скрипта; після закриття `config` перечитано.
 
 ## display — полотно
@@ -114,10 +132,26 @@ function nilka.draw() end         -- після draw — display.render() авт
 `sys.caps() -> {keys, encoder, touch, round, audio, buzzer, vibro}`, `sys.reboot()`,
 `sys.screenshot([path]) -> path | nil, err` — PNG екрана (за замовчуванням `/home/screenshots/ДАТА_ЧАС.png`).
 
+Змінні середовища: `os.getenv(name) -> string | nil`, `sys.env() -> {NAME = value, ...}` (копія). Скрипт, запущений
+з оболонки (`lua x.lua`, `x.lua`, telnet / COM), бачить її змінні (`export`); інакше — типові `HOME PATH USER SHELL TMPDIR`.
+`PWD` — поточна папка.
+
 ## fs
 
 `fs.list(dir) -> {{name, dir, size}, ...}`, `fs.exists(p)`, `fs.isdir(p)`, `fs.size(p)`, `fs.mkdir(p)`,
-`fs.remove(p)`, `fs.rename(a, b)`, `fs.path(p)` (абсолютний), `fs.cwd()`.
+`fs.remove(p)`, `fs.rename(a, b)`, `fs.path(p)` (абсолютний), `fs.cwd()`, `fs.data_dir([script])`, `fs.app_dir([script])`
+(див. «Папка застосунку»).
+
+Тимчасові файли (`/tmp` очищується при кожному старті; як `System.IO.Path` у .NET):
+
+| | |
+|---|---|
+| `fs.temp_path()` | `"/tmp"` |
+| `fs.temp_file([ext])` | створює порожній файл з унікальним іменем, повертає шлях (`/tmp/tmpk3x9a0qz.tmp`; `ext` за замовч. `.tmp`) |
+| `fs.temp_dir()` | створює нову порожню папку, повертає шлях |
+| `fs.random_name([ext])` | лише випадкове ім'я (`k3x9a0qz.ext`), нічого не створює |
+| `os.tmpname()` | унікальне ім'я в `/tmp`, файл не створюється |
+
 Стандартні `io.open`, `io.lines`, `dofile`, `loadfile`, `os.remove`, `os.rename` розуміють шляхи пристрою.
 
 ## wifi

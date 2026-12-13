@@ -4,8 +4,17 @@
 --]]
 
 TILE_WIDTH,     TILE_HEIGHT    = 256,              256
--- Кеш тайлів OSM — у домашній папці (nilka: /home; у Keira абсолютний шлях — від кореня SD, тобто /sd/home/...)
-TILES_DIR = "/home/gps/tiles"
+-- Кеш тайлів OSM — у папці даних застосунку (nilka: /home/appdata/sd/lua/gps/gps_tracker/data/tiles);
+-- у Keira (нема fs.data_dir) — /home/gps/tiles від кореня SD
+local OLD_TILES_DIR = "/home/gps/tiles"
+if fs and fs.data_dir then
+    TILES_DIR = fs.data_dir() .. "/tiles"
+    if not fs.exists(TILES_DIR) and fs.isdir(OLD_TILES_DIR) then
+        fs.rename(OLD_TILES_DIR, TILES_DIR) -- кеш зі старого місця (той самий том — миттєво)
+    end
+else
+    TILES_DIR = OLD_TILES_DIR
+end
 SCREEN_WIDTH,   SCREEN_HEIGHT  = display.width,    display.height
 CENTER_X,       CENTER_Y       = SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2
 FONT_WIDTH,     FONT_HEIGHT    = 10,               20

@@ -57,8 +57,10 @@ void log(const char* fmt, ...) {
     va_end(ap);
     {
         std::lock_guard<std::mutex> l(logMutex);
-        fputs(buf, stdout);
-        fflush(stdout);
+        if (syslog::console()) {
+            fputs(buf, stdout);
+            fflush(stdout);
+        }
     }
     if (n > 0)
         syslog::write(buf, size_t(n) < sizeof(buf) ? size_t(n) : sizeof(buf) - 1);
