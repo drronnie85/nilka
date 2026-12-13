@@ -100,6 +100,8 @@ void DesktopApp::rebuild() {
         } else if (label.size() > 4 && label.compare(label.size() - 4, 4, ".lua") == 0) {
             luart::Manifest m; // назва застосунку з @name
             luart::readManifest(it.target, m);
+            if (!m.runnable()) // @requires: чого немає на цьому пристрої — не показувати
+                continue;
             label = m.title();
             it.lua = true;
         }

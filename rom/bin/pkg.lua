@@ -1,7 +1,7 @@
 -- @name    pkg
 -- @desc    Package manager: install apps from repositories or zip, upgrade, remove
 -- @author  nilka
--- @version 1.2
+-- @version 1.3
 
 -- Команда оболонки (вбудована /rom/bin). Коди виходу: 0 — готово, 1 — помилка, 2 — неправильні аргументи.
 local getopt = require("getopt")
@@ -11,6 +11,7 @@ local getopt = require("getopt")
 -- немає файлу — створюється з DEFAULT_SOURCES). Кеш індексів — /var/lib/pkg/lists/.
 -- Залежності: depends = {"gps", "uart>=1.1"} — ставляться/оновлюються перед пакетом; видалити пакет, від якого
 -- залежать інші, можна лише з -f. Бібліотеки (lib/ архіву) — у pkg.dirs().lib, вона в package.path.
+-- Залізо: requires = {"screen", "uart|ext"} (sys.has) — немає — відмова до завантаження (-f — все одно).
 local DEFAULT_SOURCES = {"https://raw.githubusercontent.com/drronnie85/nilka_pkgs/main"}
 local SOURCES = "/etc/pkg/sources.list"
 local LISTS = "/var/lib/pkg/lists"
@@ -18,13 +19,14 @@ local LISTS = "/var/lib/pkg/lists"
 local USAGE = [[
 usage: pkg update                 (download repository indexes)
        pkg search [WORD]
-       pkg install [-f] [--nodeps] NAME|FILE.zip...
+       pkg install [-f] [--nodeps] NAME|FILE.zip...   (-f: also without hardware from requires)
        pkg upgrade [NAME...]
        pkg sources | pkg source add|rm URL
        pkg remove [-f] NAME...     (app data kept)
        pkg purge [-f] NAME...      (with app data)
        pkg autoremove         (libraries nothing depends on)
        pkg list
+       pkg avail             (repository packages, one per line, tab-separated: for programs)
        pkg info NAME|FILE.zip
        pkg files NAME
        pkg owner PATH
@@ -181,25 +183,24 @@ local function download(p)
     return dst
 end
 
--- "uart>=1.1" -> "uart", ">=", "1.1"
+-- Залежності розбирає й перевіряє ядро (pkg.dep, pkg.satisfies, pkg.needed_by — те саме бачить Settings -> Пакети)
 local function parseDep(d)
-    d = tostring(d)
-    local n = d:match("^%s*([%w_%-]+)")
-    if not n then return nil end
-    local op, v = d:sub(#d:match("^%s*") + #n + 1):match("^%s*([<>=]+)%s*(%S+)")
-    return n, op, v
-end
-
-local function satisfies(ver, op, v)
-    if not op then return true end
-    local c = pkg.compare(ver, v)
-    if op == ">=" then return c >= 0 elseif op == ">" then return c > 0
-    elseif op == "<=" then return c <= 0 elseif op == "<" then return c < 0 end
-    return c == 0
+    return pkg.dep(tostring(d))
 end
 
 local function depsOf(t)
     return type(t) == "table" and type(t.depends) == "table" and t.depends or {}
+end
+
+-- Невиконані вимоги до заліза ({} — усе є)
+local function missingHw(t)
+    local miss = {}
+    if type(t) == "table" and type(t.requires) == "table" then
+        for _i, r in ipairs(t.requires) do
+            if not sys.has(tostring(r)) then miss[#miss + 1] = tostring(r) end
+        end
+    end
+    return miss
 end
 
 -- Встановити з репозиторію разом із залежностями (seen — від циклів)
@@ -214,15 +215,19 @@ local function installNamed(name, avail, opts, seen, depth)
         if not depth then print(name .. " " .. cur.version .. " is already installed") end
         return true
     end
+    local miss = missingHw(p)
+    if #miss > 0 and not opts.force then
+        return nil, name .. " needs " .. table.concat(miss, ", ") .. " (-f to install anyway)"
+    end
     if not opts.nodeps then
         for _i, d in ipairs(depsOf(p)) do
             local dn, op, v = parseDep(d)
             if dn then
                 local have = pkg.info(dn)
-                if not have or not satisfies(have.version, op, v) then
+                if not have or not pkg.satisfies(have.version, op, v) then
                     local ap = avail[dn]
                     if not ap then return nil, name .. ": needs " .. tostring(d) .. ", not in repositories" end
-                    if not satisfies(ap.version, op, v) then
+                    if not pkg.satisfies(ap.version, op, v) then
                         return nil, name .. ": needs " .. tostring(d) .. ", repositories have " .. ap.version
                     end
                     print((have and "Upgrading " or "Installing ") .. dn .. " (needed by " .. name .. ")")
@@ -249,12 +254,11 @@ local function printInfo(i)
     if i.app_dir then print("   Dir:     " .. i.app_dir) end
     if i.main then print("   Main:    " .. i.main) end
     if #i.depends > 0 then print("   Depends: " .. table.concat(i.depends, " ")) end
-    local need = {}
-    for _i, o in ipairs(pkg.list()) do
-        for _j, d in ipairs(depsOf(o)) do
-            if parseDep(d) == i.name then need[#need + 1] = o.name end
-        end
+    if i.requires and #i.requires > 0 then
+        local miss = missingHw(i)
+        print("   Requires: " .. table.concat(i.requires, " ") .. (#miss > 0 and ("  (missing: " .. table.concat(miss, ", ") .. ")") or ""))
     end
+    local need = pkg.needed_by(i.name)
     if #need > 0 then print("   Needed by: " .. table.concat(need, " ")) end
     if i.source then print("   Source:  " .. i.source) end
 end
@@ -279,7 +283,7 @@ elseif cmd == "list" or cmd == "ls" then
 elseif cmd == "install" or cmd == "add" then
     local opts, files = getopt(rest, {
         usage = "pkg install [-f] [--nodeps] NAME|FILE.zip...",
-        {"f", "force", "install the same or an older version"},
+        {"f", "force", "install the same or an older version, or without the hardware it requires"},
         {nil, "nodeps", "don't check dependencies"},
         min = 1,
     })
@@ -314,13 +318,27 @@ elseif cmd == "search" then
         local title, desc = tr(p.title), tr(p.desc)
         if not word or (name .. " " .. title .. " " .. desc):lower():find(word, 1, true) then
             local cur = pkg.info(name)
-            local mark = not cur and "   " or pkg.compare(p.version, cur.version) > 0 and "[u]" or "[i]"
+            local miss = missingHw(p)
+            local mark = cur and (pkg.compare(p.version, cur.version) > 0 and "[u]" or "[i]") or #miss > 0 and "[-]" or "   "
             print(string.format("%s %-14s %-8s %s", mark, name, p.version, title ~= "" and title or name))
             if desc ~= "" then print("      " .. desc) end
+            if #miss > 0 then print("      needs " .. table.concat(miss, ", ")) end
             n = n + 1
         end
     end
-    if n == 0 then print("nothing found") else print("([i] installed, [u] upgrade available)") end
+    if n == 0 then print("nothing found") else print("([i] installed, [u] upgrade available, [-] not for this device)") end
+
+elseif cmd == "avail" then
+    -- Для програм (Settings -> Пакети): NAME \t VERSION \t TITLE \t DESC \t INSTALLED \t MISSING (через кому)
+    getopt(rest, {usage = "pkg avail", max = 0})
+    local avail = available()
+    local function clean(v) return (tostring(v or ""):gsub("[\t\r\n]", " ")) end
+    for _i, name in ipairs(sortedNames(avail)) do
+        local p = avail[name]
+        local cur = pkg.info(name)
+        print(table.concat({clean(name), clean(p.version), clean(tr(p.title)), clean(tr(p.desc)),
+            cur and clean(cur.version) or "", table.concat(missingHw(p), ",")}, "\t"))
+    end
 
 elseif cmd == "upgrade" then
     local _o, names = getopt(rest, {usage = "pkg upgrade [NAME...]"})
@@ -381,12 +399,8 @@ elseif cmd == "remove" or cmd == "rm" or cmd == "purge" then
     for _i, n in ipairs(names) do removing[n] = true end
     for _i, n in ipairs(names) do
         local need = {}
-        for _j, other in ipairs(pkg.list()) do
-            if not removing[other.name] then
-                for _k, d in ipairs(depsOf(other)) do
-                    if parseDep(d) == n then need[#need + 1] = other.name end
-                end
-            end
+        for _j, other in ipairs(pkg.needed_by(n)) do
+            if not removing[other] then need[#need + 1] = other end
         end
         local ok, err
         if #need > 0 and not o.force then
@@ -408,13 +422,10 @@ elseif cmd == "autoremove" then
     -- бібліотеки (без застосунку й команд), від яких ніхто не залежить; по колу — ланцюжки gps -> uart
     local n = 0
     repeat
-        local list, needed, removed = pkg.list(), {}, false
-        for _i, p in ipairs(list) do
-            for _j, d in ipairs(depsOf(p)) do needed[parseDep(d) or ""] = true end
-        end
+        local list, removed = pkg.list(), false
         local lib = pkg.dirs().lib .. "/"
         for _i, p in ipairs(list) do
-            if not needed[p.name] and not p.app_dir then
+            if #pkg.needed_by(p.name) == 0 and not p.app_dir then
                 local onlyLib = true
                 for _j, r in ipairs(pkg.files(p.name)) do
                     if r:sub(1, 1) == "f" and r:sub(3, 2 + #lib) ~= lib then onlyLib = false end
@@ -431,6 +442,14 @@ elseif cmd == "autoremove" then
 elseif cmd == "info" or cmd == "show" then
     local _o, a = getopt(rest, {usage = "pkg info NAME|FILE.zip", min = 1, max = 1})
     local i, err = pkg.info(a[1])
+    if not i and not isZip(a[1]) then -- не встановлено — з індексу репозиторіїв
+        local p = available()[a[1]]
+        if p then
+            i = {name = p.name, version = p.version, title = tr(p.title), desc = tr(p.desc) or "", author = p.author or "",
+                 depends = depsOf(p), requires = p.requires, source = p.url}
+            print("(not installed)")
+        end
+    end
     if not i then die(err) end
     printInfo(i)
     if isZip(a[1]) then

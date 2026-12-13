@@ -43,6 +43,14 @@ void setStr(lua_State* L, const char* k, const std::string& v) {
     lua_setfield(L, -2, k);
 }
 
+void pushList(lua_State* L, const std::vector<std::string>& v) {
+    lua_createtable(L, int(v.size()), 0);
+    for (size_t k = 0; k < v.size(); k++) {
+        lua_pushlstring(L, v[k].data(), v[k].size());
+        lua_rawseti(L, -2, lua_Integer(k + 1));
+    }
+}
+
 void pushInfo(lua_State* L, const pkg::Info& i) {
     lua_createtable(L, 0, 8);
     setStr(L, "name", i.name);
@@ -56,12 +64,10 @@ void pushInfo(lua_State* L, const pkg::Info& i) {
         setStr(L, "app_dir", i.appDir);
     if (!i.source.empty())
         setStr(L, "source", i.source);
-    lua_createtable(L, int(i.depends.size()), 0);
-    for (size_t k = 0; k < i.depends.size(); k++) {
-        lua_pushlstring(L, i.depends[k].data(), i.depends[k].size());
-        lua_rawseti(L, -2, lua_Integer(k + 1));
-    }
+    pushList(L, i.depends);
     lua_setfield(L, -2, "depends");
+    pushList(L, i.needs);
+    lua_setfield(L, -2, "requires");
 }
 
 int failRes(lua_State* L, const std::string& e) {
@@ -124,6 +130,7 @@ int pkg_files(lua_State* L) {
 // pkg.install(zip [, force | {force=, nodeps=, source=}])
 int pkg_install(lua_State* L) {
     const char* zip = argPath(L, 1);
+    lua_settop(L, 2); // box() кладе userdata на стек — без другого аргументу вона стала б індексом 2 (force)
     auto* o = box<pkg::Options>(L);
     if (lua_istable(L, 2)) {
         lua_getfield(L, 2, "force");
@@ -184,6 +191,41 @@ int pkg_compare(lua_State* L) {
     const char* b = luaL_checkstring(L, 2);
     const int c = pkg::compareVersions(a, b);
     lua_pushinteger(L, c < 0 ? -1 : c > 0 ? 1 : 0);
+    return 1;
+}
+
+// pkg.dep("uart>=1.1") -> "uart", ">=", "1.1" | nil (не залежність); без версії — лише ім'я
+int pkg_dep(lua_State* L) {
+    const char* d = luaL_checkstring(L, 1);
+    auto* f = box<std::vector<std::string>>(L);
+    f->resize(3);
+    if (!pkg::parseDep(d, (*f)[0], (*f)[1], (*f)[2])) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, (*f)[0].data(), (*f)[0].size());
+    if ((*f)[1].empty())
+        return 1;
+    lua_pushlstring(L, (*f)[1].data(), (*f)[1].size());
+    lua_pushlstring(L, (*f)[2].data(), (*f)[2].size());
+    return 3;
+}
+
+// pkg.satisfies(version, op, ver) -> bool (op nil — будь-яка версія)
+int pkg_satisfies(lua_State* L) {
+    const char* v = luaL_checkstring(L, 1);
+    const char* op = luaL_optstring(L, 2, "");
+    const char* want = luaL_optstring(L, 3, "");
+    lua_pushboolean(L, pkg::versionOk(v, op, want));
+    return 1;
+}
+
+// pkg.needed_by(name) -> {встановлені пакети, що від нього залежать}
+int pkg_needed_by(lua_State* L) {
+    const char* n = luaL_checkstring(L, 1);
+    auto* v = box<std::vector<std::string>>(L);
+    *v = pkg::neededBy(n);
+    pushList(L, *v);
     return 1;
 }
 
@@ -283,7 +325,7 @@ int desk_has(lua_State* L) {
 void openPkg(lua_State* L) {
     static const luaL_Reg pkgFns[] = {
         {"list", pkg_list},       {"info", pkg_info},       {"files", pkg_files},     {"install", pkg_install},
-        {"remove", pkg_remove},   {"compare", pkg_compare}, {"owner", pkg_owner},
+        {"remove", pkg_remove},   {"compare", pkg_compare}, {"dep", pkg_dep}, {"satisfies", pkg_satisfies}, {"needed_by", pkg_needed_by}, {"owner", pkg_owner},
         {"data_dirs", pkg_data_dirs}, {"dirs", pkg_dirs}, {nullptr, nullptr},
     };
     luaL_newlib(L, pkgFns);

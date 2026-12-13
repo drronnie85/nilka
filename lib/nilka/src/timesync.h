@@ -15,6 +15,9 @@ bool valid(); // час уже синхронізовано
 bool local(struct tm& out); // місцевий час; false — ще невідомий
 std::string timezone();
 void setTimezone(const std::string& posixTz); // зберігає в prefs і застосовує
+// Синхронізувати зараз з цим сервером (ntpdate): блокує до timeoutMs; offsetSec — на скільки зсунувся годинник.
+// Потім фонова синхронізація — знову зі звичайних серверів. sim — нічого не змінює (час ПК), offset 0.
+bool syncNow(const std::string& server, uint32_t timeoutMs, double* offsetSec);
 
 } // namespace timesync
 } // namespace nilka

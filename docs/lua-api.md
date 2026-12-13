@@ -73,6 +73,7 @@ f:write(os.date() .. " " .. score .. "\n"); f:close()
 -- @config  host text     "Брокер" maxlen=64 help="Адреса MQTT-брокера"
 -- @config  port number   "Порт"   default=1883 min=1 max=65535
 -- @config  pass password "Пароль"
+-- @requires screen wifi
 ```
 
 - `@icon` — картинка PNG/BMP/JPEG (шлях відносно скрипта або абсолютний; зменшується під рядок меню) або назва
@@ -80,6 +81,8 @@ f:write(os.date() .. " " .. score .. "\n"); f:close()
   `bluetooth`, `charge`, `game`... Без `@icon` — ▶. Назва й іконка — на робочому столі (у Files — ім'я файлу).
 - `@config KEY TYPE "Назва" [default=...] [help="..."]` — поле налаштувань. Типи: `text` (`maxlen=`), `password`,
   `bool` (`default=true`), `select` (`options=a,b,c`), `number` (`min= max= step= unit=`), `color` (`default=#2E9BFF`).
+- `@requires CAP...` — потрібне залізо (див. `sys.has`; `a|b` — будь-що з двох). Чого немає — робочий стіл скрипт
+  не показує, Files перед запуском питає «Запустити все одно?», деталі показують «Немає на пристрої».
 - Довгий тап по скрипту (Files — деталі, робочий стіл) — назва, автор, версія, опис, «Налаштування» і
   «Скинути стан» (якщо є збережений `state`; з підтвердженням — видаляє файл стану).
   Там кожне поле редагується (енкодер / ←→ для чисел), довгий тап на полі — `help`; «Скинути до типових».
@@ -161,6 +164,9 @@ function service.on_stop() print("бувай") end
 
 Пакет — zip-архів: `install.lua` + файли застосунку. Встановлення — з репозиторію `pkg install NAME`, з файлу
 `pkg install FILE.zip`, Settings -> Пакети -> Встановити з файлу, тап на `.zip` у Files, або `pkg.install(path)`.
+Settings -> Пакети — те саме, що команда `pkg`: встановлені (зі стрілкою, якщо в репозиторії новіша; сторінка пакета —
+відкрити, налаштування, «Оновити до», залежності, «Потрібен для», видалити з попередженням), «Доступні» (пакети
+репозиторіїв; ⚠ — бракує заліза, встановлення лише після підтвердження), «Оновити все», «Оновити списки».
 Застосунок ставиться в `/home/apps/NAME` (без картки — `/flash/apps/NAME`), команди з `bin/` архіву — у `/home/bin`
 (без картки `/flash/bin`; це `PATH`), бібліотеки з `lib/` — у `/home/lib` (без картки `/flash/lib`; ця папка є в
 `package.path` кожного скрипта, тож `require("NAME")` працює звідусіль). `pkg.dirs()` -> `{apps, bin, lib}`.
@@ -169,6 +175,10 @@ function service.on_stop() print("бувай") end
 ланцюжок залежностей (напр. застосунок -> бібліотека -> її бібліотека), `pkg remove` відмовляє, поки від пакета хтось залежить (`-f` — все одно), `pkg autoremove`
 прибирає бібліотеки, які більше нікому не потрібні; `pkg info` показує «Needed by».
 
+Залізо: `requires = { "screen", "wifi", "uart|ext" }` (імена — як у `sys.has`, `|` — будь-що). Чого немає —
+`pkg install` відмовляє «NAME needs keys» (`-f` — все одно встановити), `pkg search` позначає такі пакети `[-]`,
+`pkg info` показує «Requires» і чого бракує. `tools/build.py` переносить поле в індекс.
+
 Репозиторії — `/etc/pkg/sources.list` (рядок — базовий URL, `#` — коментар; при першому запуску pkg створює файл
 з https://github.com/drronnie85/nilka_pkgs — `raw.githubusercontent.com/drronnie85/nilka_pkgs/main`; правити руками
 або `pkg source add|rm URL`). У корені репозиторію — `index.lua`, лише дані:
@@ -176,6 +186,7 @@ function service.on_stop() print("бувай") end
 ```lua
 return { packages = {
     { name = "lc", version = "1.1", title = { en = "...", uk = "..." }, desc = ..., author = ..., depends = { ... },
+      requires = { "screen" },
       file = "pkgs/lc-1.1.zip", size = 8726, sha256 = "..." },   -- пакет: BASE .. "/" .. file
 } }
 ```
@@ -202,6 +213,7 @@ return {
     desc = "Example package", author = "nilka",
     main = "hello.lua",                              -- головний скрипт (Settings -> Пакети -> Відкрити)
     depends = { "other>=1.2" },                      -- >= > = <= <; немає — відмова (pkg install --nodeps)
+    requires = { "screen", "uart|ext" },             -- залізо (sys.has); немає — відмова (pkg install -f)
     -- Без install() — типова дія: app/ -> app_dir, desktop -> ярлики, services -> сервіси:
     desktop = "hello.lua",
     services = { { name = "hello-beat", script = "beat.lua", enabled = false, restart = "on-failure" } },
@@ -240,7 +252,7 @@ Lua API менеджера:
 
 | | |
 |---|---|
-| `pkg.list() -> {{name, version, title, desc, author, main, app_dir, depends}...}` | встановлені |
+| `pkg.list() -> {{name, version, title, desc, author, main, app_dir, depends, requires}...}` | встановлені |
 | `pkg.info(name \| "x.zip") -> {...} \| nil, err` | встановлений пакет / поля архіву |
 | `pkg.files(name) -> {"f /шлях", "d /папка", "s сервіс"...}` | що належить пакету |
 | `pkg.install(zip [, force \| {force, nodeps, source}]) -> true \| nil, err` | встановити / оновити (source — що записати як джерело, напр. URL) |
@@ -248,6 +260,9 @@ Lua API менеджера:
 | `pkg.data_dirs(name) -> {шлях...}` | наявні папки даних застосунку (`/home/appdata/...`) |
 | `pkg.remove(name [, purge]) -> true \| nil, err` | видалити (purge — і дані) |
 | `pkg.compare(a, b) -> -1 \| 0 \| 1` | порівняти версії ("1.10" > "1.9") |
+| `pkg.dep("uart>=1.1") -> "uart", ">=", "1.1"` | розібрати залежність (без версії — лише ім'я; не залежність — nil) |
+| `pkg.satisfies(version, op, ver) -> bool` | чи підходить версія (`op` nil — будь-яка) |
+| `pkg.needed_by(name) -> {...}` | встановлені пакети, що від нього залежать |
 
 ## desktop — робочий стіл
 
@@ -364,7 +379,11 @@ Lua API менеджера:
 - `wifi.connect(ssid [, password]) -> true | nil, причина` — чекає до 20 с; без пароля — збережений (або відкрита мережа);
   пароль запам'ятовується після успішного підключення;
 - `wifi.disconnect()` (без автопідключення, доки не попросять), `wifi.forget(ssid)`;
-- `wifi.hostname()`, `wifi.set_hostname(name)` (`""` — за замовчуванням `nilka-xxyyzz`).
+- `wifi.hostname()`, `wifi.set_hostname(name)` (`""` — за замовчуванням `nilka-xxyyzz`);
+- `wifi.info() -> {ip, netmask, gateway, dns, bssid, channel} | nil` — не підключено — nil.
+- `sys.ntp_sync([server = "pool.ntp.org" [, timeout_s = 5]]) -> зсув у секундах | nil, err` — синхронізувати годинник зараз.
+- `sys.has("screen" | "uart|ext") -> bool` — чи є залізо (`|` — будь-що з переліченого); `sys.capabilities() -> {...}` —
+  що є: `screen round touch encoder keys audio buzzer vibro btaudio wifi sd psram uart` (= `serial`) `ext`.
 
 ## Lua-команди оболонки
 

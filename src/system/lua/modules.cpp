@@ -35,6 +35,7 @@
 #include "system/ui.h"
 #include "system/version.h"
 #include "system/svc.h"
+#include "system/caps.h"
 #include "system/screen.h"
 #include "services/network/network.h"
 #include <lvgl.h>
@@ -687,6 +688,68 @@ int wifi_ip(lua_State* L) {
         const std::string ip = wifi::ip();
         lua_pushstring(L, ip.c_str());
     }
+    return 1;
+}
+
+// wifi.info() -> {ip, netmask, gateway, dns, bssid, channel} | nil (не підключено)
+int wifi_info(lua_State* L) {
+    bool ok;
+    {
+        wifi::IpInfo i;
+        ok = wifi::ipInfo(i);
+        if (ok) {
+            lua_createtable(L, 0, 6);
+            setField(L, "ip", i.ip.c_str());
+            setField(L, "netmask", i.netmask.c_str());
+            setField(L, "gateway", i.gateway.c_str());
+            setField(L, "dns", i.dns.c_str());
+            setField(L, "bssid", i.bssid.c_str());
+            setField(L, "channel", lua_Integer(i.channel));
+        }
+    }
+    if (!ok)
+        lua_pushnil(L);
+    return 1;
+}
+
+// sys.has("screen" | "uart|ext" ...) -> bool (system/caps.h);  sys.capabilities() -> {"screen", "wifi", ...}
+int sys_has(lua_State* L) {
+    bool ok;
+    {
+        const std::string req = luaL_checkstring(L, 1);
+        ok = sys::satisfies(req);
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+int sys_capabilities(lua_State* L) {
+    {
+        const std::vector<std::string> caps = sys::capabilities();
+        lua_createtable(L, int(caps.size()), 0);
+        for (size_t i = 0; i < caps.size(); i++) {
+            lua_pushstring(L, caps[i].c_str());
+            lua_rawseti(L, -2, lua_Integer(i + 1));
+        }
+    }
+    return 1;
+}
+
+// sys.ntp_sync([server = "pool.ntp.org" [, timeout_s = 5]]) -> зсув у секундах | nil, помилка
+int sys_ntp_sync(lua_State* L) {
+    double offset = 0;
+    bool ok;
+    {
+        const std::string server = luaL_optstring(L, 1, "pool.ntp.org");
+        const lua_Number t = luaL_optnumber(L, 2, 5);
+        ok = nilka::timesync::syncNow(server, uint32_t(t * 1000), &offset);
+    }
+    if (!ok) {
+        lua_pushnil(L);
+        lua_pushstring(L, "no response");
+        return 2;
+    }
+    lua_pushnumber(L, offset);
     return 1;
 }
 
@@ -1370,6 +1433,9 @@ void openModules(lua_State* L) {
         {"inputs", sys_inputs},
         {"audio", sys_audio},
         {"syslog", sys_syslog},
+        {"ntp_sync", sys_ntp_sync},
+        {"has", sys_has},
+        {"capabilities", sys_capabilities},
         {nullptr, nullptr},
     };
     static const luaL_Reg fsl[] = {
@@ -1405,6 +1471,7 @@ void openModules(lua_State* L) {
         {"hostname", wifi_hostname},
         {"set_hostname", wifi_set_hostname},
         {"mac", wifi_mac},
+        {"info", wifi_info},
         {nullptr, nullptr},
     };
     static const luaL_Reg uil[] = {

@@ -1,11 +1,12 @@
 #pragma once
 // Пакетний менеджер nilka. Пакет — zip:
 //   install.lua   — return { name="hello", version="1.0", title=, desc=, author=, main="hello.lua",
-//                            depends={"other>=1.2"}, desktop="hello.lua", services={...},
+//                            depends={"other>=1.2"}, requires={"screen", "uart|ext"}, desktop="hello.lua", services={...},
 //                            install=function(pkg) ... end, upgrade=function(pkg, old) ... end, remove=function(pkg) ... end }
 //   app/...       — файли застосунку (за замовчуванням копіюються в app_dir = /home/apps/NAME; без SD — /flash/apps/NAME)
 //   будь-що інше  — копіюють хуки (pkg.copy)
 // Поля читаються в пісочниці (лише string/table/math, без доступу до ФС); хуки — під час дії, у повному Lua.
+// requires — залізо (system/caps.h); чого немає — встановлення відмовляє (Options::force — все одно).
 // Без install() — типова дія: app/ -> app_dir, desktop (рядок або список) -> ярлики, services -> сервіси.
 // upgrade(pkg, old) — замість install() при оновленні (немає — install()). Старі файли видаляються перед оновленням,
 // дані (/home/appdata/...) не чіпаються. remove(pkg) — перед видаленням файлів (копія install.lua — у базі).
@@ -27,6 +28,7 @@ struct Info {
     std::string main; // головний скрипт (абсолютний; "" — немає)
     std::string appDir;
     std::vector<std::string> depends;
+    std::vector<std::string> needs; // requires з install.lua (слово requires зарезервоване в C++20)
     std::string source; // звідки встановлено (шлях zip)
     bool hasRemoveHook = false;
 };
@@ -36,12 +38,18 @@ std::string binDir(); // команди пакетів (bin/ архіву, pkg.b
 std::string libDir(); // спільні Lua-бібліотеки (lib/ архіву, pkg.lib_dir; у package.path): /home/lib або /flash/lib
 // <0 / 0 / >0 — як strcmp, по числах через крапку ("1.10" > "1.9")
 int compareVersions(const std::string& a, const std::string& b);
+// Залежність "uart>=1.1" -> name "uart", op ">=", ver "1.1" (без версії — op і ver порожні). false — не ім'я пакета
+bool parseDep(const std::string& dep, std::string& name, std::string& op, std::string& ver);
+// Чи підходить версія під op/ver (op "" — будь-яка): >= > = == <= <
+bool versionOk(const std::string& version, const std::string& op, const std::string& ver);
+// Встановлені пакети, що залежать від name (за іменем)
+std::vector<std::string> neededBy(const std::string& name);
 
 // Поля install.lua з архіву (без встановлення)
 bool readPackage(const std::string& zipPath, Info& out, std::string* err = nullptr);
 
 struct Options {
-    bool force = false; // та сама / старіша версія — все одно встановити
+    bool force = false; // та сама / старіша версія, немає заліза з requires — все одно встановити
     bool noDeps = false;
     std::string source; // звідки (URL репозиторію) — у info замість шляху zip
 };

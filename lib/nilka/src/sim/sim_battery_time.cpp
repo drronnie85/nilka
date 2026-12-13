@@ -41,6 +41,11 @@ std::string timezone() {
 void setTimezone(const std::string& posixTz) {
     prefs::putString("clock", "tz", posixTz);
 }
+bool syncNow(const std::string&, uint32_t, double* offsetSec) {
+    if (offsetSec)
+        *offsetSec = 0;
+    return true;
+}
 } // namespace timesync
 
 } // namespace nilka

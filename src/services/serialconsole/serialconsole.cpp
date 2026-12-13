@@ -37,19 +37,15 @@ void consoleTask(void*) {
     SerialOutput out;
     shell::Terminal term(out, nullptr, "console");
     uint32_t lastInput = os::millis();
-    // Ввід під час команди (^C, інтерактивні Lua-програми)
-    term.shell().setInput([&](uint8_t* b, size_t max) {
-        const size_t n = os::consoleRead(b, max);
-        if (n)
-            lastInput = os::millis();
-        return int(n);
-    });
     out.print("\n");
     term.start();
     while (term.alive() && os::millis() - lastInput < IDLE_TIMEOUT_MS) {
+        term.poll(); // кінець команди, фонові задачі, wall
         uint8_t buf[64];
         const size_t n = os::consoleRead(buf, sizeof(buf));
         if (n == 0) {
+            if (term.busy())
+                lastInput = os::millis();
             os::sleepMs(POLL_MS);
             continue;
         }

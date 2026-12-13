@@ -49,6 +49,11 @@ Error lastError(); // причина останнього невдалого п�
 std::string ssid(); // поточна (або та, до якої підключаємось)
 std::string ip();
 int8_t rssi();
+struct IpInfo {
+    std::string ip, netmask, gateway, dns, bssid;
+    uint8_t channel = 0;
+};
+bool ipInfo(IpInfo& out); // false — не підключено
 
 // 0..3 (для іконки)
 inline int bars(int8_t rssi) {

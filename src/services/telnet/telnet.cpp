@@ -6,6 +6,9 @@
 
 #include "system/shell/terminal.h"
 
+#include <algorithm>
+#include <vector>
+
 namespace telnet {
 
 namespace {
@@ -36,11 +39,13 @@ struct Guard {
     }
 };
 
+constexpr int MAX_SESSIONS = 3;
+
 bool on = false;
 std::string passwd;
-std::string peerIp; // під mtx
+std::vector<std::string> peers; // під mtx: адреси відкритих сеансів
 bool started = false;
-bool running = false; // таск живий (вимкнений telnet — без таска)
+bool running = false; // слухач живий (вимкнений telnet — без таска)
 
 // Вивід у сокет: \n -> \r\n, 0xFF подвоюється (IAC)
 class SocketOutput : public shell::Output {
@@ -82,32 +87,22 @@ public:
         // Сервер сам відлунює символи, клієнт — посимвольний режим
         const uint8_t neg[] = {IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA, IAC, DO, OPT_SGA};
         out.raw(neg, sizeof(neg));
-        // Ввід під час команди (^C, інтерактивні Lua-програми): дані з сокета без telnet-команд
-        term.shell().setInput([this](uint8_t* b, size_t max) {
-            uint8_t raw[64];
-            const int n = net::recv(this->sock, raw, max < sizeof(raw) ? max : sizeof(raw));
-            if (n < 0)
-                return -1; // клієнт відключився
-            int k = 0;
-            for (int i = 0; i < n; i++)
-                if (feed(raw[i]))
-                    b[k++] = raw[i];
-            if (k)
-                lastInput = nilka::os::millis();
-            return k;
-        });
         lastInput = nilka::os::millis();
         term.start();
     }
 
     // false — сесію завершено
     bool poll() {
+        term.poll(); // кінець команди, фонові задачі, wall
         uint8_t buf[64];
         const int n = net::recv(sock, buf, sizeof(buf));
         if (n < 0)
             return false;
-        if (n == 0)
+        if (n == 0) {
+            if (term.busy()) // довга команда без вводу (top) — не бездіяльність
+                lastInput = nilka::os::millis();
             return term.alive() && !out.broken && nilka::os::millis() - lastInput < IDLE_TIMEOUT_MS;
+        }
         lastInput = nilka::os::millis();
         for (int i = 0; i < n && term.alive(); i++) {
             if (feed(buf[i]))
@@ -161,34 +156,44 @@ bool wantListen() {
 #endif
 }
 
+struct SessionStart {
+    int sock;
+    std::string peer;
+};
+
+// Сеанс — свій таск: команди теж окремими тасками (Terminal), тут лише ввід/вивід
+void sessionTask(void* p) {
+    auto* st = static_cast<SessionStart*>(p);
+    const int sock = st->sock;
+    const std::string peer = st->peer;
+    delete st;
+    log("[telnet] %s connected\n", peer.c_str());
+    {
+        Session session(sock, peer);
+        while (wantListen() && session.poll())
+            nilka::os::sleepMs(POLL_MS);
+    }
+    net::close(sock);
+    log("[telnet] %s disconnected\n", peer.c_str());
+    Guard g;
+    auto it = std::find(peers.begin(), peers.end(), peer);
+    if (it != peers.end())
+        peers.erase(it);
+}
+
 void task(void*) {
     int server = -1;
-    int client = -1;
-    Session* session = nullptr;
-    auto dropClient = [&] {
-        delete session;
-        session = nullptr;
-        net::close(client);
-        client = -1;
-        Guard g;
-        if (!peerIp.empty())
-            log("[telnet] %s disconnected\n", peerIp.c_str());
-        peerIp.clear();
-    };
-
     for (;;) {
         if (server < 0) {
             Guard g;
             if (!on) {
-                running = false; // вимкнено — таск не тримає 24 КБ стека
+                running = false; // вимкнено — таск не тримає стек
                 return;
             }
         }
         const bool want = wantListen();
         if (!want && server >= 0) {
-            if (client >= 0)
-                dropClient();
-            net::close(server);
+            net::close(server); // сеанси закриються самі (wantListen)
             server = -1;
             log("[telnet] stopped\n");
         } else if (want && server < 0) {
@@ -203,25 +208,23 @@ void task(void*) {
             std::string peer;
             const int c = net::accept(server, &peer);
             if (c >= 0) {
-                if (client >= 0) {
-                    const char busy[] = "nilka: another session is active\r\n";
+                bool full;
+                {
+                    Guard g;
+                    full = peers.size() >= size_t(MAX_SESSIONS);
+                    if (!full)
+                        peers.push_back(peer);
+                }
+                if (full) {
+                    const char busy[] = "nilka: too many sessions\r\n";
                     net::send(c, busy, sizeof(busy) - 1);
                     net::close(c);
                 } else {
-                    client = c;
-                    {
-                        Guard g;
-                        peerIp = peer;
-                    }
-                    log("[telnet] %s connected\n", peer.c_str());
-                    session = new Session(client, peer);
+                    // Стек: редагування рядка, доповнення, /etc/profile (може запустити Lua)
+                    nilka::os::startTask("telnet", sessionTask, new SessionStart{c, peer}, 24 * 1024, 1, -1, true);
                 }
             }
         }
-
-        if (session && !session->poll())
-            dropClient();
-
         nilka::os::sleepMs(POLL_MS);
     }
 }
@@ -231,8 +234,7 @@ void startTask() {
     if (running)
         return;
     running = true;
-    // Стек: shell + сесія + fs/форматування + Lua (парсер рекурсивний)
-    nilka::os::startTask("telnet", task, nullptr, 24 * 1024, 1, -1, true); // стек у PSRAM
+    nilka::os::startTask("telnetd", task, nullptr, 4096, 1, -1, true); // стек у PSRAM
 }
 
 } // namespace
@@ -284,8 +286,10 @@ std::string status() {
     Guard g;
     if (!on)
         return "Off";
-    if (!peerIp.empty())
-        return "Client " + peerIp;
+    if (peers.size() == 1)
+        return "Client " + peers[0];
+    if (!peers.empty())
+        return "Clients: " + std::to_string(peers.size());
 #ifdef NILKA_SIM
     return "telnet 127.0.0.1";
 #else

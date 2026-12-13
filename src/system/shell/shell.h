@@ -82,9 +82,12 @@ public:
 
     // Транспорт: чи натиснули ^C (для довгих команд і Lua). Може бути порожнім.
     std::function<bool()> interrupted;
-    // Сигнали від kill (ps): 1 — перервати поточну команду, 2 — закрити сеанс. shared_ptr — kill може прийти,
-    // коли сеанс уже закривається. Перевіряє interrupted після setInput; resetInput знімає 1.
+    // Сигнали: 1 — перервати поточну команду (kill, ^C), 4 — зупинено (^Z: interrupted і readByte чекають, поки
+    // знімуть). shared_ptr — kill може прийти, коли команда вже завершується. resetInput знімає 1.
+    static constexpr int SIG_INT = 1, SIG_STOP = 4;
     std::shared_ptr<std::atomic<int>> sig = std::make_shared<std::atomic<int>>(0);
+    // Задачі термінала (fg/bg): команда jobs показує їх через цей гачок (ставить Terminal)
+    std::function<void(Shell&)> listJobs;
 
     // Ввід під час команди (інтерактивні програми: Lua io.read, term.getkey). Транспорт дає сирий неблокуючий
     // читач (байти даних, telnet-IAC уже прибрано; <0 — з'єднання розірвано) — setInput ставить і interrupted:
@@ -97,6 +100,12 @@ public:
     // -1 — час вийшов, -2 — ^C або розрив
     int readByte(int timeoutMs);
     void resetInput(); // після команди: набране наперед і ^C — відкинути
+    // Підглянуте (interrupted), але не прочитане командою — забрати (термінал віддає це наступному рядку)
+    std::string takeInput() {
+        std::string s;
+        s.swap(inBuf);
+        return s;
+    }
 
     // Режим (REPL Lua): рядки йдуть у mode замість команд; mode повертає false — вийти з режиму
     std::function<bool(const std::string&)> mode;
@@ -143,6 +152,7 @@ private:
     size_t cursorPos = 0;
     bool stopping();
     void pumpInput();
+    void waitStopped(); // ^Z: чекати, поки fg/bg або kill
     void runPipeline(const std::string& text);
     void runSimple(const std::string& text, const std::string* input, Output* target, bool last);
     Output* out;

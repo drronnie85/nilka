@@ -109,8 +109,14 @@ void Shell::setInput(std::function<int(uint8_t*, size_t)> raw) {
             inPeek = now;
             pumpInput();
         }
-        return inIntr || inGone || sig->load() != 0;
+        waitStopped();
+        return inIntr || inGone || (sig->load() & SIG_INT) != 0;
     };
+}
+
+void Shell::waitStopped() {
+    while ((sig->load() & (SIG_STOP | SIG_INT)) == SIG_STOP && !inGone)
+        nilka::os::sleepMs(50);
 }
 
 void Shell::pumpInput() {
@@ -133,7 +139,8 @@ void Shell::pumpInput() {
 int Shell::readByte(int timeoutMs) {
     const uint32_t start = nilka::os::millis();
     for (;;) {
-        if (inIntr || inGone)
+        waitStopped();
+        if (inIntr || inGone || (sig->load() & SIG_INT))
             return -2;
         while (!inBuf.empty()) {
             const uint8_t c = uint8_t(inBuf[0]);

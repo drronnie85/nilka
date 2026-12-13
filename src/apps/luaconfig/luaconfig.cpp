@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include "system/appmanager.h"
+#include "system/caps.h"
 #include "system/dialogs/ask.h"
 #include "system/dialogs/colorpicker.h"
 #include "system/dialogs/numberinput.h"
@@ -58,6 +59,19 @@ std::vector<std::pair<std::string, std::string>> LuaConfigApp::aboutRows(const l
         r.push_back({LV_SYMBOL_FILE, std::string(ui::tr("Version")) + "\t" + m.version});
     if (!m.desc.empty())
         r.push_back({LV_SYMBOL_LIST, m.desc});
+    if (!m.needs.empty()) {
+        std::string v;
+        for (const std::string& q : m.needs)
+            v += (v.empty() ? "" : " ") + q;
+        const std::vector<std::string> miss = sys::missing(m.needs);
+        r.push_back({miss.empty() ? LV_SYMBOL_OK : LV_SYMBOL_WARNING, std::string(ui::tr("Requires")) + "\t" + v});
+        if (!miss.empty()) {
+            std::string w;
+            for (const std::string& q : miss)
+                w += (w.empty() ? "" : ", ") + q;
+            r.push_back({LV_SYMBOL_WARNING, std::string(ui::tr("Not on this device")) + "\t" + w});
+        }
+    }
     return r;
 }
 

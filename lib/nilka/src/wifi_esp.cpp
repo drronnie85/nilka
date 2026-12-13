@@ -334,6 +334,18 @@ int8_t rssi() {
     return st == State::Connected ? int8_t(WiFi.RSSI()) : 0;
 }
 
+bool ipInfo(IpInfo& out) {
+    if (st != State::Connected)
+        return false;
+    out.ip = WiFi.localIP().toString().c_str();
+    out.netmask = WiFi.subnetMask().toString().c_str();
+    out.gateway = WiFi.gatewayIP().toString().c_str();
+    out.dns = WiFi.dnsIP(0).toString().c_str();
+    out.bssid = WiFi.BSSIDstr().c_str();
+    out.channel = uint8_t(WiFi.channel());
+    return true;
+}
+
 } // namespace wifi
 } // namespace nilka
 

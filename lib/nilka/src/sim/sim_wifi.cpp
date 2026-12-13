@@ -180,6 +180,18 @@ int8_t rssi() {
     return 0;
 }
 
+bool ipInfo(IpInfo& out) {
+    std::lock_guard<std::recursive_mutex> l(mtx);
+    update();
+    for (const Network& f : FAKE) {
+        if (st == State::Connected && f.ssid == curSsid) {
+            out = {curIp, "255.255.255.0", "192.168.1.1", "192.168.1.1", "02:00:00:00:00:01", f.channel};
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace wifi
 } // namespace nilka
 

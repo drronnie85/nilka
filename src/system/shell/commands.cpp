@@ -255,9 +255,10 @@ void cmdRm(Shell& sh, const Args& a) {
         const std::string p = sh.resolve(r);
         fs::Entry e;
         if (!fs::stat(p, e)) {
-            sh.fail("rm: %s: no such file\n", r.c_str());
+            if (!has(o, 'f')) // -f: відсутнє — не помилка
+                sh.fail("rm: %s: no such file\n", r.c_str());
         } else if (e.dir && !has(o, 'r')) {
-            sh.o().printf("rm: %s: is a directory (use -r)\n", r.c_str());
+            sh.fail("rm: %s: is a directory (use -r)\n", r.c_str());
         } else if (!(fs::removeAll(p))) {
             sh.fail("rm: can't remove %s\n", r.c_str());
         }

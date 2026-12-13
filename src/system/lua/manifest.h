@@ -12,6 +12,7 @@
 //   -- @config  mode select "Режим"  default=a options=a,b,c
 //   -- @config  pass password "Пароль"
 //   -- @config  tint color  "Колір"  default=#2E9BFF
+//   -- @requires screen wifi uart|ext  (залізо, system/caps.h; "|" — будь-що; робочий стіл ховає непридатне)
 //
 // Читається лише суцільний блок коментарів/порожніх рядків на початку файлу (#! першим рядком — можна).
 // Значення налаштувань — /home/appdata/<шлях скрипта>/config (рядки key=value), у Lua — глобальна таблиця config.
@@ -41,9 +42,12 @@ struct Manifest {
     std::string name, desc, author, version;
     std::string icon; // шлях картинки (абсолютний) або назва символу; "" — немає
     std::vector<ConfigField> config;
+    std::vector<std::string> needs; // @requires
     bool empty() const {
-        return name.empty() && desc.empty() && author.empty() && version.empty() && icon.empty() && config.empty();
+        return name.empty() && desc.empty() && author.empty() && version.empty() && icon.empty() && config.empty() &&
+               needs.empty();
     }
+    bool runnable() const; // усе з @requires є на пристрої
     const ConfigField* field(const std::string& key) const;
     std::string title() const; // name або ім'я файлу без .lua
 };

@@ -8,6 +8,7 @@
 #include <nilka.h>
 
 #include <algorithm>
+#include <mutex>
 #include <vector>
 
 #include "commands.h"
@@ -15,41 +16,182 @@
 namespace shell {
 
 namespace {
-constexpr size_t MAX_LINE = 256;
+constexpr size_t MAX_LINE = 1024;
 constexpr size_t HISTORY = 64; // у пам'яті (↑↓)
 constexpr size_t HISTFILE_KEEP = 300; // у файлі після обрізання
 constexpr size_t HISTFILE_MAX = 600; // довший — обрізати при вході
 constexpr int MAX_LOGIN_TRIES = 3;
 } // namespace
 
-Terminal::Terminal(Output& out, std::function<std::string()> password, std::string name)
-    : out(out), sh(out), password(std::move(password)), name(std::move(name)) {
+// Вивід сеансу, спільний із задачами: задача може пережити сеанс — тоді пише в нікуди
+class Terminal::TermOut : public Output {
+public:
+    explicit TermOut(Output& o) : target(&o) {
+    }
+    void write(const char* s, size_t n) override {
+        std::lock_guard<std::recursive_mutex> l(m);
+        if (target)
+            target->write(s, n);
+    }
+    void detach() {
+        std::lock_guard<std::recursive_mutex> l(m);
+        target = nullptr;
+    }
+
+private:
+    std::recursive_mutex m;
+    Output* target;
+};
+
+// Ввід задачі: байти від термінала, поки вона на передньому плані
+struct JobInput {
+    std::mutex m;
+    std::string buf;
+    std::atomic<bool> gone{false};
+};
+
+struct Terminal::Job {
+    int id = 0;
+    int pid = 0;
+    std::string line;
+    std::shared_ptr<Shell> sh;
+    std::shared_ptr<JobInput> io;
+    std::atomic<bool> done{false};
+    std::atomic<bool> foreground{false}; // зараз на передньому плані (jobs його не показує)
+    bool ok = true;
+    int status = 0;
+    bool stopped() const {
+        return (sh->sig->load() & Shell::SIG_STOP) != 0;
+    }
+};
+
+// Задачі сеансу: їх читає й команда jobs (з таску задачі), тому окремо від Terminal і під м'ютексом
+struct Terminal::Table {
+    std::mutex m;
+    std::vector<std::shared_ptr<Job>> jobs;
+    std::shared_ptr<Job> find(int id) { // 0 — остання
+        for (auto it = jobs.rbegin(); it != jobs.rend(); ++it)
+            if (!(*it)->done && (*it)->id && (id == 0 || (*it)->id == id))
+                return *it;
+        return nullptr;
+    }
+    int freeId() const { // найменший вільний номер, як у bash
+        for (int id = 1;; id++) {
+            bool used = false;
+            for (const auto& j : jobs)
+                used = used || j->id == id;
+            if (!used)
+                return id;
+        }
+    }
+};
+
+namespace {
+
+// Реєстр сеансів для who / wall
+struct Registered {
+    Terminal::Session info;
+    std::weak_ptr<Terminal::TermOut> out;
+    std::atomic<bool>* redraw;
+    const Terminal* term;
+};
+std::mutex regMutex;
+std::vector<Registered> registry;
+
+const char* stateName(const Terminal::Job& j) {
+    return j.done ? "Done" : j.stopped() ? "Stopped" : "Running";
+}
+
+void jobTask(void* p) {
+    auto* holder = static_cast<std::shared_ptr<Terminal::Job>*>(p);
+    std::shared_ptr<Terminal::Job> j = *holder;
+    delete holder;
+    j->ok = j->sh->exec(j->line);
+    j->status = j->sh->status;
+    procs::remove(j->pid);
+    j->sh->sig->fetch_and(~Shell::SIG_STOP);
+    j->done = true;
+}
+
+} // namespace
+
+Terminal::Terminal(Output& o, std::function<std::string()> password, std::string name)
+    : tout(std::make_shared<TermOut>(o)), out(*tout), sh(std::make_shared<Shell>(*tout)), table(std::make_shared<Table>()),
+      password(std::move(password)), name(std::move(name)) {
 }
 
 Terminal::~Terminal() {
+    {
+        std::lock_guard<std::mutex> l(regMutex);
+        registry.erase(std::remove_if(registry.begin(), registry.end(), [this](const Registered& r) { return r.term == this; }),
+                       registry.end());
+    }
+    tout->detach();
+    { // як SIGHUP: задачі сеансу перервати (вони звільнять себе самі)
+        std::lock_guard<std::mutex> l(table->m);
+        for (auto& j : table->jobs) {
+            j->io->gone = true;
+            j->sh->sig->fetch_or(Shell::SIG_INT);
+        }
+    }
     if (pid)
         procs::remove(pid);
 }
 
+std::shared_ptr<Shell> Terminal::cloneShell() {
+    auto n = std::make_shared<Shell>(*tout);
+    n->cwd = sh->cwd;
+    n->env = sh->env;
+    n->functions = sh->functions;
+    n->status = sh->status;
+    n->listJobs = sh->listJobs;
+    return n;
+}
+
 void Terminal::start() {
+    since = nilka::os::millis();
+    // Команда jobs: задачі цього сеансу
+    sh->listJobs = [t = table](Shell& s) {
+        std::lock_guard<std::mutex> l(t->m);
+        std::vector<const Job*> shown;
+        for (const auto& j : t->jobs)
+            if (j->id && !j->foreground)
+                shown.push_back(j.get());
+        for (size_t i = 0; i < shown.size(); i++)
+            s.o().printf("[%d]%c  %-8s %s\n", shown[i]->id, i + 1 == shown.size() ? '+' : ' ', stateName(*shown[i]),
+                         shown[i]->line.c_str());
+    };
     // Сеанс — процес "sh" (ps, kill PID — закрити); команди — його дочірні процеси
-    pid = procs::add("sh", "-sh (" + name + ")", [s = sh.sig] { s->fetch_or(2); });
-    sh.banner();
+    pid = procs::add("sh", "-sh (" + name + ")", [s = sessSig] { s->fetch_or(2); });
+    sh->banner();
     login = password && !password().empty();
     if (!login) {
-        sh.profile();
+        sh->profile();
         loadHistory();
+        registerSession();
     }
     promptNow();
 }
 
 void Terminal::promptNow() {
-    out.print(login ? "Password: " : sh.prompt().c_str());
+    out.print(login ? "Password: " : sh->prompt().c_str());
 }
 
 void Terminal::key(uint8_t c) {
     if (!alive_)
         return;
+    if (fg) { // команда на передньому плані: усе — їй, крім ^Z
+        if (c == 0x1a) {
+            stopForeground();
+            return;
+        }
+        if (c == 0x03)
+            out.print("^C\n");
+        std::lock_guard<std::mutex> l(fg->io->m);
+        if (fg->io->buf.size() < 4096)
+            fg->io->buf += char(c);
+        return;
+    }
     // ESC-послідовності: ESC [ (CSI, з числовим параметром для "~") і ESC O (SS3 — режим «application cursor»)
     if (esc == Esc::Esc) {
         esc = c == '[' ? Esc::Csi : c == 'O' ? Esc::Ss3 : Esc::None;
@@ -151,7 +293,7 @@ void Terminal::key(uint8_t c) {
             complete();
             return;
         case 0x03: // ^C
-            sh.cancelPending();
+            sh->cancelPending();
             line.clear();
             cur = 0;
             histPos = -1;
@@ -165,8 +307,8 @@ void Terminal::key(uint8_t c) {
                 return;
             }
             out.print("\n");
-            if (sh.mode) { // ^D у REPL — вийти з нього
-                sh.mode = nullptr;
+            if (sh->mode) { // ^D у REPL — вийти з нього
+                sh->mode = nullptr;
                 promptNow();
             } else {
                 alive_ = false;
@@ -327,7 +469,7 @@ std::string escapeSpaces(const std::string& s) {
 } // namespace
 
 void Terminal::complete() {
-    if (sh.mode)
+    if (sh->mode)
         return; // REPL Lua — без доповнення
     // Слово під курсором: від пробілу (не екранованого) до курсора
     size_t ws = cur;
@@ -356,7 +498,7 @@ void Terminal::complete() {
             if (startsNoCase(cmds[i].name, word))
                 cands.push_back({cmds[i].name, false});
         // Команди-файли з PATH (без .sh / .lua)
-        const std::string path = sh.getenv("PATH");
+        const std::string path = sh->getenv("PATH");
         size_t from = 0;
         while (from <= path.size()) {
             size_t c = path.find(':', from);
@@ -365,7 +507,7 @@ void Terminal::complete() {
             const std::string dir = path.substr(from, c - from);
             from = c + 1;
             std::vector<nilka::fs::Entry> es;
-            if (dir.empty() || !nilka::fs::list(sh.resolve(dir), es))
+            if (dir.empty() || !nilka::fs::list(sh->resolve(dir), es))
                 continue;
             for (const auto& e : es) {
                 if (e.dir)
@@ -387,7 +529,7 @@ void Terminal::complete() {
         const size_t slash = word.rfind('/');
         const std::string dirPart = slash == std::string::npos ? std::string() : word.substr(0, slash + 1);
         prefix = slash == std::string::npos ? word : word.substr(slash + 1);
-        const std::string dir = dirPart.empty() ? sh.cwd : sh.resolve(dirPart);
+        const std::string dir = dirPart.empty() ? sh->cwd : sh->resolve(dirPart);
         std::vector<nilka::fs::Entry> entries;
         if (dir == "/") {
             for (const std::string& r : nilka::fs::roots()) {
@@ -458,8 +600,9 @@ void Terminal::submit() {
         if (l == password()) {
             login = false;
             nilka::os::log("[%s] logged in\n", name.c_str());
-            sh.profile();
+            sh->profile();
             loadHistory();
+            registerSession();
         } else if (++tries >= MAX_LOGIN_TRIES) {
             out.print("Login incorrect\n");
             nilka::os::log("[%s] wrong password\n", name.c_str());
@@ -478,20 +621,216 @@ void Terminal::submit() {
             history.pop_front();
         appendHistory(l);
     }
-    sh.resetInput();
-    const int cmdPid = procs::add("cmd", l.size() > 60 ? l.substr(0, 57) + "..." : l, [s = sh.sig] { s->fetch_or(1); }, pid);
-    const bool ok = sh.exec(l);
-    procs::remove(cmdPid);
-    sh.resetInput(); // набране під час команди (і не прочитане нею) — не в наступний рядок
-    if (!ok) {
-        alive_ = false;
+    if (jobControl(l)) {
+        if (!fg)
+            promptNow();
         return;
     }
+    // "cmd &" — фоном з виводом у термінал (усередині рядка "a & b" — як і раніше, Shell: у dmesg)
+    std::string t = l;
+    while (!t.empty() && t.back() == ' ')
+        t.pop_back();
+    if (!sh->mode && t.size() > 1 && t.back() == '&' && t[t.size() - 2] != '&' && !sh->needsMore(t)) {
+        t.pop_back();
+        while (!t.empty() && t.back() == ' ')
+            t.pop_back();
+        startJob(t, true);
+        promptNow();
+        return;
+    }
+    if (l.find_first_not_of(' ') == std::string::npos && !sh->mode) {
+        sh->exec(l); // порожній рядок — незакінчена конструкція може чекати продовження
+        promptNow();
+        return;
+    }
+    startJob(l, false);
+}
+
+void Terminal::startJob(const std::string& l, bool background) {
+    auto j = std::make_shared<Job>();
+    j->line = l;
+    j->sh = background ? cloneShell() : sh;
+    j->io = std::make_shared<JobInput>();
+    j->sh->sig->store(0);
+    j->sh->resetInput();
+    j->sh->setInput([io = j->io](uint8_t* b, size_t max) -> int {
+        if (io->gone)
+            return -1;
+        std::lock_guard<std::mutex> g(io->m);
+        const size_t n = std::min(max, io->buf.size());
+        memcpy(b, io->buf.data(), n);
+        io->buf.erase(0, n);
+        return int(n);
+    });
+    j->pid = procs::add("cmd", l.size() > 60 ? l.substr(0, 57) + "..." : l, [s = j->sh->sig] { s->fetch_or(Shell::SIG_INT); }, pid);
+    {
+        std::lock_guard<std::mutex> g(table->m);
+        if (background) // передній план отримує номер лише на ^Z
+            j->id = table->freeId();
+        table->jobs.push_back(j);
+    }
+    if (background) {
+        out.printf("[%d] %d\n", j->id, j->pid);
+    } else {
+        j->foreground = true;
+        fg = j;
+    }
+    // Стек: shell + fs + Lua (парсер рекурсивний); у PSRAM — flash через проксі fs
+    nilka::os::startTask("cmd", jobTask, new std::shared_ptr<Job>(j), 24 * 1024, 1, -1, true);
+}
+
+// fg / bg [%N | N]
+bool Terminal::jobControl(const std::string& l) {
+    const Args a = split(l);
+    if (a.empty() || (a[0] != "fg" && a[0] != "bg") || sh->mode)
+        return false;
+    int id = 0;
+    if (a.size() > 1)
+        id = atoi(a[1].c_str() + (a[1][0] == '%' ? 1 : 0));
+    std::shared_ptr<Job> j;
+    {
+        std::lock_guard<std::mutex> g(table->m);
+        j = table->find(id);
+    }
+    if (!j) {
+        out.printf("%s: %s: no such job\n", a[0].c_str(), a.size() > 1 ? a[1].c_str() : "current");
+        return true;
+    }
+    j->sh->sig->fetch_and(~Shell::SIG_STOP);
+    if (a[0] == "fg") {
+        out.printf("%s\n", j->line.c_str());
+        j->foreground = true;
+        fg = j;
+    } else {
+        out.printf("[%d]+ %s &\n", j->id, j->line.c_str());
+    }
+    return true;
+}
+
+void Terminal::stopForeground() {
+    fg->sh->sig->fetch_or(Shell::SIG_STOP);
+    {
+        std::lock_guard<std::mutex> g(table->m);
+        if (!fg->id)
+            fg->id = table->freeId();
+    }
+    fg->foreground = false;
+    out.printf("^Z\n[%d]+  Stopped  %s\n", fg->id, fg->line.c_str());
+    if (fg->sh == sh) // задача забирає свою Shell, терміналу — копія
+        sh = cloneShell();
+    fg = nullptr;
     promptNow();
 }
 
+void Terminal::poll() {
+    if (!alive_)
+        return;
+    if (fg && fg->done) {
+        const bool ownShell = fg->sh == sh;
+        const bool ok = fg->ok;
+        // Набране наперед і не прочитане командою — у наступні рядки (як буфер tty); після ^C — відкинути
+        std::string ahead = fg->sh->takeInput();
+        {
+            std::lock_guard<std::mutex> g(fg->io->m);
+            ahead += fg->io->buf;
+            fg->io->buf.clear();
+        }
+        if (ahead.find('\x03') != std::string::npos || fg->status == 130)
+            ahead.clear();
+        {
+            std::lock_guard<std::mutex> g(table->m);
+            table->jobs.erase(std::remove(table->jobs.begin(), table->jobs.end(), fg), table->jobs.end());
+        }
+        fg = nullptr;
+        if (ownShell) {
+            sh->resetInput(); // ^C і стан читання — скинути (набране наперед уже в ahead)
+            if (!ok) { // exit
+                alive_ = false;
+                return;
+            }
+        }
+        redrawReq = false; // повідомлення (wall) прийшло під час команди — запрошення й так нове
+        promptNow();
+        for (char c : ahead) // може запустити наступну команду — решта піде вже їй
+            key(uint8_t(c));
+    }
+    if (fg)
+        return;
+    finishJobs();
+    if (redrawReq.exchange(false))
+        redraw();
+}
+
+// Фонові задачі, що завершились: "[1]+ Done  cmd" (як bash — поміж запрошеннями)
+void Terminal::finishJobs() {
+    std::vector<std::shared_ptr<Job>> done;
+    {
+        std::lock_guard<std::mutex> g(table->m);
+        for (auto it = table->jobs.begin(); it != table->jobs.end();) {
+            if ((*it)->done) {
+                done.push_back(*it);
+                it = table->jobs.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    if (done.empty())
+        return;
+    out.print("\n");
+    for (auto& j : done) {
+        if (j->status)
+            out.printf("[%d]   Exit %d  %s\n", j->id, j->status, j->line.c_str());
+        else
+            out.printf("[%d]   Done  %s\n", j->id, j->line.c_str());
+    }
+    redraw();
+}
+
+void Terminal::registerSession() {
+    loginTime = time(nullptr) > 1700000000 ? time(nullptr) : 0;
+    std::lock_guard<std::mutex> l(regMutex);
+    registry.push_back({{name, nilka::os::millis(), loginTime}, tout, &redrawReq, this});
+}
+
+std::vector<Terminal::Session> Terminal::sessions() {
+    std::lock_guard<std::mutex> l(regMutex);
+    std::vector<Session> r;
+    for (const Registered& s : registry)
+        r.push_back(s.info);
+    return r;
+}
+
+int Terminal::wall(const std::string& from, const std::string& text) {
+    char when[16] = "";
+    const time_t now = time(nullptr);
+    if (now > 1700000000) {
+        struct tm t;
+        #ifdef NILKA_SIM
+        localtime_s(&t, &now);
+        #else
+        localtime_r(&now, &t);
+        #endif
+        strftime(when, sizeof(when), " (%H:%M)", &t);
+    }
+    std::string msg = "\n\nBroadcast message from " + from + when + ":\n\n" + text;
+    if (msg.back() != '\n')
+        msg += '\n';
+    msg += '\n';
+    std::lock_guard<std::mutex> l(regMutex);
+    int n = 0;
+    for (Registered& s : registry) {
+        if (auto o = s.out.lock()) {
+            o->print(msg);
+            *s.redraw = true; // запрошення й набраний рядок — заново
+            n++;
+        }
+    }
+    return n;
+}
+
 void Terminal::loadHistory() {
-    const std::string f = sh.historyFile();
+    const std::string f = sh->historyFile();
     if (f.empty())
         return;
     FILE* fp = nilka::fs::open(f, "r");
@@ -540,9 +879,9 @@ void Terminal::loadHistory() {
 
 void Terminal::appendHistory(const std::string& l) {
     // REPL Lua — не команди оболонки; рядок із пробілу на початку — не зберігати (як HISTCONTROL=ignorespace)
-    if (sh.mode || l[0] == ' ')
+    if (sh->mode || l[0] == ' ')
         return;
-    const std::string f = sh.historyFile();
+    const std::string f = sh->historyFile();
     if (f.empty())
         return;
     if (FILE* fp = nilka::fs::open(f, "a")) {

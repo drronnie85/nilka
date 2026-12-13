@@ -19,11 +19,31 @@
 #include "system/notify.h"
 #include "system/ui.h"
 #include "system/i18n.h"
+#include "system/caps.h"
+#include "system/lua/manifest.h"
 #include "system/lua/runtime.h"
 
 namespace fs = nilka::fs;
 
 namespace {
+
+// Запустити Lua-застосунок; @requires не виконано — спершу спитати (за замовчуванням «Ні»)
+void runLua(const std::string& path, std::vector<std::string> args = {}) {
+    luart::Manifest m;
+    luart::readManifest(path, m);
+    const std::vector<std::string> miss = sys::missing(m.needs);
+    if (miss.empty()) {
+        ui::AppManager::open(new LuaRunnerApp(path, std::move(args)));
+        return;
+    }
+    std::string w;
+    for (const std::string& q : miss)
+        w += (w.empty() ? "" : ", ") + q;
+    ui::ask(ui::tr("Run anyway?"), std::string(ui::tr("Not on this device")) + ": " + w, [path, args](bool yes) {
+        if (yes)
+            ui::AppManager::open(new LuaRunnerApp(path, args));
+    }, false);
+}
 
 const char* iconFor(const fs::Entry& e) {
     if (e.dir)
@@ -99,7 +119,7 @@ protected:
                 const std::string p = path;
                 ui::post([this, p] {
                     close();
-                    ui::AppManager::open(new LuaRunnerApp(p));
+                    runLua(p);
                 });
             });
         }
@@ -353,12 +373,12 @@ bool FileManagerApp::openPath(const std::string& p) {
             fs::Entry te;
             if (!fs::stat(t, te) || te.dir)
                 return false;
-            ui::AppManager::open(new LuaRunnerApp(t, luart::splitArgs(args)));
+            runLua(t, luart::splitArgs(args));
         } else if (!openPath(t)) {
             return false;
         }
     } else if (isLua(p))
-        ui::AppManager::open(new LuaRunnerApp(p));
+        runLua(p);
     else if (isZip(p) && PackagesApp::askInstall(p))
         ; // пакет nilka — спитати й встановити
     else if (nilka::audio::isAudioPath(p))

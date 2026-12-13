@@ -1,5 +1,7 @@
 #include "pkg.h"
 
+#include <ctype.h>
+
 #include <algorithm>
 #include <cstring>
 #include <set>
@@ -7,6 +9,7 @@
 #include <lua.hpp>
 #include <nilka.h>
 
+#include "system/caps.h"
 #include "system/lua/lang.h"
 #include "system/lua/manifest.h"
 #include "system/lua/runtime.h"
@@ -210,6 +213,7 @@ int extractMeta(lua_State* L) {
         lua_pop(L, 1);
     }
     strList(L, "depends", m->depends);
+    strList(L, "requires", m->needs);
     strList(L, "desktop", m->desktop);
     m->hasInstall = rawFunc(L, "install");
     m->hasUpgrade = rawFunc(L, "upgrade");
@@ -358,6 +362,9 @@ bool readInfo(const std::string& name, Info& i) {
         else if (k == "depends")
             for (const std::string& d : luart::splitArgs(v))
                 i.depends.push_back(d);
+        else if (k == "requires")
+            for (const std::string& d : luart::splitArgs(v))
+                i.needs.push_back(d);
     }
     return !i.name.empty();
 }
@@ -375,6 +382,7 @@ bool writeInfo(const Info& i) {
     add("app_dir", i.appDir);
     add("source", i.source);
     add("depends", luart::joinArgs(i.depends));
+    add("requires", luart::joinArgs(i.needs));
     s += std::string("remove_hook=") + (i.hasRemoveHook ? "yes" : "no") + "\n";
     return writeText(dbFile(i.name, ".info"), s);
 }
@@ -783,24 +791,78 @@ void undo(const std::vector<std::string>& rec, bool keepServices) {
 
 bool depsOk(const Meta& m, std::string* err) {
     for (const std::string& d : m.depends) {
-        size_t op = d.find_first_of("<>=");
-        const std::string n = d.substr(0, op);
+        std::string n, o, v;
+        if (!parseDep(d, n, o, v))
+            return fail(err, "bad dependency " + d);
         Info i;
         if (!readInfo(n, i))
             return fail(err, "needs package " + d);
-        if (op == std::string::npos)
-            continue;
-        size_t ve = d.find_first_not_of("<>=", op);
-        const std::string o = d.substr(op, ve - op), v = ve == std::string::npos ? "" : d.substr(ve);
-        const int c = compareVersions(i.version, v);
-        const bool ok = o == ">=" ? c >= 0 : o == ">" ? c > 0 : o == "<=" ? c <= 0 : o == "<" ? c < 0 : c == 0;
-        if (!ok)
+        if (!versionOk(i.version, o, v))
             return fail(err, "needs " + d + " (installed " + i.version + ")");
     }
     return true;
 }
 
 } // namespace
+
+bool parseDep(const std::string& dep, std::string& name, std::string& op, std::string& ver) {
+    name.clear();
+    op.clear();
+    ver.clear();
+    size_t i = dep.find_first_not_of(" \t");
+    if (i == std::string::npos)
+        return false;
+    size_t e = i;
+    while (e < dep.size() && (isalnum((unsigned char)dep[e]) || dep[e] == '_' || dep[e] == '-' || dep[e] == '.'))
+        e++;
+    name = dep.substr(i, e - i);
+    if (name.empty())
+        return false;
+    const size_t o = dep.find_first_not_of(" \t", e);
+    if (o == std::string::npos)
+        return true;
+    const size_t oe = dep.find_first_not_of("<>=", o);
+    op = dep.substr(o, oe - o);
+    const size_t vb = oe == std::string::npos ? std::string::npos : dep.find_first_not_of(" \t", oe);
+    if (vb != std::string::npos)
+        ver = dep.substr(vb, dep.find_first_of(" \t", vb) - vb);
+    if (op.empty() || ver.empty()) { // "name щось" — не версія
+        op.clear();
+        ver.clear();
+    }
+    return true;
+}
+
+bool versionOk(const std::string& version, const std::string& op, const std::string& ver) {
+    if (op.empty())
+        return true;
+    const int c = compareVersions(version, ver);
+    if (op == ">=")
+        return c >= 0;
+    if (op == ">")
+        return c > 0;
+    if (op == "<=")
+        return c <= 0;
+    if (op == "<")
+        return c < 0;
+    return c == 0; // = ==
+}
+
+std::vector<std::string> neededBy(const std::string& name) {
+    std::vector<std::string> r;
+    for (const Info& i : installed()) {
+        if (i.name == name)
+            continue;
+        for (const std::string& d : i.depends) {
+            std::string n, o, v;
+            if (parseDep(d, n, o, v) && n == name) {
+                r.push_back(i.name);
+                break;
+            }
+        }
+    }
+    return r;
+}
 
 std::string appsRoot() {
     return fs::mounted(fs::HOME) ? std::string(fs::HOME) + "/apps" : std::string(fs::FLASH) + "/apps";
@@ -866,6 +928,15 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
     }
     if (!o.noDeps && !depsOk(m, err))
         return false;
+    if (!o.force) {
+        const std::vector<std::string> miss = sys::missing(m.needs);
+        if (!miss.empty()) {
+            std::string what;
+            for (const std::string& q : miss)
+                what += (what.empty() ? "" : ", ") + q;
+            return fail(err, m.name + " needs " + what + " (-f to install anyway)");
+        }
+    }
 
     Installer in;
     in.z = &z;

@@ -355,6 +355,17 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Версія: `tools/build_number.py` (pre-script) при справжній збірці (не при індексації IDE) збільшує `tools/build_number.txt`
   і пише `src/system/build_info.h` (у .gitignore) -> `nilkaVersion()` = "РРРР.ММ.ДД.N" (`system/version.cpp`), `nilkaCompiler()`.
   About -> Program, `uname`, банер оболонки, `sys.version()`.
+- Задачі термінала (Terminal): кожна команда — таск "cmd" (24 КБ PSRAM, jobTask) зі своєю `shared_ptr<Shell>`; таск сеансу
+  лише читає байти: key() під час команди кладе їх у JobInput (ввід задачі через Shell::setInput), ^Z (0x1a) — `SIG_STOP` у
+  sig задачі (Shell::waitStopped у interrupted/readByte — Lua стоїть у хуку) + термінал бере `cloneShell()` (cwd, env, functions).
+  fg/bg — Terminal::jobControl (лише цілим рядком; команди fg/bg у таблиці — заглушки для скриптів), `cmd &` у кінці
+  рядка — задача з виводом у термінал; номер задачі — найменший вільний, передній план отримує його лише на ^Z.
+  `jobs` — гачок `Shell::listJobs` (Table під м'ютексом, бо кличе таск задачі). Вивід — `TermOut` (shared, detach при
+  закритті сеансу); ~Terminal: задачам SIG_INT + io->gone (як SIGHUP). Транспорт кличе `poll()` кожні 20 мс (кінець
+  задачі, «[1] Done», redraw після wall); тайм-аут бездіяльності не рахується, поки `busy()`. Набране наперед і не прочитане командою
+  (`Shell::takeInput` + JobInput::buf) після її кінця подається в key() знову (як буфер tty; з ^C — відкидається). MAX_LINE 1024. `nohup` — jobs::start (dmesg).
+  Реєстр сеансів (після входу): `Terminal::sessions()` (who), `Terminal::wall()`. telnet: слухач "telnetd" (4 КБ PSRAM) +
+  таск "telnet" на сеанс (24 КБ PSRAM), до 3 сеансів (`peers`). Перевірено в sim і на Knob (12.2026; RAM у спокої ~87 КБ).
 - `shell::Terminal` (`system/shell/terminal.*`) — спільний редактор рядка (логін, історія, курсор по символах UTF-8, вставка в
   середину, Home/End/Del, ^A^E^U^K^W^L, Tab — команди й шляхи; CSI і SS3 стрілки) для telnet і
   COM-консолі; транспорт лише подає байти в `key()`. telnet лишає собі тільки IAC і тайм-аут.
@@ -450,6 +461,11 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   іменем без регістру; shell ls — усе разом за іменем (-S розмір, -r навпаки).
 - Lua `service` (Keira): name, interval (замість fps у циклі прелюдії), list() (`luart::setServiceList`, дає autorun).
   `state = state or {}` — метатаблиця _G.__newindex чіпляє save/load/reset до нової таблиці.
+- Залізо: `sys::has/satisfies/missing/capabilities` (`system/caps.*`; screen round touch encoder keys audio buzzer vibro btaudio
+  wifi sd psram uart|serial ext, "a|b" — будь-що), Lua `sys.has/capabilities`. Пакети: `requires = {...}` в install.lua
+  (`pkg::Info::needs` — слово requires зарезервоване в C++20; .info "requires="), pkg::install відмовляє без force; pkg.lua
+  перевіряє до завантаження, search `[-]`, info «Requires». Маніфест `-- @requires` (`Manifest::needs/runnable`): робочий
+  стіл ховає, Files (`runLua`) питає «Запустити все одно?», aboutRows — «Потребує» / «Немає на пристрої».
 - `nilka::prefs::list(ns)/clear(ns)` (ESP — nvs_entry_find; всі наші значення — рядки). shell `prefs list/get/set/rm/reset`.
 - `/rom` — вбудовані файли ОС (лише читання): `rom/` -> `tools/romfs.py` (pre-script) -> `src/system/romfs_data.h` (не в git) ->
   `sys::mountRom()` (src/system/romfs.cpp, після nilka::begin) -> `fs::setRom`; ESP: окремий VFS НЕ можна (CONFIG_VFS_MAX_COUNT 8,
@@ -516,7 +532,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `/home/apps/NAME` (без SD `/flash/apps`). Оновлення видаляє старі файли (сервіси зупиняє, повторно оголошені — replace),
   невдале оновлення прибирає пакет повністю. remove — хук, сервіси, файли; purge — `dataDirs` (appDir(script, create=false)).
   Shell `pkg` — Lua `rom/bin/pkg.lua`, Lua `pkg.*`/`desktop.*` (`lua/pkglua.cpp`, C++-об'єкти в userdata з __gc — `box<T>`),
-  GUI `apps/packages` (Settings -> Пакети; дії в таску "pkg" 24 КБ PSRAM; Files: тап на .zip -> askInstall).
+  GUI `apps/packages` (Settings -> Пакети; дії в таску "pkg" 24 КБ PSRAM; Files: тап на .zip -> askInstall) — обгортка:
+  репозиторії лише в pkg.lua (GUI кличе `pkg avail` — рядки з табуляцією, `pkg install NAME`, `upgrade`, `update` через
+  `Shell::runChild`), zip/remove — ядро pkg::install/remove. Залежності — лише в ядрі: `pkg::parseDep/versionOk/neededBy`
+  (Lua `pkg.dep/satisfies/needed_by`), pkg.lua і GUI їх кличуть. RepoApp — «Доступні».
   Збирання — `tools/mkpkg.py DIR` (NAME-VERSION.zip), приклад `packages/hello`.
   bin/ архіву -> `pkg::binDir()` (/home/bin, без SD /flash/bin; у хуках pkg.bin_dir). 
   Репозиторії (rom/bin/pkg.lua): /etc/pkg/sources.list (немає — https://raw.githubusercontent.com/drronnie85/nilka_pkgs/main),
@@ -558,13 +577,17 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - УВАГА: pio може перезаписати `.gitignore` (бачили після додавання lib_deps) — перевіряти `git status`.
 
 ## Далі
-Адаптивні компоненти: заголовок, редактор значення (дуга / слайдер), діалог; Lua — графіка/ввід для ігор.
+Адаптивні компоненти для екранів, що не є меню (діалоги ask/pickNumber/pickColor/TextInput і Lua-графіка вже є):
+- заголовок — окремий віджет (круглий — дугою вгорі, прямокутний — смужка), зараз назву показує лише Menu::setTitle;
+- вбудована дуга-повзунок / слайдер для значення прямо на екрані (енкодер, тач, ←→) — напр. яскравість, гучність
+  замість діалогу числа.
 
-Лінуксове в оболонці (план, 12.2026): 1-3 зроблено (мова — `shell/script.cpp`, утиліти — `shell/cmd_more.cpp`, /sys /dev), далі:
-4. Процеси/мережа: ^Z fg bg, nohup; mosquitto_pub/sub (mqtt вже є), ntpdate, iwlist scan, ip addr;
-   `pkg install` — Lua-застосунки з HTTP-індексу.
-5. Кілька telnet-сеансів (2-3), who, wall.
+Лінуксове в оболонці (план, 12.2026) зроблено: мова — `shell/script.cpp`, утиліти — `shell/cmd_more.cpp`, /sys /dev, задачі
+(^Z fg bg nohup), кілька telnet-сеансів, who/wall; Lua-команди mosquitto_pub/sub, ntpdate (`timesync::syncNow`, Lua
+`sys.ntp_sync`), iwlist, ip (`wifi::ipInfo`, Lua `wifi.info`).
 На потом (запит користувача, 12.2026):
+- Переробити Settings в UI (запит 12.2026): меню вже задовге — згрупувати (напр. Мережа / Екран / Звук / Система / Застосунки),
+  рідкісне — глибше; перевірити на круглому (карусель) і прямокутному.
 - Користувачі й групи (бо команди переїжджають у Lua — щоб ніхто не підмінив їхній код): за замовчуванням `nilka` (звичайний)
   і `root` (усі права), група `root` (у ній root). Звичайним — частина папок ro, root — усе rw. Має діяти для сервісів, Lua
   й утиліт. Паролі за замовч. nilka:nilka, root:nilka, зберігати не відкритим текстом (хеш, без надмірної безпеки).
@@ -574,12 +597,6 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (pkg, reset, service), решту — пакетами; (в) збірка без вмісту /rom (прапорець, напр. `-DNILKA_NO_ROM` або
   env-змінна для romfs.py): системні команди тоді лежать у /flash (data/ -> uploadfs), PATH/package.path
   їх і так знаходять (/flash/bin, /flash/lua).
-- Залежності пакетів від заліза (запит 12.2026): поле `requires = { "screen", "wifi", "uart|ext" }` в install.lua
-  ("|" — будь-що). Можливості: screen round touch encoder keys audio buzzer vibro btaudio wifi sd psram uart (serial) ext —
-  одна функція «чи є» (з sys.caps/sys.info/boards). pkg install (і C++ install з zip/GUI) — відмова «needs screen», -f — все
-  одно; build.py переносить requires в index.lua, pkg search позначає непридатні, pkg info — «Requires». Пакетам: tracker
-  {screen, wifi} (UART не обов'язковий), craters, climate, asteroids, cat. Другим кроком — `-- @requires` у маніфесті Lua:
-  лаунчер/робочий стіл ховають те, що не запуститься. Пов'язано з headless-ціллю.
 - QWERTY-клавіатура (запит 12.2026): Cardputer ADV, USB OTG, BLE. Порядок: (1) nilka::input — повні коди клавіш
   (літери, Enter Esc Tab BS Del стрілки Home/End PgUp/PgDn F1-F12, модифікатори Ctrl/Alt/Shift/Fn), подія Text (UTF-8 з
   розкладкою en/uk, перемикання), caps().keyboard; стрілки/Enter/Esc -> Next/Prev/Activate/Back; LVGL KEYPAD-indev + текст
@@ -590,6 +607,4 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   давати 5 В на VBUS (Knob/Лілка, схоже, ні — хаб з живленням / Y-кабель; перевірити схеми). (5) Cardputer як плата:
   ST7789 240x135, клавіатура ADV — TCA8418 (I2C, переривання, шар Fn), звичайний — матриця через 74HC138.
   ПЕРЕВІРИТИ: Stamp-S3A, здається, без PSRAM — ОС на неї спирається (LVGL, Lua, кадри, syslog), тоді потрібен легкий режим.
-- Репозиторій застосунків — nilka_pkgs (github drronnie85/nilka_pkgs); GUI apps/packages ще не вміє репозиторії (лише zip)
-  і не перевіряє зворотні залежності при видаленні (це робить лише rom/bin/pkg.lua).
 

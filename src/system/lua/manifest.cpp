@@ -1,5 +1,6 @@
 #include "manifest.h"
 #include "lang.h"
+#include "system/caps.h"
 
 #include <lvgl.h> // лише LV_SYMBOL_*
 #include <nilka.h>
@@ -171,6 +172,10 @@ const ConfigField* Manifest::field(const std::string& key) const {
     return nullptr;
 }
 
+bool Manifest::runnable() const {
+    return sys::missing(needs).empty();
+}
+
 std::string Manifest::title() const {
     if (!name.empty())
         return name;
@@ -225,6 +230,18 @@ bool readManifest(const std::string& script, Manifest& m) {
             m.icon = isImage(rest) && rest[0] != '/' ? fs::join(fs::parent(script), rest) : rest;
         else if (tag == "config")
             parseConfig(rest, m);
+        else if (tag == "requires") {
+            std::string w;
+            for (char c : rest + " ") {
+                if (isspace((unsigned char)c) || c == ',') {
+                    if (!w.empty())
+                        m.needs.push_back(w);
+                    w.clear();
+                } else {
+                    w += c;
+                }
+            }
+        }
     }
     fclose(f);
     // Переклад (lang/<мова>.lua поруч зі скриптом): видимі рядки; значення (key, def, options) — як є
