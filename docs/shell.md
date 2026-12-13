@@ -94,7 +94,7 @@ Busybox-подібна оболонка. Однакова через:
 | `mount` | що де змонтовано (flash, sd, усі bind з rw/ro) |
 | `mount /sd`, `umount /sd` | змонтувати / відмонтувати картку (до перезавантаження) |
 | `prefs [list [NS]]`, `prefs get NS KEY`, `prefs set NS KEY VALUE`, `prefs rm NS [KEY]` | налаштування (NVS); простір і ключ — до 15 символів |
-| `prefs reset [--keep-wifi]` | скидання налаштувань (як Settings -> Скидання): prefs, `/etc/fstab`, `/home/autorun`; далі `reboot` |
+| `prefs reset [--keep-wifi]` | скидання налаштувань (як Settings -> Скидання): prefs, `/etc/fstab`, `/etc/services.d`; далі `reboot` |
 | `mount [--bind] [-r \| -o bind,ro] SRC DST` | bind: папка чи файл з /flash або /sd -> будь-який шлях (крім `/`, `/flash`, `/sd`, `/etc`, `/tmp`; папка, де лежить DST, має існувати — у корені можна будь-яке ім'я, напр. `/mnt`). `-r` — лише читання (запис, видалення, mkdir відхиляються; Lua `io.open` це не перевіряє). Зберігається в `/etc/fstab` (`SRC DST none bind[,ro]`, можна правити руками). `mount SRC /home` — перенести домашню папку (вміст не копіюється) |
 | `umount DST` | прибрати bind (`umount /home` — назад на `/sd/home`) |
 | `/tmp` | вбудований bind: `/sd/tmp` (без картки — `/flash/tmp`), очищується після кожного старту; Lua `os.tmpname()` дає ім'я тут |
@@ -111,8 +111,13 @@ Busybox-подібна оболонка. Однакова через:
 | `free` | внутрішня RAM і PSRAM: всього / вільно / мінімум / найбільший блок |
 | `ps [-T]` | процеси: Lua-скрипти (консоль, автозапуск, шпалери), фонові команди, cron — PID, час, команда; `-T` — таски FreeRTOS (стек, використано, запас, RAM чи PSRAM) |
 | `top [-d SEC] [-n N]` | таски з навантаженням ядер (CPU%: одне ядро = 100%) і пам'ять; `q` / ^C — вийти |
-| `jobs`, `kill PID...`, `killall NAME...` | фонові команди (`cmd &`); `kill` — зупинити процес (Lua — перервати, команду — як ^C); `killall` — за іменем (`lua`, `autorun.lua`, `autorun`) |
-| `service [list]`, `service NAME start\|stop\|restart\|status` | сервіси: wifi, telnet, ftp, web, cron, syslogd (стан запам'ятовується, як у Settings) |
+| `jobs`, `kill PID...`, `killall NAME...` | фонові команди (`cmd &`); `kill` — зупинити процес (Lua — перервати, команду — як ^C); `killall` — за іменем (`lua`, `service`) |
+| `service [list]` | усі сервіси: вбудовані (wifi, telnet, ftp, web, cron, syslogd) і Lua (`*`); `[ + ]` — увімкнено / запуск при старті |
+| `service NAME status\|start\|stop\|restart` | стан / керування (вбудовані запам'ятовують стан, як у Settings) |
+| `service NAME enable\|disable` | Lua: запуск при старті + запустити/зупинити; вбудовані — як start/stop |
+| `service NAME log [N]` | останні N (20) рядків логу сервісу |
+| `service NAME restart-policy no\|on-failure\|always` | перезапуск Lua-сервісу після завершення |
+| `service add SCRIPT [NAME]`, `service remove NAME`, `service reload` | Lua-сервіс зі скрипта (опис — `/etc/services.d/NAME`; див. docs/lua-api.md) / прибрати / перечитати папку |
 | `crontab [-l]`, `crontab FILE`, `crontab -`, `crontab -r` | розклад `/etc/crontab` (див. нижче) |
 | `date [+FORMAT]`, `date -s "YYYY-MM-DD HH:MM[:SS]"` | формат як у strftime (`+%H:%M`); без синхронізації часу — попередження |
 | `uptime` | |

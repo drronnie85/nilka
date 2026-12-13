@@ -209,8 +209,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   таск "http" 8 КБ внутр., черга по одному, живе поки є робота +15 с; keep-alive — одне збережене з'єднання на scheme://host,
   мертве — повтор на новому; `http::closeIdle` наприкінці скрипта){url, method, body, file} як у Keira; console.print -> sys.log.
   Сумісність з Keira: абсолютні шляхи поза /flash і /sd — від кореня SD ("/gps" -> "/sd/gps"); `state` = nil, якщо файлу стану
-  немає (скрипти пишуть `state = state or {...}`); шрифт print за замовч. 20 (10x20). GPS-трекер користувача (не в репо) —
-  sdcard/lua/gps/gps_tracker.lua (-> /sd/lua/gps), кеш тайлів OSM — fs.data_dir()/tiles (TILES_DIR у modules/tracker.lua; старий /home/gps/tiles переноситься; без fs.data_dir — як у Keira).
+  немає (скрипти пишуть `state = state or {...}`); шрифт print за замовч. 20 (10x20). GPS-трекер користувача (автор — він сам) —
+  data/lua/tracker/tracker.lua (-> /flash/lua/tracker; маніфест, @config baud/tiles), state і кеш тайлів OSM — /home/appdata/flash/lua/tracker
+  (TILES_DIR = fs.data_dir()/tiles у modules/tracker.lua; без fs.data_dir — як у Keira). require — імена файлів у нижньому регістрі (LittleFS).
+  package.path: першою — папка скрипта (runFile), потім cwd, /flash/lua, /sd/lua.
 - Поворот екрана: `display.setRotation(0..3)` — апаратно (MADCTL; таблиці `NILKA_LCD_MADCTL_ROT`/`XOFF`/`YOFF` у boards/*.h),
   тач — `touchToLogical` у input; width/height міняються на 90/270. `ui::setRotation` (prefs "display"/"rot", читається в
   nilka::begin до display.begin), наживо: прямокутний на 90/270 — lv_display_set_resolution + refreshScreen +
@@ -420,8 +422,14 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `luaFrame()` -> `ui::pushWallpaper`; `streamed` — без анімацій меню й переходів (`wallpaper::animated()` false).
 - «Скинути стан» Lua (`LuaConfigApp::hasState/askResetState`) — у довгому тапі на робочому столі і в деталях Files.
 - `apps/textviewer` — текстові файли (до 64 КБ; `isTextFile` — без NUL, мало керівних), Files відкриває невідоме, якщо текст.
-- `services/autorun` — папка `/home/autorun`: `*.lua` і посилання `NAME.link` (текст — шлях цілі), таски 24 КБ при старті.
-  UI: `apps/autorunconfig` (Settings -> Автозапуск: «Додати» через pickFile, Action::Menu — прибрати з ask).
+- Сервіси — `system/svc.*` (замість колишнього services/autorun): одна таблиця вбудованих (wifi telnet ftp web cron syslogd —
+  enabled/setEnabled/status) і Lua-сервісів (`/etc/services.d/NAME`: exec, enabled, restart no|on-failure|always, desc).
+  Lua-сервіс — таск "svc" 24 КБ PSRAM, перезапуски в тому самому таску (пауза 5..60 с); `Context::service/stopRequested/setStatus`;
+  м'яка зупинка: stopRequested -> service.stopping(), luart::sleep прокидається, цикл прелюдії виходить, service.on_stop();
+  сторож "svc stop" через 5 с ставить kill (aborted). Лог — "[NAME] ...". `/home/autorun` переноситься в begin().
+  Shell `service` (cmd_proc.cpp): list, NAME status|start|stop|restart|enable|disable|log|restart-policy, add, remove, reload.
+  Lua `service.*` — openService у modules.cpp. UI: `apps/services` (Settings -> Сервіси; ServiceApp — сторінка сервісу).
+  Демо — `data/lua/heartbeat.lua`.
 - `ui::pickFile/pickFolder` (`system/dialogs/filepicker.*`): одне вікно, корінь /home /sd /flash, папки з "/", фільтр розширень;
   колбек через post після close. Lua `ui.pick_file/pick_folder`. Settings -> Домашня папка — pickFolder.
 - Файли й pickFile: корені `home/ sd/ flash/`, папки з "/" (як ls -F), заголовок — повний шлях; fs::list — папки першими, за
@@ -430,7 +438,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `state = state or {}` — метатаблиця _G.__newindex чіпляє save/load/reset до нової таблиці.
 - `nilka::prefs::list(ns)/clear(ns)` (ESP — nvs_entry_find; всі наші значення — рядки). shell `prefs list/get/set/rm/reset`.
   `sys::factoryReset(keepWifi)` (`system/factoryreset.*`): наші простори prefs (не з '.', не phy/misc; keepWifi — без "wifi"),
-  /etc/fstab, /home/autorun. Settings -> Скидання налаштувань -> ask -> reboot.
+  /etc/fstab, /etc/services.d. Settings -> Скидання налаштувань -> ask -> reboot.
 - GIF — `LV_USE_GIF`, lv_gif у imageviewer (файл цілком у PSRAM, масштаб під екран). MJPEG — `apps/videoplayer`: таск "video"
   (core 1, як "lua push") шукає SOI/EOI, `ui::JpegFrameDecoder` (`system/jpegframe.*`: ESP — esp_new_jpeg з ядра, RGB565_BE;
   sim — TJpgDec), два буфери + `ui::pushFrame`, ~30 к/с, по колу; тап — пауза.

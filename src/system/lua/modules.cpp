@@ -31,6 +31,7 @@
 #include "system/statusbar.h"
 #include "system/ui.h"
 #include "system/version.h"
+#include "system/svc.h"
 
 namespace luart {
 
@@ -335,6 +336,144 @@ int fs_temp_dir(lua_State* L) {
         return 2;
     }
     lua_pushstring(L, b);
+    return 1;
+}
+
+// ---------------------------------------------------------------- service
+
+// service.stopping() -> true, коли сервіс просять зупинитись (service NAME stop); не сервіс — false
+int svc_stopping(lua_State* L) {
+    Context* c = context(L);
+    lua_pushboolean(L, c->stopRequested && c->stopRequested());
+    return 1;
+}
+
+// service.set_status(text) — рядок стану в `service` / Settings -> Services
+int svc_set_status(lua_State* L) {
+    const char* s = luaL_optstring(L, 1, "");
+    Context* c = context(L);
+    if (c->setStatus)
+        c->setStatus(s);
+    return 0;
+}
+
+// service.list() -> {"name", ...} — працюючі Lua-сервіси (як у Keira)
+int svc_list(lua_State* L) {
+    lua_newtable(L);
+    std::vector<std::string>* v = new std::vector<std::string>(svc::runningLua());
+    for (size_t i = 0; i < v->size(); i++) {
+        lua_pushlstring(L, (*v)[i].data(), (*v)[i].size());
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+    delete v; // lua_pushlstring може кинути лише при нестачі пам'яті — тоді витік, не падіння
+    return 1;
+}
+
+void pushInfo(lua_State* L, const svc::Info& i) {
+    lua_createtable(L, 0, 10);
+    setField(L, "name", i.name.c_str());
+    setField(L, "desc", i.desc.c_str());
+    setField(L, "status", i.status.c_str());
+    setField(L, "state", i.builtin ? (i.enabled ? "running" : "stopped") : svc::stateName(i.state));
+    lua_pushboolean(L, i.builtin);
+    lua_setfield(L, -2, "builtin");
+    lua_pushboolean(L, i.enabled);
+    lua_setfield(L, -2, "enabled");
+    lua_pushboolean(L, i.running());
+    lua_setfield(L, -2, "running");
+    if (!i.builtin) {
+        setField(L, "script", i.script.c_str());
+        setField(L, "restart", i.restart.c_str());
+        setField(L, "restarts", lua_Integer(i.restarts));
+        setField(L, "uptime", lua_Integer(i.running() ? (nilka::os::millis() - i.since) / 1000 : 0));
+    }
+}
+
+// service.all() -> {{name, desc, status, state, builtin, enabled, running, script, restart, restarts, uptime}, ...}
+int svc_all(lua_State* L) {
+    std::vector<svc::Info>* v = new std::vector<svc::Info>(svc::list());
+    lua_createtable(L, int(v->size()), 0);
+    for (size_t i = 0; i < v->size(); i++) {
+        pushInfo(L, (*v)[i]);
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+    delete v;
+    return 1;
+}
+
+// service.info(name) -> таблиця як у all() або nil
+int svc_info(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    svc::Info* i = new svc::Info();
+    const bool ok = svc::get(name, *i);
+    if (ok)
+        pushInfo(L, *i);
+    delete i;
+    if (!ok)
+        lua_pushnil(L);
+    return 1;
+}
+
+// Керування: true або nil, помилка
+int svcResult(lua_State* L, bool ok, const char* err) {
+    if (ok) {
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    lua_pushnil(L);
+    lua_pushstring(L, err);
+    return 2;
+}
+
+template <bool (*F)(const std::string&, std::string*)>
+int svcAction(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    bool ok;
+    char b[160] = "";
+    {
+        std::string err;
+        ok = F(name, &err);
+        snprintf(b, sizeof(b), "%s", err.c_str());
+    }
+    return svcResult(L, ok, b);
+}
+
+bool svcEnable(const std::string& n, std::string* e) {
+    return svc::setEnabled(n, true, e);
+}
+bool svcDisable(const std::string& n, std::string* e) {
+    return svc::setEnabled(n, false, e);
+}
+bool svcStart(const std::string& n, std::string* e) {
+    return svc::start(n, e);
+}
+bool svcStop(const std::string& n, std::string* e) {
+    return svc::stop(n, e);
+}
+bool svcRestart(const std::string& n, std::string* e) {
+    return svc::restart(n, e);
+}
+bool svcRemove(const std::string& n, std::string* e) {
+    return svc::remove(n, e);
+}
+
+// service.add(script [, name]) -> name або nil, помилка (увімкнений і запущений)
+int svc_add(lua_State* L) {
+    const char* script = argPath(L, 1);
+    const char* name = luaL_optstring(L, 2, "");
+    char res[64] = "", b[160] = "";
+    {
+        std::string err;
+        const std::string n = svc::add(script, name, &err);
+        snprintf(res, sizeof(res), "%s", n.c_str());
+        snprintf(b, sizeof(b), "%s", err.c_str());
+    }
+    if (!res[0]) {
+        lua_pushnil(L);
+        lua_pushstring(L, b);
+        return 2;
+    }
+    lua_pushstring(L, res);
     return 1;
 }
 
@@ -751,6 +890,27 @@ void lib(lua_State* L, const char* name, const luaL_Reg* fns) {
 }
 
 } // namespace
+
+void openService(lua_State* L) {
+    static const luaL_Reg fns[] = {
+        {"stopping", svc_stopping},
+        {"set_status", svc_set_status},
+        {"list", svc_list},
+        {"all", svc_all},
+        {"info", svc_info},
+        {"start", svcAction<svcStart>},
+        {"stop", svcAction<svcStop>},
+        {"restart", svcAction<svcRestart>},
+        {"enable", svcAction<svcEnable>},
+        {"disable", svcAction<svcDisable>},
+        {"add", svc_add},
+        {"remove", svcAction<svcRemove>},
+        {nullptr, nullptr},
+    };
+    if (lua_getglobal(L, "service") == LUA_TTABLE)
+        luaL_setfuncs(L, fns, 0);
+    lua_pop(L, 1);
+}
 
 void openModules(lua_State* L) {
     static const luaL_Reg sys[] = {

@@ -238,10 +238,15 @@ bool report(lua_State* L, int status) {
     return false;
 }
 
-void setPackagePath(lua_State* L) {
+// require шукає: папка скрипта (runFile), поточна, /flash/lua, /sd/lua
+void setPackagePath(lua_State* L, const std::string& scriptDir = "") {
     const std::string cwd = context(L)->cwd;
     std::string path;
-    for (const std::string& dir : {cwd, std::string("/flash/lua"), std::string("/sd/lua")}) {
+    const std::string dirs[] = {scriptDir, cwd, "/flash/lua", "/sd/lua"};
+    for (size_t i = 0; i < 4; i++) {
+        const std::string& dir = dirs[i];
+        if (dir.empty() || (i > 0 && dir == scriptDir))
+            continue;
         const std::string d = nilka::fs::native(dir);
         path += d + "/?.lua;" + d + "/?/init.lua;";
     }
@@ -253,18 +258,14 @@ void setPackagePath(lua_State* L) {
     lua_pop(L, 1);
 }
 
-std::function<std::vector<std::string>()>& serviceList() {
-    static std::function<std::vector<std::string>()> f;
-    return f;
-}
-
 char PRELUDE_KEY; // реєстр: таблиця службових функцій з PRELUDE
 
 // Службова частина на Lua: таблиця nilka (цикл init/update/draw) і збережуваний state.
 // Повертає {load_state, save_state, loop} для runFile.
 const char PRELUDE[] = R"lua(
 nilka = {fps = 30, fullscreen = false}
--- Як у Keira: service.name (ім'я скрипта), service.interval (с між update; замість nilka.fps), service.list()
+-- Як у Keira: service.name (ім'я скрипта), service.interval (с між update; замість nilka.fps), service.list().
+-- Сервіси nilka (svc): service.stopping(), service.on_stop, service.set_status(), керування — modules.cpp
 service = {name = ""}
 
 -- Серіалізація state: рядки, числа, булеві, вкладені таблиці (без циклів); решта пропускається
@@ -369,11 +370,10 @@ local function load_state(path, old)
   setmetatable(_G, mt)
 end
 
-local function loop()
-  if nilka.init then nilka.init() end
-  if not (nilka.update or nilka.draw) then return end
+-- Цикл кадрів nilka.update/draw (сервіс — до зупинки)
+local function frames()
   local last = sys.millis()
-  while true do
+  while not service.stopping() do
     local now = sys.millis()
     local dt = (now - last) / 1000
     last = now
@@ -386,6 +386,15 @@ local function loop()
     local spent = sys.millis() - now
     sys.sleep(spent < frame and frame - spent or 0)
   end
+end
+
+local function loop()
+  if not service.stopping() then
+    if nilka.init then nilka.init() end
+    if nilka.update or nilka.draw then frames() end
+  end
+  -- Сервіс зупиняють (service NAME stop): прибрати за собою
+  if service.stopping() and service.on_stop then service.on_stop() end
 end
 
 return {load_state = load_state, save_state = save_state, loop = loop}
@@ -406,10 +415,6 @@ bool callPrelude(lua_State* L, const char* name, const std::string* arg = nullpt
 }
 
 } // namespace
-
-void setServiceList(std::function<std::vector<std::string>()> fn) {
-    serviceList() = std::move(fn);
-}
 
 Context* context(lua_State* L) {
     return *static_cast<Context**>(lua_getextraspace(L));
@@ -462,21 +467,7 @@ lua_State* open(Context* ctx) {
         return nullptr;
     }
     lua_rawsetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
-    // service.list() — імена запущених фонових скриптів (autorun)
-    lua_getglobal(L, "service");
-    lua_pushcfunction(L, [](lua_State* L) -> int {
-        lua_newtable(L);
-        if (serviceList()) {
-            int i = 1;
-            for (const std::string& n : serviceList()()) {
-                lua_pushlstring(L, n.data(), n.size());
-                lua_rawseti(L, -2, i++);
-            }
-        }
-        return 1;
-    });
-    lua_setfield(L, -2, "list");
-    lua_pop(L, 1);
+    openService(L); // modules.cpp: service.list/stopping/set_status/start/stop/...
     openKeira(L); // після прелюдії: lilka = nilka
     ctx->pid = procs::add("lua", ctx->wallpaper ? "lua (wallpaper)" : "lua", [ctx] {
         ctx->killed = true;
@@ -522,9 +513,10 @@ bool aborted(lua_State* L) {
 void sleep(lua_State* L, uint32_t ms) {
     const uint32_t start = nilka::os::millis();
     bool stop = false;
+    Context* c = context(L);
     while (!(stop = aborted(L))) {
         const uint32_t done = nilka::os::millis() - start;
-        if (done >= ms)
+        if (done >= ms || (c->stopRequested && c->stopRequested())) // сервіс зупиняють — прокинутись
             break;
         nilka::os::sleepMs(ms - done > 20 ? 20 : ms - done);
     }
@@ -577,11 +569,11 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
     }
     lua_setglobal(L, "arg");
 
-    // service.name — ім'я файлу без розширення
+    // service.name — ім'я сервісу (svc) або файлу без розширення
     {
-        std::string name = nilka::fs::basename(path);
+        std::string name = context(L)->service.empty() ? nilka::fs::basename(path) : context(L)->service;
         const size_t dot = name.rfind('.');
-        if (dot != std::string::npos && dot > 0)
+        if (context(L)->service.empty() && dot != std::string::npos && dot > 0)
             name.resize(dot);
         if (lua_getglobal(L, "service") == LUA_TTABLE) {
             lua_pushlstring(L, name.data(), name.size());
@@ -589,6 +581,7 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
         }
         lua_pop(L, 1);
     }
+    setPackagePath(L, nilka::fs::parent(path)); // модулі поруч зі скриптом — хоч би звідки запускали
     // config — значення з @config маніфесту (ui.config() — змінити)
     context(L)->script = path;
     setConfig(L, path);

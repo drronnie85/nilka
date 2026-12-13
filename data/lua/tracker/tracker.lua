@@ -1,20 +1,26 @@
+-- @name    Tracker
+-- @desc    Мапа OSM з координатами GPS-модуля (NMEA через UART); тайли кешуються
+-- @author  Андрій Ситников (drronnie85)
+-- @version 1.1
+-- @icon    gps
+-- @config  baud select "Швидкість GPS" default=9600 options=4800,9600,19200,38400,57600,115200 unit=бод help="Швидкість UART модуля GPS (BN-220 — 9600)"
+-- @config  tiles text "Сервер тайлів" default=https://a.tile.openstreetmap.org/%s.png help="URL тайла; %s — z/x/y"
 --[[
-    GPS Tracker
-    Автор: Андрій Ситников (drronnie85)
-    Опис: Модуль для відображення мапи з GPS координатами
-    Керування: 
+    Керування:
         Стрілки - переміщення
         C, D    - маштабування
         B       - вихід
         Start   - перейти на координати з GPS (при наявності)
+    Стан (координати, масштаб) — state, тайли — fs.data_dir()/tiles (/home/appdata/flash/lua/tracker/...)
 --]]
 
 lilka.show_fps = true
 lilka.show_ram = true
 nilka.fullscreen = true -- без статусбару (до першого display.*: розміри екрана читає modules/tracker)
 
-GPS = require("libs.GPS")
-Tracker = require("modules.Tracker")
+-- Імена модулів — як файли (LittleFS розрізняє регістр)
+GPS = require("libs.gps")
+Tracker = require("modules.tracker")
 
 tracker = nil
 

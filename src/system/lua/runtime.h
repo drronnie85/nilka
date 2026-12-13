@@ -35,6 +35,10 @@ struct Context {
     bool exited = false; // скрипт викликав os.exit()
     int pid = 0; // у таблиці процесів (procs): з open() до close(); kill PID -> killed
     std::string script; // шлях запущеного файлу (runFile) — для ui.config()
+    // Сервіс (svc): ім'я, м'яка зупинка (service.stopping(), sys.sleep прокидається), service.set_status()
+    std::string service;
+    std::function<bool()> stopRequested;
+    std::function<void(const std::string&)> setStatus;
     bool display = false; // скрипт відкривав полотно (гра) — після завершення консоль не потрібна
     // Скрипт шпалер: полотно display не відкриває застосунок; після кожного render() під ui::Lock викликається
     // wallpaper(lv_draw_buf_t* кадру, area) -> true, якщо шпалери зараз видно (інакше скрипт чекає); nullptr — полотно знищується
@@ -43,8 +47,6 @@ struct Context {
 };
 
 lua_State* open(Context* ctx);
-// Хто дає service.list() (автозапуск): імена запущених фонових скриптів
-void setServiceList(std::function<std::vector<std::string>()> fn);
 void close(lua_State* L);
 Context* context(lua_State* L);
 
@@ -64,6 +66,7 @@ std::string randomName(const char* prefix = "", const char* ext = "");
 void sleep(lua_State* L, uint32_t ms); // з перевіркою переривання (кидає Lua-помилку)
 
 void openModules(lua_State* L); // modules.cpp
+void openService(lua_State* L); // modules.cpp — функції таблиці service (після прелюдії)
 void openDisplay(lua_State* L); // display.cpp
 void openSound(lua_State* L); // sound.cpp — audio, buzzer, vibro, notes
 void stopSound(); // sound.cpp — тиша наприкінці скрипта

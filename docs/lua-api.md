@@ -8,11 +8,8 @@ Lua 5.4. Скрипт запускається з файлового менед�
 Settings (свайп справа наліво / D) відкриває налаштування поверх (з `capture_back` — обидва йдуть у гру). Back (свайп від верху на Knob,
 B на Лілці) закриває полотно і зупиняє скрипт.
 
-**Автозапуск** — папка `/home/autorun` (Settings -> Автозапуск: «Додати» — вибір файлу, довгий тап — прибрати):
-кожен `.lua` у ній і кожне посилання `NAME.link` (у файлі — шлях до скрипта) стартують у фоні при ввімкненні;
-`print` і помилки — у лог (USB-COM). Можуть відкрити полотно, як звичайні.
-Як у Keira, є `service.name` (ім'я скрипта), `service.interval` (секунди між `nilka.update`, замість `nilka.fps`)
-і `service.list()` — імена запущених фонових скриптів.
+**Сервіси** — фонові скрипти (див. розділ [service](#service--фонові-сервіси)); колишній автозапуск `/home/autorun`
+переноситься в сервіси сам.
 
 **Шпалери-скрипт** — Settings -> Екран -> Шпалери -> Тип «скрипт» -> Файл: `display.*` малює під усіма звичайними
 екранами (розмір — область вмісту, без статусбару), вводу немає; поки шпалер не видно (гра на весь екран) —
@@ -50,7 +47,7 @@ function nilka.draw() end         -- після draw — display.render() авт
 ```
 
 `fs.data_dir([script]) -> path` — папка `data/` (створюється); без аргументу — для поточного скрипта,
-з аргументом — іншого (`fs.data_dir("/sd/lua/gps/gps_tracker.lua")`). `fs.app_dir([script])` — сама папка застосунку.
+з аргументом — іншого (`fs.data_dir("/flash/lua/tracker/tracker.lua")`). `fs.app_dir([script])` — сама папка застосунку.
 Без картки (`/home` недоступна) — `/flash/appdata/...`. Старі `/home/state/**` переносяться сюди при старті.
 
 ```lua
@@ -83,6 +80,51 @@ f:write(os.date() .. " " .. score .. "\n"); f:close()
 - У скрипті — глобальна таблиця `config` (`config.port` — число, `bool` — true/false, `color` — 0xRRGGBB,
   решта — рядки). Значення зберігаються в файлі `config` папки застосунку (рядки `key=value`), поруч зі `state`.
 - `ui.config() -> changed` — відкрити ці налаштування зі скрипта; після закриття `config` перечитано.
+
+## service — фонові сервіси
+
+Будь-який скрипт можна запустити як сервіс: він працює у фоні у своєму таску, переживає закриття застосунків,
+стартує при ввімкненні (якщо `enabled`) і перезапускається за політикою. `print` і помилки — у системний лог
+з префіксом `[ім'я]` (`service NAME log`, `dmesg`). Сервіс може відкрити полотно, як звичайний скрипт.
+
+Додати: `service add /flash/lua/heartbeat.lua` в оболонці, Settings -> Сервіси -> Додати, або `service.add(path)`.
+Опис — файл `/etc/services.d/NAME` (можна писати руками, потім `service reload`):
+```
+exec=/flash/lua/heartbeat.lua
+enabled=yes             # запускати при старті
+restart=on-failure      # no | on-failure | always — пауза 5..60 с (подвоюється)
+desc=Мій сервіс         # необов'язково; інакше @desc / @name маніфесту
+```
+
+Скрипт сервісу — звичайний: власний цикл або `nilka.init/update` (з `service.interval` — секунди між update
+замість `nilka.fps`). Зупинка м'яка: `service.stopping()` стає `true`, `sys.sleep` прокидається, цикл `nilka.update`
+завершується, викликається `service.on_stop()`; не завершився за 5 с — перерваний. `state` зберігається в обох випадках.
+
+```lua
+service.interval = 1
+function nilka.update(dt)
+    service.set_status("працюю " .. sys.millis() // 1000 .. " с")
+end
+function service.on_stop() print("бувай") end
+-- або власний цикл:  while not service.stopping() do ... sys.sleep(1000) end
+```
+
+| | |
+|---|---|
+| `service.name` | ім'я цього сервісу (не сервіс — ім'я файлу) |
+| `service.interval` | секунди між `nilka.update` (як у Keira) |
+| `service.stopping() -> bool` | сервіс просять зупинитись |
+| `service.on_stop` | функція, що викликається при м'якій зупинці |
+| `service.set_status(text)` | рядок стану (видно в `service`, Settings -> Сервіси) |
+| `service.list() -> {name...}` | працюючі Lua-сервіси (як у Keira) |
+| `service.all() -> {{...}}` | усі сервіси: `name desc status state builtin enabled running` (+ Lua: `script restart restarts uptime`) |
+| `service.info(name) -> {...} \| nil` | один сервіс |
+| `service.start/stop/restart(name)` | `true` або `nil, помилка`; працює і з вбудованими (`wifi`, `telnet`, `ftp`, `web`, `cron`) |
+| `service.enable/disable(name)` | Lua — автозапуск + запустити/зупинити; вбудовані — увімк./вимк. |
+| `service.add(script [, name]) -> name` | новий сервіс (увімкнений і запущений) |
+| `service.remove(name)` | зупинити й видалити опис |
+
+Приклад — `data/lua/heartbeat.lua` (лог у `fs.data_dir()`, статус, `on_stop`).
 
 ## display — полотно
 

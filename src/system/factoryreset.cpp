@@ -5,7 +5,7 @@
 #include <set>
 #include <string>
 
-#include "services/autorun/autorun.h"
+#include "system/svc.h"
 
 namespace sys {
 
@@ -13,7 +13,7 @@ void factoryReset(bool keepWifi) {
     namespace fs = nilka::fs;
     namespace prefs = nilka::prefs;
     // Автозапуск — до fstab: шлях /home ще старий
-    fs::removeAll(autorun::DIR);
+    fs::removeAll(svc::DIR);
     fs::remove("/etc/fstab");
     fs::remove("/flash/etc/fstab"); // старе місце
     std::set<std::string> spaces;

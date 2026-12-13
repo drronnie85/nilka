@@ -5,7 +5,6 @@
 #include "apps/settings/settings.h"
 #include "services/ftp/ftp.h"
 #include "services/web/web.h"
-#include "services/autorun/autorun.h"
 #include "services/cron/cron.h"
 #include "system/procfs.h"
 #include "services/syslogd/syslogd.h"
@@ -16,6 +15,7 @@
 #include "system/appmanager.h"
 #include "system/feedback.h"
 #include "system/i18n.h"
+#include "system/svc.h"
 #include "system/lua/manifest.h"
 #include "system/ui.h"
 
@@ -50,7 +50,7 @@ void startOs() {
     ui::wallpaper::apply(); // шпалери під усіма звичайними екранами
     memStep("launcher");
     syslogd::begin(); // /var/log; звіт про падіння — після лаунчера (ui::notify)
-    autorun::begin(); // скрипти зі списку (можуть відкрити полотно — лаунчер уже є)
+    svc::begin(); // Lua-сервіси з /etc/services.d (можуть відкрити полотно — лаунчер уже є)
     procfs::begin(); // /proc
     cron::begin(); // /etc/crontab
 #ifndef NILKA_SIM

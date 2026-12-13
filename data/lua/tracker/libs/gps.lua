@@ -24,7 +24,7 @@ function GPS:new(obj)
     -- без UART (Knob) GPS не чіпаємо: координат не буде, решта трекера працює
     obj.enabled = serial.supported ~= false
     if obj.enabled then
-        serial.begin(9600)
+        serial.begin(tonumber(config and config.baud) or 9600) -- @config baud (у Keira config немає)
     end
 
     return obj

@@ -9,7 +9,7 @@
 #include "system/i18n.h"
 #include "system/menuapp.h"
 #include "system/ui.h"
-#include "apps/autorunconfig/autorunconfig.h"
+#include "apps/services/services.h"
 #include "apps/extconfig/extconfig.h"
 #include "apps/wallpaperconfig/wallpaperconfig.h"
 #include "system/dialogs/filepicker.h"
@@ -94,7 +94,7 @@ ui::App* makeSettingsApp() {
     if (nilka::audio::available() || nilka::vibro::available())
         app->add(LV_SYMBOL_VOLUME_MAX, ui::tr("Sound"), ui::MenuApp::opener<SoundConfigApp>());
     app->add(LV_SYMBOL_USB, ui::tr("Extension"), ui::MenuApp::opener<ExtConfigApp>());
-    app->add(LV_SYMBOL_PLAY, ui::tr("Autorun"), ui::MenuApp::opener<AutorunConfigApp>());
+    app->add(LV_SYMBOL_PLAY, ui::tr("Services"), ui::MenuApp::opener<ServicesApp>());
     // Домашня папка (/home — стан Lua, автозапуск): вибір папки на /sd чи /flash; вміст не переноситься
     auto homeLabel = [] {
         return std::string(ui::tr("Home folder")) + "\t" + nilka::fs::home();
