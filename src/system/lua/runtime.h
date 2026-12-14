@@ -80,6 +80,7 @@ void openModules(lua_State* L); // modules.cpp
 void openService(lua_State* L); // modules.cpp — функції таблиці service (після прелюдії)
 void openPkg(lua_State* L); // pkglua.cpp — pkg (пакети), desktop (ярлики)
 void openUsers(lua_State* L); // userslua.cpp — users (користувачі й групи)
+void openSettings(lua_State* L); // settingslua.cpp — statusbar.widgets/set_mode, feedback, wallpaper (особисті)
 void openProcIo(lua_State* L); // procio.cpp — io.stdout/stderr, os.execute, io.popen
 void openDisplay(lua_State* L); // display.cpp
 void openSound(lua_State* L); // sound.cpp — audio, buzzer, vibro, notes

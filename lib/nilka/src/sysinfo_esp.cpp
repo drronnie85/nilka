@@ -51,6 +51,7 @@ uint32_t systemStack(const char* n) {
         {"ipc1", CONFIG_ESP_IPC_TASK_STACK_SIZE},
         {"sys_evt", CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE},
         {"tiT", CONFIG_LWIP_TCPIP_TASK_STACK_SIZE},
+        {"tcpip", CONFIG_LWIP_TCPIP_TASK_STACK_SIZE}, // так зветься в Arduino-ядрі
         {"Tmr Svc", CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH},
 #ifdef CONFIG_ESP_WIFI_TASK_STACK_SIZE
         {"wifi", CONFIG_ESP_WIFI_TASK_STACK_SIZE},
@@ -95,6 +96,8 @@ std::vector<Task> tasks(uint32_t* totalRunTime) {
         if (!t.stack)
             t.stack = systemStack(st[i].pcTaskName);
         t.stackFree = uint32_t(st[i].usStackHighWaterMark); // у ESP-IDF — у байтах
+        if (t.stack && t.stackFree > t.stack)
+            t.stack = 0; // таблиця не про цей таск (sys_evt Arduino створює сам, іншого розміру) — невідомо
         t.psramStack = esp_ptr_external_ram(st[i].pxStackBase);
         t.runTime = uint32_t(st[i].ulRunTimeCounter);
         out.push_back(std::move(t));

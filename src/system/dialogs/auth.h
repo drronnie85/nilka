@@ -14,5 +14,7 @@ namespace ui {
 void requireAdmin(std::function<void()> action); // action — після закриття діалогу (ui::post)
 Menu::Callback adminOnly(Menu::Callback cb); // обгортка для пункту меню
 void forgetAdmin(); // вихід / новий сеанс — забути пароль
+bool adminGranted(); // пустить без пароля: сеанс із sudo або пароль root нещодавно вводили
+void grantAdmin(); // пароль root щойно перевірили (Lua ui.require_admin) — запам'ятати на 5 хв
 
 } // namespace ui

@@ -1,6 +1,8 @@
 #include "settings.h"
 
-#include "apps/about/about.h"
+#include <functional>
+
+#include "apps/luarunner/luarunner.h"
 #include "apps/btspeaker/btspeaker.h"
 #include "apps/filemanager/filemanager.h"
 #include "apps/launcher/launcher.h"
@@ -9,9 +11,6 @@
 #include "apps/textviewer/textviewer.h"
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/feedback.h"
-#include "apps/soundconfig/soundconfig.h"
-#include "apps/statusbarconfig/statusbarconfig.h"
-#include "apps/serverconfig/serverconfig.h"
 #include "apps/wificonfig/wificonfig.h"
 #include "system/appmanager.h"
 #include "system/i18n.h"
@@ -21,7 +20,6 @@
 #include "apps/services/services.h"
 #include "apps/packages/packages.h"
 #include "apps/extconfig/extconfig.h"
-#include "apps/wallpaperconfig/wallpaperconfig.h"
 #include "system/dialogs/filepicker.h"
 #include "system/factoryreset.h"
 #include "system/notify.h"
@@ -62,18 +60,17 @@ std::string withValue(const char* name, const std::string& value) {
     return value.empty() ? std::string(ui::tr(name)) : std::string(ui::tr(name)) + "\t" + value;
 }
 
-ui::App* makeRemoteMenu() {
-    auto* app = new ui::MenuApp(ui::tr("Servers"));
-    app->add(LV_SYMBOL_KEYBOARD, "Telnet", ui::MenuApp::opener(ServerConfigApp::forTelnet));
-    app->add(LV_SYMBOL_DRIVE, "FTP", ui::MenuApp::opener(ServerConfigApp::forFtp));
-    app->add(LV_SYMBOL_UPLOAD, "Web (OTA)", ui::MenuApp::opener(ServerConfigApp::forWeb));
-    return app;
+// Системний Lua-застосунок (/rom/apps/NAME/NAME.lua) — колбек пункту меню
+std::function<void()> romApp(const char* name) {
+    return [name] {
+        LuaRunnerApp::launch(std::string("/rom/apps/") + name + "/" + name + ".lua");
+    };
 }
 
 ui::App* makeNetworkMenu() {
     auto* app = new ui::MenuApp(ui::tr("Network"));
     app->add(LV_SYMBOL_WIFI, "WiFi", ui::MenuApp::opener<WiFiConfigApp>());
-    app->add(LV_SYMBOL_UPLOAD, ui::tr("Servers"), ui::MenuApp::opener(makeRemoteMenu));
+    app->add(LV_SYMBOL_UPLOAD, ui::tr("Servers"), romApp("servers"));
     return app;
 }
 
@@ -262,8 +259,8 @@ ui::App* makeDisplayMenu() {
         ui::setRotation((ui::rotation() + 1) % 4);
         app->setText(rotItem, label());
     });
-    app->add(LV_SYMBOL_IMAGE, ui::tr("Wallpaper"), ui::MenuApp::opener<WallpaperConfigApp>());
-    app->add(LV_SYMBOL_LIST, ui::tr("Status bar"), ui::MenuApp::opener<StatusBarConfigApp>());
+    app->add(LV_SYMBOL_IMAGE, ui::tr("Wallpaper"), romApp("wallpaper"));
+    app->add(LV_SYMBOL_LIST, ui::tr("Status bar"), romApp("statusbar"));
     return app;
 }
 ui::App* makeLanguageMenu();
@@ -489,12 +486,12 @@ public:
         add(LV_SYMBOL_IMAGE, displayLabel(), opener(makeDisplayMenu));
         if (nilka::audio::available() || nilka::vibro::available()) {
             sound = count();
-            add(LV_SYMBOL_VOLUME_MAX, soundLabel(), opener<SoundConfigApp>());
+            add(LV_SYMBOL_VOLUME_MAX, soundLabel(), romApp("sound"));
         }
         add(LV_SYMBOL_DRIVE, ui::tr("Apps"), ui::adminOnly(opener(makeAppsMenu)));
         add(LV_SYMBOL_EYE_CLOSE, ui::tr("Users"), opener(makeUsersMenu));
         add(LV_SYMBOL_SETTINGS, ui::tr("System"), opener(makeSystemMenu));
-        add(LV_SYMBOL_LIST, ui::tr("About"), opener(makeAboutApp));
+        add(LV_SYMBOL_LIST, ui::tr("About"), romApp("about"));
     }
 
 protected:

@@ -26,7 +26,7 @@ bool adminPassword(const std::string& p) {
 } // namespace
 
 void requireAdmin(std::function<void()> action) {
-    if (users::sessionAdmin() || (granted && nilka::os::millis() - grantedAt < REMEMBER_MS)) {
+    if (adminGranted()) {
         action();
         return;
     }
@@ -50,6 +50,15 @@ Menu::Callback adminOnly(Menu::Callback cb) {
 
 void forgetAdmin() {
     granted = false;
+}
+
+bool adminGranted() {
+    return users::sessionAdmin() || (granted && nilka::os::millis() - grantedAt < REMEMBER_MS);
+}
+
+void grantAdmin() {
+    granted = true;
+    grantedAt = nilka::os::millis();
 }
 
 } // namespace ui

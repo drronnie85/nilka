@@ -12,6 +12,9 @@ struct LuaRun; // стан, спільний для застосунку і та
 class LuaRunnerApp : public ui::App {
 public:
     explicit LuaRunnerApp(std::string path, std::vector<std::string> args = {});
+    // Lua-застосунок без консолі (екрани — ui.Menu і діалоги скрипта): print -> журнал, помилка -> повідомлення.
+    // Той самий шлях, поки скрипт ще працює, вдруге не запускається
+    static void launch(const std::string& path, std::vector<std::string> args = {});
 
 protected:
     void onCreate() override;

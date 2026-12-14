@@ -5,6 +5,7 @@
 //   auto* app = new ui::MenuApp("Settings");
 //   app->add(LV_SYMBOL_WIFI, "WiFi", [] { ui::AppManager::open(new WiFiConfigApp()); });
 //   ui::AppManager::open(app);
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,6 +24,18 @@ public:
     // Змінити текст пункту i (порядок add) — напр. значення налаштування після тапу
     void setText(int i, std::string text);
     void setIcon(int i, std::string icon);
+    void remove(int i);
+    void clear();
+    void select(int i);
+    int selected() const; // -1 — «назад» або ще не відкрито
+    // Застосунок став верхнім (відкрили / повернулись з іншого) — оновити значення
+    void setOnShow(std::function<void()> cb) {
+        onShowCb = std::move(cb);
+    }
+    // Menu-дія (довгий тап / Start) на пункті i; без колбека — не обробляється
+    void setOnMenu(std::function<void(int)> cb) {
+        onMenuCb = std::move(cb);
+    }
     int count() const { // пунктів додано (індекс наступного add)
         return int(entries.size());
     }
@@ -44,6 +57,7 @@ public:
 
 protected:
     void onCreate() override;
+    void onShow() override;
     bool onEvent(const nilka::Event& e) override;
 
 private:
@@ -59,6 +73,8 @@ private:
     bool back;
     std::vector<Entry> entries;
     std::unique_ptr<Menu> menu;
+    std::function<void()> onShowCb;
+    std::function<void(int)> onMenuCb;
 };
 
 } // namespace ui

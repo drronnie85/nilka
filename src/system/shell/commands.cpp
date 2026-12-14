@@ -18,6 +18,7 @@
 #include "system/procs.h"
 #include "system/users.h"
 #include "system/ui.h"
+#include "system/lua/manifest.h"
 #include "system/lua/runtime.h"
 #include "system/screen.h"
 #include "system/version.h"
@@ -507,6 +508,13 @@ void cmdLua(Shell& sh, const Args& args) {
     Args a = args;
     if (shellCwd)
         a.erase(a.begin() + 1);
+    if (a.size() > 1 && a[1] != "-e") {
+        // Графічні застосунки (-- @gui) — лише з екрана: робочий стіл, Files
+        luart::Manifest m;
+        const std::string path = sh.resolve(a[1]);
+        if (luart::readManifest(path, m) && m.gui)
+            return sh.fail("%s: graphical app, start it from the screen\n", a[1].c_str());
+    }
     struct Vm {
         luart::Context ctx;
         lua_State* L = nullptr;

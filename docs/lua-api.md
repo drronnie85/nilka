@@ -84,6 +84,8 @@ f:write(os.date() .. " " .. score .. "\n"); f:close()
   `bool` (`default=true`), `select` (`options=a,b,c`), `number` (`min= max= step= unit=`), `color` (`default=#2E9BFF`).
 - `@requires CAP...` — потрібне залізо (див. `sys.has`; `a|b` — будь-що з двох). Чого немає — робочий стіл скрипт
   не показує, Files перед запуском питає «Запустити все одно?», деталі показують «Немає на пристрої».
+- `@gui` — графічний застосунок: запускається лише з екрана (робочий стіл, Files, Settings); з оболонки
+  (`lua FILE`, `./x.lua`, команда з PATH, `os.execute`, cron) — помилка «graphical app, start it from the screen», `$?` = 1.
 - Довгий тап по скрипту (Files — деталі, робочий стіл) — назва, автор, версія, опис, «Налаштування» і
   «Скинути стан» (якщо є збережений `state`; з підтвердженням — видаляє файл стану).
   Там кожне поле редагується (енкодер / ←→ для чисел), довгий тап на полі — `help`; «Скинути до типових».
@@ -496,9 +498,52 @@ UTF-8, `tu.col(s, i)` — видима ширина до байта `i` (таб�
   `{"png", "jpg"}` або `"png,jpg"`, без — усі файли; `ui.pick_folder(title [, dir]) -> path | nil` — вибір папки;
 - `ui.pick_color(title [, rgb = 0x808080]) -> rgb | nil` — вибір кольору (відтінок / насиченість / яскравість), 0xRRGGBB;
 - `ui.config() -> changed` — налаштування скрипта з `@config` (див. «Маніфест і налаштування»);
+- `ui.pick_number(title, value [, {min, max, step, unit, help}]) -> number | nil` — число (енкодер / ←→, тап — OK);
+- `ui.view_text(title, text)` — прочитати довгий текст (тап / Back — закрити);
+- `ui.require_admin(fn, ...) -> true, результати fn | false` — як pkexec: `fn` виконується від root. Системні
+  застосунки (`/rom`) пускає як екран (сеанс із sudo або пароль root за останні 5 хв), решту — лише з паролем root;
 - `ui.notify(text [, ms])` — не блокує.
 
 Діалоги блокують скрипт до відповіді; Back — `nil`.
+
+### ui.Menu — екрани застосунку
+
+Меню як об'єкт: пункти зі значенням праворуч, іконки, роздільники, оновлення при поверненні, довгий тап.
+`m:show()` блокує, поки меню не закриють (Back / `m:close()`); підменю — `show()` іншого меню з колбека.
+
+```lua
+local m = ui.Menu(_("Sound"))
+local vol = m:add("volume", _("Volume"), "70%", function(m, i)
+  local v = ui.pick_number(_("Volume"), 70, {min = 0, max = 100, unit = "%"})
+  if v then m:set_value(i, v .. "%") end
+end)
+m:separator()
+m:add("home", _("Close"), function() return true end) -- true — закрити меню
+m.on_show = function(m) end      -- відкрили / повернулись з підменю — оновити значення
+m.on_menu = function(m, i) end   -- довгий тап / Start на пункті i
+m.on_tick = function(m) end      -- раз на m.interval мс (типово 1000), поки меню на екрані
+m:show()
+```
+
+- `m:add(icon, text [, value] [, fn]) -> i` — `icon`: ім'я (як `@icon`: "wifi", "home", "settings"...), шлях картинки
+  або `nil`; `value` — праворуч; `fn(m, i)`;
+- `m:separator() -> i`, `m:set(i, {text=, value=, icon=, fn=})`, `m:set_value(i, v)`, `m:get(i)`, `m:count()`,
+  `m:remove(i)`, `m:clear()`, `m:select(i)`, `m:close()`, `m:is_open()`. Пункти можна міняти й до, й під час показу.
+
+Системні екрани ОС на Lua лежать у `/rom/apps` (about, servers, sound, statusbar, wallpaper); запускаються без консолі
+і позначені `@gui` (з оболонки не запускаються).
+
+### Особисті налаштування екрана
+
+Значення — свої в кожного користувача (простір prefs сеансу); змінювати може root або сам користувач сеансу.
+
+- `statusbar.widgets() -> {{key, name, modes, mode}, ...}` — віджети цієї плати (`key`: mem psram fps clock ext net bt
+  bat; `modes` — `{"off", "value", "icon"}` або `{"off", "on"}`); `statusbar.set_mode(key, mode)`;
+- `feedback.volume()`, `feedback.set_volume(0..100)`, `feedback.vibro()`, `feedback.set_vibro(bool)` — гучність ОС і
+  віброклац на ввід;
+- `wallpaper.get() -> {mode, fit, color, image, script}`, `wallpaper.set{...}` — змінені поля й одразу перемалювати
+  (`image`/`script` вмикають відповідний режим); `wallpaper.modes` (none color image script), `wallpaper.fits`
+  (center tile stretch fit fill), `wallpaper.image_exts`.
 
 ## statusbar
 

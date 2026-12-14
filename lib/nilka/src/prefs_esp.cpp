@@ -32,6 +32,15 @@ struct Session {
     bool ok;
     Session(const char* ns, bool readOnly) {
         mtx().lock();
+        if (readOnly) {
+            // Простору ще немає (особисті "u<uid>.*") — тихо: Preferences::begin друкує "nvs_open failed" у Serial
+            nvs_handle_t h;
+            if (nvs_open(ns, NVS_READONLY, &h) != ESP_OK) {
+                ok = false;
+                return;
+            }
+            nvs_close(h);
+        }
         ok = p.begin(ns, readOnly);
     }
     ~Session() {

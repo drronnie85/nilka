@@ -1,10 +1,12 @@
 #include "luarunner.h"
 
+#include <algorithm>
 #include <atomic>
 
 #include <nilka.h>
 
 #include "system/lua/runtime.h"
+#include "system/notify.h"
 #include "system/users.h"
 
 namespace {
@@ -22,6 +24,7 @@ struct LuaRun {
     std::atomic<bool> finished{false};
     std::atomic<bool> ok{false};
     std::atomic<bool> killed{false}; // скрипт був грою (полотно) — без помилки закрити й консоль
+    bool quiet = false; // launch(): без консолі
     nilka::os::RecursiveMutex mtx;
     std::string pending; // вивід, ще не показаний
 
@@ -31,6 +34,15 @@ struct LuaRun {
         explicit Out(LuaRun* r) : r(r) {
         }
         void write(const char* s, size_t n) override {
+            if (r->quiet) {
+                nilka::os::log("[%s] %.*s", nilka::fs::basename(r->path).c_str(), int(n), s);
+                r->mtx.lock();
+                r->pending.append(s, n); // останні рядки — для повідомлення про помилку
+                if (r->pending.size() > 512)
+                    r->pending.erase(0, r->pending.size() - 512);
+                r->mtx.unlock();
+                return;
+            }
             r->mtx.lock();
             r->pending.append(s, n);
             r->mtx.unlock();
@@ -66,8 +78,51 @@ struct LuaRun {
                        int(nilka::sys::freeHeap() / 1024) - int(ram0 / 1024), unsigned(nilka::sys::freePsram() / 1024),
                        int(nilka::sys::freePsram() / 1024) - int(ps0 / 1024));
         r->finished = true;
+        if (r->quiet) {
+            launched().remove(r->path);
+            if (!r->ok) { // перший рядок помилки
+                std::string m = r->pending;
+                const size_t nl = m.find('\n');
+                if (nl != std::string::npos)
+                    m.resize(nl);
+                ui::notify(m.empty() ? nilka::fs::basename(r->path) + ": error" : m, 5000);
+            }
+        }
+    }
+
+    // Запущені launch() (щоб другий тап не відкривав ще один екземпляр)
+    struct Launched {
+        nilka::os::RecursiveMutex mtx;
+        std::vector<std::string> paths;
+        bool add(const std::string& p) {
+            mtx.lock();
+            const bool fresh = std::find(paths.begin(), paths.end(), p) == paths.end();
+            if (fresh)
+                paths.push_back(p);
+            mtx.unlock();
+            return fresh;
+        }
+        void remove(const std::string& p) {
+            mtx.lock();
+            paths.erase(std::remove(paths.begin(), paths.end(), p), paths.end());
+            mtx.unlock();
+        }
+    };
+    static Launched& launched() {
+        static Launched l;
+        return l;
     }
 };
+
+void LuaRunnerApp::launch(const std::string& path, std::vector<std::string> args) {
+    if (!LuaRun::launched().add(path))
+        return;
+    auto run = std::make_shared<LuaRun>();
+    run->path = path;
+    run->args = std::move(args);
+    run->quiet = true;
+    nilka::os::startTask("lua app", LuaRun::task, new std::shared_ptr<LuaRun>(run), STACK, 1, 0, true);
+}
 
 LuaRunnerApp::LuaRunnerApp(std::string path, std::vector<std::string> args)
     : App("lua"), path(std::move(path)), args(std::move(args)) {

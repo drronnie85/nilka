@@ -27,6 +27,10 @@
 #include "system/dialogs/filepicker.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
+#include "system/dialogs/auth.h"
+#include "system/i18n.h"
+#include "system/dialogs/numberinput.h"
+#include "apps/textviewer/textviewer.h"
 #include "system/menuapp.h"
 #include "system/statusbar.h"
 #endif
@@ -1302,6 +1306,463 @@ int ui_input(lua_State* L) {
     return 1;
 }
 
+
+// ---------------------------------------------------------------- ui.Menu (примітиви; обгортка — UIMENU нижче)
+// Меню як об'єкт, що живе довше за екран: пункти зберігаються тут, open() створює MenuApp, close/Back — закриває,
+// open() знову — відкриває заново. Події (activate/menu/show/closed) — у черзі, скрипт забирає wait().
+struct LMenu {
+    struct Item {
+        std::string icon, text;
+        bool sep = false;
+    };
+    std::string title;
+    std::vector<Item> items;
+    ui::MenuApp* app = nullptr; // під ui::Lock; nullptr — закрито
+    nilka::os::RecursiveMutex mtx; // events
+    std::vector<std::pair<int, int>> events; // (вид, індекс з 1)
+    enum { EV_ACTIVATE = 1, EV_MENU, EV_SHOW, EV_CLOSED };
+    void push(int kind, int i) {
+        mtx.lock();
+        events.push_back({kind, i});
+        mtx.unlock();
+    }
+};
+
+const char* const MENU_META = "nilka.menu";
+
+// Іконка пункту: ім'я ("wifi", "home" — як @icon), шлях картинки ("/...") або сам символ
+std::string iconArg(const char* s) {
+    if (!s || !*s || *s == '/')
+        return s ? s : "";
+    if (const char* sym = luart::symbolByName(s))
+        return sym;
+    return s;
+}
+
+std::shared_ptr<LMenu>& lmenu(lua_State* L) {
+    return *static_cast<std::shared_ptr<LMenu>*>(luaL_checkudata(L, 1, MENU_META));
+}
+
+// ui._menu(title) -> h
+int menu_new(lua_State* L) {
+    const char* title = luaL_checkstring(L, 1);
+    auto* p = static_cast<std::shared_ptr<LMenu>*>(lua_newuserdatauv(L, sizeof(std::shared_ptr<LMenu>), 0));
+    new (p) std::shared_ptr<LMenu>(std::make_shared<LMenu>());
+    (*p)->title = title;
+    luaL_setmetatable(L, MENU_META);
+    return 1;
+}
+
+void menuAddTo(const std::shared_ptr<LMenu>& m, size_t i) {
+    const LMenu::Item& it = m->items[i];
+    std::weak_ptr<LMenu> wm = m;
+    if (it.sep) {
+        m->app->separator();
+        return;
+    }
+    m->app->add(it.icon.empty() ? nullptr : it.icon.c_str(), it.text, [wm, i] {
+        if (auto m = wm.lock()) // індекс — з меню (пункти могли зсунутись після remove)
+            m->push(LMenu::EV_ACTIVATE, m->app ? m->app->selected() + 1 : int(i) + 1);
+    });
+}
+
+// h:add(icon, text) / h:add_sep() -> індекс (з 1)
+int menuAdd(lua_State* L, bool sep) {
+    auto& m = lmenu(L);
+    LMenu::Item it;
+    it.sep = sep;
+    if (!sep) {
+        it.icon = iconArg(luaL_optstring(L, 2, ""));
+        it.text = luaL_checkstring(L, 3);
+    }
+    {
+        ui::Lock lock;
+        m->items.push_back(std::move(it));
+        if (m->app)
+            menuAddTo(m, m->items.size() - 1);
+    }
+    lua_pushinteger(L, lua_Integer(m->items.size()));
+    return 1;
+}
+
+int menu_add(lua_State* L) {
+    return menuAdd(L, false);
+}
+
+int menu_add_sep(lua_State* L) {
+    return menuAdd(L, true);
+}
+
+// h:set(i, icon, text)
+int menu_set(lua_State* L) {
+    auto& m = lmenu(L);
+    const lua_Integer i = luaL_checkinteger(L, 2);
+    const std::string icon = iconArg(luaL_optstring(L, 3, ""));
+    const char* text = luaL_checkstring(L, 4);
+    if (i < 1 || i > lua_Integer(m->items.size()))
+        return luaL_argerror(L, 2, "no such item");
+    ui::Lock lock;
+    LMenu::Item& it = m->items[size_t(i - 1)];
+    const bool iconChanged = it.icon != icon;
+    it.icon = icon;
+    it.text = text;
+    if (m->app) {
+        if (iconChanged)
+            m->app->setIcon(int(i - 1), it.icon);
+        m->app->setText(int(i - 1), it.text);
+    }
+    return 0;
+}
+
+int menu_remove(lua_State* L) {
+    auto& m = lmenu(L);
+    const lua_Integer i = luaL_checkinteger(L, 2);
+    if (i < 1 || i > lua_Integer(m->items.size()))
+        return 0;
+    ui::Lock lock;
+    m->items.erase(m->items.begin() + (i - 1));
+    if (m->app)
+        m->app->remove(int(i - 1));
+    return 0;
+}
+
+int menu_clear(lua_State* L) {
+    auto& m = lmenu(L);
+    ui::Lock lock;
+    m->items.clear();
+    if (m->app)
+        m->app->clear();
+    return 0;
+}
+
+// h:select(i)
+int menu_select(lua_State* L) {
+    auto& m = lmenu(L);
+    const lua_Integer i = luaL_checkinteger(L, 2);
+    ui::Lock lock;
+    if (m->app)
+        m->app->select(int(i - 1));
+    return 0;
+}
+
+// h:open() — показати (події, що лишились з минулого разу, відкидаються)
+int menu_open(lua_State* L) {
+    auto& m = lmenu(L);
+    ui::Lock lock;
+    if (m->app)
+        return 0;
+    m->mtx.lock();
+    m->events.clear();
+    m->mtx.unlock();
+    auto* app = new ui::MenuApp(m->title);
+    m->app = app;
+    for (size_t i = 0; i < m->items.size(); i++)
+        menuAddTo(m, i);
+    std::weak_ptr<LMenu> wm = m;
+    app->setOnShow([wm] {
+        if (auto m = wm.lock())
+            m->push(LMenu::EV_SHOW, 0);
+    });
+    app->setOnMenu([wm](int i) {
+        if (auto m = wm.lock())
+            m->push(LMenu::EV_MENU, i + 1);
+    });
+    app->setOnClose([wm] { // LVGL-таск, під Lock
+        if (auto m = wm.lock()) {
+            m->app = nullptr;
+            m->push(LMenu::EV_CLOSED, 0);
+        }
+    });
+    ui::AppManager::open(app);
+    return 0;
+}
+
+int menu_close(lua_State* L) {
+    auto& m = *static_cast<std::shared_ptr<LMenu>*>(luaL_checkudata(L, 1, MENU_META));
+    if (!m)
+        return 0;
+    ui::Lock lock;
+    if (m->app) {
+        ui::App* a = m->app;
+        ui::post([a, wm = std::weak_ptr<LMenu>(m)] {
+            auto m = wm.lock();
+            if (m && m->app == a) // ще відкрите (не закрили Back-ом раніше)
+                a->close();
+        });
+    }
+    return 0;
+}
+
+int menu_is_open(lua_State* L) {
+    auto& m = lmenu(L);
+    ui::Lock lock;
+    lua_pushboolean(L, m->app != nullptr);
+    return 1;
+}
+
+// h:wait() -> "activate"|"menu", i | "show" | "closed" — чекає подію; перервали скрипт — закриває й помилка
+int menu_wait(lua_State* L) {
+    auto& m = lmenu(L);
+    std::shared_ptr<LMenu> keep = m;
+    const lua_Integer timeout = luaL_optinteger(L, 2, -1); // мс; минув — "tick"
+    const uint32_t start = nilka::os::millis();
+    int kind = 0, index = 0;
+    for (;;) {
+        keep->mtx.lock();
+        if (!keep->events.empty()) {
+            kind = keep->events.front().first;
+            index = keep->events.front().second;
+            keep->events.erase(keep->events.begin());
+        }
+        keep->mtx.unlock();
+        if (kind)
+            break;
+        if (timeout >= 0 && nilka::os::millis() - start >= uint32_t(timeout)) {
+            context(L)->lastYield = nilka::os::millis();
+            lua_pushstring(L, "tick");
+            return 1;
+        }
+        if (aborted(L)) {
+            keep.reset();
+            menu_close(L);
+            return luaL_error(L, "interrupted");
+        }
+        nilka::os::sleepMs(20);
+    }
+    context(L)->lastYield = nilka::os::millis();
+    static const char* const names[] = {"", "activate", "menu", "show", "closed"};
+    lua_pushstring(L, names[kind]);
+    if (kind == LMenu::EV_ACTIVATE || kind == LMenu::EV_MENU) {
+        lua_pushinteger(L, index);
+        return 2;
+    }
+    return 1;
+}
+
+int menu_gc(lua_State* L) {
+    auto* p = static_cast<std::shared_ptr<LMenu>*>(luaL_checkudata(L, 1, MENU_META));
+    menu_close(L);
+    p->~shared_ptr<LMenu>();
+    return 0;
+}
+
+void openMenuMeta(lua_State* L) {
+    static const luaL_Reg methods[] = {
+        {"add", menu_add},
+        {"add_sep", menu_add_sep},
+        {"set", menu_set},
+        {"remove", menu_remove},
+        {"clear", menu_clear},
+        {"select", menu_select},
+        {"open", menu_open},
+        {"close", menu_close},
+        {"is_open", menu_is_open},
+        {"wait", menu_wait},
+        {nullptr, nullptr},
+    };
+    luaL_newmetatable(L, MENU_META);
+    lua_newtable(L);
+    luaL_setfuncs(L, methods, 0);
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, menu_gc);
+    lua_setfield(L, -2, "__gc");
+    lua_pop(L, 1);
+}
+
+// ui.pick_number(title, value [, {min=, max=, step=, unit=, help=}]) -> число | nil (Back)
+int ui_pick_number(lua_State* L) {
+    const char* title = luaL_checkstring(L, 1);
+    ui::NumberSpec s;
+    s.value = luaL_checknumber(L, 2);
+    if (lua_istable(L, 3)) {
+        lua_getfield(L, 3, "min");
+        if (lua_isnumber(L, -1)) {
+            s.min = lua_tonumber(L, -1);
+            s.hasMin = true;
+        }
+        lua_getfield(L, 3, "max");
+        if (lua_isnumber(L, -1)) {
+            s.max = lua_tonumber(L, -1);
+            s.hasMax = true;
+        }
+        lua_getfield(L, 3, "step");
+        if (lua_isnumber(L, -1))
+            s.step = lua_tonumber(L, -1);
+        lua_getfield(L, 3, "unit");
+        if (const char* u = lua_tostring(L, -1))
+            s.unit = u;
+        lua_getfield(L, 3, "help");
+        if (const char* h = lua_tostring(L, -1))
+            s.help = h;
+        lua_pop(L, 5);
+    }
+    bool ok, picked;
+    double v = 0;
+    {
+        auto w = std::make_shared<Wait>();
+        auto val = std::make_shared<double>(0);
+        ui::App* app = ui::makeNumberInput(title, s, [w, val](double x) {
+            *val = x;
+            w->ok = true;
+        });
+        ok = runDialog(L, w, app, true);
+        picked = w->ok;
+        v = *val;
+    }
+    if (!ok)
+        return luaL_error(L, "interrupted");
+    if (!picked)
+        lua_pushnil(L);
+    else if (v == double(lua_Integer(v)))
+        lua_pushinteger(L, lua_Integer(v));
+    else
+        lua_pushnumber(L, v);
+    return 1;
+}
+
+// ui.view_text(title, text) — прочитати довгий текст (тап / Back — закрити)
+int ui_view_text(lua_State* L) {
+    const char* title = luaL_checkstring(L, 1);
+    const char* text = luaL_checkstring(L, 2);
+    bool ok;
+    {
+        auto w = std::make_shared<Wait>();
+        ok = runDialog(L, w, TextViewerApp::fromText(title, text), false);
+    }
+    if (!ok)
+        return luaL_error(L, "interrupted");
+    return 0;
+}
+
+// Пароль root з екрана (Lua-таск чекає). true — вірний
+bool askRootPassword(lua_State* L, bool& interrupted) {
+    interrupted = false;
+    bool entered;
+    std::string pass;
+    {
+        auto w = std::make_shared<Wait>();
+        auto* app = new ui::TextInput(ui::tr("Root password"), "", true, [w](const std::string& s) {
+            w->text = s;
+            w->ok = true;
+        });
+        if (!runDialog(L, w, app, true)) {
+            interrupted = true;
+            return false;
+        }
+        entered = w->ok;
+        pass = w->text;
+    }
+    if (!entered)
+        return false;
+    if (!users::check("root", pass)) {
+        nilka::os::sleepMs(1000); // перебір — повільніше
+        ui::notify(ui::tr("Wrong password"));
+        return false;
+    }
+    return true;
+}
+
+// ui.require_admin(fn, ...) -> true, результати fn | false (скасували / не той пароль). Як pkexec: fn виконується
+// від root. Системні застосунки (/rom) — як екран: сеанс із sudo або нещодавній пароль — без питань;
+// решта — завжди пароль root.
+int ui_require_admin(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    const bool trusted = context(L)->script.compare(0, 5, "/rom/") == 0;
+    if (!(users::isRoot() || (trusted && ui::adminGranted()))) {
+        bool interrupted;
+        const bool ok = askRootPassword(L, interrupted);
+        if (interrupted)
+            return luaL_error(L, "interrupted");
+        if (!ok) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+        if (trusted)
+            ui::grantAdmin();
+    }
+    const int prev = nilka::os::uid();
+    const int nargs = lua_gettop(L) - 1;
+    nilka::os::setUid(0);
+    const int st = lua_pcall(L, nargs, LUA_MULTRET, 0);
+    nilka::os::setUid(prev);
+    if (st != LUA_OK)
+        return lua_error(L);
+    lua_pushboolean(L, 1);
+    lua_insert(L, 1);
+    return lua_gettop(L);
+}
+
+// Обгортка меню на Lua: ui.Menu(title) -> m; m:add(icon, text [, value] [, fn]), m:separator(), m:set(i, {...}),
+// m:set_value(i, v), m:remove(i), m:clear(), m:select(i), m:show() — блокує до закриття; m:close();
+// m.on_show(m) — відкрили / повернулись; m.on_menu(m, i) — довгий тап. fn(m, i) повертає true — закрити меню.
+const char UIMENU[] = R"lua(
+local Menu = {}
+Menu.__index = Menu
+local function label(it)
+  if it.value ~= nil then return it.text .. "\t" .. tostring(it.value) end
+  return it.text
+end
+function ui.Menu(title)
+  return setmetatable({h = ui._menu(title), items = {}}, Menu)
+end
+function Menu:add(icon, text, value, fn)
+  if type(value) == "function" and fn == nil then value, fn = nil, value end
+  local it = {icon = icon, text = text, value = value, fn = fn}
+  local i = self.h:add(icon or "", label(it))
+  self.items[i] = it
+  return i
+end
+function Menu:separator()
+  local i = self.h:add_sep()
+  self.items[i] = {sep = true}
+  return i
+end
+function Menu:set(i, t)
+  local it = self.items[i]
+  if not it or it.sep then error("no such item: " .. tostring(i), 2) end
+  for k, v in pairs(t) do it[k] = v end
+  self.h:set(i, it.icon or "", label(it))
+end
+function Menu:set_value(i, v)
+  local it = self.items[i]
+  if not it or it.sep then error("no such item: " .. tostring(i), 2) end
+  it.value = v
+  self.h:set(i, it.icon or "", label(it))
+end
+function Menu:get(i) return self.items[i] end
+function Menu:count() return #self.items end
+function Menu:remove(i) self.h:remove(i); table.remove(self.items, i) end
+function Menu:clear() self.h:clear(); self.items = {} end
+function Menu:select(i) self.h:select(i) end
+function Menu:close() self.h:close() end
+function Menu:is_open() return self.h:is_open() end
+function Menu:show()
+  self.h:open()
+  local ok, err = pcall(function()
+    local next_tick = self.on_tick and sys.millis() + (self.interval or 1000)
+    while true do
+      local ev, i = self.h:wait(next_tick and math.max(0, next_tick - sys.millis()))
+      if ev == "closed" then return end
+      if ev == "tick" then
+        next_tick = sys.millis() + (self.interval or 1000)
+        self.on_tick(self)
+      elseif ev == "show" then
+        if self.on_show then self.on_show(self) end
+      elseif ev == "activate" then
+        local it = self.items[i]
+        if it and it.fn and it.fn(self, i) == true then self.h:close() end
+      elseif ev == "menu" then
+        if self.on_menu then self.on_menu(self, i) end
+      end
+    end
+  end)
+  if not ok then
+    self.h:close()
+    error(err, 0)
+  end
+end
+)lua";
+
 // ---------------------------------------------------------------- statusbar
 
 const char* const SB_META = "nilka.statusbar";
@@ -1607,12 +2068,25 @@ void openModules(lua_State* L) {
         {"input", ui_input},
         {"pick_color", ui_pick_color},
         {"config", ui_config},
+#if NILKA_HAS_DISPLAY
+        {"_menu", menu_new},
+        {"pick_number", ui_pick_number},
+        {"view_text", ui_view_text},
+        {"require_admin", ui_require_admin},
+#endif
         {nullptr, nullptr},
     };
     lib(L, "sys", sys);
     lib(L, "fs", fsl);
     lib(L, "wifi", wifil);
     lib(L, "ui", uil);
+#if NILKA_HAS_DISPLAY
+    openMenuMeta(L);
+    if (luaL_loadbuffer(L, UIMENU, sizeof(UIMENU) - 1, "=uimenu") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
+        nilka::os::log("[lua] uimenu: %s\n", lua_tostring(L, -1));
+        lua_pop(L, 1);
+    }
+#endif
     static const luaL_Reg prefsl[] = {
         {"get", prefs_get},
         {"set", prefs_set},

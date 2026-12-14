@@ -728,6 +728,7 @@ lua_State* open(Context* ctx) {
     openTerm(L);
     openPkg(L);
     openUsers(L);
+    openSettings(L);
     openProcIo(L);
     if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
         nilka::os::log("[lua] prelude: %s\n", lua_tostring(L, -1));

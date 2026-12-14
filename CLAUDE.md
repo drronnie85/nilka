@@ -246,7 +246,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   MKD/RMD, RNFR/RNTO, SIZE), корінь "/" — flash і sd; prefs "ftp"/enabled; USER/PASS — користувач ОС, після входу таск
   FTP бере його uid (права на файли), кінець сеансу — знову root. Таск 8 КБ (внутрішня —
   пише у flash), буфер 8 КБ у PSRAM. `net::localPort/localIp` — для PASV. Файли — `fs::open` (у sim — UTF-8 імена через _wfopen).
-  UI: `apps/serverconfig` (ServerConfigApp::forTelnet/forFtp/forWeb — спільний екран увімк./стан). Перевірено ftplib у sim.
+  UI: `rom/apps/servers` (Lua; аргумент — одразу сторінка сервера). Перевірено ftplib у sim.
 - Shell-скрипти: `sh FILE [ARG]` (підоболонка — cd не виходить назовні), `. FILE` / `source`; `x.sh`, `./x.sh`, `x.lua` —
   запуск напряму. Коментарі #, #!, `$0..$9 $# $@`, `\$`; exit завершує лише скрипт; ^C перериває; вкладеність до 8.
 - Мови UI (`system/i18n.*`): `ui::tr("English")` — gettext-подібно, таблиця UK у i18n.cpp (нема — англійський рядок);
@@ -517,7 +517,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Залізо: `sys::has/satisfies/missing/capabilities` (`system/caps.*`; screen round touch encoder keys audio buzzer vibro btaudio
   wifi sd psram uart|serial ext, "a|b" — будь-що), Lua `sys.has/capabilities`. Пакети: `requires = {...}` в install.lua
   (`pkg::Info::needs` — слово requires зарезервоване в C++20; .info "requires="), pkg::install відмовляє без force; pkg.lua
-  перевіряє до завантаження, search `[-]`, info «Requires». Маніфест `-- @requires` (`Manifest::needs/runnable`): робочий
+  перевіряє до завантаження, search `[-]`, info «Requires». Маніфест `-- @gui` (`Manifest::gui`) — cmdLua відмовляє (лише з екрана; About і графічні пакети). Маніфест `-- @requires` (`Manifest::needs/runnable`): робочий
   стіл ховає, Files (`runLua`) питає «Запустити все одно?», aboutRows — «Треба» / «Немає».
 - `nilka::prefs::list(ns)/clear(ns)` (ESP — nvs_entry_find; всі наші значення — рядки). shell `prefs list/get/set/rm/reset`.
 - `/rom` — вбудовані файли ОС (лише читання): `rom/` -> `tools/romfs.py` (pre-script) -> `src/system/romfs_data.h` (не в git) ->
@@ -549,7 +549,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   зображення (lv_draw_buf, mapX/mapY під режим), кадр прихованого lv_gif на lv_layer_bottom (таймер 20 мс дивиться
   `lv_gif_t::last_call` — private header), кадр Lua (`luart::Context::wallpaper` — std::function(void* buf): display.cpp
   малює в прихований canvas на lv_layer_bottom, після render віддає &frontBuf; nullptr у __gc). prefs "wallpaper":
-  mode/fit/color/image/script. `apps/wallpaperconfig` — пункти за типом, файл через pickFile. Меню: підкладки ITEM_BG_OPA 190.
+  mode/fit/color/image/script. `rom/apps/wallpaper` (Lua) — пункти за типом, файл через ui.pick_file. Меню: підкладки ITEM_BG_OPA 190.
 
 - mDNS (`nilka::mdns`, `mdns_svc.h`: ESPmDNS / sim — лог): network при Connected -> `network::announce()` (ім'я + _telnet/_ftp/_http
   для увімкнених; сервіси викликають announce у setEnabled), при втраті — end. Ім'я — prefs "wifi"/"host" ("" — `nilka-xxyyzz` з MAC,
@@ -557,7 +557,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Settings -> Мережа (WiFi; Сервери: Telnet, FTP, Web); у WiFi — Power (до 19.5 дБм, більше S3 не дає); ім'я — Система -> Ім'я.
 - `services/web` — HTTP 80 (sim: 80, зайнятий — 8080), prefs "web"/enabled, Basic — користувач ОС (OTA — лише root, інакше 403), один клієнт; `/` сторінка (XHR upload), `/info` JSON,
   `/screenshot.png`, POST `/update` (тіло = firmware.bin, потрібен Content-Length) -> `nilka::ota` (Arduino Update; sim пише nilka_ota.bin) -> reboot.
-  Таск 8 КБ внутр. (пише flash). `ServerConfigApp::forWeb`.
+  Таск 8 КБ внутр. (пише flash). UI — `rom/apps/servers`.
 - Скріншот: `system/screenshot.*` — `ui::captureScreen` (flushCb копіює px у captureBuf до swap, повний lv_refr_now), lodepng
   (`LODEPNG_NO_COMPILE_CPP`) -> `~/screenshots/ДАТА_ЧАС.png` (`users::dataDir`) (без часу — shot-NNN). Select+Start (Лілка), палець + поворот енкодера (Knob; не в Lua-полотні — там це керування ігор), shell `screenshot`, Lua
   `sys.screenshot`, web `/screenshot.png`. `fs::formatSd()` (esp_vfs_fat_sdcard_format) — Files -> sd/ властивості -> Format, shell `mkfs /sd`.
@@ -643,11 +643,15 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 На потом (запит користувача, 12.2026):
 - Settings на прямокутному (Лілка) після перегрупування (12.2026) — не перевірено; вхід/«Увійти як…» на залізі — не перевірено.
 - UI-застосунки на Lua (план 12.2026): системні екрани — Lua у /rom/apps (менше C++, правки без прошивки, ті самі
-  service/wifi/pkg API, що й командний рядок). Крок 0 — API: ui.menu як об'єкт (add(icon, text, value, fn), set, remove,
-  separator, setBack, on_show — оновити значення), ui.pick_number, ui.view_text, довгий тап (menu-дія пункту),
-  `ui.require_admin(fn)` (як pkexec: пароль root / sudo-сеанс -> fn від root; Lua-застосунок працює від сеансу), запуск
-  Lua-застосунку з C++ (AppManager -> luarunner без консолі). Далі за складністю: (1) About; (2) Status bar, Sound,
-  сервери Telnet/FTP/Web, Wallpaper; (3) BT-колонка, Розширення; (4) Services; (5) WiFi (скан, пароль — ui.input);
+  service/wifi/pkg API, що й командний рядок). Зроблено: крок 0 (ui.Menu — `LMenu` у modules.cpp: пункти живуть у
+  скрипті, open() створює MenuApp, черга подій activate/menu/show/closed, обгортка UIMENU на Lua; MenuApp::add після
+  відкриття, remove/clear/select, setOnShow/setOnMenu; ui.pick_number, ui.view_text, ui.require_admin — fn з uid 0,
+  /rom — `adminGranted()`, решта — завжди пароль root; `LuaRunnerApp::launch` — без консолі, таск "lua app", print ->
+  журнал, помилка -> notify, повторно той самий шлях не запускає) і (1) About (`rom/apps/about`, C++ видалено).
+  (2) Status bar, Sound, сервери Telnet/FTP/Web, Wallpaper — `rom/apps/{statusbar,sound,servers,wallpaper}`, C++ видалено;
+  API `lua/settingslua.cpp` (statusbar.widgets/set_mode, feedback.*, wallpaper.get/set — особисті prefs сеансу),
+  `Menu.on_tick/interval` (wait(timeout) -> "tick"); Settings відкриває їх `romApp(name)`. Усі rom/apps — `@gui`.
+  Далі: (3) BT-колонка, Розширення; (4) Services; (5) WiFi (скан, пароль — ui.input);
   (6) Packages — лише фронт до pkg.lua (-509 рядків C++); (7) корінь Settings і решта підменю (дата й час, мова,
   користувачі) — останнім. Лишити C++: launcher/login/desktop (старт і відновлення), filemanager (пікери), luarunner,
   luaconfig, textviewer, переглядачі й програвачі (швидкодія), usbdrive. Демо dial/list/screeninfo — у пакети або прибрати.
