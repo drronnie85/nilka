@@ -19,8 +19,10 @@ public:
     explicit MenuApp(std::string title, bool back = true);
 
     MenuApp& add(const char* icon, std::string text, Menu::Callback onActivate = nullptr);
+    MenuApp& separator(); // роздільник (займає індекс, як пункт; не вибирається)
     // Змінити текст пункту i (порядок add) — напр. значення налаштування після тапу
     void setText(int i, std::string text);
+    void setIcon(int i, std::string icon);
     int count() const { // пунктів додано (індекс наступного add)
         return int(entries.size());
     }
@@ -51,6 +53,7 @@ private:
         std::string icon; // символ або шлях картинки (копія — можна тимчасовий рядок)
         std::string text;
         Menu::Callback cb;
+        bool sep = false;
     };
     std::string title;
     bool back;

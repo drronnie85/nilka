@@ -3,6 +3,7 @@
 
 #if NILKA_HAS_DISPLAY
 #include "apps/launcher/launcher.h"
+#include "apps/login/login.h"
 #include "apps/settings/settings.h"
 #include "system/appmanager.h"
 #include "system/splash.h"
@@ -60,7 +61,7 @@ void startOs() {
     ui::loadLanguage();
 #if NILKA_HAS_DISPLAY
     ui::Lock l;
-    ui::AppManager::start(new LauncherApp());
+    login::start(); // автовхід (лаунчер) або екран входу
     ui::splash::hide();
     ui::AppManager::setSettings(makeSettingsApp); // жест / кнопка «налаштування» звідусіль
     ui::wallpaper::apply(); // шпалери під усіма звичайними екранами

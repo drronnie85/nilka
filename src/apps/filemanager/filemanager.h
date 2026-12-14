@@ -12,7 +12,9 @@
 
 class FileManagerApp : public ui::App {
 public:
-    explicit FileManagerApp(std::string path = "") : App("files"), path(std::move(path)) {
+    // readOnly — лише перегляд (з «Деталей» застосунку): без «Нової папки», перейменування, видалення, налаштувань
+    explicit FileManagerApp(std::string path = "", bool readOnly = false)
+        : App("files"), path(std::move(path)), ro(readOnly) {
     }
 
     // Відкрити шлях тим, чим відкриває менеджер: папка — список, .lua — запуск, медіа — плеєр/переглядач
@@ -20,6 +22,8 @@ public:
     // Для робочого столу й ярликів. false — шляху немає.
     static bool openPath(const std::string& path);
     static void openDetails(const std::string& path);
+    static void openReadOnly(const std::string& dir); // папка лише для перегляду (підпапки — теж)
+    static void openVolume(const std::string& path); // властивості тому чи кореня (/sd, /flash, /home): місце, USB, Format
     // Значок за типом (LV_SYMBOL_*); .lua — з маніфесту (@icon) — для робочого столу (у Files — ім'я файлу і значок типу)
     static std::string iconOf(const std::string& path, bool dir);
     // Лише за типом (розширенням), без маніфесту — для списків файлів (Files, файлпікер)
@@ -38,6 +42,7 @@ private:
     void openVolumeInfo(int i);
 
     std::string path; // "" — корінь
+    bool ro = false;
     std::unique_ptr<ui::Menu> menu;
     std::vector<nilka::fs::Entry> entries;
     int shown = 0;

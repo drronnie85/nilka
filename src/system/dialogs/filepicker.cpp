@@ -115,7 +115,7 @@ private:
             }
         } else {
             if (folder)
-                menu->add(LV_SYMBOL_OK, tr("Select this folder"), [this] {
+                menu->add(LV_SYMBOL_OK, tr("Select"), [this] {
                     pick(dir);
                 });
             std::vector<fs::Entry> entries;

@@ -103,6 +103,8 @@ void Menu::setBackdrops(bool on) {
 }
 
 void Menu::styleBackdrop(Item& it) {
+    if (it.sep)
+        return;
     if (backdrops) {
         lv_obj_set_style_bg_color(it.obj, COLOR_ITEM_BG, 0);
         lv_obj_set_style_radius(it.obj, LV_RADIUS_CIRCLE, 0);
@@ -218,6 +220,30 @@ void Menu::setBack(Callback onBack) {
     selectAt(items.size() > 1 ? sel + 1 : 1, false); // вибір лишається на тому ж власному пункті
 }
 
+int Menu::addSeparator() {
+    Item it{"", "", nullptr, nullptr, nullptr, nullptr};
+    it.sep = true;
+    items.push_back(it);
+    Item& s = items.back();
+    s.obj = lv_obj_create(round ? root : list);
+    lv_obj_remove_style_all(s.obj);
+    lv_obj_remove_flag(s.obj, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(s.obj, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(s.obj, lv_color_hex(0x808080), 0);
+    lv_obj_set_style_bg_opa(s.obj, LV_OPA_60, 0);
+    if (round) {
+        lv_obj_set_size(s.obj, lv_obj_get_width(root) * 30 / 100, 2);
+    } else {
+        lv_obj_set_size(s.obj, lv_pct(90), 1);
+        lv_obj_set_style_align(s.obj, LV_ALIGN_CENTER, 0);
+        lv_obj_set_style_margin_ver(s.obj, 4, 0);
+    }
+    if (round && items.size() > 1)
+        lv_obj_remove_flag(indicator, LV_OBJ_FLAG_HIDDEN);
+    selectAt(sel, false);
+    return count() - 1;
+}
+
 int Menu::add(const char* icon, const char* text, Callback onActivate) {
     items.push_back({text ? text : "", icon ? icon : "", std::move(onActivate), nullptr, nullptr, nullptr});
     createItem(items.back());
@@ -275,7 +301,9 @@ void Menu::layoutRound() {
         lv_obj_set_style_text_opa(o, a, 0);
         if (items[i].iconImg)
             lv_obj_set_style_image_opa(items[i].iconImg, a, 0); // картинка text_opa не успадковує
-        if ((hasBack && i == 0) || backdrops)
+        if (items[i].sep)
+            lv_obj_set_style_bg_opa(o, lv_opa_t(a * LV_OPA_60 / 255), 0);
+        else if ((hasBack && i == 0) || backdrops)
             lv_obj_set_style_bg_opa(o, lv_opa_t(a * ITEM_BG_OPA / 255), 0); // кружечок «назад» / підкладки під шпалерами
     }
 
@@ -341,6 +369,10 @@ void Menu::onRootEvent(lv_event_t* e) {
         if (m->dragging) {
             // Доводимо до найближчого пункту
             const int idx = LV_CLAMP(0, int(lroundf(m->pos / 1000.0f)), n - 1);
+            if (m->items[idx].sep) { // роздільник — до сусіда з того боку, куди тягнули далі
+                m->selectAt(idx, true, m->pos > idx * 1000 ? 1 : -1);
+                return;
+            }
             m->sel = idx;
             m->updateMarquee();
             m->animateTo(idx);
@@ -397,7 +429,8 @@ void Menu::createItemRect(Item& it) {
 void Menu::highlightRect() {
     const lv_color_t accent = lv_theme_get_color_primary(root);
     for (int i = 0; i < int(items.size()); i++)
-        lv_obj_set_style_bg_color(items[i].obj, i == sel ? accent : COLOR_ITEM_BG, 0);
+        if (!items[i].sep)
+            lv_obj_set_style_bg_color(items[i].obj, i == sel ? accent : COLOR_ITEM_BG, 0);
     if (!items.empty())
         lv_obj_scroll_to_view(items[sel].obj, animations ? LV_ANIM_ON : LV_ANIM_OFF);
 }
@@ -429,6 +462,8 @@ void Menu::onItemClicked(lv_event_t* e) {
 // ---------------------------------------------------------------- спільне
 
 void Menu::refreshItem(Item& it) {
+    if (it.sep)
+        return;
     int32_t avail;
     if (round) {
         avail = lv_obj_get_width(root) * 78 / 100;
@@ -519,7 +554,7 @@ void Menu::setText(int index, const char* text) {
     if (index < off() || index >= int(items.size()))
         return;
     const char* t = text ? text : "";
-    if (items[index].text == t)
+    if (items[index].sep || items[index].text == t)
         return; // без змін — не перебудовуємо (і не скидаємо прокрутку)
     items[index].text = t;
     refreshItem(items[index]);
@@ -531,7 +566,7 @@ void Menu::setIcon(int index, const char* icon) {
     index += off();
     if (index < off() || index >= int(items.size()))
         return;
-    if (items[index].icon == (icon ? icon : ""))
+    if (items[index].sep || items[index].icon == (icon ? icon : ""))
         return;
     items[index].icon = icon ? icon : "";
     refreshItem(items[index]);
@@ -579,10 +614,23 @@ void Menu::select(int index, bool animate) {
     selectAt(index + off(), animate);
 }
 
-void Menu::selectAt(int index, bool animate) {
+void Menu::selectAt(int index, bool animate, int dir) {
     if (items.empty())
         return;
-    sel = LV_CLAMP(0, index, int(items.size()) - 1);
+    const int n = int(items.size());
+    if (dir == 0)
+        dir = index < sel ? -1 : 1;
+    index = LV_CLAMP(0, index, n - 1);
+    // Роздільник не вибирається: далі в тому ж напрямку, а на краю — у протилежному
+    int i = index;
+    while (i >= 0 && i < n && items[i].sep)
+        i += dir;
+    if (i < 0 || i >= n)
+        for (i = index; i >= 0 && i < n && items[i].sep; i -= dir) {
+        }
+    if (i < 0 || i >= n)
+        return; // самі роздільники
+    sel = i;
     updateMarquee();
     if (round) {
         if (animate) {

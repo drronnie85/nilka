@@ -183,7 +183,7 @@ local function download(p)
     return dst
 end
 
--- Залежності розбирає й перевіряє ядро (pkg.dep, pkg.satisfies, pkg.needed_by — те саме бачить Settings -> Пакети)
+-- Залежності розбирає й перевіряє ядро (pkg.dep, pkg.satisfies, pkg.needed_by — те саме бачить Settings -> Застосунки -> Пакети)
 local function parseDep(d)
     return pkg.dep(tostring(d))
 end
@@ -329,7 +329,7 @@ elseif cmd == "search" then
     if n == 0 then print("nothing found") else print("([i] installed, [u] upgrade available, [-] not for this device)") end
 
 elseif cmd == "avail" then
-    -- Для програм (Settings -> Пакети): NAME \t VERSION \t TITLE \t DESC \t INSTALLED \t MISSING (через кому)
+    -- Для програм (Settings -> Застосунки -> Пакети): NAME \t VERSION \t TITLE \t DESC \t INSTALLED \t MISSING (через кому)
     getopt(rest, {usage = "pkg avail", max = 0})
     local avail = available()
     local function clean(v) return (tostring(v or ""):gsub("[\t\r\n]", " ")) end

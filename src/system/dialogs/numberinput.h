@@ -5,7 +5,7 @@
 //   ui::pickNumber(ui::tr("Refresh"), s, [](double v) { ... });
 //
 // Керування: енкодер / ←→ — ±step (швидке обертання — більші кроки), ↑↓ — ±10 кроків, тап / A — OK.
-// Колбек — наступним циклом LVGL після закриття; Back — скасування без колбека.
+// Колбек — наступним циклом LVGL після закриття; Back — скасування без колбека (з onChange — теж зберігає).
 #include <functional>
 #include <string>
 
@@ -19,7 +19,7 @@ struct NumberSpec {
     bool hasMin = false, hasMax = false;
     std::string unit;
     std::string help;
-    std::function<void(double)> onChange; // кожна зміна (перегляд наживо); Back — ще раз з початковим значенням
+    std::function<void(double)> onChange; // кожна зміна (перегляд наживо); тоді й Back зберігає (як повзунок)
 };
 
 using NumberCallback = std::function<void(double)>;

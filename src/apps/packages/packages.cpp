@@ -5,13 +5,16 @@
 
 #include <nilka.h>
 
+#include "apps/filemanager/filemanager.h"
 #include "apps/luaconfig/luaconfig.h"
+#include "apps/textviewer/textviewer.h"
 #include "apps/luarunner/luarunner.h"
 #include "system/appmanager.h"
 #include "system/caps.h"
 #include "system/dialogs/ask.h"
 #include "system/dialogs/filepicker.h"
 #include "system/i18n.h"
+#include "system/menuapp.h"
 #include "system/lua/manifest.h"
 #include "system/notify.h"
 #include "system/pkg/pkg.h"
@@ -329,7 +332,7 @@ void PackagesApp::rebuild() {
     menu->add(LV_SYMBOL_REFRESH, ui::tr("Update lists"), [] {
         runPkg("pkg update", "Updating…", "Lists updated", true);
     });
-    menu->add(LV_SYMBOL_PLUS, ui::tr("Install from file"), [] {
+    menu->add(LV_SYMBOL_PLUS, ui::tr("From file"), [] {
         ui::pickFile(ui::tr("Package"), "", {"zip"}, [](const std::string& p) {
             if (!askInstall(p))
                 ui::notify(ui::tr("Not a package"));
@@ -381,7 +384,7 @@ void RepoApp::rebuild() {
                   });
     }
     if (list.empty())
-        menu->add(LV_SYMBOL_OK, ui::tr("Everything is installed"));
+        menu->add(LV_SYMBOL_OK, ui::tr("All installed"));
     menu->select(sel >= 0 && sel < menu->count() ? sel : 0, false);
 }
 
@@ -425,18 +428,22 @@ void PackageApp::rebuild() {
     }
     const std::string t = PackagesApp::title(i);
     menu->setTitle(t.c_str());
+    // Дії: Налаштування, Скинути стан, Оновити, Видалити; --- ; Деталі (усе інформаційне — окремим меню)
+    luart::Manifest m;
+    const bool haveManifest = !i.main.empty() && luart::readManifest(i.main, m);
     if (!i.main.empty()) {
         const std::string main = i.main;
-        menu->add(LV_SYMBOL_PLAY, ui::tr("Open"), [main] {
-            ui::AppManager::open(new LuaRunnerApp(main));
-        });
-        luart::Manifest m;
-        if (luart::readManifest(main, m) && !m.config.empty())
+        if (haveManifest && !m.config.empty())
             menu->add(LV_SYMBOL_SETTINGS, ui::tr("Settings"), [main] {
                 ui::AppManager::open(new LuaConfigApp(main));
             });
-        if (!m.desc.empty())
-            i.desc = m.desc;
+        // state — свій у кожного користувача (~/appdata/...); пункт є завжди, без стану — «Стану немає»
+        menu->add(LV_SYMBOL_REFRESH, ui::tr("Reset state"), [main, t] {
+            LuaConfigApp::askResetState(main, t);
+        });
+        menu->add(LV_SYMBOL_CLOSE, ui::tr("Clear data"), [main, t] {
+            LuaConfigApp::askClearData(main, t);
+        });
     }
     Avail a;
     if (findAvail(name, a) && pkg::compareVersions(a.version, i.version) > 0) {
@@ -445,21 +452,6 @@ void PackageApp::rebuild() {
             runPkg(cmd, "Upgrading…", "Package upgraded");
         });
     }
-    if (!i.desc.empty())
-        menu->add(LV_SYMBOL_LIST, i.desc.c_str());
-    menu->add(LV_SYMBOL_DRIVE, ui::trPair("Version", i.version.c_str()).c_str());
-    if (!i.author.empty())
-        menu->add(LV_SYMBOL_EDIT, ui::trPair("Author", i.author.c_str()).c_str());
-    if (!i.depends.empty())
-        menu->add(LV_SYMBOL_SHUFFLE, ui::trPair("Depends", join(i.depends, ", ").c_str()).c_str());
-    const std::vector<std::string> need = pkg::neededBy(name);
-    if (!need.empty())
-        menu->add(LV_SYMBOL_SHUFFLE, ui::trPair("Needed by", join(need, ", ").c_str()).c_str());
-    if (!i.needs.empty())
-        menu->add(sys::missing(i.needs).empty() ? LV_SYMBOL_OK : LV_SYMBOL_WARNING,
-                  ui::trPair("Requires", join(i.needs, " ").c_str()).c_str());
-    if (!i.appDir.empty())
-        menu->add(LV_SYMBOL_DIRECTORY, i.appDir.c_str());
     const std::string n = name;
     menu->add(LV_SYMBOL_TRASH, ui::tr("Remove"), [n, t] {
         // Від пакета залежать інші — попередити (без нього вони не працюватимуть)
@@ -482,6 +474,36 @@ void PackageApp::rebuild() {
             else
                 ui::ask(ui::tr("Delete app data too?"), ui::tr("Settings, state and saved files of the app"), go, false);
         }, false);
+    });
+    menu->addSeparator();
+    const std::string desc = haveManifest && !m.desc.empty() ? m.desc : i.desc;
+    menu->add(LV_SYMBOL_LIST, ui::tr("Details"), [i, t, desc] {
+        auto* d = new ui::MenuApp(t);
+        if (!desc.empty())
+            d->add(LV_SYMBOL_FILE, ui::tr("Description"), [t, desc] {
+                ui::AppManager::open(TextViewerApp::fromText(t, desc));
+            });
+        d->add(LV_SYMBOL_DRIVE, ui::trPair("Version", i.version.c_str()));
+        if (!i.author.empty())
+            d->add(LV_SYMBOL_EDIT, ui::trPair("Author", i.author.c_str()));
+        if (!i.needs.empty())
+            d->add(sys::missing(i.needs).empty() ? LV_SYMBOL_OK : LV_SYMBOL_WARNING, ui::trPair("Needs", join(i.needs, " ").c_str()));
+        if (!i.depends.empty())
+            d->add(LV_SYMBOL_SHUFFLE, ui::trPair("Depends", join(i.depends, ", ").c_str()));
+        const std::vector<std::string> need = pkg::neededBy(i.name);
+        if (!need.empty())
+            d->add(LV_SYMBOL_SHUFFLE, ui::trPair("Needed by", join(need, ", ").c_str()));
+        // Папки: застосунку (/usr/apps/...) і даних (~/appdata/...) — тап відкриває у Files
+        std::vector<std::string> dirs;
+        if (!i.appDir.empty())
+            dirs.push_back(i.appDir);
+        for (const std::string& dd : pkg::dataDirs(i.name))
+            dirs.push_back(dd);
+        for (const std::string& dir : dirs)
+            d->add(LV_SYMBOL_DIRECTORY, dir, [dir] {
+                FileManagerApp::openReadOnly(dir);
+            });
+        ui::AppManager::open(d);
     });
     menu->select(sel >= 0 && sel < menu->count() ? sel : 0, false);
 }

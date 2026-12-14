@@ -4,7 +4,7 @@
 -- @version 1.0
 
 -- Команда оболонки (вбудована /rom/bin). Через сервіс network: паролі запам'ятовуються, автопідключення.
-local USAGE = "usage: wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID]\n"
+local USAGE = "usage: wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID|txpower [DBM|default]]\n"
 local function ifconfig()
     local st = wifi.state()
     print("wlan0  " .. (st == "off" and "Off" or st == "disconnected" and "Disconnected"
@@ -41,6 +41,22 @@ elseif sub == "disconnect" then
     wifi.disconnect()
 elseif sub == "forget" and arg[2] then
     wifi.forget(arg[2])
+elseif sub == "txpower" then -- сила передавача: 2..19.5 дБм, default — як у ядра (Settings -> Мережа -> WiFi -> Сила)
+    if not arg[2] then
+        local p = wifi.txpower()
+        print(p and string.format("%.2f dBm", p) or "default")
+    else
+        local v = arg[2] == "default" and 0 or tonumber(arg[2])
+        if not v then
+            io.stderr:write(USAGE)
+            os.exit(2)
+        end
+        local ok, err = pcall(wifi.set_txpower, v)
+        if not ok then
+            io.stderr:write("wifi: ", tostring(err), "\n")
+            os.exit(1)
+        end
+    end
 elseif sub == "-h" or sub == "--help" then
     io.write(USAGE)
 else

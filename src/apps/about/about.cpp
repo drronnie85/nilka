@@ -23,8 +23,7 @@ std::string mb(uint32_t bytes) {
 ui::App* makeProgram() {
     auto* app = new ui::MenuApp(ui::tr("Program"));
     char buf[48];
-    app->add(LV_SYMBOL_HOME, NILKA_OS_NAME);
-    app->add(LV_SYMBOL_DOWNLOAD, std::string(ui::tr("Version")) + "\t" + nilkaVersion());
+    app->add(LV_SYMBOL_HOME, std::string(NILKA_OS_NAME) + "\t" + nilkaVersion()); // назва й версія — одним рядком (влазить на круглому)
     snprintf(buf, sizeof(buf), "LVGL\t%d.%d.%d", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
     app->add(LV_SYMBOL_IMAGE, buf);
     std::string cc = nilkaCompiler(); // "GCC 15.2" -> назва ліворуч, версія праворуч
@@ -43,9 +42,12 @@ ui::App* makeBoard() {
     app->add(LV_SYMBOL_HOME, i.board);
     app->add(LV_SYMBOL_CHARGE, i.chip);
     if (i.cpuMhz)
-        snprintf(buf, sizeof(buf), ui::tr("%d cores, %d MHz"), i.cores, i.cpuMhz);
-    else
-        snprintf(buf, sizeof(buf), ui::tr("%d cores"), i.cores);
+        snprintf(buf, sizeof(buf), "CPU\t%d \xC3\x97 %d %s", i.cores, i.cpuMhz, ui::tr("MHz")); // 2 × 240 MHz
+    else {
+        char c[24];
+        snprintf(c, sizeof(c), ui::tr("%d cores"), i.cores);
+        snprintf(buf, sizeof(buf), "CPU\t%s", c);
+    }
     app->add(LV_SYMBOL_SETTINGS, buf);
     if (i.flash)
         app->add(LV_SYMBOL_DRIVE, "Flash\t" + mb(i.flash));
@@ -57,14 +59,13 @@ ui::App* makeBoard() {
     }
     snprintf(buf, sizeof(buf), "%dx%d%s", int(scr.w), int(scr.h), scr.round ? ui::tr(" round") : "");
     app->add(LV_SYMBOL_IMAGE, buf);
-    std::string in;
+    // Ввід — кожен окремим пунктом (разом «сенсор + енкодер» на круглому не влазить)
     if (scr.has(nilka::CapTouch))
-        in += ui::tr("touch");
+        app->add(LV_SYMBOL_KEYBOARD, ui::tr("touch"));
     if (scr.has(nilka::CapEncoder))
-        in += in.empty() ? std::string(ui::tr("encoder")) : std::string(" + ") + ui::tr("encoder");
+        app->add(LV_SYMBOL_REFRESH, ui::tr("encoder"));
     if (scr.has(nilka::CapKeys))
-        in += in.empty() ? std::string(ui::tr("keys")) : std::string(" + ") + ui::tr("keys");
-    app->add(LV_SYMBOL_KEYBOARD, in);
+        app->add(LV_SYMBOL_KEYBOARD, ui::tr("keys"));
     if (!i.mac.empty())
         app->add(LV_SYMBOL_WIFI, i.mac);
     // app->add(LV_SYMBOL_REFRESH, std::string("Reset\t") + i.resetReason);

@@ -23,10 +23,15 @@ public:
     static std::string iconFor(const luart::Manifest& m);
     // Рядки «про застосунок» для меню деталей: {іконка, текст} — назва, автор, версія, опис (що є в маніфесті)
     static std::vector<std::pair<std::string, std::string>> aboutRows(const luart::Manifest& m);
+    // Меню «Деталі» Lua-застосунку: Опис (окремим текстом), версія, автор, вимоги, папки (застосунку й даних — тап
+    // відкриває у Files). Спільне для робочого столу й Files
+    static ui::App* makeDetails(const std::string& script);
     // Збережений стан скрипта (state: ~/appdata/.../state)
     static bool hasState(const std::string& script);
     // Спитати «Скинути стан?» (за замовчуванням «Ні») і видалити файли стану; done(true) — видалено
     static void askResetState(const std::string& script, const std::string& title, std::function<void(bool)> done = nullptr);
+    // «Стерти дані»: уся папка даних застосунку (~/appdata/...: state, config, data/ — напр. тайли трекера)
+    static void askClearData(const std::string& script, const std::string& title, std::function<void(bool)> done = nullptr);
 
 protected:
     void onCreate() override;

@@ -7,7 +7,8 @@
 -- 3 — `status` сервісу, що не працює (як у systemd/LSB).
 local USAGE = [[
 usage: service [list]
-       service NAME status|start|stop|restart|enable|disable|log [N]
+       service NAME status|start|stop|restart|log [N]
+       service NAME enable|disable [--now]   (boot autostart; --now: also start/stop)
        service NAME restart-policy no|on-failure|always
        service add [-u USER] SCRIPT [NAME]   (Lua service: enabled and started; runs as USER, default root)
        service remove NAME
@@ -123,10 +124,14 @@ elseif act == "stop" then
     end
 elseif act == "restart" then
     ok, err = service.restart(name)
-elseif act == "enable" then
-    ok, err = service.enable(name)
-elseif act == "disable" then
-    ok, err = service.disable(name)
+elseif act == "enable" or act == "disable" then
+    local now = arg[3] == "--now"
+    if arg[3] and not now then usage() end
+    if act == "enable" then
+        ok, err = service.enable(name, now)
+    else
+        ok, err = service.disable(name, now)
+    end
 elseif act == "restart-policy" then
     if not arg[3] then usage() end
     ok, err = service.set_restart(name, arg[3])

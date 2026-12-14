@@ -12,6 +12,7 @@ public:
 
 protected:
     void onCreate() override;
+    void onShow() override; // заголовок — хто на екрані (іконку могли змінити)
     bool onEvent(const nilka::Event& e) override {
         return menu->handle(e);
     }

@@ -4,6 +4,8 @@
 
 #include <stdlib.h>
 
+#include "apps/filemanager/filemanager.h"
+#include "apps/textviewer/textviewer.h"
 #include "system/appmanager.h"
 #include "system/caps.h"
 #include "system/dialogs/ask.h"
@@ -39,6 +41,12 @@ bool LuaConfigApp::hasState(const std::string& script) {
 }
 
 void LuaConfigApp::askResetState(const std::string& script, const std::string& title, std::function<void(bool)> done) {
+    if (!hasState(script)) { // пункт є завжди (як «Очистити дані» в Android); стану ще немає — нічого скидати
+        ui::notify(ui::tr("No saved state"));
+        if (done)
+            done(false);
+        return;
+    }
     ui::ask(ui::tr("Reset state?"), title + "\n" + ui::tr("Progress and records will be deleted"), [script, done](bool yes) {
         if (yes) {
             nilka::fs::remove(luart::dataPath(script, ".state"));
@@ -64,15 +72,61 @@ std::vector<std::pair<std::string, std::string>> LuaConfigApp::aboutRows(const l
         for (const std::string& q : m.needs)
             v += (v.empty() ? "" : " ") + q;
         const std::vector<std::string> miss = sys::missing(m.needs);
-        r.push_back({miss.empty() ? LV_SYMBOL_OK : LV_SYMBOL_WARNING, std::string(ui::tr("Requires")) + "\t" + v});
+        r.push_back({miss.empty() ? LV_SYMBOL_OK : LV_SYMBOL_WARNING, std::string(ui::tr("Needs")) + "\t" + v});
         if (!miss.empty()) {
             std::string w;
             for (const std::string& q : miss)
                 w += (w.empty() ? "" : ", ") + q;
-            r.push_back({LV_SYMBOL_WARNING, std::string(ui::tr("Not on this device")) + "\t" + w});
+            r.push_back({LV_SYMBOL_WARNING, std::string(ui::tr("Missing")) + "\t" + w});
         }
     }
     return r;
+}
+
+ui::App* LuaConfigApp::makeDetails(const std::string& script) {
+    luart::Manifest m;
+    luart::readManifest(script, m);
+    const std::string title = m.title();
+    auto* d = new ui::MenuApp(title);
+    if (!m.desc.empty()) {
+        const std::string desc = m.desc;
+        d->add(LV_SYMBOL_FILE, ui::tr("Description"), [title, desc] {
+            ui::AppManager::open(TextViewerApp::fromText(title, desc));
+        });
+    }
+    for (const auto& r : aboutRows(m))
+        if (r.second != m.desc && r.second != m.name) // назва — у заголовку, опис — окремо
+            d->add(r.first.c_str(), r.second);
+    // Застосунок-папка ("x/x.lua") — її папка, інакше сам файл; дані — ~/appdata/... (якщо вже є)
+    const std::string dir = nilka::fs::parent(script);
+    const bool appFolder = nilka::fs::basename(dir) + ".lua" == nilka::fs::basename(script);
+    std::vector<std::string> paths{appFolder ? dir : script};
+    const std::string data = luart::appDir(script, false);
+    nilka::fs::Entry e;
+    if (!data.empty() && nilka::fs::stat(data, e))
+        paths.push_back(data);
+    for (const std::string& p : paths)
+        d->add(LV_SYMBOL_DIRECTORY, p, [p, script] { // файл скрипта — відкрити його папку, а не запустити
+            FileManagerApp::openReadOnly(p == script ? nilka::fs::parent(p) : p);
+        });
+    return d;
+}
+
+void LuaConfigApp::askClearData(const std::string& script, const std::string& title, std::function<void(bool)> done) {
+    const std::string dir = luart::appDir(script, false);
+    nilka::fs::Entry e;
+    if (dir.empty() || !nilka::fs::stat(dir, e)) {
+        ui::notify(ui::tr("No app data"));
+        if (done)
+            done(false);
+        return;
+    }
+    ui::ask(ui::tr("Clear app data?"), title + "\n" + ui::tr("Settings, state and saved files of the app"), [dir, done](bool yes) {
+        if (yes)
+            ui::notify(ui::tr(nilka::fs::removeAll(dir) ? "Data cleared" : "Can't delete"));
+        if (done)
+            done(yes);
+    }, false);
 }
 
 static const char* typeIcon(const std::string& t) {
@@ -108,7 +162,7 @@ void LuaConfigApp::onCreate() {
             edit(i);
         });
     if (!m.config.empty())
-        menu->add(LV_SYMBOL_REFRESH, ui::tr("Reset to defaults"), [this] {
+        menu->add(LV_SYMBOL_REFRESH, ui::tr("Reset all"), [this] {
             askReset();
         });
     else

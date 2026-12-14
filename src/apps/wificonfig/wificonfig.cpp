@@ -270,21 +270,6 @@ void WiFiConfigApp::rebuild() {
         network::setTxPower(POWERS[(i + 1) % n]);
         refresh();
     });
-    // Ім'я пристрою: <ім'я>.local у мережі; на кожному пристрої своє (за замовчуванням — з MAC)
-    menu->add(LV_SYMBOL_HOME, "", [this] {
-        ui::AppManager::open(new ui::TextInput(ui::tr("Name"), wifi::hostname(), false, [this](const std::string& v) {
-            std::string h;
-            for (char c : v) {
-                c = char(tolower(uint8_t(c)));
-                if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')
-                    h += c;
-            }
-            if (h.size() > 31)
-                h.resize(31);
-            network::setHostname(h == wifi::defaultHostname() ? "" : h);
-            refresh();
-        }));
-    });
     if (network::enabled()) {
         menu->add(LV_SYMBOL_REFRESH, "", [this] {
             startScan();
@@ -311,10 +296,9 @@ void WiFiConfigApp::refresh() {
     char p[24];
     snprintf(p, sizeof(p), "%.1f dBm", q / 4.0);
     menu->setText(1, (std::string(ui::tr("Power")) + "\t" + (q > 0 ? p : ui::tr("default"))).c_str());
-    menu->setText(2, (std::string(ui::tr("Name")) + "\t" + wifi::hostname()).c_str());
     if (!on)
         return;
-    menu->setText(3, ui::tr(scanning ? "Scanning..." : "Scan"));
+    menu->setText(2, ui::tr(scanning ? "Scanning..." : "Scan"));
     for (int i = 0; i < int(networks.size()) && FIRST_NETWORK + i < menu->count(); i++) {
         const wifi::Network& n = networks[i];
         const char* icon = isCurrent(n.ssid) ? LV_SYMBOL_OK : network::isSaved(n.ssid) ? LV_SYMBOL_SAVE : n.secure ? LV_SYMBOL_WIFI : LV_SYMBOL_EYE_OPEN;

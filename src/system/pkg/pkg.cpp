@@ -494,9 +494,9 @@ struct Installer {
             err = target + ": not found";
             return false;
         }
-        const std::string desk = users::dataDir("desktop");
+        const std::string desk = users::publicDesktop(); // ярлик застосунку — для всіх
         noteNewDirs(desk);
-        users::dataDir("desktop", true);
+        users::publicDesktop(true);
         const std::string link = fs::makeLink(desk, target, args);
         if (link.empty()) {
             err = "can't create shortcut";

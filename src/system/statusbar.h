@@ -52,6 +52,7 @@ void pieces(std::vector<Piece>& out);
 
 Config config();
 void setConfig(const Config& c); // зберігає в prefs і перебудовує (під Lock)
+void reloadConfig(); // перечитати з prefs (новий користувач на екрані), під Lock
 
 // Віджети застосунків: текстова мітка в групі align. Id > 0; 0 — не вдалося. Під Lock.
 int add(const std::string& text, Align align = Align::Right);

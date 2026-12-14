@@ -247,16 +247,18 @@ void TextInput::createRound() {
     lv_obj_add_event_cb(bigChar, onCenterClicked, LV_EVENT_CLICKED, this);
     lv_obj_align(bigChar, LV_ALIGN_CENTER, 0, 2);
 
-    // Кнопки: стерти, сторінка, OK
+    // Кнопки: скасувати (без жесту), стерти, сторінка, OK
     lv_obj_t* bs = makeButton(scr, LV_SYMBOL_BACKSPACE, onButtonClicked, this);
     lv_obj_t* pg = makeButton(scr, "", onButtonClicked, this);
     lv_obj_t* ok = makeButton(scr, LV_SYMBOL_OK, onButtonClicked, this);
+    lv_obj_t* cancel = makeButton(scr, LV_SYMBOL_CLOSE, onButtonClicked, this);
+    lv_obj_set_style_bg_color(cancel, lv_color_hex(0x505860), 0);
     pageBtnLbl = lv_obj_get_child(pg, 0);
     lv_obj_set_style_text_font(pageBtnLbl, &lv_font_montserrat_14, 0);
-    const int32_t bx[] = {-62, 0, 62};
-    lv_obj_t* btns[] = {bs, pg, ok};
-    for (int i = 0; i < 3; i++) {
-        lv_obj_set_size(btns[i], 52, 40);
+    const int32_t bx[] = {-30, 26, 82, -86};
+    lv_obj_t* btns[] = {bs, pg, ok, cancel};
+    for (int i = 0; i < 4; i++) {
+        lv_obj_set_size(btns[i], 48, 40);
         lv_obj_align(btns[i], LV_ALIGN_CENTER, bx[i], 70);
         lv_obj_set_user_data(btns[i], reinterpret_cast<void*>(intptr_t(i)));
     }
@@ -337,6 +339,9 @@ void TextInput::onButtonClicked(lv_event_t* e) {
             break;
         case 2:
             self->finish();
+            break;
+        case 3:
+            self->close(); // скасувати — без колбека
             break;
     }
 }

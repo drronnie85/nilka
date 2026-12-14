@@ -3,7 +3,8 @@
 //   /etc/passwd  name:x:uid:gid:gecos:home:shell
 //   /etc/group   name:x:gid:member,member
 //   /etc/shadow  name:$5$salt$sha256hex  ("!" — вхід заборонено; читає лише root)
-// Немає файлів — типові: root (uid 0) і nilka (uid 1000), пароль обох "nilka"; групи root (root), sudo (nilka).
+// Немає файлів — типові: root (uid 0), nilka (uid 1000, sudo) і mira (uid 1001, без sudo, вимкнена), пароль усіх "nilka".
+// Вимкнений користувач — "!" перед хешем у shadow (як usermod -L): не входить ніде (інтерфейс, telnet, FTP, Web, su).
 // Файли з'являються з першою зміною (passwd, useradd...). /etc — на картці, без неї — /flash/etc.
 // Домашні папки: /home/<ім'я> (root — /home/root). Не-root пише в /home лише у своїй (чужі — тільки читати).
 //
@@ -17,7 +18,8 @@
 namespace users {
 
 constexpr int ROOT_UID = 0;
-constexpr const char* DEFAULT_USER = "nilka"; // застосунки з інтерфейсу (Lua з робочого столу, Files)
+constexpr const char* DEFAULT_USER = "nilka"; // власник пристрою: автовхід за замовчуванням
+constexpr const char* GUEST_USER = "mira"; // третій типовий: без sudo, вимкнений
 
 struct User {
     std::string name;
@@ -42,7 +44,11 @@ std::vector<std::string> groupsOf(const std::string& user); // основна г
 bool inGroup(const std::string& user, const std::string& group);
 
 bool check(const std::string& name, const std::string& pass); // вхід (пауза при невдачі — на тому, хто кличе)
-bool hasPassword(const std::string& name); // не заблоковано ("!")
+bool hasPassword(const std::string& name); // пароль задано (навіть якщо вимкнений)
+bool enabled(const std::string& name); // може входити: пароль задано і не вимкнений
+// Вимкнути/увімкнути (лише root): не можна вимкнути останнього ввімкненого і того, хто зараз в інтерфейсі;
+// увімкнути — лише з паролем. Вимкнули того, хто входить автоматично, — автовхід вимикається (вибір користувача)
+bool setEnabled(const std::string& name, bool on, std::string* err = nullptr);
 // Зміни — лише root (setPassword — ще й сам користувач; старий пароль перевіряє той, хто кличе)
 bool setPassword(const std::string& name, const std::string& pass, std::string* err = nullptr);
 bool add(const std::string& name, std::string* err = nullptr); // без пароля (заблоковано до passwd)
@@ -51,16 +57,39 @@ bool addToGroup(const std::string& user, const std::string& group, std::string* 
 bool removeFromGroup(const std::string& user, const std::string& group, std::string* err = nullptr);
 
 std::string homeOf(int uid);
+// Іконка користувача — ~/.face (як у Linux): символ LVGL або шлях картинки; "" — типова (вирішує інтерфейс)
+std::string icon(const std::string& name);
+bool setIcon(const std::string& name, const std::string& value, std::string* err = nullptr); // root або сам; "" — типова
 // Дані застосунків, робочий стіл, знімки екрана — домашня папка користувача; root (інтерфейс, сервіси, sudo) діє від
 // імені власника пристрою — nilka: стан і налаштування Lua-застосунку однакові з екрана, з оболонки й у сервісі
 std::string dataHome();
 // Папка в dataHome() ("desktop", "screenshots"); create — створити (разом з домашньою)
 std::string dataDir(const char* name, bool create = false);
+// Спільний робочий стіл (/home/public/desktop): його бачать усі, пише root (ярлики пакетів). Ім'я "public" і системні
+// (nobody, daemon, bin, sys...) — зарезервовані, такого користувача створити не можна
+std::string publicDesktop(bool create = false);
 int current(); // uid поточного таску
 std::string currentName();
 bool isRoot();
 bool become(const std::string& name); // поточний таск — від імені name (false — немає такого)
 bool canSudo(const std::string& name); // root або член групи sudo
+
+// Сеанс інтерфейсу: хто увійшов (екран входу або автовхід). LVGL-таск лишається root (системний інтерфейс), а від
+// імені користувача сеансу — застосунки (Lua), дані (dataHome), дії з файлами у Files (AsSession). "" — ще не увійшли
+std::string session();
+void setSession(const std::string& name);
+int sessionUid(); // uid користувача сеансу (немає — root)
+bool sessionAdmin(); // може керувати системою з інтерфейсу (sudo або root): повні Settings
+// Автовхід (prefs "ui"/"autologin", за замовчуванням nilka): "" — при старті вибір користувача і пароль
+std::string autoLogin();
+void setAutoLogin(const std::string& name);
+
+// Особисті налаштування користувача сеансу (шпалери, статусбар, мова, звук): prefs "u<uid>.<base>"; немає свого
+// значення — спільне з "<base>" (типове для всіх; до входу — лише воно)
+int prefInt(const char* base, const char* key, int def);
+std::string prefString(const char* base, const char* key, const char* def = "");
+void putPrefInt(const char* base, const char* key, int v);
+void putPrefString(const char* base, const char* key, const std::string& v);
 
 bool mayWrite(const std::string& path); // для поточного таску
 bool mayRead(const std::string& path);
@@ -72,6 +101,18 @@ public:
     ~AsRoot();
     AsRoot(const AsRoot&) = delete;
     AsRoot& operator=(const AsRoot&) = delete;
+
+private:
+    int prev;
+};
+
+// Тимчасово від імені користувача сеансу інтерфейсу (дії з файлами з Files: права як у нього)
+class AsSession {
+public:
+    AsSession();
+    ~AsSession();
+    AsSession(const AsSession&) = delete;
+    AsSession& operator=(const AsSession&) = delete;
 
 private:
     int prev;

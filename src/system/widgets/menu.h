@@ -41,6 +41,8 @@ public:
     // icon — символ LVGL (LV_SYMBOL_*) або шлях картинки ("/flash/lua/x/icon.png" — PNG/BMP/JPEG, зменшується під
     // висоту рядка, кеш); nullptr / "" — без іконки
     int add(const char* icon, const char* text, Callback onActivate = nullptr);
+    // Роздільник (тонка риска): займає індекс, як пункт, але не вибирається — вибір його перескакує
+    int addSeparator();
     void setText(int index, const char* text);
     void setIcon(int index, const char* icon); // nullptr — без іконки
     void setCallback(int index, Callback onActivate);
@@ -67,13 +69,14 @@ private:
         lv_obj_t* textLbl;
         lv_obj_t* valueLbl = nullptr; // прямокутний: значення праворуч
         lv_obj_t* iconImg = nullptr; // іконка-картинка (створюється, коли потрібна)
+        bool sep = false; // роздільник (без міток)
     };
 
     // Внутрішні індекси (з урахуванням пункту «назад»)
     int off() const {
         return hasBack ? 1 : 0;
     }
-    void selectAt(int index, bool animate = true);
+    void selectAt(int index, bool animate = true, int dir = 0); // dir — куди перескакувати роздільник (0 — від sel)
     void activate(int index);
     lv_obj_t* createItem(Item& it);
     void createItemRound(Item& it);

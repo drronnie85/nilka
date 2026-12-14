@@ -19,7 +19,7 @@ namespace {
 constexpr const char* PASSWD = "/etc/passwd";
 constexpr const char* GROUP = "/etc/group";
 constexpr const char* SHADOW = "/etc/shadow";
-constexpr const char* DEFAULT_PASS = "nilka";
+constexpr const char* DEFAULT_PASS = "nilka"; // root, nilka, mira
 
 std::recursive_mutex dbMutex;
 
@@ -93,6 +93,7 @@ Db loadFiles() {
     if (d.users.empty()) {
         d.users.push_back({"root", 0, 0, "/home/root", "/bin/sh"});
         d.users.push_back({DEFAULT_USER, 1000, 1000, std::string("/home/") + DEFAULT_USER, "/bin/sh"});
+        d.users.push_back({GUEST_USER, 1001, 1001, std::string("/home/") + GUEST_USER, "/bin/sh"});
     }
     lines.clear();
     if (readLines(GROUP, lines)) {
@@ -114,6 +115,7 @@ Db loadFiles() {
         d.groups.push_back({"root", 0, {"root"}});
         d.groups.push_back({"sudo", 27, {DEFAULT_USER}});
         d.groups.push_back({DEFAULT_USER, 1000, {}});
+        d.groups.push_back({GUEST_USER, 1001, {}});
     }
     lines.clear();
     if (readLines(SHADOW, lines)) {
@@ -176,14 +178,22 @@ bool save(const Db& d, std::string* err) {
     return write(PASSWD, p) && write(GROUP, g) && write(SHADOW, s);
 }
 
-// Запис shadow: є — його значення; немає — типовий пароль для root і nilka, решта заблоковані
+// Запис shadow: є — його значення; немає — типовий пароль для root, nilka і mira (mira — вимкнена: "!" перед хешем,
+// як `usermod -L`), решта заблоковані без пароля
 std::string shadowOf(const Db& d, const std::string& name) {
     for (const auto& e : d.shadow)
         if (e.first == name)
             return e.second;
     if (name == "root" || name == DEFAULT_USER)
         return "$5$$" + hashPass("", DEFAULT_PASS);
+    if (name == GUEST_USER)
+        return "!$5$$" + hashPass("", DEFAULT_PASS);
     return "!";
+}
+
+// "!$5$..." -> "$5$..." (пароль вимкненого користувача)
+std::string unlocked(const std::string& s) {
+    return s.compare(0, 1, "!") == 0 ? s.substr(1) : s;
 }
 
 // Перед збереженням: записати й типові паролі явно (інакше зміна одного «забула» б про інших)
@@ -206,6 +216,12 @@ bool fail(std::string* err, const std::string& msg) {
 bool validName(const std::string& n) {
     if (n.empty() || n.size() > 31 || !(islower((unsigned char)n[0]) || n[0] == '_'))
         return false;
+    // Зарезервовані: спільна папка /home/public і системні імена Linux
+    static const char* const RESERVED[] = {"public", "shared", "nobody", "daemon", "bin", "sys", "adm", "admin",
+                                           "all", "everyone", "users", "sudo", "wheel", "tmp", "etc", "var", "usr"};
+    for (const char* r : RESERVED)
+        if (n == r)
+            return false;
     for (char c : n)
         if (!(islower((unsigned char)c) || isdigit((unsigned char)c) || c == '_' || c == '-'))
             return false;
@@ -256,6 +272,7 @@ void begin() {
         if (!u.home.empty() && u.home != "/" && !fs::stat(u.home, e))
             fs::mkdir(u.home);
     }
+    publicDesktop(true);
 }
 
 std::vector<User> list() {
@@ -342,7 +359,54 @@ bool check(const std::string& name, const std::string& pass) {
 
 bool hasPassword(const std::string& name) {
     std::lock_guard<std::recursive_mutex> l(dbMutex);
-    return shadowOf(load(), name).compare(0, 3, "$5$") == 0;
+    return unlocked(shadowOf(load(), name)).compare(0, 3, "$5$") == 0;
+}
+
+bool enabled(const std::string& name) {
+    std::lock_guard<std::recursive_mutex> l(dbMutex);
+    const Db d = load();
+    for (const User& u : d.users)
+        if (u.name == name)
+            return shadowOf(d, name).compare(0, 3, "$5$") == 0;
+    return false;
+}
+
+bool setEnabled(const std::string& name, bool on, std::string* err) {
+    if (!isRoot())
+        return fail(err, "permission denied");
+    std::lock_guard<std::recursive_mutex> l(dbMutex);
+    Db d = load();
+    materializeShadow(d);
+    bool known = false;
+    int others = 0; // інші ввімкнені
+    for (const User& u : d.users) {
+        known = known || u.name == name;
+        if (u.name != name && shadowOf(d, u.name).compare(0, 3, "$5$") == 0)
+            others++;
+    }
+    if (!known)
+        return fail(err, "no such user: " + name);
+    for (auto& e : d.shadow) {
+        if (e.first != name)
+            continue;
+        const std::string pass = unlocked(e.second);
+        if (on) {
+            if (pass.compare(0, 3, "$5$") != 0)
+                return fail(err, name + ": set a password first");
+            e.second = pass;
+        } else {
+            if (others == 0)
+                return fail(err, name + ": the last enabled user");
+            if (name == session())
+                return fail(err, name + ": logged in now");
+            e.second = "!" + pass;
+        }
+    }
+    if (!save(d, err))
+        return false;
+    if (!on && autoLogin() == name)
+        setAutoLogin(""); // вимкнений не входить сам — тепер вибір користувача
+    return true;
 }
 
 bool setPassword(const std::string& name, const std::string& pass, std::string* err) {
@@ -359,8 +423,8 @@ bool setPassword(const std::string& name, const std::string& pass, std::string* 
         return fail(err, "no such user: " + name);
     materializeShadow(d);
     for (auto& e : d.shadow)
-        if (e.first == name)
-            e.second = makeHash(pass);
+        if (e.first == name) // вимкнений лишається вимкненим ("!"); без пароля ("!") — новий пароль вмикає, як passwd
+            e.second = e.second.size() > 1 && e.second[0] == '!' ? "!" + makeHash(pass) : makeHash(pass);
     return save(d, err);
 }
 
@@ -457,6 +521,51 @@ bool removeFromGroup(const std::string& user, const std::string& group, std::str
     return fail(err, "no such group: " + group);
 }
 
+std::string publicDesktop(bool create) {
+    const std::string d = std::string(fs::HOME) + "/public/desktop";
+    if (create) {
+        AsRoot r;
+        fs::mkdir(std::string(fs::HOME) + "/public");
+        fs::mkdir(d);
+    }
+    return d;
+}
+
+std::string icon(const std::string& name) {
+    User u;
+    if (!find(name, u))
+        return "";
+    AsRoot r; // екран входу читає чужі домашні
+    std::string s;
+    if (FILE* f = fs::open(u.home + "/.face", "rb")) {
+        char b[160];
+        const size_t n = fread(b, 1, sizeof(b) - 1, f);
+        fclose(f);
+        s.assign(b, n);
+        while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' '))
+            s.pop_back();
+    }
+    return s;
+}
+
+bool setIcon(const std::string& name, const std::string& value, std::string* err) {
+    if (!isRoot() && currentName() != name)
+        return fail(err, "permission denied");
+    User u;
+    if (!find(name, u))
+        return fail(err, "no such user: " + name);
+    AsRoot r;
+    const std::string path = u.home + "/.face";
+    if (value.empty())
+        return fs::remove(path) || true;
+    fs::mkdir(u.home);
+    FILE* f = fs::open(path, "w");
+    if (!f)
+        return fail(err, "can't write " + path);
+    fwrite(value.data(), 1, value.size(), f);
+    return fs::close(f) || fail(err, "can't write " + path);
+}
+
 std::string homeOf(int uid) {
     User u;
     if (byUid(uid, u))
@@ -465,9 +574,10 @@ std::string homeOf(int uid) {
 }
 
 std::string dataHome() {
-    if (isRoot()) {
+    if (isRoot()) { // інтерфейс, сервіси root — від імені того, хто зараз в інтерфейсі (до входу — nilka)
+        const std::string s = session();
         User u;
-        return find(DEFAULT_USER, u) ? u.home : std::string(fs::HOME) + "/" + DEFAULT_USER;
+        return find(s.empty() ? DEFAULT_USER : s, u) ? u.home : std::string(fs::HOME) + "/" + DEFAULT_USER;
     }
     return homeOf(current());
 }
@@ -531,6 +641,78 @@ AsRoot::AsRoot() : prev(os::uid()) {
 }
 
 AsRoot::~AsRoot() {
+    os::setUid(prev);
+}
+
+namespace {
+std::mutex sessionMutex;
+std::string sessionName;
+}
+
+std::string session() {
+    std::lock_guard<std::mutex> l(sessionMutex);
+    return sessionName;
+}
+
+void setSession(const std::string& name) {
+    std::lock_guard<std::mutex> l(sessionMutex);
+    sessionName = name;
+    os::log("[users] session: %s\n", name.empty() ? "-" : name.c_str());
+}
+
+int sessionUid() {
+    User u;
+    const std::string s = session();
+    return !s.empty() && find(s, u) ? u.uid : ROOT_UID;
+}
+
+bool sessionAdmin() {
+    const std::string s = session();
+    return s.empty() || canSudo(s);
+}
+
+std::string autoLogin() {
+    return nilka::prefs::getString("ui", "autologin", DEFAULT_USER);
+}
+
+void setAutoLogin(const std::string& name) {
+    nilka::prefs::putString("ui", "autologin", name);
+}
+
+namespace {
+std::string prefsNs(const char* base) { // NVS: простір ≤ 15 символів ("u1001.wallpaper")
+    const std::string s = session();
+    if (s.empty())
+        return base;
+    return "u" + std::to_string(sessionUid()) + "." + base;
+}
+} // namespace
+
+int prefInt(const char* base, const char* key, int def) {
+    const std::string ns = prefsNs(base);
+    const int common = nilka::prefs::getInt(base, key, def);
+    return ns == base ? common : nilka::prefs::getInt(ns.c_str(), key, common);
+}
+
+std::string prefString(const char* base, const char* key, const char* def) {
+    const std::string ns = prefsNs(base);
+    const std::string common = nilka::prefs::getString(base, key, def);
+    return ns == base ? common : nilka::prefs::getString(ns.c_str(), key, common.c_str());
+}
+
+void putPrefInt(const char* base, const char* key, int v) {
+    nilka::prefs::putInt(prefsNs(base).c_str(), key, v);
+}
+
+void putPrefString(const char* base, const char* key, const std::string& v) {
+    nilka::prefs::putString(prefsNs(base).c_str(), key, v);
+}
+
+AsSession::AsSession() : prev(os::uid()) {
+    os::setUid(sessionUid());
+}
+
+AsSession::~AsSession() {
     os::setUid(prev);
 }
 

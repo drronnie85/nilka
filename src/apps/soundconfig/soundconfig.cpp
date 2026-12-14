@@ -4,7 +4,6 @@
 
 #include <string>
 
-#include "apps/btspeaker/btspeaker.h"
 #include "system/feedback.h"
 #include "system/menuapp.h"
 #include "system/i18n.h"
@@ -64,8 +63,6 @@ void SoundConfigApp::onCreate() {
             refresh();
         });
     }
-    if (nilka::btaudio::available())
-        menu->add(LV_SYMBOL_BLUETOOTH, "Bluetooth", ui::MenuApp::opener<BtSpeakerApp>());
     // Динамік/навушники (audio) і справжній баззер — окремо; без баззера buzzer емулюється через audio
     if (nilka::audio::available())
         menu->add(LV_SYMBOL_AUDIO, ui::tr("Test sound"), testSound);

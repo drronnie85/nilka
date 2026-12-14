@@ -2,7 +2,7 @@
 -- @desc Приклад сервісу: раз на хвилину пише аптайм і вільну RAM у лог
 -- @config interval number "Інтервал" default=60 min=5 max=3600 unit=с
 --
--- Запустити як сервіс: service add /flash/lua/heartbeat.lua  (або Settings -> Сервіси -> Додати)
+-- Запустити як сервіс: service add /flash/lua/heartbeat.lua  (або Settings -> Застосунки -> Сервіси -> Додати)
 -- Керування: service heartbeat status|stop|start|restart|log, service heartbeat disable — не запускати при старті.
 
 service.interval = 1 -- nilka.update раз на секунду (замість nilka.fps)

@@ -1,5 +1,6 @@
 #pragma once
-// Робочий стіл: ~/desktop (/home/nilka/desktop) — ярлики (.link, створюються з деталей файлу: «На робочий стіл») і будь-які файли/папки.
+// Робочий стіл: спільний /home/public/desktop (ярлики пакетів — бачать усі) + свій ~/desktop (ярлики з деталей файлу:
+// «На робочий стіл») — разом, за назвою. Прибрати спільне — адміністратору.
 // Тап — відкрити ціль (як у файловому менеджері); Menu (довгий тап / Start) — прибрати з робочого столу.
 #include <memory>
 #include <string>
@@ -27,9 +28,12 @@ private:
         bool dir;
         std::string label; // як у меню
         bool lua = false; // довгий тап — про застосунок / налаштування / прибрати
+        bool pub = false; // зі спільного робочого столу
+        std::string icon;
     };
     void rebuild();
     void askRemove(int i);
+    void removeNow(int i);
 
     std::unique_ptr<ui::Menu> menu;
     std::vector<Item> items;

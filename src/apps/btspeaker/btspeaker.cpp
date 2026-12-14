@@ -39,7 +39,7 @@ void BtSpeakerApp::rebuild() {
     menu->clear();
 
     if (!bt::available()) {
-        menu->add(LV_SYMBOL_WARNING, ui::tr("No BT bridge firmware"));
+        menu->add(LV_SYMBOL_WARNING, ui::tr("No BT bridge"));
         return;
     }
     // Стан поточної колонки і явна дія: відключитись (звук — у навушники) / підключитись знову
@@ -67,7 +67,7 @@ void BtSpeakerApp::rebuild() {
         });
     }
     if (!peer.empty())
-        menu->add(LV_SYMBOL_TRASH, ui::tr("Forget speaker"), [name = bt::peerName()] {
+        menu->add(LV_SYMBOL_TRASH, ui::tr("Forget"), [name = bt::peerName()] {
             ui::ask(ui::tr("Forget speaker?"), name, [](bool yes) {
                 if (yes)
                     bt::forget();

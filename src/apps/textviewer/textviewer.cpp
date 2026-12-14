@@ -36,12 +36,20 @@ bool TextViewerApp::isTextFile(const std::string& path) {
 TextViewerApp::TextViewerApp(std::string path) : App("text"), path(std::move(path)) {
 }
 
+TextViewerApp* TextViewerApp::fromText(std::string title, std::string text) {
+    auto* a = new TextViewerApp(std::move(title));
+    a->inline_ = true;
+    a->text = std::move(text);
+    return a;
+}
+
 void TextViewerApp::onCreate() {
     const ui::Screen& s = ui::screen();
     lv_obj_t* scr = screen();
 
-    std::string text;
-    if (FILE* f = fs::open(path, "rb")) {
+    std::string text = this->text;
+    if (inline_) {
+    } else if (FILE* f = fs::open(path, "rb")) {
         text.resize(MAX_BYTES);
         text.resize(fread(&text[0], 1, MAX_BYTES, f));
         const bool more = fgetc(f) != EOF;
@@ -85,7 +93,7 @@ void TextViewerApp::onCreate() {
 
     // Назва файлу — першим рядком, приглушено
     lv_obj_t* title = lv_label_create(box);
-    lv_label_set_text(title, fs::basename(path).c_str());
+    lv_label_set_text(title, inline_ ? path.c_str() : fs::basename(path).c_str());
     lv_obj_set_width(title, lv_pct(100));
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(title, font, 0);
@@ -107,6 +115,10 @@ void TextViewerApp::scroll(int32_t dy) {
 bool TextViewerApp::onEvent(const nilka::Event& e) {
     using nilka::Action;
     const int32_t page = lv_obj_get_height(box) * 3 / 4;
+    if (inline_ && e.action == Action::Activate) { // опис тощо: тап / A — закрити
+        close();
+        return true;
+    }
     if (e.type == nilka::EventType::Rotate) {
         scroll(e.delta * line * 2);
         return true;

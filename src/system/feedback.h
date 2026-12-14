@@ -8,6 +8,7 @@ namespace ui {
 namespace feedback {
 
 void begin(); // застосувати збережене (гучність)
+void reload(); // перечитати (новий користувач на екрані)
 int volume();
 void setVolume(int v); // 0..100, зберігає
 bool vibro();

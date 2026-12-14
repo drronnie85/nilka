@@ -173,16 +173,16 @@ void ServiceApp::rebuild() {
                       std::string err;
                       report(run ? svc::stop(n, &err) : svc::start(n, &err), err);
                   });
-        menu->add(LV_SYMBOL_REFRESH, ui::tr("Restart"), [n] {
+        menu->add(LV_SYMBOL_REFRESH, ui::tr("Restart now"), [n] {
             restartAsync(n);
         });
-        const bool boot = i.enabled;
-        menu->add(LV_SYMBOL_HOME, ui::trPair("At boot", ui::tr(boot ? "on" : "off")).c_str(), [n, boot] {
+        const bool boot = i.enabled; // «Boot» — як «Boot: enabled» у `service NAME status`
+        menu->add(LV_SYMBOL_HOME, ui::trPair("Boot", ui::tr(boot ? "on" : "off")).c_str(), [n, boot] {
             std::string err; // лише автозапуск, без запуску/зупинки зараз
             report(svc::setBoot(n, !boot, &err), err);
         });
-        const std::string policy = i.restart;
-        menu->add(LV_SYMBOL_LOOP, ui::trPair("On exit", ui::tr(policy.c_str())).c_str(), [n, policy] {
+        const std::string policy = i.restart; // «Restart on-failure» — як `service NAME restart-policy`
+        menu->add(LV_SYMBOL_LOOP, ui::trPair("Restart", ui::tr(policy.c_str())).c_str(), [n, policy] {
             const char* next = policy == "no" ? "on-failure" : policy == "on-failure" ? "always" : "no";
             std::string err;
             report(svc::setRestart(n, next, &err), err);

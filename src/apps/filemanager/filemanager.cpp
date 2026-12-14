@@ -12,6 +12,7 @@
 #include "apps/madplayer/madplayer.h"
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/dialogs/ask.h"
+#include "system/dialogs/auth.h"
 #include "system/users.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
@@ -79,9 +80,28 @@ bool validName(const std::string& n) {
 
 // ---------------------------------------------------------------- деталі файлу / папки
 
+// Зміни файлів з Files — з правами користувача на екрані (без sudo — як він у консолі: не в /etc, чужі домашні...);
+// з sudo — як root (адміністратор пристрою)
+class AsFilesUser {
+public:
+    AsFilesUser() : prev(nilka::os::uid()) {
+        nilka::os::setUid(users::sessionAdmin() ? users::ROOT_UID : users::sessionUid());
+    }
+    ~AsFilesUser() {
+        nilka::os::setUid(prev);
+    }
+
+private:
+    int prev;
+};
+
+void denied() {
+    ui::notify(ui::tr("Permission denied"));
+}
+
 class DetailsApp : public ui::App {
 public:
-    explicit DetailsApp(std::string path) : App("file-details"), path(std::move(path)) {
+    explicit DetailsApp(std::string path, bool readOnly = false) : App("file-details"), path(std::move(path)), ro(readOnly) {
     }
 
 protected:
@@ -95,26 +115,24 @@ protected:
         });
         menu->add(iconFor(e), e.dir ? ui::tr("Folder") : fs::formatSize(e.size).c_str());
         if (!e.dir && isLua(path)) {
-            // Маніфест (@name, @desc, @config...): назва й опис, «Налаштування»
+            // Маніфест (@name, @desc, @config...): «Налаштування», «Скинути стан», «Деталі» (про застосунок)
             luart::Manifest m;
             luart::readManifest(path, m);
-            for (const auto& r : LuaConfigApp::aboutRows(m))
-                menu->add(r.first.c_str(), r.second.c_str());
-            if (!m.config.empty())
+            if (!ro && !m.config.empty())
                 menu->add(LV_SYMBOL_SETTINGS, ui::tr("Settings"), [this] {
                     ui::AppManager::open(new LuaConfigApp(path));
                 });
-            if (LuaConfigApp::hasState(path)) {
-                stateItem = menu->count();
+            if (!ro) {
                 menu->add(LV_SYMBOL_REFRESH, ui::tr("Reset state"), [this] {
-                    LuaConfigApp::askResetState(path, fs::basename(path), [this](bool yes) {
-                        if (yes && stateItem >= 0) {
-                            menu->remove(stateItem);
-                            stateItem = -1;
-                        }
-                    });
+                    LuaConfigApp::askResetState(path, fs::basename(path));
+                });
+                menu->add(LV_SYMBOL_CLOSE, ui::tr("Clear data"), [this] {
+                    LuaConfigApp::askClearData(path, fs::basename(path));
                 });
             }
+            menu->add(LV_SYMBOL_LIST, ui::tr("Details"), [this] {
+                ui::AppManager::open(LuaConfigApp::makeDetails(path));
+            });
             menu->add(LV_SYMBOL_PLAY, ui::tr("Run"), [this] {
                 const std::string p = path;
                 ui::post([this, p] {
@@ -132,8 +150,11 @@ protected:
                 });
             });
         }
+        if (ro)
+            return; // лише перегляд
         if (fs::mounted(fs::HOME) && fs::parent(path) != users::dataDir("desktop"))
             menu->add(LV_SYMBOL_HOME, ui::tr("To desktop"), [this] {
+                AsFilesUser as;
                 const std::string l = fs::makeLink(users::dataDir("desktop", true), path);
                 ui::notify(l.empty() ? ui::tr("Can't write") : ui::tr("Added to desktop"));
             });
@@ -142,8 +163,9 @@ protected:
             ui::post([this, p] {
                 close();
                 ui::AppManager::open(new ui::TextInput(ui::tr("Rename"), fs::basename(p), false, [p](const std::string& name) {
-                    if (validName(name) && name != fs::basename(p))
-                        fs::rename(p, fs::join(fs::parent(p), name));
+                    AsFilesUser as;
+                    if (validName(name) && name != fs::basename(p) && !fs::rename(p, fs::join(fs::parent(p), name)))
+                        denied();
                 }));
             });
         });
@@ -152,8 +174,9 @@ protected:
             ui::ask(ui::tr(dir ? "Delete folder?" : "Delete file?"), fs::basename(p), [this, p](bool yes) {
                 if (!yes)
                     return;
+                AsFilesUser as;
                 if (!fs::removeAll(p))
-                    nilka::os::log("[files] can't delete %s\n", p.c_str());
+                    denied();
                 close(); // деталі видаленого — назад до списку
             }, false);
         });
@@ -166,7 +189,7 @@ protected:
 private:
     std::string path;
     std::unique_ptr<ui::Menu> menu;
-    int stateItem = -1; // «Скинути стан» (зникає після скидання)
+    bool ro = false;
 };
 
 } // namespace
@@ -239,9 +262,11 @@ void FileManagerApp::buildRoot() {
 // Властивості тому (Flash / SD): обсяг, зайнято, вільно; для SD — ще «USB drive» (SD як флешка для ПК)
 void FileManagerApp::openVolumeInfo(int i) {
     const std::vector<std::string> roots = fs::roots();
-    if (i < 0 || i >= int(roots.size()))
-        return;
-    const std::string path = roots[size_t(i)];
+    if (i >= 0 && i < int(roots.size()))
+        openVolume(roots[size_t(i)]);
+}
+
+void FileManagerApp::openVolume(const std::string& path) {
     const char* vol = fs::volumeOf(path);
     auto* app = new ui::MenuApp(path);
     for (const fs::Mount& m : fs::mounts())
@@ -256,11 +281,11 @@ void FileManagerApp::openVolumeInfo(int i) {
         app->add(LV_SYMBOL_WARNING, ui::tr(fs::mounted(path.c_str()) ? "No info" : "Not mounted"));
     }
     if (path == fs::SD && nilka::usbdrive::available())
-        app->add(LV_SYMBOL_USB, ui::tr("USB drive"), [] {
+        app->add(LV_SYMBOL_USB, ui::tr("USB drive"), ui::adminOnly([] {
             ui::AppManager::open(new UsbDriveApp());
-        });
+        }));
     if (path == fs::SD)
-        app->add(LV_SYMBOL_TRASH, ui::tr("Format"), [] {
+        app->add(LV_SYMBOL_TRASH, ui::tr("Format"), ui::adminOnly([] {
             ui::ask(ui::tr("Format SD card?"), ui::tr("All files will be erased"), [](bool yes) {
                 if (!yes)
                     return;
@@ -270,7 +295,7 @@ void FileManagerApp::openVolumeInfo(int i) {
                     ui::notify(ui::tr(ok ? "SD card formatted" : "Format failed"), 2500);
                 }, nullptr, 6 * 1024, 1, -1);
             }, false);
-        });
+        }));
     ui::AppManager::open(app);
 }
 
@@ -287,11 +312,14 @@ void FileManagerApp::buildDir() {
             openEntry(i, false);
         });
     }
+    if (ro)
+        return;
     menu->add(LV_SYMBOL_PLUS, ui::tr("New folder"), [this] {
         const std::string dir = path;
         ui::AppManager::open(new ui::TextInput(ui::tr("New folder"), "", false, [dir](const std::string& n) {
-            if (validName(n))
-                fs::mkdir(fs::join(dir, n));
+            AsFilesUser as;
+            if (validName(n) && !fs::mkdir(fs::join(dir, n)))
+                denied();
         }));
     });
 }
@@ -347,6 +375,10 @@ void FileManagerApp::openDetails(const std::string& p) {
     ui::AppManager::open(new DetailsApp(p));
 }
 
+void FileManagerApp::openReadOnly(const std::string& dir) {
+    ui::AppManager::open(new FileManagerApp(dir, true));
+}
+
 namespace {
 bool isZip(const std::string& p) {
     if (p.size() < 5)
@@ -379,6 +411,8 @@ bool FileManagerApp::openPath(const std::string& p) {
         }
     } else if (isLua(p))
         runLua(p);
+    else if (isZip(p) && !users::sessionAdmin()) // встановлення пакета — адміністратору
+        ui::requireAdmin([p] { PackagesApp::askInstall(p); });
     else if (isZip(p) && PackagesApp::askInstall(p))
         ; // пакет nilka — спитати й встановити
     else if (nilka::audio::isAudioPath(p))
@@ -398,8 +432,10 @@ void FileManagerApp::openEntry(int i, bool details) {
     if (i < 0 || i >= int(entries.size()))
         return;
     const std::string p = fs::join(path, entries[i].name);
-    if (details)
-        ui::AppManager::open(new DetailsApp(p));
+    if (details || (ro && !entries[i].dir && fs::isLink(p)))
+        ui::AppManager::open(new DetailsApp(p, ro));
+    else if (ro && entries[i].dir)
+        ui::AppManager::open(new FileManagerApp(p, true));
     else if (!openPath(p))
         ui::notify(ui::tr("Not found"));
 }

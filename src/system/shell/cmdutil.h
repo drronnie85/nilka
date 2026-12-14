@@ -93,9 +93,10 @@ public:
             s = sh.in;
             return true;
         }
-        f = nilka::fs::open(sh.resolve(name), "rb");
+        const std::string path = sh.resolve(name);
+        f = nilka::fs::open(path, "rb");
         if (!f)
-            sh.fail("%s: %s: can't open\n", sh.cmdName.c_str(), name.c_str());
+            sh.fail("%s: %s: %s\n", sh.cmdName.c_str(), name.c_str(), openError(path));
         return f != nullptr;
     }
     // Рядок без '\n' (і '\r'); false — кінець

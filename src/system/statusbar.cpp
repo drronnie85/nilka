@@ -11,6 +11,7 @@
 
 #include "screen.h"
 #include "ui.h"
+#include "users.h"
 
 namespace ui {
 namespace statusbar {
@@ -571,10 +572,10 @@ void tick(lv_timer_t* t) {
 
 void loadConfig() {
     for (int w = 0; w < WidgetCount; w++) {
-        const int m = nilka::prefs::getInt(NS, KEYS[w], int(DEFAULTS.modes[w]));
+        const int m = users::prefInt(NS, KEYS[w], int(DEFAULTS.modes[w]));
         cfg.modes[w] = Mode(m < 0 ? 0 : LV_MIN(m, modeCount(Widget(w)) - 1)); // зник режим — найближчий
     }
-    cfg.psram = nilka::prefs::getInt(NS, "psram", DEFAULTS.psram ? 1 : 0) != 0;
+    cfg.psram = users::prefInt(NS, "psram", DEFAULTS.psram ? 1 : 0) != 0;
 }
 
 } // namespace
@@ -732,12 +733,18 @@ Config config() {
     return cfg;
 }
 
+void reloadConfig() {
+    loadConfig();
+    if (root)
+        tick(nullptr);
+}
+
 void setConfig(const Config& c) {
     Lock l;
     cfg = c;
     for (int w = 0; w < WidgetCount; w++)
-        nilka::prefs::putInt(NS, KEYS[w], int(c.modes[w]));
-    nilka::prefs::putInt(NS, "psram", c.psram ? 1 : 0);
+        users::putPrefInt(NS, KEYS[w], int(c.modes[w]));
+    users::putPrefInt(NS, "psram", c.psram ? 1 : 0);
     if (root)
         tick(nullptr);
 }

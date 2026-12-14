@@ -134,7 +134,7 @@ NOINLINE Result setPassword(const char* name, const char* pass, const char* old)
     return r;
 }
 
-enum class Op { Add, Remove, AddToGroup, RemoveFromGroup };
+enum class Op { Add, Remove, AddToGroup, RemoveFromGroup, Enable, Disable };
 
 NOINLINE Result change(Op op, const char* a, const char* b) {
     Result r{false, {0}};
@@ -144,6 +144,8 @@ NOINLINE Result change(Op op, const char* a, const char* b) {
         case Op::Remove: r.ok = users::remove(a, &e); break;
         case Op::AddToGroup: r.ok = users::addToGroup(a, b, &e); break;
         case Op::RemoveFromGroup: r.ok = users::removeFromGroup(a, b, &e); break;
+        case Op::Enable: r.ok = users::setEnabled(a, true, &e); break;
+        case Op::Disable: r.ok = users::setEnabled(a, false, &e); break;
     }
     if (!r.ok)
         setErr(r, e);
@@ -206,6 +208,46 @@ int u_set_password(lua_State* L) {
     return n;
 }
 
+int u_enabled(lua_State* L) {
+    lua_pushboolean(L, users::enabled(luaL_checkstring(L, 1)));
+    return 1;
+}
+
+// users.session() -> хто в інтерфейсі | nil; users.auto_login() -> ім'я | "" (вибір при старті)
+int u_session(lua_State* L) {
+    {
+        const std::string s = users::session();
+        if (s.empty())
+            lua_pushnil(L);
+        else
+            lua_pushstring(L, s.c_str());
+    }
+    return 1;
+}
+
+int u_auto_login(lua_State* L) {
+    {
+        const std::string s = users::autoLogin();
+        lua_pushstring(L, s.c_str());
+    }
+    return 1;
+}
+
+// users.set_auto_login(name | "") — лише root; name — увімкнений користувач
+int u_set_auto_login(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    if (!users::isRoot())
+        return luaL_error(L, "permission denied");
+    if (name[0] && !users::enabled(name)) {
+        lua_pushnil(L);
+        lua_pushfstring(L, "%s: no such enabled user", name);
+        return 2;
+    }
+    users::setAutoLogin(name);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 template <Op op>
 int u_change(lua_State* L) {
     const char* a = luaL_checkstring(L, 1);
@@ -233,6 +275,12 @@ void openUsers(lua_State* L) {
         {"remove", u_change<Op::Remove>},
         {"add_to_group", u_change<Op::AddToGroup>},
         {"remove_from_group", u_change<Op::RemoveFromGroup>},
+        {"enabled", u_enabled},
+        {"enable", u_change<Op::Enable>},
+        {"disable", u_change<Op::Disable>},
+        {"session", u_session},
+        {"auto_login", u_auto_login},
+        {"set_auto_login", u_set_auto_login},
         {nullptr, nullptr},
     };
     luaL_newlib(L, fns);

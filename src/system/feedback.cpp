@@ -6,6 +6,7 @@
 #include <nilka.h>
 
 #include "ui.h"
+#include "users.h"
 
 namespace ui {
 namespace feedback {
@@ -22,14 +23,19 @@ std::atomic<bool> volDirty{false};
 void saveTimer(lv_timer_t*) {
     if (volDirty && nilka::os::millis() - volChangedAt > SAVE_DELAY_MS) {
         volDirty = false;
-        nilka::prefs::putInt(NS, "vol", nilka::audio::volume());
+        users::putPrefInt(NS, "vol", nilka::audio::volume());
     }
 }
 } // namespace
 
+void reload() {
+    volDirty = false;
+    nilka::audio::setVolume(users::prefInt(NS, "vol", 70));
+    vibroOn = users::prefInt(NS, "vibro", 1) != 0;
+}
+
 void begin() {
-    nilka::audio::setVolume(nilka::prefs::getInt(NS, "vol", 70));
-    vibroOn = nilka::prefs::getInt(NS, "vibro", 1) != 0;
+    reload();
     ui::Lock l;
     lv_timer_create(saveTimer, 300, nullptr);
 }
@@ -50,7 +56,7 @@ bool vibro() {
 
 void setVibro(bool on) {
     vibroOn = on;
-    nilka::prefs::putInt(NS, "vibro", on ? 1 : 0);
+    users::putPrefInt(NS, "vibro", on ? 1 : 0);
 }
 
 void onInput(const nilka::Event& e) {

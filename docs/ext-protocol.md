@@ -159,7 +159,7 @@ S3: RGB GPIO48 — лише стан.
 - Мітки часу: `digitalWrite(pin, v, at)` / `pwm(..., at)` — `at` у `ext::micros()` хоста; переводяться в годинник
   модуля за зсувом із найменшим RTT. Події (`pollEvent`) — теж у `micros()` хоста.
 - prefs `ext`: `enabled`, `mac`, `lmk`, `source` (Лілка), `ch`.
-- Оболонка — `ext` ([docs/shell.md](shell.md)), Settings -> Розширення.
+- Оболонка — `ext` ([docs/shell.md](shell.md)), Settings -> Пристрої -> Розширення.
 
 ## Перевірка з ПК
 

@@ -58,7 +58,7 @@ void ExtConfigApp::rebuild() {
 
     const ext::State st = ext::state();
     if (st == ext::State::Pairing) {
-        menu->add(LV_SYMBOL_REFRESH, ui::tr("Pairing: hold BOOT on the module"));
+        menu->add(LV_SYMBOL_REFRESH, ui::tr("Hold BOOT"));
         menu->add(LV_SYMBOL_CLOSE, ui::tr("Cancel"), [] {
             ext::stopPairing();
         });
@@ -77,11 +77,11 @@ void ExtConfigApp::rebuild() {
             menu->add(LV_SYMBOL_USB, (i.chip + "\t" + std::to_string(i.pins.size()) + " " + ui::tr("pins")).c_str());
         menu->add(nullptr, ext::pairedMac().c_str());
     }
-    menu->add(LV_SYMBOL_PLUS, ui::tr(ext::paired() ? "Pair another module" : "Pair module"), [] {
+    menu->add(LV_SYMBOL_PLUS, ui::tr(ext::paired() ? "Pair new" : "Pair"), [] {
         ext::startPairing();
     });
     if (ext::paired())
-        menu->add(LV_SYMBOL_TRASH, ui::tr("Forget module"), [] {
+        menu->add(LV_SYMBOL_TRASH, ui::tr("Forget"), [] {
             ui::ask(ui::tr("Forget module?"), ext::pairedMac(), [](bool yes) {
                 if (yes)
                     ext::forget();

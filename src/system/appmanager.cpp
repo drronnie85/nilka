@@ -4,6 +4,7 @@
 
 #include "statusbar.h"
 #include "ui.h"
+#include "system/users.h"
 #include "system/wallpaper.h"
 
 namespace ui {
@@ -266,6 +267,8 @@ void AppManager::setSettings(std::function<App*()> factory) {
 }
 
 void AppManager::openSettings() {
+    if (users::session().empty())
+        return; // екран входу — без налаштувань
     if (settingsApp) {
         // Уже в стеку — закрити все над ними (проміжні мовчки, верхній — з анімацією)
         for (size_t i = 0; i < stack.size(); i++)

@@ -119,7 +119,7 @@ bin/lang/lc.uk.lua         -- кілька скриптів в одній пап
 стартує при ввімкненні (якщо `enabled`) і перезапускається за політикою. `print` і помилки — у системний лог
 з префіксом `[ім'я]` (`service NAME log`, `dmesg`). Сервіс може відкрити полотно, як звичайний скрипт.
 
-Додати: `service add /flash/lua/heartbeat.lua` в оболонці, Settings -> Сервіси -> Додати, або `service.add(path)`.
+Додати: `service add /flash/lua/heartbeat.lua` в оболонці, Settings -> Застосунки -> Сервіси -> Додати, або `service.add(path)`.
 Опис — файл `/etc/services.d/NAME` (можна писати руками, потім `service reload`):
 ```
 exec=/flash/lua/heartbeat.lua
@@ -148,12 +148,12 @@ function service.on_stop() print("бувай") end
 | `service.interval` | секунди між `nilka.update` (як у Keira) |
 | `service.stopping() -> bool` | сервіс просять зупинитись |
 | `service.on_stop` | функція, що викликається при м'якій зупинці |
-| `service.set_status(text)` | рядок стану (видно в `service`, Settings -> Сервіси) |
+| `service.set_status(text)` | рядок стану (видно в `service`, Settings -> Застосунки -> Сервіси) |
 | `service.list() -> {name...}` | працюючі Lua-сервіси (як у Keira) |
 | `service.all() -> {{...}}` | усі сервіси: `name desc status state builtin enabled running can_stop` (+ Lua: `script args restart restarts uptime pid since` — `since` — секунд від зміни стану) |
 | `service.info(name) -> {...} \| nil` | один сервіс |
 | `service.start/stop/restart(name)` | `true` або `nil, помилка`; працює і з вбудованими (`wifi`, `telnet`, `ftp`, `web`, `cron`) |
-| `service.enable/disable(name)` | Lua — автозапуск + запустити/зупинити; вбудовані — увімк./вимк. |
+| `service.enable/disable(name [, now])` | як systemctl: Lua — лише автозапуск, `now` — ще й запустити/зупинити; вбудовані — увімк./вимк. |
 | `service.add(script [, name [, opts]]) -> name` | новий сервіс (за замовчуванням увімкнений і запущений); `opts`: `args` (рядок або список), `enabled`, `start`, `restart`, `desc`, `user` |
 | `service.remove(name)` | зупинити й видалити опис |
 | `service.set_restart(name, policy)` | `no` / `on-failure` / `always` |
@@ -165,8 +165,8 @@ function service.on_stop() print("бувай") end
 ## pkg — пакети
 
 Пакет — zip-архів: `install.lua` + файли застосунку. Встановлення — з репозиторію `pkg install NAME`, з файлу
-`pkg install FILE.zip`, Settings -> Пакети -> Встановити з файлу, тап на `.zip` у Files, або `pkg.install(path)`.
-Settings -> Пакети — те саме, що команда `pkg`: встановлені (зі стрілкою, якщо в репозиторії новіша; сторінка пакета —
+`pkg install FILE.zip`, Settings -> Застосунки -> Пакети -> Встановити з файлу, тап на `.zip` у Files, або `pkg.install(path)`.
+Settings -> Застосунки -> Пакети — те саме, що команда `pkg`: встановлені (зі стрілкою, якщо в репозиторії новіша; сторінка пакета —
 відкрити, налаштування, «Оновити до», залежності, «Потрібен для», видалити з попередженням), «Доступні» (пакети
 репозиторіїв; ⚠ — бракує заліза, встановлення лише після підтвердження), «Оновити все», «Оновити списки».
 Застосунок ставиться в `/usr/apps/NAME`, команди з `bin/` архіву — у `/usr/bin` (це `PATH`), бібліотеки з `lib/` —
@@ -213,7 +213,7 @@ return {
     name = "hello", version = "1.0",                 -- обов'язкові; name: a-z 0-9 - _ .
     title = { en = "Hello", uk = "Привіт" },          -- рядок або за мовами; так само desc
     desc = "Example package", author = "nilka",
-    main = "hello.lua",                              -- головний скрипт (Settings -> Пакети -> Відкрити)
+    main = "hello.lua",                              -- головний скрипт (Settings -> Застосунки -> Пакети -> Відкрити)
     depends = { "other>=1.2" },                      -- >= > = <= <; немає — відмова (pkg install --nodeps)
     requires = { "screen", "uart|ext" },             -- залізо (sys.has); немає — відмова (pkg install -f)
     -- Без install() — типова дія: app/ -> app_dir, desktop -> ярлики, services -> сервіси:
@@ -238,7 +238,7 @@ return {
 | `pkg.copy(src [, dst])` | файл або папку з архіву (`"app"`, `"extra/x.lua"`; `"."` — увесь архів) |
 | `pkg.write(dst, text)` | записати файл |
 | `pkg.mkdir(dst)` | створити папку |
-| `pkg.desktop(target [, args])` | ярлик на робочому столі (з аргументами запуску) |
+| `pkg.desktop(target [, args])` | ярлик на спільному робочому столі `/home/public/desktop` — бачать усі (з аргументами запуску) |
 | `pkg.service(name, script [, opts])` | сервіс (як `service.add`; той самий name — перезаписується) |
 | `pkg.read(name)`, `pkg.exists(name)`, `pkg.files()` | читати архів |
 | `pkg.log(...)` | повідомлення (у консоль / лог) |
@@ -353,6 +353,8 @@ Lua API менеджера:
 | `users.groups() -> {{name, gid, members}, ...}`, `users.groups_of(name)` | групи |
 | `users.can_sudo(name)`, `users.has_password(name)` | у групі sudo (або root) / пароль заданий |
 | `users.set_password(name, new [, old]) -> true \| nil, err` | root — будь-кому; сам собі — зі старим паролем |
+| `users.enabled(name)`, `users.enable/disable(name) -> true \| nil, err` | може входити / увімкнути, вимкнути (root; не останнього і не того, хто на екрані) |
+| `users.session() -> name \| nil`, `users.auto_login()`, `users.set_auto_login(name \| "")` | хто на екрані / автовхід ("" — вибір при старті; зміна — root) |
 | `users.add(name)`, `users.remove(name)` | (root) новий — без пароля, вхід заблоковано до `set_password` |
 | `users.add_to_group(user, group)`, `users.remove_from_group(user, group)` | (root) |
 
@@ -399,8 +401,11 @@ Lua API менеджера:
   пароль запам'ятовується після успішного підключення;
 - `wifi.disconnect()` (без автопідключення, доки не попросять), `wifi.forget(ssid)`;
 - `wifi.hostname()`, `wifi.set_hostname(name)` (`""` — за замовчуванням `nilka-xxyyzz`);
+- `wifi.txpower() -> дБм | nil` (типова), `wifi.set_txpower(дБм | nil)` — 2..19.5, nil/0 — типова (лише root);
 - `wifi.info() -> {ip, netmask, gateway, dns, bssid, channel} | nil` — не підключено — nil.
 - `sys.ntp_sync([server = "pool.ntp.org" [, timeout_s = 5]]) -> зсув у секундах | nil, err` — синхронізувати годинник зараз.
+- `sys.timezone() -> TZ, назва | nil`, `sys.timezones() -> {{name, tz}, ...}`, `sys.set_timezone(назва | POSIX TZ) -> TZ | nil, err`
+  (лише root; назва — без регістру, напр. "kyiv").
 - `sys.has("screen" | "uart|ext") -> bool` — чи є залізо (`|` — будь-що з переліченого); `sys.capabilities() -> {...}` —
   що є: `screen round touch encoder keys audio buzzer vibro btaudio wifi sd psram uart` (= `serial`) `ext`.
 
@@ -528,7 +533,7 @@ UTF-8, `tu.col(s, i)` — видима ширина до байта `i` (таб�
 ## ext — піни розширення
 
 GPIO, ШІМ, АЦП, I2C, UART — однаково, звідки б не були піни: модуль extbridge по ESP-NOW (Knob) чи роз'єм
-розширення Лілки ([протокол](ext-protocol.md), Settings -> Розширення). Номер піна — GPIO пристрою (`ext.info().pins`).
+розширення Лілки ([протокол](ext-protocol.md), Settings -> Пристрої -> Розширення). Номер піна — GPIO пристрою (`ext.info().pins`).
 
 | Функція | Опис |
 |---|---|

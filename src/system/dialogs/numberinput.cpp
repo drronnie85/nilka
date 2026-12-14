@@ -113,7 +113,7 @@ protected:
             update();
             return true;
         }
-        if (e.action == nilka::Action::Activate && e.type != EventType::Gesture) { // A (тап — через LVGL)
+        if (e.action == nilka::Action::Activate) { // A або тап (LVGL-клік по екрану не доходить, якщо тапнули по підкладці)
             answer();
             return true;
         }
@@ -139,8 +139,15 @@ private:
     }
 
     void onDestroy() override {
-        if (!answered && spec.onChange)
-            spec.onChange(clamp(spec.value)); // скасовано — повернути як було
+        // Перегляд наживо (яскравість): Back лишає вибране — як повзунок в Android (зберегти через колбек)
+        if (!answered && spec.onChange) {
+            NumberCallback f = cb;
+            const double v = value;
+            post([f, v] {
+                if (f)
+                    f(v);
+            });
+        }
     }
 
     void answer() {

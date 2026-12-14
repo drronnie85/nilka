@@ -78,7 +78,7 @@ bool need(Shell& sh, const Args& a, size_t n) {
 FILE* openOrComplain(Shell& sh, const std::string& path, const char* mode) {
     FILE* f = fs::open(path, mode);
     if (!f)
-        sh.fail("%s: can't open\n", path.c_str());
+        sh.fail("%s: %s\n", path.c_str(), openError(path, mode));
     return f;
 }
 
@@ -915,6 +915,15 @@ void cmdHelp(Shell& sh, const Args&) {
 }
 
 } // namespace
+
+const char* openError(const std::string& path, const char* mode) {
+    if (!nilka::fs::writable(path, mode))
+        return "permission denied";
+    nilka::fs::Entry e;
+    if (!nilka::fs::stat(path, e))
+        return "no such file";
+    return e.dir ? "is a directory" : "can't open";
+}
 
 bool needRoot(Shell& sh) {
     if (users::isRoot())

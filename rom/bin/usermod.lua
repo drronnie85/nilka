@@ -1,10 +1,10 @@
 -- @name    usermod
--- @desc    Add a user to groups or remove from them (root)
+-- @desc    Groups of a user, lock/unlock (root)
 -- @author  nilka
 -- @version 1.0
 
--- Команда оболонки (вбудована /rom/bin): usermod -aG GROUP[,GROUP] USER | usermod -rG GROUP[,GROUP] USER
-local USAGE = "usage: usermod -aG GROUP[,GROUP...] USER  |  usermod -rG GROUP[,GROUP...] USER\n"
+-- Команда оболонки (вбудована /rom/bin): usermod -aG|-rG GROUP[,GROUP] USER; -L USER — вимкнути (вхід заборонено), -U — увімкнути
+local USAGE = "usage: usermod -aG GROUP[,GROUP...] USER  |  usermod -rG GROUP[,GROUP...] USER\n       usermod -L USER (lock: no login)  |  usermod -U USER (unlock)\n"
 local mode, groups, name
 local i = 1
 while i <= #arg do
@@ -22,6 +22,8 @@ while i <= #arg do
     elseif a == "-G" then
         groups = arg[i + 1]
         i = i + 1
+    elseif a == "-L" or a == "-U" then
+        mode = a
     elseif a == "-h" or a == "--help" then
         io.write(USAGE)
         return
@@ -29,6 +31,14 @@ while i <= #arg do
         name = a
     end
     i = i + 1
+end
+if (mode == "-L" or mode == "-U") and name then
+    local ok, err = (mode == "-L" and users.disable or users.enable)(name)
+    if not ok then
+        io.stderr:write("usermod: " .. err .. "\n")
+        os.exit(1)
+    end
+    return
 end
 if not mode or not groups or not name then
     io.stderr:write(USAGE)

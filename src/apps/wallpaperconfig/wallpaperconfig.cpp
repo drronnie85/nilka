@@ -36,7 +36,7 @@ void WallpaperConfigApp::rebuild() {
     // Колір: тло в режимі «колір», а для картинки — поля навколо (по центру / вписати)
     if (m == wp::Mode::Color || m == wp::Mode::Image) {
         char b[48];
-        snprintf(b, sizeof(b), "%s\t#%06X", ui::tr(m == wp::Mode::Color ? "Color" : "Background"), unsigned(wp::color()));
+        snprintf(b, sizeof(b), "%s\t#%06X", ui::tr(m == wp::Mode::Color ? "Color" : "Fill"), unsigned(wp::color()));
         menu->add(LV_SYMBOL_TINT, b, [this] {
             ui::pickColor(ui::tr("Color"), wp::color(), [this](uint32_t c) {
                 wp::setColor(c);

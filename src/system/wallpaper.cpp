@@ -171,7 +171,7 @@ bool luaFrame(const std::shared_ptr<LuaJob>& j, void* frame, const int32_t* area
 
 void luaTask(void* arg) {
     std::unique_ptr<LuaStart> st(static_cast<LuaStart*>(arg));
-    users::become(users::DEFAULT_USER); // скрипт шпалер — звичайний користувач
+    users::become(users::session().empty() ? users::DEFAULT_USER : users::session()); // скрипт шпалер — від імені того, хто в інтерфейсі
     LogOutput out;
     luart::Context ctx;
     ctx.out = &out;
@@ -355,44 +355,44 @@ void applyLayer() {
 const char* const IMAGE_EXTS[] = {"bmp", "png", "jpg", "jpeg", "gif", nullptr};
 
 Mode mode() {
-    return Mode(prefs::getInt(NS, "mode", int(Mode::None)));
+    return Mode(users::prefInt(NS, "mode", int(Mode::None)));
 }
 
 Fit fit() {
-    return Fit(prefs::getInt(NS, "fit", int(Fit::Fill)));
+    return Fit(users::prefInt(NS, "fit", int(Fit::Fill)));
 }
 
 uint32_t color() {
-    return uint32_t(prefs::getInt(NS, "color", 0x203040));
+    return uint32_t(users::prefInt(NS, "color", 0x203040));
 }
 
 std::string imagePath() {
-    return prefs::getString(NS, "image", "");
+    return users::prefString(NS, "image", "");
 }
 
 std::string scriptPath() {
-    return prefs::getString(NS, "script", "");
+    return users::prefString(NS, "script", "");
 }
 
 void setMode(Mode m) {
-    prefs::putInt(NS, "mode", int(m));
+    users::putPrefInt(NS, "mode", int(m));
 }
 
 void setFit(Fit f) {
-    prefs::putInt(NS, "fit", int(f));
+    users::putPrefInt(NS, "fit", int(f));
 }
 
 void setColor(uint32_t rgb) {
-    prefs::putInt(NS, "color", int(rgb & 0xFFFFFF));
+    users::putPrefInt(NS, "color", int(rgb & 0xFFFFFF));
 }
 
 void setImage(const std::string& p) {
-    prefs::putString(NS, "image", p);
+    users::putPrefString(NS, "image", p);
     setMode(Mode::Image);
 }
 
 void setScript(const std::string& p) {
-    prefs::putString(NS, "script", p);
+    users::putPrefString(NS, "script", p);
     setMode(Mode::Lua);
 }
 

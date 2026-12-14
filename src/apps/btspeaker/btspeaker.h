@@ -1,5 +1,5 @@
 #pragma once
-// Settings -> Sound -> Bluetooth speaker: стан, пошук колонок, підключення (тап по знайденій), відключення, «забути».
+// Settings -> Devices -> Bluetooth: стан, пошук колонок, підключення (тап по знайденій), відключення, «забути».
 // Список оновлюється за nilka::btaudio::revision().
 #include <memory>
 #include <vector>

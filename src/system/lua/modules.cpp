@@ -461,7 +461,7 @@ int svc_stopping(lua_State* L) {
     return 1;
 }
 
-// service.set_status(text) — рядок стану в `service` / Settings -> Services
+// service.set_status(text) — рядок стану в `service` / Settings -> Apps -> Services
 int svc_set_status(lua_State* L) {
     const char* s = luaL_optstring(L, 1, "");
     Context* c = context(L);
@@ -558,11 +558,34 @@ int svcAction(lua_State* L) {
     return svcResult(L, ok, b);
 }
 
-bool svcEnable(const std::string& n, std::string* e) {
-    return svc::setEnabled(n, true, e);
+// service.enable/disable(name [, now]) — як systemctl: Lua-сервіс — лише автозапуск, now — ще й запустити/зупинити;
+// вбудований (wifi, telnet...) — увімк./вимк. одразу (окремого автозапуску в них немає)
+int svcBoot(lua_State* L, bool on) {
+    const char* name = luaL_checkstring(L, 1);
+    const bool now = lua_toboolean(L, 2);
+    bool ok;
+    char b[160] = "";
+    {
+        std::string err;
+        svc::Info* i = new svc::Info();
+        const bool builtin = svc::get(name, *i) && i->builtin;
+        delete i;
+        if (builtin)
+            ok = svc::setEnabled(name, on, &err);
+        else {
+            ok = svc::setBoot(name, on, &err);
+            if (ok && now)
+                ok = on ? svc::start(name, &err) : svc::stop(name, &err);
+        }
+        snprintf(b, sizeof(b), "%s", err.c_str());
+    }
+    return svcResult(L, ok, b);
 }
-bool svcDisable(const std::string& n, std::string* e) {
-    return svc::setEnabled(n, false, e);
+int svc_enable(lua_State* L) {
+    return svcBoot(L, true);
+}
+int svc_disable(lua_State* L) {
+    return svcBoot(L, false);
 }
 bool svcStart(const std::string& n, std::string* e) {
     return svc::start(n, e);
@@ -760,6 +783,66 @@ int sys_ntp_sync(lua_State* L) {
     return 1;
 }
 
+// sys.timezone() -> TZ, назва | nil (свій TZ)
+int sys_timezone(lua_State* L) {
+    {
+        const std::string tz = nilka::timesync::timezone();
+        lua_pushstring(L, tz.c_str());
+        const char* n = nilka::timesync::zoneName(tz);
+        if (n)
+            lua_pushstring(L, n);
+        else
+            lua_pushnil(L);
+    }
+    return 2;
+}
+
+// sys.set_timezone(назва | POSIX TZ) -> TZ | nil, помилка. Назва — з sys.timezones() (без регістру)
+int sys_set_timezone(lua_State* L) {
+    const char* arg = luaL_checkstring(L, 1);
+    char tz[96] = "";
+    {
+        size_t n;
+        const nilka::timesync::Zone* z = nilka::timesync::zones(n);
+        for (size_t i = 0; i < n && !tz[0]; i++)
+            if ([&] { // без регістру (strcasecmp немає в MSVC)
+                    const char *a = arg, *b = z[i].name;
+                    while (*a && tolower(uint8_t(*a)) == tolower(uint8_t(*b)))
+                        a++, b++;
+                    return *a == 0 && *b == 0;
+                }())
+                snprintf(tz, sizeof(tz), "%s", z[i].tz);
+        // POSIX TZ: ім'я з 3+ літер або <...>, далі зсув (цифра чи знак): "EET-2EEST,...", "<+03>-3", "UTC0"
+        if (!tz[0] && strlen(arg) < sizeof(tz) && strpbrk(arg, "0123456789") && !strchr(arg, ' '))
+            snprintf(tz, sizeof(tz), "%s", arg);
+        if (tz[0])
+            nilka::timesync::setTimezone(tz);
+    }
+    if (!tz[0]) {
+        lua_pushnil(L);
+        lua_pushfstring(L, "unknown time zone: %s", arg);
+        return 2;
+    }
+    lua_pushstring(L, tz);
+    return 1;
+}
+
+// sys.timezones() -> {{name = "Kyiv", tz = "EET-2EEST,..."}, ...}
+int sys_timezones(lua_State* L) {
+    size_t n;
+    const nilka::timesync::Zone* z = nilka::timesync::zones(n);
+    lua_createtable(L, int(n), 0);
+    for (size_t i = 0; i < n; i++) {
+        lua_createtable(L, 0, 2);
+        lua_pushstring(L, z[i].name);
+        lua_setfield(L, -2, "name");
+        lua_pushstring(L, z[i].tz);
+        lua_setfield(L, -2, "tz");
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+    return 1;
+}
+
 int wifi_ssid(lua_State* L) {
     {
         const std::string s = wifi::ssid();
@@ -875,6 +958,24 @@ int wifi_set_hostname(lua_State* L) {
         const std::string h = luaL_checkstring(L, 1);
         network::setHostname(h);
     }
+    return 0;
+}
+
+// wifi.txpower() -> дБм | nil (типова ядра); wifi.set_txpower(дБм | nil) — 2..19.5, крок 0.25; nil/0 — типова
+int wifi_txpower(lua_State* L) {
+    const int q = network::txPower();
+    if (q > 0)
+        lua_pushnumber(L, q / 4.0);
+    else
+        lua_pushnil(L);
+    return 1;
+}
+
+int wifi_set_txpower(lua_State* L) {
+    const lua_Number dbm = luaL_optnumber(L, 1, 0);
+    if (dbm != 0 && (dbm < 2 || dbm > 19.5))
+        return luaL_error(L, "txpower: 2..19.5 dBm (0 or nil — default)");
+    network::setTxPower(int(dbm * 4 + 0.5));
     return 0;
 }
 
@@ -1333,8 +1434,8 @@ void openService(lua_State* L) {
         {"start", svcAction<svcStart>},
         {"stop", svcAction<svcStop>},
         {"restart", svcAction<svcRestart>},
-        {"enable", svcAction<svcEnable>},
-        {"disable", svcAction<svcDisable>},
+        {"enable", svc_enable},
+        {"disable", svc_disable},
         {"add", svc_add},
         {"remove", svcAction<svcRemove>},
         {"set_restart", svc_set_restart},
@@ -1451,6 +1552,9 @@ void openModules(lua_State* L) {
         {"audio", sys_audio},
         {"syslog", sys_syslog},
         {"ntp_sync", sys_ntp_sync},
+        {"timezone", sys_timezone},
+        {"set_timezone", sys_set_timezone},
+        {"timezones", sys_timezones},
         {"has", sys_has},
         {"capabilities", sys_capabilities},
         {nullptr, nullptr},
@@ -1487,6 +1591,8 @@ void openModules(lua_State* L) {
         {"forget", wifi_forget},
         {"hostname", wifi_hostname},
         {"set_hostname", wifi_set_hostname},
+        {"txpower", wifi_txpower},
+        {"set_txpower", wifi_set_txpower},
         {"mac", wifi_mac},
         {"info", wifi_info},
         {nullptr, nullptr},
