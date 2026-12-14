@@ -2,8 +2,9 @@
 -- @desc    Volume, vibration, sound test
 -- @author  nilka
 -- @icon    volume
--- @gui
 -- Системний застосунок (Settings -> Sound). Гучність і вібро — особисті (feedback.*), тест — audio / buzzer.
+
+nilka.need_gui() -- графічний: з оболонки — помилка
 
 local m = ui.Menu(_("Sound"))
 local vol_i, vib_i

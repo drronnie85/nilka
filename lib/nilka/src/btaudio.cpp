@@ -255,7 +255,7 @@ uint32_t revision() {
 }
 
 void connect(const std::string& addr, const std::string& name) {
-    if (!alive)
+    if (!alive || !os::requireRoot("btaudio connect"))
         return;
     {
         Guard g;
@@ -271,17 +271,17 @@ void connect(const std::string& addr, const std::string& name) {
 }
 
 void connectLast() {
-    if (alive)
+    if (alive && os::requireRoot("btaudio connect"))
         command("connect");
 }
 
 void disconnect() {
-    if (alive)
+    if (alive && os::requireRoot("btaudio disconnect"))
         command("disconnect");
 }
 
 void forget() {
-    if (alive)
+    if (alive && os::requireRoot("btaudio forget"))
         command("forget");
 }
 

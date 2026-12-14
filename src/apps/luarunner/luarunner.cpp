@@ -62,6 +62,7 @@ struct LuaRun {
         Out out(r.get());
         luart::Context ctx;
         ctx.out = &out;
+        ctx.gui = true;
         ctx.cwd = nilka::fs::parent(r->path);
         LuaRun* raw = r.get();
         ctx.aborted = [raw] {

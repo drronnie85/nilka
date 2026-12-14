@@ -447,6 +447,7 @@ void protectSystem(lua_State* L) {
     rootOnly(L, "prefs", {"set", "remove", "clear"});
     rootOnly(L, "service", {"start", "stop", "restart", "enable", "disable", "add", "remove", "set_restart", "reload"});
     rootOnly(L, "ext", {"set_enabled", "set_source", "pair", "pair_stop", "forget"});
+    rootOnly(L, "btaudio", {"connect", "connect_last", "disconnect", "forget"});
     rootOnly(L, "pkg", {"install", "remove"});
     rootOnly(L, "users", {"add", "remove", "add_to_group", "remove_from_group", "enable", "disable", "set_auto_login"});
 }
@@ -516,7 +517,15 @@ char PRELUDE_KEY; // реєстр: таблиця службових функц�
 // Службова частина на Lua: таблиця nilka (цикл init/update/draw) і збережуваний state.
 // Повертає {load_state, save_state, loop} для runFile.
 const char PRELUDE[] = R"lua(
-nilka = {fps = 30, fullscreen = false, lang = "en"}
+nilka = {fps = 30, fullscreen = false, lang = "en", gui = false}
+-- Графічний застосунок, запущений не з екрана (оболонка, telnet, cron, сервіс): помилка й вихід з кодом 1.
+-- Застосунок, що вміє обидва режими, замість цього дивиться nilka.gui сам.
+function nilka.need_gui()
+  if nilka.gui then return end
+  local name = (arg and arg[0] or "script"):match("([^/]+)$") or "script"
+  io.stderr:write(name .. ": graphical app, start it from the screen\n")
+  os.exit(1)
+end
 -- Як у Keira: service.name (ім'я скрипта), service.interval (с між update; замість nilka.fps), service.list().
 -- Сервіси nilka (svc): service.stopping(), service.on_stop, service.set_status(), керування — modules.cpp
 service = {name = ""}
@@ -736,6 +745,11 @@ lua_State* open(Context* ctx) {
         return nullptr;
     }
     lua_rawsetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
+    if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
+        lua_pushboolean(L, ctx->gui);
+        lua_setfield(L, -2, "gui");
+    }
+    lua_pop(L, 1);
     openService(L); // modules.cpp: service.list/stopping/set_status/start/stop/...
     openKeira(L); // після прелюдії: lilka = nilka
     protectSystem(L);

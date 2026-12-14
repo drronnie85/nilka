@@ -1445,6 +1445,21 @@ int menu_select(lua_State* L) {
     return 0;
 }
 
+// h:selected() -> i | nil (закрито / «назад»)
+int menu_selected(lua_State* L) {
+    auto& m = lmenu(L);
+    int i = -1;
+    {
+        ui::Lock lock;
+        if (m->app)
+            i = m->app->selected();
+    }
+    if (i < 0)
+        return 0;
+    lua_pushinteger(L, i + 1);
+    return 1;
+}
+
 // h:open() — показати (події, що лишились з минулого разу, відкидаються)
 int menu_open(lua_State* L) {
     auto& m = lmenu(L);
@@ -1554,6 +1569,7 @@ void openMenuMeta(lua_State* L) {
         {"remove", menu_remove},
         {"clear", menu_clear},
         {"select", menu_select},
+        {"selected", menu_selected},
         {"open", menu_open},
         {"close", menu_close},
         {"is_open", menu_is_open},
@@ -1734,6 +1750,7 @@ function Menu:count() return #self.items end
 function Menu:remove(i) self.h:remove(i); table.remove(self.items, i) end
 function Menu:clear() self.h:clear(); self.items = {} end
 function Menu:select(i) self.h:select(i) end
+function Menu:selected() return self.h:selected() end
 function Menu:close() self.h:close() end
 function Menu:is_open() return self.h:is_open() end
 function Menu:show()

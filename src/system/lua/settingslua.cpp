@@ -5,12 +5,111 @@
 //   feedback.volume() / set_volume(0..100), feedback.vibro() / set_vibro(bool)
 //   wallpaper.get() -> {mode, fit, color, image, script}; wallpaper.set{...} — змінені поля й перемалювати;
 //   wallpaper.modes / fits / image_exts — списки значень
+// І BT-колонка (є й без екрана): btaudio.available(), status(), devices(), scan(), connect(addr [, name]),
+//   connect_last(), disconnect(), forget() (останні чотири — root)
 #include "runtime.h"
 
 #include <lua.hpp>
 #include <nilka.h>
 
 #include <string.h>
+
+#include <string>
+#include <vector>
+
+namespace luart {
+namespace {
+namespace bt = nilka::btaudio;
+
+int bt_available(lua_State* L) {
+    lua_pushboolean(L, bt::available());
+    return 1;
+}
+
+int bt_status(lua_State* L) {
+    static const char* const STATES[] = {"idle", "connecting", "connected", "streaming"};
+    const bt::State st = bt::state();
+    char peer[24], name[72];
+    {
+        const std::string p = bt::peer(), n = bt::peerName();
+        snprintf(peer, sizeof(peer), "%s", p.c_str());
+        snprintf(name, sizeof(name), "%s", n.c_str());
+    }
+    lua_createtable(L, 0, 6);
+    lua_pushstring(L, STATES[int(st)]);
+    lua_setfield(L, -2, "state");
+    lua_pushstring(L, bt::stateName(st)); // для показу: "Playing", "Not connected"...
+    lua_setfield(L, -2, "state_name");
+    lua_pushstring(L, peer);
+    lua_setfield(L, -2, "peer");
+    lua_pushstring(L, name);
+    lua_setfield(L, -2, "peer_name");
+    lua_pushboolean(L, bt::scanning());
+    lua_setfield(L, -2, "scanning");
+    lua_pushinteger(L, bt::revision());
+    lua_setfield(L, -2, "revision");
+    return 1;
+}
+
+void pushDevices(lua_State* L, const std::vector<bt::Device>& ds) {
+    lua_createtable(L, int(ds.size()), 0);
+    for (size_t i = 0; i < ds.size(); i++) {
+        lua_createtable(L, 0, 3);
+        lua_pushstring(L, ds[i].addr.c_str());
+        lua_setfield(L, -2, "addr");
+        lua_pushstring(L, ds[i].name == "?" ? "" : ds[i].name.c_str());
+        lua_setfield(L, -2, "name");
+        lua_pushinteger(L, ds[i].rssi);
+        lua_setfield(L, -2, "rssi");
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+}
+
+int bt_devices(lua_State* L) {
+    auto* ds = new std::vector<bt::Device>(bt::devices()); // сирий вказівник: помилка Lua (longjmp) — лише витік
+    pushDevices(L, *ds);
+    delete ds;
+    return 1;
+}
+
+int bt_scan(lua_State*) {
+    bt::scan();
+    return 0;
+}
+
+int bt_connect(lua_State* L) {
+    const char* addr = luaL_checkstring(L, 1);
+    const char* name = luaL_optstring(L, 2, "");
+    bt::connect(addr, name);
+    return 0;
+}
+
+int bt_connect_last(lua_State*) {
+    bt::connectLast();
+    return 0;
+}
+
+int bt_disconnect(lua_State*) {
+    bt::disconnect();
+    return 0;
+}
+
+int bt_forget(lua_State*) {
+    bt::forget();
+    return 0;
+}
+
+void openBtaudio(lua_State* L) {
+    static const luaL_Reg fns[] = {
+        {"available", bt_available}, {"status", bt_status},           {"devices", bt_devices},
+        {"scan", bt_scan},           {"connect", bt_connect},         {"connect_last", bt_connect_last},
+        {"disconnect", bt_disconnect}, {"forget", bt_forget},         {nullptr, nullptr},
+    };
+    luaL_newlib(L, fns);
+    lua_setglobal(L, "btaudio");
+}
+} // namespace
+} // namespace luart
 
 #if NILKA_HAS_DISPLAY
 #include "system/feedback.h"
@@ -192,6 +291,7 @@ void pushList(lua_State* L, const char* const* names) {
 } // namespace
 
 void openSettings(lua_State* L) {
+    openBtaudio(L);
     if (lua_getglobal(L, "statusbar") == LUA_TTABLE) {
         lua_pushcfunction(L, sb_widgets);
         lua_setfield(L, -2, "widgets");
@@ -221,7 +321,9 @@ void openSettings(lua_State* L) {
 #else
 
 namespace luart {
-void openSettings(lua_State*) {}
+void openSettings(lua_State* L) {
+    openBtaudio(L);
+}
 } // namespace luart
 
 #endif

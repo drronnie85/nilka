@@ -2,8 +2,9 @@
 -- @desc    Telnet, FTP and web server (OTA): on/off and address
 -- @author  nilka
 -- @icon    upload
--- @gui
 -- Системний застосунок (Settings -> Network -> Servers). Вмикання — сервіси ОС (service.start/stop, потрібен root).
+
+nilka.need_gui() -- графічний: з оболонки — помилка
 
 local SERVERS = {
   {id = "telnet", title = "Telnet", icon = "keyboard"},

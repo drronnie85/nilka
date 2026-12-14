@@ -2,8 +2,9 @@
 -- @desc    Color, picture or animated script under all screens
 -- @author  nilka
 -- @icon    image
--- @gui
 -- Системний застосунок (Settings -> Display -> Wallpaper). Пункти залежать від типу: нема -> колір -> картинка -> скрипт.
+
+nilka.need_gui() -- графічний: з оболонки — помилка
 
 local function index(list, v)
   for i, x in ipairs(list) do

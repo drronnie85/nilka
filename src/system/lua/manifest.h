@@ -43,10 +43,9 @@ struct Manifest {
     std::string icon; // шлях картинки (абсолютний) або назва символу; "" — немає
     std::vector<ConfigField> config;
     std::vector<std::string> needs; // @requires
-    bool gui = false; // @gui — лише з екрана (оболонка відмовляє запускати)
     bool empty() const {
         return name.empty() && desc.empty() && author.empty() && version.empty() && icon.empty() && config.empty() &&
-               needs.empty() && !gui;
+               needs.empty();
     }
     bool runnable() const; // усе з @requires є на пристрої
     const ConfigField* field(const std::string& key) const;

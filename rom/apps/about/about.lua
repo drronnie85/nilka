@@ -2,8 +2,9 @@
 -- @desc    Program and board information
 -- @author  nilka
 -- @icon    list
--- @gui
 -- Системний застосунок (Settings -> About). Приклад ui.Menu: сторінки відкриваються з пунктів.
+
+nilka.need_gui() -- графічний: з оболонки — помилка
 
 local i = sys.info()
 

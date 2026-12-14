@@ -33,6 +33,7 @@ struct Context {
     // stdin з конвеєра / < як є (дані й позиція; readByte читає з тієї самої позиції): io.read("a") віддає байти без змін
     std::shared_ptr<std::pair<std::string, size_t>> pipeIn;
     bool outTty = false; // stdout — термінал (не конвеєр і не файл): term.isatty(1)
+    bool gui = false; // запущено з екрана (консоль, робочий стіл, Files, Settings, шпалери): Lua nilka.gui
     uint32_t lastYield = 0;
     std::atomic<bool> hookOff{false}; // не взводити хук (збереження state наприкінці)
     // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted

@@ -175,6 +175,7 @@ void luaTask(void* arg) {
     LogOutput out;
     luart::Context ctx;
     ctx.out = &out;
+    ctx.gui = true;
     ctx.cwd = nilka::fs::parent(st->path);
     std::shared_ptr<LuaJob> job = st->job;
     ctx.wallpaper = [job](void* frame, const int32_t* area) {

@@ -199,7 +199,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   і відхиляє вхідні від колонки до наступного connect. UART до мосту: TX 4 КБ, RX 1 КБ.
   Поки Streaming — мікшер audio шле на колонку (I2S вимкнено, темп — кредити), тишу не шле. Без btbridge `available()` false.
   sim: вигаданий міст (`sim/sim_btaudio.cpp`), PCM грає на колонки ПК. UI: Settings -> Devices -> Bluetooth
-  (`apps/btspeaker`). На залізі НЕ перевірено.
+  (`rom/apps/bluetooth`, Lua `btaudio.*`; connect/disconnect/forget — root). На залізі НЕ перевірено.
 - `nilka::uart` (`uart.h`) — порт для застосунків: ESP UART2 (UART1 — міст BT), піни за замовч. `NILKA_EXT_UART_RX/TX`
   (Лілка: P4=47 / P3=48, як у Keira); sim — вигаданий GPS ($GPGGA щосекунди біля Києва). `nilka::http` (`http.h`) — синхронний
   HTTP(S): ESP esp_http_client + esp_crt_bundle (редиректи вручну), sim WinHTTP; file — у файл (папки створює, невдалий видаляє).
@@ -342,7 +342,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   core 0, prio 4) під Guard: маяк B 200 мс, H 300 мс, CLOCK 500 мс (зсув — мін. RTT з 8 вибірок), тиша 3 с — новий сеанс.
   Запити з тегом -> Waiter + os::Signal (0.6 с; ERROR з тим самим pin/bus будить одразу). Журнал налаштувань (map id<<8|pin) —
   replay після W+словника. `wifi::holdRadio` — лічильник: STA без сну навіть із вимкненим WiFi. Сполучення автоматичне (перший O).
-  Shell `ext` (cmd_ext.cpp, EXT_COMMANDS), Settings -> Пристрої -> Розширення (`apps/extconfig`). Перевірено в sim (telnet): pair, info, GPIO,
+  Shell `ext` (cmd_ext.cpp, EXT_COMMANDS), Settings -> Пристрої -> Розширення (`rom/apps/extension`). Перевірено в sim (telnet): pair, info, GPIO,
   перемичка, АЦП, I2C scan/xfer, UART, watch/stream/events, blink (крок 100 мс), off/on -> replay.
   Lua `ext.*` (lua/extlua.cpp; приклад data/lua/c3led.lua). Світлодіод C3 (GPIO8) — пін "LED": поки є хост — його, інакше стан.
   Тест UART — data/lua/extuart.lua; консоль модуля `spy` (за замовч. on) друкує UART_WRITE/UART_DATA. Модуль бере канал
@@ -517,7 +517,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Залізо: `sys::has/satisfies/missing/capabilities` (`system/caps.*`; screen round touch encoder keys audio buzzer vibro btaudio
   wifi sd psram uart|serial ext, "a|b" — будь-що), Lua `sys.has/capabilities`. Пакети: `requires = {...}` в install.lua
   (`pkg::Info::needs` — слово requires зарезервоване в C++20; .info "requires="), pkg::install відмовляє без force; pkg.lua
-  перевіряє до завантаження, search `[-]`, info «Requires». Маніфест `-- @gui` (`Manifest::gui`) — cmdLua відмовляє (лише з екрана; About і графічні пакети). Маніфест `-- @requires` (`Manifest::needs/runnable`): робочий
+  перевіряє до завантаження, search `[-]`, info «Requires». `nilka.gui` (Context::gui: luarunner і шпалери — true) і `nilka.need_gui()` (прелюдія: не з екрана — stderr + exit 1) — застосунок сам вирішує; rom/apps і графічні пакети кличуть need_gui. Маніфест `-- @requires` (`Manifest::needs/runnable`): робочий
   стіл ховає, Files (`runLua`) питає «Запустити все одно?», aboutRows — «Треба» / «Немає».
 - `nilka::prefs::list(ns)/clear(ns)` (ESP — nvs_entry_find; всі наші значення — рядки). shell `prefs list/get/set/rm/reset`.
 - `/rom` — вбудовані файли ОС (лише читання): `rom/` -> `tools/romfs.py` (pre-script) -> `src/system/romfs_data.h` (не в git) ->
@@ -650,8 +650,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   журнал, помилка -> notify, повторно той самий шлях не запускає) і (1) About (`rom/apps/about`, C++ видалено).
   (2) Status bar, Sound, сервери Telnet/FTP/Web, Wallpaper — `rom/apps/{statusbar,sound,servers,wallpaper}`, C++ видалено;
   API `lua/settingslua.cpp` (statusbar.widgets/set_mode, feedback.*, wallpaper.get/set — особисті prefs сеансу),
-  `Menu.on_tick/interval` (wait(timeout) -> "tick"); Settings відкриває їх `romApp(name)`. Усі rom/apps — `@gui`.
-  Далі: (3) BT-колонка, Розширення; (4) Services; (5) WiFi (скан, пароль — ui.input);
+  `Menu.on_tick/interval` (wait(timeout) -> "tick"); Settings відкриває їх `romApp(name)`. Усі rom/apps — `nilka.need_gui()`.
+  (3) BT-колонка, Розширення — `rom/apps/{bluetooth,extension}`, C++ видалено; Lua `btaudio.*`, `m:selected()`.
+  Далі: (4) Services; (5) WiFi (скан, пароль — ui.input);
   (6) Packages — лише фронт до pkg.lua (-509 рядків C++); (7) корінь Settings і решта підменю (дата й час, мова,
   користувачі) — останнім. Лишити C++: launcher/login/desktop (старт і відновлення), filemanager (пікери), luarunner,
   luaconfig, textviewer, переглядачі й програвачі (швидкодія), usbdrive. Демо dial/list/screeninfo — у пакети або прибрати.

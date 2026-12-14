@@ -2,9 +2,10 @@
 -- @desc    What the status bar shows
 -- @author  nilka
 -- @icon    list
--- @gui
 -- Системний застосунок (Settings -> Display -> Status bar). Тап — наступний режим віджета по колу
 -- (off -> value -> icon або off -> on); віджети, яких на платі немає, statusbar.widgets() не дає.
+
+nilka.need_gui() -- графічний: з оболонки — помилка
 
 local ICONS = {mem = "sd", psram = "drive", fps = "refresh", clock = "bell", ext = "usb", net = "wifi",
                bt = "bluetooth", bat = "battery"}

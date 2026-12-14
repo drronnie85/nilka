@@ -229,8 +229,6 @@ bool readManifest(const std::string& script, Manifest& m) {
             m.version = rest;
         else if (tag == "icon" && !rest.empty())
             m.icon = isImage(rest) && rest[0] != '/' ? fs::join(fs::parent(script), rest) : rest;
-        else if (tag == "gui")
-            m.gui = true;
         else if (tag == "config")
             parseConfig(rest, m);
         else if (tag == "requires") {

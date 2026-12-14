@@ -31,6 +31,10 @@ function nilka.update(dt) end     -- dt — секунди від поперед
 function nilka.draw() end         -- після draw — display.render() автоматично
 ```
 
+`nilka.gui` — скрипт запущено з екрана (робочий стіл, Files, Settings, шпалери); `false` — з оболонки, telnet, cron,
+сервісом. `nilka.need_gui()` — графічний застосунок: не з екрана — «NAME: graphical app, start it from the screen» і
+вихід з кодом 1. Застосунок, що вміє обидва режими, дивиться `nilka.gui` сам (напр. з оболонки — друкує текстом).
+
 Якщо `nilka.update`/`nilka.draw` визначені, після основного коду ОС сама крутить цикл кадрів.
 
 ### Збереження стану
@@ -84,8 +88,6 @@ f:write(os.date() .. " " .. score .. "\n"); f:close()
   `bool` (`default=true`), `select` (`options=a,b,c`), `number` (`min= max= step= unit=`), `color` (`default=#2E9BFF`).
 - `@requires CAP...` — потрібне залізо (див. `sys.has`; `a|b` — будь-що з двох). Чого немає — робочий стіл скрипт
   не показує, Files перед запуском питає «Запустити все одно?», деталі показують «Немає на пристрої».
-- `@gui` — графічний застосунок: запускається лише з екрана (робочий стіл, Files, Settings); з оболонки
-  (`lua FILE`, `./x.lua`, команда з PATH, `os.execute`, cron) — помилка «graphical app, start it from the screen», `$?` = 1.
 - Довгий тап по скрипту (Files — деталі, робочий стіл) — назва, автор, версія, опис, «Налаштування» і
   «Скинути стан» (якщо є збережений `state`; з підтвердженням — видаляє файл стану).
   Там кожне поле редагується (енкодер / ←→ для чисел), довгий тап на полі — `help`; «Скинути до типових».
@@ -528,10 +530,10 @@ m:show()
 - `m:add(icon, text [, value] [, fn]) -> i` — `icon`: ім'я (як `@icon`: "wifi", "home", "settings"...), шлях картинки
   або `nil`; `value` — праворуч; `fn(m, i)`;
 - `m:separator() -> i`, `m:set(i, {text=, value=, icon=, fn=})`, `m:set_value(i, v)`, `m:get(i)`, `m:count()`,
-  `m:remove(i)`, `m:clear()`, `m:select(i)`, `m:close()`, `m:is_open()`. Пункти можна міняти й до, й під час показу.
+  `m:remove(i)`, `m:clear()`, `m:select(i)`, `m:selected() -> i | nil`, `m:close()`, `m:is_open()`. Пункти можна міняти й до, й під час показу.
 
-Системні екрани ОС на Lua лежать у `/rom/apps` (about, servers, sound, statusbar, wallpaper); запускаються без консолі
-і позначені `@gui` (з оболонки не запускаються).
+Системні екрани ОС на Lua лежать у `/rom/apps` (about, bluetooth, extension, servers, sound, statusbar, wallpaper); запускаються без консолі
+і починаються з `nilka.need_gui()` (з оболонки не запускаються).
 
 ### Особисті налаштування екрана
 
@@ -544,6 +546,15 @@ m:show()
 - `wallpaper.get() -> {mode, fit, color, image, script}`, `wallpaper.set{...}` — змінені поля й одразу перемалювати
   (`image`/`script` вмикають відповідний режим); `wallpaper.modes` (none color image script), `wallpaper.fits`
   (center tile stretch fit fill), `wallpaper.image_exts`.
+
+### btaudio — Bluetooth-колонка
+
+Через міст на співпроцесорі (Knob з прошивкою `btbridge/`); без нього `available()` — false.
+
+- `btaudio.available()`, `btaudio.status() -> {state, state_name, peer, peer_name, scanning, revision}` (`state`: idle
+  connecting connected streaming; `revision` змінюється з кожною зміною стану чи списку);
+- `btaudio.scan()` (~10 с), `btaudio.devices() -> {{addr, name, rssi}, ...}`;
+- `btaudio.connect(addr [, name])`, `btaudio.connect_last()`, `btaudio.disconnect()`, `btaudio.forget()` — лише root.
 
 ## statusbar
 

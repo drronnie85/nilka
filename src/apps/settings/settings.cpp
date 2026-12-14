@@ -3,7 +3,6 @@
 #include <functional>
 
 #include "apps/luarunner/luarunner.h"
-#include "apps/btspeaker/btspeaker.h"
 #include "apps/filemanager/filemanager.h"
 #include "apps/launcher/launcher.h"
 #include "apps/login/login.h"
@@ -19,7 +18,6 @@
 #include "system/screen.h"
 #include "apps/services/services.h"
 #include "apps/packages/packages.h"
-#include "apps/extconfig/extconfig.h"
 #include "system/dialogs/filepicker.h"
 #include "system/factoryreset.h"
 #include "system/notify.h"
@@ -78,8 +76,8 @@ ui::App* makeNetworkMenu() {
 ui::App* makeDevicesMenu() {
     auto* app = new ui::MenuApp(ui::tr("Devices"));
     if (nilka::btaudio::available())
-        app->add(LV_SYMBOL_BLUETOOTH, "Bluetooth", ui::MenuApp::opener<BtSpeakerApp>());
-    app->add(LV_SYMBOL_SHUFFLE, ui::tr("Extension"), ui::MenuApp::opener<ExtConfigApp>());
+        app->add(LV_SYMBOL_BLUETOOTH, "Bluetooth", romApp("bluetooth"));
+    app->add(LV_SYMBOL_SHUFFLE, ui::tr("Extension"), romApp("extension"));
     if (nilka::usbdrive::available())
         app->add(LV_SYMBOL_USB, ui::tr("USB drive"), ui::MenuApp::opener<UsbDriveApp>());
     return app;
