@@ -190,7 +190,7 @@ const Pair UK[] = {
     {"Crash report", "Звіт про збій"},
     {"Keep WiFi", "Зберегти WiFi"},
     {"Reset settings and reboot?", "Скинути й перезавантажити?"},
-    {"Installed apps and their data will be removed", "Встановлені застосунки та їхні дані буде видалено"},
+    {"Apps, users and all files in /home will be removed", "Буде видалено застосунки, користувачів і всі файли в /home"},
     {"Only on /sd or /flash", "Лише на /sd чи /flash"},
     {"Wallpaper", "Шпалери"},
     {"Type", "Тип"},

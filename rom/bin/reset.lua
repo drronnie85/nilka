@@ -1,5 +1,5 @@
 -- @name    Factory reset
--- @desc    Reset OS settings and remove installed apps with their data. User files are kept
+-- @desc    Return the device to the factory state: OS settings, apps, users and everything in /home are removed. Media on the SD card and /flash/lua are kept
 -- @author  nilka
 -- @version 1.0
 -- @icon    trash
@@ -12,7 +12,7 @@
 local getopt = require("getopt")
 local opts = getopt(arg, {
     usage = "reset [OPTIONS]",
-    desc = _("Reset OS settings and remove installed apps with their data. User files are kept"),
+    desc = _("Return the device to the factory state: OS settings, apps, users and everything in /home are removed. Media on the SD card and /flash/lua are kept"),
     {"k", "keep-wifi", _("keep WiFi networks and passwords")},
     {"y", "yes", _("don't ask for confirmation")},
     {"r", "reboot", _("reboot when done")},
@@ -34,13 +34,22 @@ local spaces = {}
 for _i, ns in ipairs(prefs.spaces()) do
     if ours(ns) then spaces[#spaces + 1] = ns end
 end
--- Сервіси — до fstab: /etc ще вказує туди, куди вказував
--- Кеш індексів репозиторіїв і список джерел — теж налаштування; користувачі — до типових (root і nilka, пароль nilka)
-local files = {"/etc/services.d", "/etc/fstab", "/flash/etc/fstab", "/etc/pkg", "/var/lib/pkg/lists",
-               "/etc/passwd", "/etc/group", "/etc/shadow"}
--- Особисті налаштування (шпалери, статусбар, звук, мова) — у домашніх папках; до видалення /etc/passwd
-for _i, u in ipairs(users.list()) do
-    if u.home and u.home ~= "" then files[#files + 1] = u.home .. "/.config/nilka" end
+-- Стан «новий пристрій»: системні папки ОС на обох томах очищуються повністю — /etc (користувачі, fstab, сервіси,
+-- джерела пакетів), /var (журнали, облік пакетів), /usr (застосунки), /home (усі домашні: файли, ~/appdata, ~/.config,
+-- .sh_history, скріншоти; спільна /home/public). Справжні шляхи, а не bind: /etc і /home можуть вказувати на інший том,
+-- а залишки на другому томі ожили б, щойно картку вийняти чи вставити. Решта (медіа в корені SD, /flash/lua) — не ОС.
+local SYSTEM_DIRS = {"etc", "var", "usr", "home", "tmp"}
+local files = {}
+local function add_children(dir)
+    for _i, e in ipairs(fs.list(dir) or {}) do files[#files + 1] = dir .. "/" .. e.name end
+end
+for _i, vol in ipairs({"/sd", "/flash"}) do
+    for _j, d in ipairs(SYSTEM_DIRS) do add_children(vol .. "/" .. d) end
+end
+-- Домашню могли перенести (Settings -> Сховище -> Домашня папка: bind у /etc/fstab) — і її вміст
+local home = fs.home()
+if home and (home:match("^/sd/.") or home:match("^/flash/.")) and home ~= "/sd/home" and home ~= "/flash/home" then
+    add_children(home)
 end
 
 local names = {}
@@ -68,9 +77,11 @@ for _i, p in ipairs(packages) do
     if not ok then io.stderr:write("reset: ", p.name, ": ", tostring(err), "\n") end
 end
 for _i, f in ipairs(files) do
-    if fs.exists(f) then fs.remove_all(f) end
+    if fs.exists(f) and not fs.remove_all(f) then io.stderr:write("reset: ", f, ": can't remove\n") end
 end
 for _i, ns in ipairs(spaces) do prefs.clear(ns) end
+-- Як на новому пристрої (users::begin при старті створює те саме) — щоб і без перезапуску було куди зайти
+for _i, d in ipairs({"/home/root", "/home/nilka", "/home/mira", "/home/public", "/home/public/desktop"}) do fs.mkdir(d) end
 sys.log("[reset] settings cleared" .. (keep_wifi and " (WiFi kept)" or ""))
 
 if reboot then

@@ -1,0 +1,22 @@
+Music in this folder — all Public Domain or CC0, free to use, modify and redistribute.
+
+MIDI (Mutopia Project, Public Domain) — https://www.mutopiaproject.org
+  Joplin - The Entertainer.mid                     piece-info.cgi?id=263
+  Joplin - Maple Leaf Rag.mid                      piece-info.cgi?id=23
+  Mozart - Rondo Alla Turca.mid                    piece-info.cgi?id=108
+  Grieg - In the Hall of the Mountain King.mid     piece-info.cgi?id=1888
+  Bach - Toccata and Fugue in D minor.mid          piece-info.cgi?id=1780
+
+MOD (The Mod Archive, Public Domain; via "Big MOD Music Pack" by computermouth)
+  Drozerix - May is 4 Her.mod
+  Musix - The Red One.mod
+  Musix - Retrospective.mod
+
+WAV / MP3 — Juhani Junkala, "Chiptune Adventures", CC0
+  https://opengameart.org/content/4-chiptunes-adventure
+  Junkala - Stage 1.mp3, Junkala - Stage 2.mp3, Junkala - Boss Fight.wav, Junkala - Stage Select.wav
+  (converted: WAV 22050 Hz mono, MP3 128 kbps)
+
+MP3 — Scott Joplin, Maple Leaf Rag, 1916 piano roll (Public Domain, Wikimedia Commons)
+  https://commons.wikimedia.org/wiki/File:Maple_Leaf_Rag_-_played_by_Scott_Joplin_1916_sample.ogg
+  Joplin - Maple Leaf Rag (1916 piano roll).mp3 (converted from OGG, 96 kbps mono)

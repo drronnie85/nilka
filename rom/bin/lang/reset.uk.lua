@@ -1,8 +1,8 @@
 -- Українська для reset.lua
 return {
     ["Factory reset"] = "Скидання налаштувань",
-    ["Reset OS settings and remove installed apps with their data. User files are kept"] =
-        "Скинути налаштування ОС і видалити встановлені застосунки з їхніми даними. Файли користувача лишаються",
+    ["Return the device to the factory state: OS settings, apps, users and everything in /home are removed. Media on the SD card and /flash/lua are kept"] =
+        "Повернути пристрій до заводського стану: видаляються налаштування ОС, застосунки, користувачі й усе в /home. Медіа на SD-картці і /flash/lua лишаються",
     ["Apps: %s"] = "Застосунки: %s",
     ["keep WiFi networks and passwords"] = "лишити мережі WiFi і паролі",
     ["don't ask for confirmation"] = "не питати підтвердження",

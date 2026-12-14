@@ -559,8 +559,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   перекодування \n -> \r), `Context::outTty` — stdout на термінал. Команда з PATH — `lua --shell-cwd FILE` (вставляє runSimple): cwd = папка оболонки, не скрипта.
   Lua-команди: `io.stdout/io.stderr` (Context::err = sh.err()), `os.execute`/`io.popen` (`lua/procio.cpp`, `Shell::runChild` —
   нова Shell з копією cwd/env; popen "r" виконує одразу, "w" — при close), `$?` — exitCode / помилка 1 / інакше 0.
-  Скидання — Lua `rom/bin/reset.lua` (команда `reset`, -k -y -r -n, getopt): наші простори prefs (не з '.', не phy/misc;
-  -k — без "wifi"), /etc/fstab, /etc/services.d, /etc/pkg, кеш індексів, усі пакети з даними (pkg.remove purge). `sys::factoryReset(keepWifi)` лише запускає його job-ом з `-y --reboot`
+  Скидання — Lua `rom/bin/reset.lua` (команда `reset`, -k -y -r -n, getopt) — стан «новий пристрій»: усі пакети з даними
+  (pkg.remove purge), наші простори prefs (не з '.', не phy/misc; -k — без "wifi"), увесь вміст /sd і /flash {etc,var,usr,home,tmp}
+  (справжні шляхи, не bind; + перенесена домашня fs.home()), потім mkdir типових домашніх. Медіа в корені SD, /flash/lua — лишаються. `sys::factoryReset(keepWifi)` лише запускає його job-ом з `-y --reboot`
   (Settings -> Система -> Скидання налаштувань -> ask); `prefs reset` — `reset -y`. Lua `prefs.*`, `fs.remove_all`, `os.exit(code)` -> `$?`.
 - GIF — `LV_USE_GIF`, lv_gif у imageviewer (файл цілком у PSRAM, масштаб під екран). MJPEG — `apps/videoplayer`: таск "video"
   (core 1, як "lua push") шукає SOI/EOI, `ui::JpegFrameDecoder` (`system/jpegframe.*`: ESP — esp_new_jpeg з ядра, RGB565_BE;

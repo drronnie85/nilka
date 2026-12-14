@@ -25,6 +25,14 @@
 - Вендорське демо JC3636K518 і Waveshare ESP32-S3-Knob-Touch-LCD-1.8 — розпіновка, ініціалізація ST77916,
   принцип енкодера.
 
+## Музика (`sdcard/media`)
+
+Лише Public Domain і CC0 (подробиці й посилання — `sdcard/media/LICENSES.txt`):
+- MIDI — [Mutopia Project](https://www.mutopiaproject.org): Joplin, Mozart, Grieg, Bach (Public Domain);
+- MOD — [The Mod Archive](https://modarchive.org) через [Big MOD Music Pack](https://computermouth.itch.io/big-mod-music-pack): Drozerix, Musix (Public Domain);
+- WAV/MP3 — Juhani Junkala, [Chiptune Adventures](https://opengameart.org/content/4-chiptunes-adventure) (CC0);
+- MP3 — Scott Joplin, Maple Leaf Rag, piano roll 1916 ([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Maple_Leaf_Rag_-_played_by_Scott_Joplin_1916_sample.ogg), Public Domain).
+
 ## Ліцензія
 
 nilka — **GPL-3.0-or-later** (файл [LICENSE](../LICENSE)). Сторонні бібліотеки — на своїх ліцензіях
