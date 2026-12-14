@@ -331,6 +331,25 @@ int t_readline(lua_State* L) {
     return 1;
 }
 
+// term.getpass([prompt]) -> рядок без відлуння (пароль) | nil (^D, немає термінала)
+int t_getpass(lua_State* L) {
+    const char* prompt = luaL_optstring(L, 1, "Password: ");
+    if (!interactive(L))
+        return 0;
+    out(L, prompt);
+    Context* c = context(L);
+    const bool echoWas = c->termEcho;
+    c->termEcho = false;
+    std::string line;
+    const bool ok = readLine(L, line); // ^C — Lua-помилка (переривання): відлуння вже не потрібне
+    c->termEcho = echoWas;
+    out(L, "\n");
+    if (!ok)
+        return 0;
+    lua_pushlstring(L, line.data(), line.size());
+    return 1;
+}
+
 // term.isatty([fd = 1]) -> bool: 0 — ввід з термінала (не конвеєр), 1 — вивід на термінал
 int t_isatty(lua_State* L) {
     const int fd = int(luaL_optinteger(L, 1, 1));
@@ -517,7 +536,7 @@ void openTerm(lua_State* L) {
     lua_setfield(L, -2, "lines");
     lua_pop(L, 1);
 
-    static const luaL_Reg fns[] = {{"getkey", t_getkey}, {"readline", t_readline}, {"write", t_write}, {"size", t_size},
+    static const luaL_Reg fns[] = {{"getkey", t_getkey}, {"readline", t_readline}, {"getpass", t_getpass}, {"write", t_write}, {"size", t_size},
                                    {"clear", t_clear}, {"clear_line", t_clear_line}, {"move", t_move},
                                    {"cursor", t_cursor}, {"alt_screen", t_alt}, {"color", t_color}, {"style", t_style},
                                    {"reset", t_reset}, {"isatty", t_isatty}, {"stdin", t_stdin}, {nullptr, nullptr}};

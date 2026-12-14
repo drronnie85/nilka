@@ -13,6 +13,7 @@
 
 #include "runtime.h"
 #include "system/pkg/pkg.h"
+#include "system/users.h"
 #include "system/shell/shell.h"
 
 namespace luart {
@@ -173,7 +174,7 @@ int pkg_owner(lua_State* L) {
     return 1;
 }
 
-// pkg.data_dirs(name) -> {"/home/appdata/...", ...} — наявні папки даних застосунку
+// pkg.data_dirs(name) -> {"/home/nilka/appdata/...", ...} — наявні папки даних застосунку (усіх користувачів)
 int pkg_data_dirs(lua_State* L) {
     const char* name = luaL_checkstring(L, 1);
     auto* v = box<std::vector<std::string>>(L);
@@ -244,7 +245,7 @@ int pkg_dirs(lua_State* L) {
 // ---------------------------------------------------------------- desktop
 
 std::string desktopDir() {
-    return fs::join(fs::HOME, "desktop");
+    return users::dataDir("desktop");
 }
 
 int desk_add(lua_State* L) {
@@ -254,7 +255,7 @@ int desk_add(lua_State* L) {
     fs::Entry e;
     if (!fs::stat(target, e))
         return failRes(L, std::string(target) + ": not found");
-    *s = fs::makeLink(desktopDir(), target, args);
+    *s = fs::makeLink(users::dataDir("desktop", true), target, args);
     if (s->empty())
         return failRes(L, "can't create shortcut");
     lua_pushlstring(L, s->data(), s->size());

@@ -13,6 +13,7 @@
 #include <nilka.h>
 
 #include "jobs.h"
+#include "system/users.h"
 
 namespace shell {
 
@@ -1029,6 +1030,15 @@ struct Exec {
         return sh.getenv(name);
     }
 
+    // set -u: незадана змінна — помилка (скрипт завершується)
+    static void unbound(Shell& sh, const std::string& name) {
+        if (!sh.nounset || name.empty() || sh.isSet(name))
+            return;
+        sh.fail("sh: %s: unbound variable\n", name.c_str());
+        if (sh.depth > 0)
+            sh.quit = true;
+    }
+
     static std::string expand(Shell& sh, const std::string& line, bool raw) {
         std::string r;
         char quote = 0;
@@ -1062,6 +1072,26 @@ struct Exec {
                 quote = quote ? 0 : c;
                 r += c;
                 continue;
+            }
+            // ~ і ~user на початку слова поза лапками -> домашня папка
+            if (c == '~' && !raw && !quote && (i == 0 || strchr(" \t=:", line[i - 1]))) {
+                size_t e = i + 1;
+                while (e < line.size() && !strchr(" \t/;|&<>:", line[e]))
+                    e++;
+                const std::string who = line.substr(i + 1, e - i - 1);
+                std::string home;
+                if (who.empty()) {
+                    home = sh.getenv("HOME");
+                } else {
+                    users::User u;
+                    if (users::find(who, u))
+                        home = u.home;
+                }
+                if (!home.empty()) {
+                    put(home);
+                    i = e - 1;
+                    continue;
+                }
             }
             if (c == '`') {
                 const size_t e = skipSubst(line, i);
@@ -1119,6 +1149,8 @@ struct Exec {
                     k++;
                 const std::string name = body.substr(0, k);
                 std::string v = param(sh, name);
+                if (k == body.size())
+                    unbound(sh, name);
                 if (k < body.size()) {
                     const bool colon = body[k] == ':';
                     const size_t o = k + (colon ? 1 : 0);
@@ -1155,6 +1187,7 @@ struct Exec {
                 size_t e = i + 1;
                 while (e < line.size() && nameChar(line[e], false))
                     e++;
+                unbound(sh, line.substr(i + 1, e - i - 1));
                 put(sh.getenv(line.substr(i + 1, e - i - 1)));
                 i = e - 1;
                 continue;
@@ -1179,6 +1212,10 @@ struct Exec {
             } else {
                 run(sh, n);
             }
+            // set -e: невдала команда (не ліва частина && / ||, не умова) завершує скрипт
+            if (sh.errexit && sh.status != 0 && sh.depth > 0 && sh.condDepth == 0 && n->op != 'A' && n->op != 'O' &&
+                !sh.stopping())
+                sh.quit = true;
             if (sh.stopping())
                 break;
         }
@@ -1318,7 +1355,7 @@ struct Exec {
 
     static bool builtin(Shell& sh, Node& n) {
         const std::string w = firstWord(n.text);
-        if (w != "break" && w != "continue" && w != "return" && w != "shift" && w != "local")
+        if (w != "break" && w != "continue" && w != "return" && w != "shift") // local — команда (cmd_shell.cpp)
             return false;
         const Args a = split(sh.expand(n.text));
         const int k = a.size() > 1 ? atoi(a[1].c_str()) : (w == "return" ? sh.status : 1);
@@ -1336,15 +1373,6 @@ struct Exec {
             const size_t m = size_t(std::max(0, k));
             if (sh.params.size() > 1)
                 sh.params.erase(sh.params.begin() + 1, sh.params.begin() + long(std::min(sh.params.size(), m + 1)));
-            sh.status = 0;
-        } else { // local — змінні спільні (без областей), як присвоєння
-            for (size_t i = 1; i < a.size(); i++) {
-                const size_t eq = a[i].find('=');
-                if (eq == std::string::npos)
-                    sh.env.emplace(a[i], "");
-                else
-                    sh.env[a[i].substr(0, eq)] = a[i].substr(eq + 1);
-            }
             sh.status = 0;
         }
         return true;
@@ -1377,7 +1405,9 @@ struct Exec {
             const size_t pairs = (n.lists.size() - (n.hasElse ? 1 : 0)) / 2;
             for (size_t k = 0; k < pairs; k++) {
                 const size_t i = k * 2;
+                sh.condDepth++;
                 runList(sh, n.lists[i]);
+                sh.condDepth--;
                 if (sh.stopping())
                     return;
                 if (sh.status == 0) {
@@ -1396,7 +1426,9 @@ struct Exec {
             sh.loopDepth++;
             int last = 0;
             for (;;) {
+                sh.condDepth++;
                 runList(sh, n.lists[0]);
+                sh.condDepth--;
                 if (sh.quit || sh.returning || sh.breakN || sh.continueN || (sh.interrupted && sh.interrupted()))
                     break;
                 if ((sh.status == 0) != (n.kind == Node::While))
@@ -1543,8 +1575,16 @@ void runFunction(Shell& sh, const std::shared_ptr<Node>& f, const Args& args) {
     Args saved = sh.params;
     sh.params = args;
     sh.funcDepth++;
+    sh.locals.emplace_back();
     sh.status = 0;
     Exec::runList(sh, f->lists[0]);
+    for (auto it = sh.locals.back().rbegin(); it != sh.locals.back().rend(); ++it) { // local — відновити
+        if (it->second.first)
+            sh.env[it->first] = it->second.second;
+        else
+            sh.env.erase(it->first);
+    }
+    sh.locals.pop_back();
     sh.funcDepth--;
     sh.returning = false;
     sh.params = saved;

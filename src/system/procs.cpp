@@ -28,7 +28,7 @@ int nextPid = 1;
 int add(const std::string& kind, const std::string& name, std::function<void()> kill, int parent) {
     mtx().lock();
     const int pid = nextPid++;
-    table().push_back({{pid, parent, kind, name, nilka::os::millis()}, std::move(kill)});
+    table().push_back({{pid, parent, kind, name, nilka::os::millis(), nilka::os::uid()}, std::move(kill)});
     mtx().unlock();
     return pid;
 }
@@ -39,6 +39,24 @@ void rename(int pid, const std::string& name) {
         if (p.info.pid == pid)
             p.info.name = name;
     mtx().unlock();
+}
+
+void setOwner(int pid, int uid) {
+    mtx().lock();
+    for (Proc& p : table())
+        if (p.info.pid == pid)
+            p.info.uid = uid;
+    mtx().unlock();
+}
+
+bool mayKill(int pid) {
+    bool r = false;
+    mtx().lock();
+    for (const Proc& p : table())
+        if (p.info.pid == pid)
+            r = nilka::os::uid() == 0 || p.info.uid == nilka::os::uid();
+    mtx().unlock();
+    return r;
 }
 
 void remove(int pid) {

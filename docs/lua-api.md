@@ -1,8 +1,8 @@
 # Lua API nilka
 
 Lua 5.4. Скрипт запускається з файлового менеджера (тап на `.lua`), з консолі (`lua FILE [ARG...]`) або
-з REPL (`lua`). Скрипти шукаються в папці скрипта, `/flash/lua`, `/sd/lua`, `/rom/lua` (`require`; `/rom` — вбудовані
-в прошивку бібліотеки, напр. `getopt`).
+з REPL (`lua`). `require` шукає в папці скрипта, `/usr/lib` (бібліотеки пакетів), `/rom/lua` (вбудовані в прошивку, напр.
+`getopt`), `~/lib` і поточній папці — системні раніше за ті, куди пише звичайний користувач.
 Шляхи — «пристроєві»: `/flash/...`, `/sd/...`; відносні — від папки скрипта.
 
 Скрипт виконується НЕ в потоці інтерфейсу: можна крутити власний цикл. Home (свайп знизу догори / C) закриває полотно, як Back;
@@ -40,11 +40,12 @@ function nilka.draw() end         -- після draw — display.render() авт
 `state.save([path])`, `state.load([path]) -> bool`, `state.reset()`.
 
 ### Папка застосунку (appdata)
-Усе, що застосунок зберігає, лежить у `/home/appdata/<шлях скрипта без розширення>` (переживає перезапис flash):
+Усе, що застосунок зберігає, лежить у `~/appdata/<шлях скрипта без розширення>` (домашня папка користувача;
+root — інтерфейс, сервіси, `sudo` — від імені `nilka`, тож це та сама папка; переживає перезапис flash):
 
 ```
-/flash/lua/bounce.lua            -> /home/appdata/flash/lua/bounce/
-/sd/lua/asteroids/asteroids.lua  -> /home/appdata/sd/lua/asteroids/      (застосунок-папка: ім'я = папка)
+/flash/lua/bounce.lua            -> /home/nilka/appdata/flash/lua/bounce/
+/usr/apps/asteroids/asteroids.lua -> /home/nilka/appdata/usr/apps/asteroids/   (застосунок-папка: ім'я = папка)
     state     — таблиця state
     config    — значення @config
     data/     — власні файли застосунку: fs.data_dir()
@@ -52,7 +53,7 @@ function nilka.draw() end         -- після draw — display.render() авт
 
 `fs.data_dir([script]) -> path` — папка `data/` (створюється); без аргументу — для поточного скрипта,
 з аргументом — іншого (`fs.data_dir("/flash/lua/tracker/tracker.lua")`). `fs.app_dir([script])` — сама папка застосунку (лише шлях, не створює).
-Без картки (`/home` недоступна) — `/flash/appdata/...`.
+Без картки (`/home` недоступна) — `/flash/appdata/<користувач>/...`.
 Папка з'являється лише тоді, коли застосунку є що зберегти: `state` (непорожній), налаштування (`@config`) чи
 `fs.data_dir()`; порожні папки в appdata прибираються при старті.
 
@@ -125,6 +126,7 @@ exec=/flash/lua/heartbeat.lua
 enabled=yes             # запускати при старті
 restart=on-failure      # no | on-failure | always — пауза 5..60 с (подвоюється)
 desc=Мій сервіс         # необов'язково; інакше @desc / @name маніфесту
+user=nilka              # від чийого імені (права на файли й дії); за замовчуванням root
 ```
 
 Скрипт сервісу — звичайний: власний цикл або `nilka.init/update` (з `service.interval` — секунди між update
@@ -152,7 +154,7 @@ function service.on_stop() print("бувай") end
 | `service.info(name) -> {...} \| nil` | один сервіс |
 | `service.start/stop/restart(name)` | `true` або `nil, помилка`; працює і з вбудованими (`wifi`, `telnet`, `ftp`, `web`, `cron`) |
 | `service.enable/disable(name)` | Lua — автозапуск + запустити/зупинити; вбудовані — увімк./вимк. |
-| `service.add(script [, name [, opts]]) -> name` | новий сервіс (за замовчуванням увімкнений і запущений); `opts`: `args` (рядок або список), `enabled`, `start`, `restart`, `desc` |
+| `service.add(script [, name [, opts]]) -> name` | новий сервіс (за замовчуванням увімкнений і запущений); `opts`: `args` (рядок або список), `enabled`, `start`, `restart`, `desc`, `user` |
 | `service.remove(name)` | зупинити й видалити опис |
 | `service.set_restart(name, policy)` | `no` / `on-failure` / `always` |
 | `service.wait_stopped(name [, ms]) -> bool` | дочекатися зупинки Lua-сервісу (за замовч. 6000 мс) |
@@ -167,9 +169,9 @@ function service.on_stop() print("бувай") end
 Settings -> Пакети — те саме, що команда `pkg`: встановлені (зі стрілкою, якщо в репозиторії новіша; сторінка пакета —
 відкрити, налаштування, «Оновити до», залежності, «Потрібен для», видалити з попередженням), «Доступні» (пакети
 репозиторіїв; ⚠ — бракує заліза, встановлення лише після підтвердження), «Оновити все», «Оновити списки».
-Застосунок ставиться в `/home/apps/NAME` (без картки — `/flash/apps/NAME`), команди з `bin/` архіву — у `/home/bin`
-(без картки `/flash/bin`; це `PATH`), бібліотеки з `lib/` — у `/home/lib` (без картки `/flash/lib`; ця папка є в
-`package.path` кожного скрипта, тож `require("NAME")` працює звідусіль). `pkg.dirs()` -> `{apps, bin, lib}`.
+Застосунок ставиться в `/usr/apps/NAME`, команди з `bin/` архіву — у `/usr/bin` (це `PATH`), бібліотеки з `lib/` —
+у `/usr/lib` (ця папка є в `package.path` кожного скрипта, тож `require("NAME")` працює звідусіль). `/usr` — `/sd/usr`,
+без картки `/flash/usr`; пише лише root. `pkg.dirs()` -> `{apps, bin, lib}`.
 
 Бібліотека — пакет лише з `lib/`. Застосунок оголошує `depends = { "mylib>=1.0" }`: `pkg install` ставить/оновлює
 ланцюжок залежностей (напр. застосунок -> бібліотека -> її бібліотека), `pkg remove` відмовляє, поки від пакета хтось залежить (`-f` — все одно), `pkg autoremove`
@@ -198,11 +200,11 @@ return { packages = {
 ```
 hello-1.0.zip
   install.lua
-  app/hello.lua           -> /home/apps/hello/hello.lua
+  app/hello.lua           -> /usr/apps/hello/hello.lua
   app/beat.lua
   app/lang/uk.lua         -- переклади (див. «Переклади»)
-  bin/hi.lua              -> /home/bin/hi.lua (команда оболонки `hi`; лише типове встановлення)
-  lib/hello_util.lua      -> /home/lib/hello_util.lua (require("hello_util") з будь-якого скрипта)
+  bin/hi.lua              -> /usr/bin/hi.lua (команда оболонки `hi`; лише типове встановлення)
+  lib/hello_util.lua      -> /usr/lib/hello_util.lua (require("hello_util") з будь-якого скрипта)
 ```
 
 ```lua
@@ -244,7 +246,7 @@ return {
 Усе створене цими функціями записується в `/var/lib/pkg/NAME.list` і прибирається при видаленні (папки — лише
 створені пакетом і порожні; `app_dir` — цілком). Оновлення: та сама або старіша версія — відмова (`pkg install -f`);
 новіша — зупинити сервіси пакета, видалити старі файли, `upgrade()`/`install()`, сервіси, яких більше немає, прибрати.
-Дані застосунку (`/home/appdata/...`) не чіпаються; видалити їх — `pkg purge NAME` або «Видалити також дані?» у Settings.
+Дані застосунку (`~/appdata/...` усіх користувачів) не чіпаються; видалити їх — `pkg purge NAME` або «Видалити також дані?» у Settings.
 
 Зібрати пакет на ПК: `python tools/mkpkg.py packages/hello` -> `build/packages/hello-1.0.zip`. Приклад — `packages/hello`.
 
@@ -257,7 +259,7 @@ Lua API менеджера:
 | `pkg.files(name) -> {"f /шлях", "d /папка", "s сервіс"...}` | що належить пакету |
 | `pkg.install(zip [, force \| {force, nodeps, source}]) -> true \| nil, err` | встановити / оновити (source — що записати як джерело, напр. URL) |
 | `pkg.owner(path) -> name \| nil` | якому пакету належить файл |
-| `pkg.data_dirs(name) -> {шлях...}` | наявні папки даних застосунку (`/home/appdata/...`) |
+| `pkg.data_dirs(name) -> {шлях...}` | наявні папки даних застосунку (`~/appdata/...` усіх користувачів) |
 | `pkg.remove(name [, purge]) -> true \| nil, err` | видалити (purge — і дані) |
 | `pkg.compare(a, b) -> -1 \| 0 \| 1` | порівняти версії ("1.10" > "1.9") |
 | `pkg.dep("uart>=1.1") -> "uart", ">=", "1.1"` | розібрати залежність (без версії — лише ім'я; не залежність — nil) |
@@ -268,7 +270,7 @@ Lua API менеджера:
 
 | | |
 |---|---|
-| `desktop.add(target [, args]) -> шлях .link \| nil, err` | ярлик у `/home/desktop` (файл `.link`: 1-й рядок — ціль, 2-й — аргументи) |
+| `desktop.add(target [, args]) -> шлях .link \| nil, err` | ярлик у `~/desktop` (`/home/nilka/desktop`) (файл `.link`: 1-й рядок — ціль, 2-й — аргументи) |
 | `desktop.remove(target \| ярлик) -> n` | прибрати ярлики на ціль |
 | `desktop.list() -> {{file, target, args}...}` | усе на робочому столі |
 | `desktop.has(target) -> bool` | |
@@ -329,7 +331,7 @@ Lua API менеджера:
 `sys.inputs()` (`"touch, encoder"`), `sys.audio()` (`"i2s, buzzer, vibro"`),
 `sys.caps() -> {keys, encoder, touch, round, audio, buzzer, vibro}`, `sys.reboot()`,
 `sys.syslog()` — текст системного журналу поточного запуску (як `dmesg`),
-`sys.screenshot([path]) -> path | nil, err` — PNG екрана (за замовчуванням `/home/screenshots/ДАТА_ЧАС.png`).
+`sys.screenshot([path]) -> path | nil, err` — PNG екрана (за замовчуванням `~/screenshots/ДАТА_ЧАС.png`).
 
 Змінні середовища: `os.getenv(name) -> string | nil`, `sys.env() -> {NAME = value, ...}` (копія). Скрипт, запущений
 з оболонки (`lua x.lua`, `x.lua`, telnet / COM), бачить її змінні (`export`); інакше — типові `HOME PATH USER SHELL TMPDIR`.
@@ -337,13 +339,30 @@ Lua API менеджера:
 
 `os.exit([code])` — завершити скрипт; код іде в `$?` оболонки (`true`/без аргументу — 0, `false` — 1). Помилка Lua — `$?` = 1.
 
+## users — користувачі й групи
+
+Див. [shell.md](shell.md#користувачі): хто що може. Скрипт працює від імені того, хто його запустив (оболонка —
+користувач сеансу; застосунок з екрана — `nilka`; сервіс — `user=`). Системні дії (`sys.reboot`, `prefs.set/remove/clear`,
+`wifi.set_enabled/connect/...`, `service.start/stop/add/...`, `pkg.install/remove`, `ext.pair/...`, `users.add/...`) —
+лише root, інакше помилка «permission denied (need root)»; запис у системні папки — `nil, "...: Permission denied"`.
+
+| | |
+|---|---|
+| `users.current() -> name`, `users.uid()`, `users.is_root()` | хто виконує скрипт |
+| `users.list() -> {{name, uid, gid, home, shell}, ...}`, `users.find(name)` | користувачі |
+| `users.groups() -> {{name, gid, members}, ...}`, `users.groups_of(name)` | групи |
+| `users.can_sudo(name)`, `users.has_password(name)` | у групі sudo (або root) / пароль заданий |
+| `users.set_password(name, new [, old]) -> true \| nil, err` | root — будь-кому; сам собі — зі старим паролем |
+| `users.add(name)`, `users.remove(name)` | (root) новий — без пароля, вхід заблоковано до `set_password` |
+| `users.add_to_group(user, group)`, `users.remove_from_group(user, group)` | (root) |
+
 ## prefs — налаштування (NVS)
 
 Рядки «простір/ключ» (простір і ключ — до 15 символів), ті самі, що бачить shell `prefs`.
 
 | | |
 |---|---|
-| `prefs.get(ns, key [, default])` | рядок або `default` (nil) |
+| `prefs.get(ns, key [, default])` | рядок або `default` (nil); паролі WiFi (`wifi/p...`) — лише root |
 | `prefs.set(ns, key, value)` | записати (число -> рядок), `true`/`false` |
 | `prefs.remove(ns, key)`, `prefs.clear(ns)` | видалити ключ / увесь простір |
 | `prefs.list([ns]) -> {{ns, key, value}, ...}` | без `ns` — усі простори, і системні ESP-IDF (`nvs.net80211`, `phy`) |
@@ -387,9 +406,9 @@ Lua API менеджера:
 
 ## Lua-команди оболонки
 
-Скрипт у `PATH` (`/home/bin:/sd/bin:/flash/bin:/rom/bin`) — звичайна команда: `NAME` замість `lua NAME.lua`.
-Системні команди вбудовані в прошивку — `/rom/bin` (лише читання; файл з тим самим іменем раніше в `PATH` перекриває
-вбудований): `reset`, `pkg`, `service`, `wget`, `curl`, `ping`, `nslookup`/`host`, `nc`, `hostname`, `wifi`, `ifconfig`,
+Скрипт у `PATH` (`/usr/bin:/rom/bin:$HOME/bin`) — звичайна команда: `NAME` замість `lua NAME.lua`.
+Системні команди вбудовані в прошивку — `/rom/bin` (лише читання; пакет може поставити свою версію в `/usr/bin` — вона
+раніше в `PATH`): `reset`, `pkg`, `service`, `wget`, `curl`, `ping`, `nslookup`/`host`, `nc`, `hostname`, `wifi`, `ifconfig`,
 `ext`, `top`, `crontab`, `prefs`, `screenshot`, `lscpu`, `lshw`, `neofetch`, `less`/`more`, `md5sum`,
 `sha256sum`, `cksum`, `base64`, `hexdump` — їхній код можна брати за приклад.
 
@@ -449,6 +468,7 @@ UTF-8, `tu.col(s, i)` — видима ширина до байта `i` (таб�
   Клавіші: символ (`"a"`, `"я"`, `" "`), `"enter"`, `"backspace"`, `"tab"`, `"esc"`, `"up"`, `"down"`, `"left"`,
   `"right"`, `"home"`, `"end"`, `"pgup"`, `"pgdn"`, `"insert"`, `"delete"`, `"f1"`..`"f12"`, `"ctrl+a"`..., `"alt+x"`.
 - `term.readline([prompt]) -> text | nil` — як `io.read()`, з підказкою.
+- `term.getpass([prompt]) -> text | nil` — рядок без відлуння (пароль; за замовч. підказка "Password: ").
 - `term.write(...)` — без переведення рядка (як `io.write`).
 - `term.clear()`, `term.clear_line()`, `term.move(col, row)` (з 1), `term.cursor(show)`, `term.alt_screen(on)` —
   окремий екран (як у `vim`/`top`: після виходу повертається попередній вміст).

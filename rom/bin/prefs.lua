@@ -7,8 +7,8 @@
 local USAGE = "usage: prefs [list [NS]] | get NS KEY | set NS KEY VALUE... | rm NS [KEY] | reset [--keep-wifi]\n"
 local op = arg[1] or "list"
 
-local function secret(i) -- паролі (telnet/ftp/web pass, wifi p<хеш SSID>) — сховані в списку; prefs get показує
-    return i.key == "pass" or (i.ns == "wifi" and i.key:match("^p%x") ~= nil)
+local function secret(i) -- паролі WiFi (p<хеш SSID>) — сховані в списку; prefs get показує (лише root)
+    return i.ns == "wifi" and i.key:match("^p%x") ~= nil
 end
 
 if op == "list" or op == "ls" then

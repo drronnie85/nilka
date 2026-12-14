@@ -26,6 +26,11 @@ void* reallocLarge(void* p, size_t n);
 void* allocFrame(size_t n);
 void freeFrame(void* p);
 
+// Користувач (uid) поточного таску: 0 — root (усі системні таски), інші — src/system/users. Новий таск успадковує
+// uid того, хто його запустив (startTask), runInternal виконує fn з uid того, хто кличе.
+int uid();
+void setUid(int uid);
+
 using TaskFn = void (*)(void*);
 // core: -1 — будь-яке ядро. fn може повернутись — таск завершиться сам.
 // psramStack — стек у PSRAM (береже внутрішню RAM). Під час операцій з flash кеш вимкнено і PSRAM недоступна,

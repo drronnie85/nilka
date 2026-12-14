@@ -18,6 +18,7 @@
 #include "system/lua/manifest.h"
 #include "system/lua/runtime.h"
 #include "system/procs.h"
+#include "system/users.h"
 #include "system/shell/shell.h"
 
 namespace svc {
@@ -95,6 +96,7 @@ struct Unit {
     std::vector<std::string> args; // exec=скрипт арг1 "арг 2"
     std::string desc;
     std::string restart = "no";
+    std::string user = "root";
     bool enabled = true;
     std::shared_ptr<Run> run; // nullptr — ще не запускали
 };
@@ -177,6 +179,8 @@ bool readUnit(const std::string& name, Unit& u) {
             u.restart = v == "always" || v == "on-failure" ? v : "no";
         else if (k == "enabled")
             u.enabled = v == "yes" || v == "1" || v == "true" || v == "on";
+        else if (k == "user" && !v.empty())
+            u.user = v;
     }
     fclose(f);
     return !u.exec.empty();
@@ -193,6 +197,8 @@ bool writeUnit(const Unit& u) {
     fprintf(f, "exec=%s\nenabled=%s\nrestart=%s\n", exec.c_str(), u.enabled ? "yes" : "no", u.restart.c_str());
     if (!u.desc.empty())
         fprintf(f, "desc=%s\n", u.desc.c_str());
+    if (u.user != "root")
+        fprintf(f, "user=%s\n", u.user.c_str());
     fclose(f);
     return true;
 }
@@ -210,7 +216,7 @@ void setState(Run& r, State s) {
 }
 
 struct TaskArg {
-    std::string name, exec, restart;
+    std::string name, exec, restart, user;
     std::vector<std::string> args;
     std::shared_ptr<Run> run;
 };
@@ -219,6 +225,10 @@ struct TaskArg {
 void task(void* p) {
     std::unique_ptr<TaskArg> a(static_cast<TaskArg*>(p));
     Run* r = a->run.get();
+    if (!users::become(a->user)) { // невідомий користувач — не root, а звичайний
+        os::log("[%s] unknown user %s, running as %s\n", a->name.c_str(), a->user.c_str(), users::DEFAULT_USER);
+        users::become(users::DEFAULT_USER);
+    }
     uint32_t delay = 5000;
     for (;;) {
         bool ok = false;
@@ -294,7 +304,7 @@ bool startUnit(Unit& u, std::string* err) {
     setState(*r, State::Running);
     u.run = r;
     os::log("[svc] start %s (%s)\n", u.name.c_str(), u.exec.c_str());
-    os::startTask("svc", task, new TaskArg{u.name, u.exec, u.restart, u.args, r}, STACK, 1, 0, true); // стек у PSRAM
+    os::startTask("svc", task, new TaskArg{u.name, u.exec, u.restart, u.user, u.args, r}, STACK, 1, 0, true); // стек у PSRAM
     return true;
 }
 
@@ -376,6 +386,7 @@ Info infoOf(const Unit& u) {
     i.script = u.exec;
     i.args = luart::joinArgs(u.args);
     i.restart = u.restart;
+    i.user = u.user;
     i.enabled = u.enabled;
     if (u.run) {
         i.state = u.run->state;
@@ -587,6 +598,7 @@ std::string add(const std::string& script, const std::string& name, std::string*
     u.exec = script;
     u.args = o.args;
     u.desc = o.desc;
+    u.user = o.user.empty() ? "root" : o.user;
     u.enabled = o.enabled;
     u.restart = o.restart == "always" || o.restart == "on-failure" ? o.restart : "no";
     if (!name.empty() && o.replace && !builtin(name) && units().count(name)) {

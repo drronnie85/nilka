@@ -16,6 +16,7 @@
 #include "system/appmanager.h"
 #endif
 #include "system/procs.h"
+#include "system/users.h"
 #include "system/ui.h"
 #include "system/lua/runtime.h"
 #include "system/screen.h"
@@ -183,10 +184,7 @@ void lsOne(Shell& sh, const Opts& o, const std::string& arg, bool header) {
 }
 
 void cmdCd(Shell& sh, const Args& a) {
-    const std::string p = sh.resolve(a.size() > 1 ? a[1] : "/");
-    if (!isDir(p))
-        return sh.fail("cd: %s: not a directory\n", p.c_str());
-    sh.cwd = p;
+    cmdCdImpl(sh, a); // cmd_shell.cpp: $HOME, -, OLDPWD
 }
 
 void cmdPwd(Shell& sh, const Args&) {
@@ -239,12 +237,23 @@ void cmdTouch(Shell& sh, const Args& a) {
             fclose(f);
 }
 
+bool mkdirParents(const std::string& p) { // -p: разом з батьківськими, наявна папка — не помилка
+    fs::Entry e;
+    if (fs::stat(p, e))
+        return e.dir;
+    const std::string up = fs::parent(p);
+    if (!up.empty() && up != p && up != "/" && !mkdirParents(up))
+        return false;
+    return fs::mkdir(p);
+}
+
 void cmdMkdir(Shell& sh, const Args& a) {
-    if (!need(sh, a, 1))
-        return;
-    for (size_t i = 1; i < a.size(); i++)
-        if (!fs::mkdir(sh.resolve(a[i])))
-            sh.fail("mkdir: can't create %s\n", a[i].c_str());
+    const Opts o = parse(a);
+    if (o.rest.empty())
+        return (void)need(sh, a, 99);
+    for (auto& r : o.rest)
+        if (!(has(o, 'p') ? mkdirParents(sh.resolve(r)) : fs::mkdir(sh.resolve(r))))
+            sh.fail("mkdir: can't create %s\n", r.c_str());
 }
 
 void cmdRm(Shell& sh, const Args& a) {
@@ -317,6 +326,8 @@ void cmdMount(Shell& sh, const Args& a) {
                           fs::mounted(m.target.c_str()) ? "" : " unavailable");
         return;
     }
+    if (!needRoot(sh))
+        return;
     bool ro = false;
     Args pos;
     for (size_t i = 1; i < a.size(); i++) {
@@ -353,7 +364,7 @@ void cmdMount(Shell& sh, const Args& a) {
 
 // umount /sd | umount DST (прибрати bind; /home повертається на /sd/home)
 void cmdUmount(Shell& sh, const Args& a) {
-    if (!need(sh, a, 1))
+    if (!need(sh, a, 1) || !needRoot(sh))
         return;
     const std::string p = sh.resolve(a[1]);
     if (p == fs::SD) {
@@ -364,6 +375,8 @@ void cmdUmount(Shell& sh, const Args& a) {
         sh.o().printf("umount: /etc: built in (/sd/etc, without SD /flash/etc)\n");
     } else if (p == fs::VAR) {
         sh.o().printf("umount: /var: built in (/sd/var, without SD /flash/var)\n");
+    } else if (p == fs::USR) {
+        sh.o().printf("umount: /usr: built in (/sd/usr, without SD /flash/usr)\n");
     } else if (p == fs::TMP) {
         sh.o().printf("umount: /tmp: built in (/sd/tmp, without SD /flash/tmp; cleared at boot)\n");
     } else if (fs::isMountPoint(p)) {
@@ -394,6 +407,8 @@ void cmdFree(Shell& sh, const Args&) {
 void cmdMkfs(Shell& sh, const Args& a) {
     if (a.size() != 2 || sh.resolve(a[1]) != fs::SD)
         return sh.fail("usage: mkfs /sd  (erases the SD card)\n");
+    if (!needRoot(sh))
+        return;
     if (fs::volumeOf(sh.cwd) == fs::SD)
         sh.cwd = "/";
     if (fs::formatSd())
@@ -441,6 +456,8 @@ void cmdUname(Shell& sh, const Args& a) {
 
 // SD-картка як USB-флешка (як Files -> USB drive): COM-порт і /sd зникнуть; «витягти» на ПК — перезапуск
 void cmdUsbdrive(Shell& sh, const Args&) {
+    if (!needRoot(sh))
+        return;
     if (!nilka::usbdrive::available()) {
         sh.o().printf("usbdrive: no SD card\n");
         return;
@@ -474,6 +491,8 @@ void cmdClear(Shell& sh, const Args&) {
 }
 
 void cmdReboot(Shell& sh, const Args&) {
+    if (!needRoot(sh))
+        return;
     sh.o().print("rebooting...\n");
     nilka::os::sleepMs(200);
     nilka::sys::reboot();
@@ -569,6 +588,120 @@ void cmdSource(Shell& sh, const Args& a) {
     runScriptCmd(sh, a, false);
 }
 
+// ---------------------------------------------------------------- користувачі
+
+// Виконати рядок від імені uid і повернути попереднього (su -c, sudo CMD)
+void runAs(Shell& sh, int uid, const std::string& line) {
+    const int prev = sh.uid;
+    const auto env = sh.env;
+    sh.become(uid);
+    sh.runLine(line);
+    sh.uid = prev;
+    nilka::os::setUid(prev);
+    sh.env = env;
+}
+
+// Перейти до користувача до exit (su, sudo -s)
+void pushUser(Shell& sh, int uid, bool login) {
+    sh.suStack.push_back({sh.uid, sh.env});
+    sh.become(uid);
+    if (login) // su - : як новий вхід — домашня папка
+        sh.cwd = sh.getenv("HOME").empty() ? "/" : sh.getenv("HOME");
+}
+
+bool authenticate(Shell& sh, const std::string& user, const char* prompt) {
+    std::string pass;
+    if (!sh.readPassword(prompt, pass))
+        return false;
+    if (users::check(user, pass))
+        return true;
+    nilka::os::sleepMs(1000);
+    return false;
+}
+
+void cmdSu(Shell& sh, const Args& a) {
+    std::string user = "root", cmd;
+    bool login = false;
+    for (size_t i = 1; i < a.size(); i++) {
+        if (a[i] == "-" || a[i] == "-l" || a[i] == "--login")
+            login = true;
+        else if (a[i] == "-c" && i + 1 < a.size())
+            cmd = a[++i];
+        else if (a[i][0] == '-')
+            return sh.fail("usage: su [-] [USER] [-c CMD]\n");
+        else
+            user = a[i];
+    }
+    users::User u;
+    if (!users::find(user, u))
+        return sh.fail("su: user %s does not exist\n", user.c_str());
+    if (sh.uid != users::ROOT_UID && !authenticate(sh, user, "Password: "))
+        return sh.fail("su: Authentication failure\n");
+    nilka::os::log("[su] %s -> %s\n", users::nameOf(sh.uid).c_str(), user.c_str());
+    if (!cmd.empty())
+        return runAs(sh, u.uid, cmd);
+    pushUser(sh, u.uid, login);
+}
+
+void cmdSudo(Shell& sh, const Args& a) {
+    std::string user = "root";
+    bool shellMode = false;
+    size_t i = 1;
+    for (; i < a.size() && a[i][0] == '-'; i++) {
+        if (a[i] == "-u" && i + 1 < a.size()) {
+            user = a[++i];
+        } else if (a[i] == "-s" || a[i] == "-i") {
+            shellMode = true;
+        } else if (a[i] == "-k") {
+            sh.sudoUntil = 0;
+            if (i + 1 == a.size())
+                return;
+        } else if (a[i] == "--") {
+            i++;
+            break;
+        } else {
+            return sh.fail("usage: sudo [-u USER] CMD... | sudo -s | sudo -k\n");
+        }
+    }
+    if (!shellMode && i >= a.size())
+        return sh.fail("usage: sudo [-u USER] CMD... | sudo -s | sudo -k\n");
+    users::User u;
+    if (!users::find(user, u))
+        return sh.fail("sudo: unknown user %s\n", user.c_str());
+    const std::string me = users::nameOf(sh.uid);
+    if (sh.uid != users::ROOT_UID) {
+        if (!users::canSudo(me)) {
+            nilka::os::log("[sudo] %s is not in group sudo\n", me.c_str());
+            return sh.fail("sudo: %s is not in the sudoers file (group sudo)\n", me.c_str());
+        }
+        if (!sh.sudoUntil || int32_t(nilka::os::millis() - sh.sudoUntil) >= 0) {
+            const std::string prompt = "[sudo] password for " + me + ": ";
+            bool ok = false;
+            for (int t = 0; t < 3 && !ok; t++) {
+                ok = authenticate(sh, me, prompt.c_str());
+                if (!ok && !sh.interactive())
+                    break;
+                if (!ok && t < 2)
+                    sh.term().print("Sorry, try again.\n");
+            }
+            if (!ok)
+                return sh.fail("sudo: authentication failure\n");
+        }
+        sh.sudoUntil = nilka::os::millis() + 5 * 60 * 1000;
+        if (!sh.sudoUntil)
+            sh.sudoUntil = 1;
+    }
+    if (shellMode) {
+        nilka::os::log("[sudo] %s: shell as %s\n", me.c_str(), user.c_str());
+        return pushUser(sh, u.uid, false);
+    }
+    std::string line;
+    for (size_t k = i; k < a.size(); k++)
+        line += (k > i ? " " : "") + quoteArg(a[k]);
+    nilka::os::log("[sudo] %s: %s\n", me.c_str(), line.c_str());
+    runAs(sh, u.uid, line);
+}
+
 void cmdExit(Shell& sh, const Args& a) {
     sh.quit = true;
     if (a.size() > 1)
@@ -652,7 +785,8 @@ void cmdDmesg(Shell& sh, const Args& a) {
         else if (a[i] == "-w")
             follow = true;
         else if (a[i] == "-D" || a[i] == "-E") { // лог у консоль (Serial): вимкнути / увімкнути
-            nilka::syslog::setConsole(a[i] == "-E");
+            if (needRoot(sh))
+                nilka::syslog::setConsole(a[i] == "-E");
             return;
         } else {
             sh.fail("usage: dmesg [-c] [-p] [-w] [-D|-E]\n");
@@ -687,11 +821,11 @@ const Command COMMANDS[] = {
     {"help", "help", cmdHelp},
     {"busybox", "busybox", cmdHelp},
     {"ls", "ls [-lSr] [path]", cmdLs},
-    {"cd", "cd [dir]", cmdCd},
+    {"cd", "cd [DIR | -]  (no DIR — $HOME)", cmdCd},
     {"pwd", "pwd", cmdPwd},
     {"echo", "echo [-n] [-e] TEXT... [> FILE]", cmdEcho},
     {"touch", "touch FILE...", cmdTouch},
-    {"mkdir", "mkdir DIR...", cmdMkdir},
+    {"mkdir", "mkdir [-p] DIR...", cmdMkdir},
     {"rm", "rm [-r] PATH...", cmdRm},
     {"rmdir", "rmdir DIR...", cmdRmdir},
     {"mv", "mv FROM TO", cmdMv},
@@ -717,6 +851,8 @@ const Command COMMANDS[] = {
     {"unset", "unset NAME...", cmdUnset},
     {"history", "history [N] | history -c  (saved in $HISTFILE, default $HOME/.sh_history)", cmdHistory},
     {"which", "which NAME...  (PATH: NAME, NAME.sh, NAME.lua)", cmdWhich},
+    {"su", "su [-] [USER] [-c CMD]  (default root; exit — back)", cmdSu},
+    {"sudo", "sudo [-u USER] CMD... | sudo -s | sudo -k  (group sudo; your password, remembered 5 min)", cmdSudo},
     {"exit", "exit", cmdExit},
     {"logout", "logout", cmdExit},
 };
@@ -728,7 +864,7 @@ void cmdHelp(Shell& sh, const Args&) {
     const Command* all = commands(n);
     for (size_t i = 0; i < n; i++)
         sh.o().printf("  %s\n", all[i].usage);
-    // Програми з PATH (Lua/sh: системні в /rom/bin, пакети в /home/bin): лише імена, довідка — NAME --help
+    // Програми з PATH (Lua/sh: системні в /rom/bin, пакети в /usr/bin, свої в ~/bin): лише імена, довідка — NAME --help
     const std::string path = sh.getenv("PATH");
     std::vector<std::string> seen;
     size_t from = 0;
@@ -780,6 +916,13 @@ void cmdHelp(Shell& sh, const Args&) {
 
 } // namespace
 
+bool needRoot(Shell& sh) {
+    if (users::isRoot())
+        return true;
+    sh.fail("%s: permission denied (need root; try sudo)\n", sh.cmdName.c_str());
+    return false;
+}
+
 extern const Command TEXT_COMMANDS[];
 extern const size_t TEXT_COMMANDS_COUNT;
 extern const Command PROC_COMMANDS[];
@@ -788,6 +931,8 @@ extern const Command NET_COMMANDS[];
 extern const size_t NET_COMMANDS_COUNT;
 extern const Command MORE_COMMANDS[];
 extern const size_t MORE_COMMANDS_COUNT;
+extern const Command SHELL_COMMANDS[];
+extern const size_t SHELL_COMMANDS_COUNT;
 
 const Command* commands(size_t& count) {
     static std::vector<Command> all = [] {
@@ -796,6 +941,7 @@ const Command* commands(size_t& count) {
         v.insert(v.begin() + 2 + long(TEXT_COMMANDS_COUNT), MORE_COMMANDS, MORE_COMMANDS + MORE_COMMANDS_COUNT);
         v.insert(v.end() - 2, PROC_COMMANDS, PROC_COMMANDS + PROC_COMMANDS_COUNT); // перед exit/logout
         v.insert(v.end() - 2, NET_COMMANDS, NET_COMMANDS + NET_COMMANDS_COUNT);
+        v.insert(v.end() - 2, SHELL_COMMANDS, SHELL_COMMANDS + SHELL_COMMANDS_COUNT);
         return v;
     }();
     count = all.size();

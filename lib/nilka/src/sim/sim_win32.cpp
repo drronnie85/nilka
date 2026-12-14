@@ -132,8 +132,23 @@ bool onPsramStack() {
     return false;
 }
 
+namespace {
+thread_local int tlsUid = 0;
+} // namespace
+
+int uid() {
+    return tlsUid;
+}
+
+void setUid(int u) {
+    tlsUid = u;
+}
+
 void startTask(const char*, TaskFn fn, void* arg, uint32_t, int, int, bool) {
-    std::thread(fn, arg).detach();
+    std::thread([fn, arg, u = tlsUid] {
+        tlsUid = u; // успадковано від того, хто запустив
+        fn(arg);
+    }).detach();
 }
 
 RecursiveMutex::RecursiveMutex() : h(new std::recursive_timed_mutex) {

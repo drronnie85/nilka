@@ -11,6 +11,8 @@
 #include <nilka.h>
 
 #include "system/shell/jobs.h"
+#include "system/shell/shell.h"
+#include "system/users.h"
 
 namespace cron {
 
@@ -133,11 +135,12 @@ bool load(std::vector<Entry>& out, std::map<std::string, std::string>& env) {
 }
 
 void run(const Entry& e, const std::map<std::string, std::string>& env) {
-    std::map<std::string, std::string> vars = {{"HOME", fs::HOME}, {"PATH", "/home/bin:/sd/bin:/flash/bin:/rom/bin"},
+    const std::string home = users::homeOf(users::ROOT_UID);
+    std::map<std::string, std::string> vars = {{"HOME", home}, {"PATH", shell::Shell::defaultPath(home)},
                                                {"USER", "root"}, {"SHELL", "sh"}};
     for (const auto& kv : env)
         vars[kv.first] = kv.second;
-    const int pid = shell::jobs::start(e.cmd, fs::HOME, vars, "cron");
+    const int pid = shell::jobs::start(e.cmd, "/", vars, "cron");
     os::log("[cron] %d: %s\n", pid, e.cmd.c_str());
 }
 

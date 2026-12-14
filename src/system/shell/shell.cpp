@@ -3,10 +3,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
+
 #include <nilka.h>
 
 #include "commands.h"
 #include "jobs.h"
+#include "system/users.h"
 #include "system/version.h"
 
 namespace shell {
@@ -25,15 +28,17 @@ void Output::printf(const char* fmt, ...) {
         write(buf, size_t(n) < sizeof(buf) ? size_t(n) : sizeof(buf) - 1);
 }
 
-Args split(const std::string& line, std::vector<bool>* wild) {
+Args split(const std::string& line, std::vector<bool>* wild, std::vector<bool>* quoted) {
     Args out;
     std::string cur;
-    bool any = false, w = false;
+    bool any = false, w = false, q = false;
     char quote = 0;
     auto push = [&] {
         out.push_back(cur);
         if (wild)
             wild->push_back(w);
+        if (quoted)
+            quoted->push_back(q);
     };
     for (size_t i = 0; i < line.size(); i++) {
         const char c = line[i];
@@ -49,16 +54,20 @@ Args split(const std::string& line, std::vector<bool>* wild) {
             else
                 cur += c;
         } else if (c == '"' || c == '\'') {
+            if (!any && cur.empty())
+                q = true;
             quote = c;
             any = true;
         } else if (c == '\\' && i + 1 < line.size()) {
+            if (!any && cur.empty())
+                q = true;
             cur += line[++i];
             any = true;
         } else if (c == ' ' || c == '\t' || c == '\n') {
             if (any || !cur.empty())
                 push();
             cur.clear();
-            any = w = false;
+            any = w = q = false;
         } else {
             if (c == '*' || c == '?' || c == '[')
                 w = true;
@@ -94,11 +103,55 @@ std::string resolvePath(const std::string& cwd, const std::string& path) {
 }
 
 std::map<std::string, std::string> Shell::defaultEnv() {
-    return {{"HOME", nilka::fs::HOME}, {"PATH", "/home/bin:/sd/bin:/flash/bin:/rom/bin"}, {"USER", "root"}, {"SHELL", "sh"},
-            {"TMPDIR", nilka::fs::TMP}};
+    const std::string home = users::homeOf(nilka::os::uid()), name = users::nameOf(nilka::os::uid());
+    return {{"HOME", home}, {"PATH", defaultPath(home)}, {"USER", name}, {"LOGNAME", name},
+            {"SHELL", "sh"}, {"TMPDIR", nilka::fs::TMP}};
 }
 
-Shell::Shell(Output& out) : out(&out), termOut(&out), env(defaultEnv()) {
+// Системні папки першими (їх пише лише root), свої програми (~/bin) — останніми: не підмінять системні команди
+std::string Shell::defaultPath(const std::string& home) {
+    return "/usr/bin:/rom/bin:" + home + "/bin";
+}
+
+Shell::Shell(Output& out) : out(&out), termOut(&out), env(defaultEnv()), uid(nilka::os::uid()) {
+}
+
+void Shell::become(int u) {
+    uid = u;
+    nilka::os::setUid(u);
+    users::User usr;
+    if (users::byUid(u, usr)) {
+        env["USER"] = usr.name;
+        env["LOGNAME"] = usr.name;
+        env["HOME"] = usr.home;
+        env["PATH"] = defaultPath(usr.home); // як secure_path у sudo: PATH попереднього користувача не успадковується
+    }
+}
+
+bool Shell::readPassword(const char* prompt, std::string& pass) {
+    if (!interactive())
+        return false;
+    termOut->print(prompt);
+    pass.clear();
+    for (;;) {
+        const int c = readByte(-1);
+        if (c < 0) {
+            termOut->print("\n");
+            return false;
+        }
+        if (c == '\r')
+            break;
+        if (c == 0x7f || c == 0x08) {
+            if (!pass.empty())
+                pass.pop_back();
+        } else if (c == 0x15) { // ^U
+            pass.clear();
+        } else if (c >= 0x20 && pass.size() < 128) {
+            pass += char(c);
+        }
+    }
+    termOut->print("\n");
+    return true;
 }
 
 void Shell::setInput(std::function<int(uint8_t*, size_t)> raw) {
@@ -176,8 +229,32 @@ void Shell::resetInput() {
 std::string Shell::getenv(const std::string& name) const {
     if (name == "PWD")
         return cwd;
+    if (name == "RANDOM") {
+        uint16_t r;
+        nilka::crypto::random(&r, sizeof r);
+        return std::to_string(r & 0x7fff);
+    }
     const auto it = env.find(name);
     return it == env.end() ? std::string() : it->second;
+}
+
+bool Shell::isSet(const std::string& name) const {
+    return name == "PWD" || name == "RANDOM" || env.count(name);
+}
+
+void Shell::runTrap(const char* sig) {
+    const auto it = traps.find(sig);
+    if (it == traps.end() || it->second.empty())
+        return;
+    const std::string cmd = it->second;
+    if (!strcmp(sig, "EXIT"))
+        traps.erase(it); // один раз
+    const int st = status;
+    const bool q = quit;
+    quit = false;
+    runProgram(cmd);
+    status = st;
+    quit = q;
 }
 
 static bool nameChar(char c, bool first) {
@@ -213,7 +290,7 @@ std::string Shell::which(const std::string& name) const {
 
 void Shell::profile() {
     nilka::fs::Entry e;
-    for (const std::string& p : {std::string("/etc/profile"), getenv("HOME") + "/.profile"})
+    for (const std::string& p : {std::string("/etc/profile"), getenv("HOME") + "/.profile", getenv("HOME") + "/.shrc"})
         if (nilka::fs::stat(p, e) && !e.dir)
             runScript(p, {p}, false);
 }
@@ -231,7 +308,38 @@ std::string Shell::prompt() const {
         return modePrompt;
     if (!pending.empty())
         return "> "; // незакінчена конструкція — продовження
-    return std::string(NILKA_OS_NAME) + ":" + cwd + "$ ";
+    // PS1: \u користувач, \h ім'я пристрою, \w папка (~ — домашня), \W остання частина, \$ — # для root, \\, \n
+    const auto it = env.find("PS1");
+    const std::string ps = it == env.end() ? std::string("\\u@\\h:\\w\\$ ") : it->second;
+    const std::string home = getenv("HOME");
+    std::string w = cwd;
+    if (!home.empty() && home != "/" && (w == home || (w.compare(0, home.size(), home) == 0 && w[home.size()] == '/')))
+        w = "~" + w.substr(home.size());
+    std::string r;
+    for (size_t i = 0; i < ps.size(); i++) {
+        if (ps[i] != '\\' || i + 1 >= ps.size()) {
+            r += ps[i];
+            continue;
+        }
+        const char c = ps[++i];
+        if (c == 'u')
+            r += users::nameOf(uid);
+        else if (c == 'h')
+            r += NILKA_OS_NAME;
+        else if (c == 'w')
+            r += w;
+        else if (c == 'W')
+            r += cwd == "/" ? cwd : w == "~" ? w : cwd.substr(cwd.rfind('/') + 1);
+        else if (c == '$')
+            r += uid == users::ROOT_UID ? '#' : '$';
+        else if (c == 'n')
+            r += '\n';
+        else if (c == 'e')
+            r += '\x1b';
+        else
+            r += c; // \\ та інше
+    }
+    return r;
 }
 
 void Shell::banner() {
@@ -349,6 +457,15 @@ bool Shell::exec(const std::string& line) {
     }
     pending.clear();
     runProgram(text);
+    if (quit && suStack.empty() && depth == 0)
+        runTrap("EXIT"); // кінець сеансу
+    if (quit && !suStack.empty()) { // exit із su — назад до попереднього користувача
+        quit = false;
+        uid = suStack.back().uid;
+        nilka::os::setUid(uid);
+        env = suStack.back().env;
+        suStack.pop_back();
+    }
     return !quit;
 }
 
@@ -422,9 +539,36 @@ void Shell::runPipeline(const std::string& text) {
     }
 }
 
+// alias: перше слово (поза лапками) — заміна; ланцюжок до 8, та сама назва вдруге не розгортається (alias ls='ls -F')
+static std::string applyAliases(const Shell& sh, const std::string& text) {
+    if (sh.aliases.empty())
+        return text;
+    std::string t = text;
+    std::vector<std::string> used;
+    for (int n = 0; n < 8; n++) {
+        size_t b = t.find_first_not_of(" \t");
+        if (b == std::string::npos)
+            return t;
+        if (t[b] == '\\') { // \ls — без alias
+            t.erase(b, 1);
+            return t;
+        }
+        size_t e = t.find_first_of(" \t;|&<>", b);
+        if (e == std::string::npos)
+            e = t.size();
+        const std::string w = t.substr(b, e - b);
+        const auto it = sh.aliases.find(w);
+        if (it == sh.aliases.end() || std::find(used.begin(), used.end(), w) != used.end())
+            return t;
+        used.push_back(w);
+        t = t.substr(0, b) + it->second + t.substr(e);
+    }
+    return t;
+}
+
 void Shell::runSimple(const std::string& text, const std::string* input, Output* target, bool last) {
-    std::vector<bool> wild;
-    Args args = split(expand(text), &wild);
+    std::vector<bool> wild, quoted;
+    Args args = split(expand(applyAliases(*this, text)), &wild, &quoted);
     if (args.empty())
         return;
     // NAME=VALUE — змінна оболонки
@@ -458,7 +602,7 @@ void Shell::runSimple(const std::string& text, const std::string* input, Output*
                 op = o;
                 break;
             }
-        if (!op) {
+        if (!op || quoted[i]) {
             i++;
             continue;
         }
@@ -466,6 +610,7 @@ void Shell::runSimple(const std::string& text, const std::string* input, Output*
             errToOut = true;
             args.erase(args.begin() + long(i));
             wild.erase(wild.begin() + long(i));
+            quoted.erase(quoted.begin() + long(i));
             continue;
         }
         std::string file = t.substr(strlen(op));
@@ -480,6 +625,7 @@ void Shell::runSimple(const std::string& text, const std::string* input, Output*
         }
         args.erase(args.begin() + long(i), args.begin() + long(i + n));
         wild.erase(wild.begin() + long(i), wild.begin() + long(i + n));
+        quoted.erase(quoted.begin() + long(i), quoted.begin() + long(i + n));
         const bool isNull = file == "/dev/null";
         const std::string path = resolve(file);
         if (!strcmp(op, "<")) {
@@ -527,6 +673,13 @@ void Shell::runSimple(const std::string& text, const std::string* input, Output*
     }
 
     args = globArgs(*this, args, wild); // маски * ? [...] (без збігу — як є)
+    if (xtrace) { // set -x
+        std::string l = "+";
+        for (const std::string& w : args)
+            l += " " + quoteArg(w);
+        l += "\n";
+        err().print(l.c_str());
+    }
     const auto fn = functions.find(args[0]);
     const Command* cmd = fn == functions.end() ? findCommand(args[0]) : nullptr;
     // Не команда — файл: x.sh / ./x.sh — скрипт, x.lua — Lua; ім'я без '/' — пошук у PATH
@@ -611,13 +764,31 @@ bool Shell::runScript(const std::string& path, const Args& args, bool subshell) 
     const std::string savedCwd = cwd;
     const auto savedEnv = env;
     const Args savedParams = params;
+    const auto savedTraps = traps;
+    const auto savedAliases = aliases;
+    const bool savedE = errexit, savedX = xtrace, savedU = nounset;
+    if (subshell) // новий скрипт — без trap батька
+        traps.clear();
     params = args; // $0 — ім'я скрипта
     runProgram(text);
+    if (interrupted && interrupted() && traps.count("INT")) { // ^C: обробник, потім EXIT
+        sig->fetch_and(~SIG_INT);
+        inIntr = false;
+        runTrap("INT");
+        status = 130;
+    }
+    if (subshell)
+        runTrap("EXIT");
     params = savedParams;
     depth--;
     if (subshell) {
         cwd = savedCwd;
         env = savedEnv; // sh — змінні не виходять назовні (як підоболонка)
+        traps = savedTraps;
+        aliases = savedAliases;
+        errexit = savedE;
+        xtrace = savedX;
+        nounset = savedU;
     }
     quit = false; // exit у скрипті (і в source) завершує скрипт, не сесію
     returning = false;

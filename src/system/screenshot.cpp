@@ -8,6 +8,7 @@
 #include <atomic>
 
 #include "notify.h"
+#include "users.h"
 #include "screen.h"
 #define LODEPNG_NO_COMPILE_CPP // інакше C++-перевантаження в extern "C"
 #include "src/libs/lodepng/lodepng.h"
@@ -53,8 +54,7 @@ std::string screenshot(const std::string& path, std::string* err) {
     if (p.empty()) {
         if (!fs::mounted(fs::HOME))
             return fail("/home is not mounted");
-        const std::string dir = std::string(fs::HOME) + "/screenshots";
-        fs::mkdir(dir);
+        const std::string dir = users::dataDir("screenshots", true);
         char name[48];
         if (nilka::timesync::valid()) {
             const time_t t = time(nullptr);

@@ -25,9 +25,9 @@ namespace shell {
 
 class Terminal {
 public:
-    // password: порожня функція — без логіну; інакше повертає поточний пароль (порожній — теж без логіну).
-    // name — для логу ("[telnet] 1.2.3.4 logged in")
-    Terminal(Output& out, std::function<std::string()> password, std::string name);
+    // autoLogin: "" — вхід (login: / Password:, users::check); інакше — одразу від імені цього користувача (консоль).
+    // name — для логу і who ("telnet 1.2.3.4")
+    Terminal(Output& out, std::string autoLogin, std::string name);
     ~Terminal(); // прибирає сеанс з таблиці процесів, перериває задачі
 
     void start(); // банер і перше запрошення
@@ -47,6 +47,7 @@ public:
     struct Table;
     class TermOut;
     struct Session { // для who / wall
+        std::string user;
         std::string name;
         uint32_t since; // os::millis входу
         time_t loginTime; // 0 — час не синхронізовано
@@ -63,6 +64,7 @@ private:
     void finishJobs();
     std::shared_ptr<Shell> cloneShell();
     void registerSession(); // після входу — видно в who, отримує wall
+    void loggedIn(const std::string& user); // від імені user: uid, env, домашня папка, profile, історія
 
     void promptNow();
     void submit();
@@ -88,7 +90,8 @@ private:
     std::atomic<bool> redrawReq{false};
     uint32_t since = 0;
     time_t loginTime = 0;
-    std::function<std::string()> password;
+    std::string autoLogin;
+    std::string loginUser; // введене ім'я (етап пароля)
     std::string name;
     int pid = 0; // у таблиці процесів (після start)
     std::string line;
@@ -98,9 +101,20 @@ private:
     int escParam = 0;
     std::deque<std::string> history;
     int histPos = -1;
+    // ^R — пошук в історії: рядок запиту, позиція збігу (індекс у history, -1 — нема)
+    bool searching = false;
+    std::string searchQuery;
+    int searchHit = -1;
+    void searchKey(uint8_t c);
+    void searchFind(int from);
+    void searchShow();
+    void searchEnd(bool accept);
+    // !! !n !-n !$ !prefix -> рядок; false — подію не знайдено (err)
+    bool expandHistory(const std::string& in, std::string& outLine, std::string& err) const;
     Esc esc = Esc::None;
     bool lastCr = false;
-    bool login = false;
+    enum class Login { None, User, Password };
+    Login login = Login::None;
     bool alive_ = true;
     int tries = 0;
 };

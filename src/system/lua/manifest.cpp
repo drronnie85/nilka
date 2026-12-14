@@ -1,6 +1,7 @@
 #include "manifest.h"
 #include "lang.h"
 #include "system/caps.h"
+#include "system/users.h"
 
 #include <lvgl.h> // лише LV_SYMBOL_*
 #include <nilka.h>
@@ -283,16 +284,17 @@ void mkdirs(const std::string& p) {
 
 } // namespace
 
-std::string appDir(const std::string& script, bool create) {
+std::string appDir(const std::string& script, bool create, const std::string& homeDir) {
     std::string key = scriptBase(script);
-    // Застосунок-папка ("/flash/lua/climate/climate.lua") — сама папка: /home/appdata/flash/lua/climate
+    // Застосунок-папка ("/flash/lua/climate/climate.lua") — сама папка: ~/appdata/flash/lua/climate
     const size_t slash = key.rfind('/');
     if (slash != std::string::npos && slash > 0) {
         const size_t prev = key.rfind('/', slash - 1);
         if (prev != std::string::npos && key.compare(prev + 1, slash - prev - 1, key, slash + 1, std::string::npos) == 0)
             key.erase(slash);
     }
-    const std::string root = fs::mounted(fs::HOME) ? std::string(fs::HOME) + "/appdata" : std::string(fs::FLASH) + "/appdata";
+    const std::string home = homeDir.empty() ? users::dataHome() : homeDir;
+    const std::string root = fs::mounted(fs::HOME) ? home + "/appdata" : std::string(fs::FLASH) + "/appdata/" + fs::basename(home);
     const std::string dir = root + key;
     if (create)
         mkdirs(dir);

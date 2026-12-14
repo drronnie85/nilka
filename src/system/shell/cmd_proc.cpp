@@ -7,6 +7,7 @@
 #include "terminal.h"
 #include "services/cron/cron.h"
 #include "system/procs.h"
+#include "system/users.h"
 
 namespace shell {
 
@@ -62,10 +63,10 @@ void cmdPs(Shell& sh, const Args& a) {
     if (o.has('T') || o.has('t'))
         return printTasks(sh);
     const uint32_t now = os::millis();
-    sh.o().printf("%5s %5s %-9s %-5s %s\n", "PID", "PPID", "TIME", "KIND", "CMD");
+    sh.o().printf("%-8s %5s %5s %-9s %-5s %s\n", "USER", "PID", "PPID", "TIME", "KIND", "CMD");
     for (const procs::Info& p : procs::list())
-        sh.o().printf("%5d %5d %-9s %-5s %s\n", p.pid, p.parent, hms(now - p.started).c_str(), p.kind.c_str(),
-                      p.name.c_str());
+        sh.o().printf("%-8s %5d %5d %-9s %-5s %s\n", users::nameOf(p.uid).c_str(), p.pid, p.parent,
+                      hms(now - p.started).c_str(), p.kind.c_str(), p.name.c_str());
 }
 
 void cmdJobs(Shell& sh, const Args&) {
@@ -86,7 +87,9 @@ void cmdKill(Shell& sh, const Args& a) {
         if (a[i][0] == '-')
             continue; // -9, -TERM — однаково
         const int pid = atoi(a[i].c_str());
-        if (!procs::kill(pid))
+        if (procs::alive(pid) && !procs::mayKill(pid))
+            sh.fail("kill: (%s) - Operation not permitted\n", a[i].c_str());
+        else if (!procs::kill(pid))
             sh.fail("kill: (%s) - no such process\n", a[i].c_str());
     }
 }
@@ -107,7 +110,7 @@ void cmdKillall(Shell& sh, const Args& a) {
     int n = 0;
     for (const procs::Info& p : procs::list())
         for (size_t i = 1; i < a.size(); i++)
-            if (procName(p.name) == a[i] || stem(procName(p.name)) == a[i]) {
+            if ((procName(p.name) == a[i] || stem(procName(p.name)) == a[i]) && procs::mayKill(p.pid)) {
                 procs::kill(p.pid);
                 n++;
                 break;
@@ -161,7 +164,7 @@ void cmdWho(Shell& sh, const Args&) {
             const uint32_t m = (now - s.since) / 60000;
             snprintf(when, sizeof(when), "%u:%02u ago", unsigned(m / 60), unsigned(m % 60));
         }
-        sh.o().printf("%-12s %-24s %s\n", sh.getenv("USER").c_str(), s.name.c_str(), when);
+        sh.o().printf("%-12s %-24s %s\n", s.user.c_str(), s.name.c_str(), when);
     }
 }
 

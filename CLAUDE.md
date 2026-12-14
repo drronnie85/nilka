@@ -115,16 +115,14 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `nilka::net` (`net.h`) — неблокуючі TCP-сокети: ESP lwIP, sim winsock (лише 127.0.0.1, лінкується ws2_32).
 - `src/system/shell/` — busybox-подібна оболонка, незалежна від транспорту (`shell::Output` + `Shell::exec(line)`):
   віртуальний корінь "/" з /flash, /sd; `> >>`; лапки. Аплети: `commands.cpp` (COMMANDS) + cmd_text/cmd_proc/cmd_net (див. нижче).
-- `src/services/telnet` — сервер на 23 (один клієнт; зайвим — «busy»), увімкнений за замовчуванням (prefs "telnet":
-  enabled, pass — відкрито). IAC WILL ECHO/SGA, посимвольний режим, ехо сервером, backspace, ^C, ^D, історія ↑↓,
-  логін з паролем (3 спроби), idle 15 хв. Слухає при WiFi Connected (у sim — завжди). Таск 8 КБ.
-  UI: Settings → Telnet (`apps/telnetconfig`: вкл/викл, пароль через TextInput, стан/адреса).
+- `src/services/telnet` — сервер на 23, увімкнений за замовчуванням (prefs "telnet"/enabled). IAC WILL ECHO/SGA,
+  посимвольний режим, ехо сервером, вхід login:/Password: користувачем ОС (3 спроби), idle 15 хв. Слухає при WiFi Connected (у sim — завжди).
 - `nilka::sys::reboot()`. `os::reallocLarge` (PSRAM), `os::startTask` — fn може повернутись (таск видаляється сам).
 - Lua 5.4 (`mischief/lua @0.1.1`, MIT; у sim — бібліотека з `.pio/libdeps/knob/lua`, з `-DARDUINO_ARCH_ESP32` лише для неї,
   бо файловий I/O там під цим макросом). `src/system/lua/runtime.*` — `luart::open(Context{out, aborted, cwd})`, хук
   одноразовий: таск "lua watch" (2 КБ PSRAM, prio 5) раз на 100 мс взводить його всім станам (yield 1 мс + переривання;
   постійний хук LUA_MASKCOUNT робив Lua 5.4 вдвічі повільнішою), print/io.write -> `shell::Output`, os.exit, шляхи пристрою
-  в io.open/io.lines/dofile/loadfile/os.remove/os.rename (io.open/io.lines — і віртуальні /proc, /dev/null: fs::virtualOpen -> luaL_Stream), package.path = cwd, /flash/lua, /sd/lua.
+  в io.open/io.lines/dofile/loadfile/os.remove/os.rename (io.open/io.lines — і віртуальні /proc, /dev/null: fs::virtualOpen -> luaL_Stream), package.path — див. нижче.
   `modules.cpp`: sys (millis sleep log version board info reboot; `sys.log(...)` — у Serial), fs (list exists isdir size mkdir remove rename path cwd),
   wifi (state ip ssid rssi), ui (alert/menu/input — блокують скрипт; відкривають App, чекають `App::setOnClose`).
   `display.cpp`: полотно — перший виклик display.* відкриває CanvasApp; два буфери кадру в PSRAM (`os::allocFrame`,
@@ -210,9 +208,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   мертве — повтор на новому; `http::closeIdle` наприкінці скрипта){url, method, body, file} як у Keira; console.print -> sys.log.
   Сумісність з Keira: абсолютні шляхи поза /flash і /sd — від кореня SD ("/gps" -> "/sd/gps"); `state` = nil, якщо файлу стану
   немає (скрипти пишуть `state = state or {...}`); шрифт print за замовч. 20 (10x20). GPS-трекер користувача (автор — він сам) —
-  пакет tracker (-> /home/apps/tracker; маніфест, @config baud/tiles), state і кеш тайлів OSM — /home/appdata/flash/lua/tracker
+  пакет tracker (-> /usr/apps/tracker; маніфест, @config baud/tiles), state і кеш тайлів OSM — ~/appdata/usr/apps/tracker
   (TILES_DIR = fs.data_dir()/tiles у modules/tracker.lua; без fs.data_dir — як у Keira). require — імена файлів у нижньому регістрі (LittleFS).
-  package.path: першою — папка скрипта (runFile), потім cwd, /flash/lua, /sd/lua.
+  package.path: папка скрипта (runFile), /usr/lib, /rom/lua, ~/lib, cwd (системні — раніше за ті, куди пише не-root).
 - Поворот екрана: `display.setRotation(0..3)` — апаратно (MADCTL; таблиці `NILKA_LCD_MADCTL_ROT`/`XOFF`/`YOFF` у boards/*.h),
   тач — `touchToLogical` у input; width/height міняються на 90/270. `ui::setRotation` (prefs "display"/"rot", читається в
   nilka::begin до display.begin), наживо: прямокутний на 90/270 — lv_display_set_resolution + refreshScreen +
@@ -241,10 +239,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Меню: значення пункту — після '\t' ("FPS\ton"): окрема мітка праворуч (без двокрапки, як у Keira); на круглому такий пункт — рядок на 78% ширини, шрифт 20 (без значення — 28).
   `Menu::remove(i)`. Режими статусбару по колу off -> value -> icon.
 - `services/ftp` — FTP-сервер (порт 21, один клієнт, лише пасивний PASV/EPSV; LIST/NLST/MLSD, RETR+REST, STOR/APPE, DELE,
-  MKD/RMD, RNFR/RNTO, SIZE), корінь "/" — flash і sd; prefs "ftp" (enabled, pass; ім'я — будь-яке). Таск 8 КБ (внутрішня —
+  MKD/RMD, RNFR/RNTO, SIZE), корінь "/" — flash і sd; prefs "ftp"/enabled; USER/PASS — користувач ОС, після входу таск
+  FTP бере його uid (права на файли), кінець сеансу — знову root. Таск 8 КБ (внутрішня —
   пише у flash), буфер 8 КБ у PSRAM. `net::localPort/localIp` — для PASV. Файли — `fs::open` (у sim — UTF-8 імена через _wfopen).
-  UI: `apps/serverconfig` (ServerConfigApp::forTelnet/forFtp/forWeb — спільний екран увімк./пароль/стан; пароль видно
-  в пункті, довгий тап / Start на паролі -> ask «Згенерувати новий пароль?» — 6 символів без схожих 0/o/1/l/i, `crypto::random`). Перевірено ftplib у sim.
+  UI: `apps/serverconfig` (ServerConfigApp::forTelnet/forFtp/forWeb — спільний екран увімк./стан). Перевірено ftplib у sim.
 - Shell-скрипти: `sh FILE [ARG]` (підоболонка — cd не виходить назовні), `. FILE` / `source`; `x.sh`, `./x.sh`, `x.lua` —
   запуск напряму. Коментарі #, #!, `$0..$9 $# $@`, `\$`; exit завершує лише скрипт; ^C перериває; вкладеність до 8.
 - Мови UI (`system/i18n.*`): `ui::tr("English")` — gettext-подібно, таблиця UK у i18n.cpp (нема — англійський рядок);
@@ -386,8 +384,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   зверненні після старту (`prepareTmp` у ensureLoaded). Lua `os.tmpname()`; Lua resolve лишає як є шляхи під `fs::roots()`.
 - Маніфест Lua (`system/lua/manifest.*`, без Lua): коментарі `-- @name/@desc/@author/@version/@icon/@config` на початку
   скрипта; `@config KEY TYPE "Назва" default= help= options= min= max= step= unit= maxlen=` (text password bool select
-  number color). Значення — `luart::dataPath(script, ".config")` = /home/appdata/<шлях без розширення>/config (key=value; state —
-  `.../state`; `luart::appDir` — застосунок-папка "x/x.lua" -> ".../x"; без /home — /flash/appdata; `data/` — `fs.data_dir()`),
+  number color). Значення — `luart::dataPath(script, ".config")` = ~/appdata/<шлях без розширення>/config (key=value; state —
+  `.../state`; `luart::appDir` — застосунок-папка "x/x.lua" -> ".../x"; ~ — `users::dataHome()` (root -> nilka; `appDir(script, create, homeDir)` — чужа, для purge); без /home — /flash/appdata/<ім'я>; `data/` — `fs.data_dir()`),
   у Lua — глобальна `config` (`setConfig` у runFile), `ui.config()` -> `apps/luaconfig` (LuaConfigApp: поля,
   довгий тап — help, «Скинути»; `iconFor`, `aboutRows`). Діалог числа — `system/dialogs/numberinput.*` (`ui::pickNumber`).
   Іконка: `Menu::add(icon)` — символ або шлях картинки (починається з '/'): `system/icons.*` `ui::iconImage(path, size)` —
@@ -402,8 +400,15 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   не очищується. `services/syslogd` (таск PSRAM-стек; coredump — os::runInternal): старт після падіння / є coredump ->
   /var/log/crash.log + notify; кільце -> /var/log/messages раз на 5 с (flash — 30 с), ротація 256 КБ. Shell `dmesg [-c] [-p]`.
 - Shell: `env` (HOME PATH USER SHELL; PWD = cwd), `$NAME`/`${NAME}` (expand до split; не в '...'), `NAME=V`, export/unset/
-  env/which; не вбудована команда — `Shell::which` по PATH (/home/bin:/sd/bin:/flash/bin; NAME, NAME.sh, NAME.lua);
-  `sh` відновлює env; Terminal: `profile()` (/etc/profile, $HOME/.profile) після входу; Tab — і команди з PATH.
+  env/which; не вбудована команда — `Shell::which` по PATH (`Shell::defaultPath` = /usr/bin:/rom/bin:$HOME/bin — свої останні; become/sudo/su ставлять PATH заново;
+  NAME, NAME.sh, NAME.lua); `sh` відновлює env; Terminal: `profile()` (/etc/profile, $HOME/.profile, $HOME/.shrc) після входу; Tab — і команди з PATH.
+  Зручності (cmd_shell.cpp, SHELL_COMMANDS): alias/unalias (`applyAliases` у runSimple — перше слово, `\NAME` — без), `~`/`~user` і
+  `$RANDOM` в expand, `cd -` (OLDPWD), pushd/popd/dirs (`Shell::dirStack`), set -e/-x/-u (`errexit` — у runList, крім
+  `condDepth` умов і лівої частини && ||, лише в скриптах; `xtrace` — після globArgs; `nounset` — `unbound` у expand),
+  trap EXIT/INT (`Shell::traps`, runScript для sh-підоболонки; EXIT — і кінець сеансу в exec), local (`Shell::locals` — кадр
+  на runFunction, відновлення на виході), type, command [-v], expr. `split(..., wild, quoted)` — слово з лапок/`\` не
+  перенаправлення (`\>`). Terminal: `!! !$ !N !-N !prefix` (expandHistory у submit; !N — з $HISTFILE), ^R (searching),
+  PS1 (Shell::prompt: \u \h \w \W \$ \n \e; типово `\u@\h:\w\$ `).
 - Дії ОС: `Action::Home` (BottomToTop / C) — `AppManager::home()` (проміжні мовчки, верхній з анімацією), `Action::Settings`
   (RightToLeft / D) — `openSettings()` (фабрика `setSettings(makeSettingsApp)` у main; поверх, уже є — закрити все над ним).
   Спершу подію бачить застосунок (програвачі гортають RightToLeft); полотно Lua пропускає Home/Settings без capture_back.
@@ -440,7 +445,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   з regex/ділення за попереднім токеном, дерево AExpr/AStmt), less, diff
   (LCS після спільних префікса/суфікса, межа 4М клітинок), md5sum/sha256sum/cksum/base64, du, stat, ln -s (.link), watch,
   time, yes, rev, printf. Regex — `reFind/reMatch` з cmd_text.cpp (без груп).
-- Пакет `lc` (bin/lc.lua -> /home/bin, команда `lc [DIR [DIR2]]`, ліва панель — cwd) — Lua Commander: двопанельний mc на term/fs/io (копія/перенос
+- Пакет `lc` (bin/lc.lua -> /usr/bin, команда `lc [DIR [DIR2]]`, ліва панель — cwd) — Lua Commander: двопанельний mc на term/fs/io (копія/перенос
   рекурсивно, між томами — копія+видалення; перегляд до 256 КБ). Цифри 1-8/0 дублюють F-клавіші. Вивід буферизований:
   свій ANSI (обгортка `term` у скрипті), кадр — одним term.write перед getkey (кожен term.* — окремий пакет telnet).
 - GIF-шпалери — як Lua-шпалери: свій таск "wallpaper" декодує gifdec LVGL (`gd_*`) у два буфери RGB565_SWAPPED і віддає
@@ -461,6 +466,24 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   іменем без регістру; shell ls — усе разом за іменем (-S розмір, -r навпаки).
 - Lua `service` (Keira): name, interval (замість fps у циклі прелюдії), list() (`luart::setServiceList`, дає autorun).
   `state = state or {}` — метатаблиця _G.__newindex чіпляє save/load/reset до нової таблиці.
+- Користувачі (`system/users.*`): /etc/passwd, /etc/group, /etc/shadow (`$5$сіль$sha256(сіль:пароль)`; немає файлів — типові
+  root/0 (home /home/root) і nilka/1000 (home /home/nilka; useradd — /home/NAME, створюється одразу; домашні всіх — ще й при старті в users::begin), пароль "nilka", групи root, sudo(nilka), nilka). Хто діє — uid ТАСКУ:
+  `os::uid/setUid` (thread_local; `os::startTask` передає uid нащадку, `runInternal` — flashio з uid того, хто кличе), системні
+  таски — 0. Права — хук `fs::setAccessHook` у `fs::writable` (платформні open/remove/mkdir/rename і virtualOpen): не-root не
+  пише в /etc /var /usr /sys (+ справжні /flash|/sd/{etc,var,usr}, без регістру) і в /home поза своєю домашньою (справжні шляхи; кеш
+  БД користувачів 2 с — хук питає домашню на кожен запис) і не читає
+  /etc/shadow; `users::AsRoot` — тимчасово root (сам users.cpp). Lua: обгортки io.open/io.lines/dofile/loadfile/os.remove/
+  os.rename перевіряють `fs::writable` (accessDenied — noinline); `protectSystem` у runtime.cpp загортає системні функції
+  (sys.reboot, prefs.set, wifi.*, service.start..., ext.pair..., pkg.install/remove, users.add...) у `l_rootOnly`; prefs.get/list —
+  паролі WiFi лише root. Shell: `Shell::uid` (новий — uid таску), `become`, `suStack` (exit повертає), `sudoUntil` (5 хв),
+  `readPassword`; таск "cmd" ставить собі `sh->uid`; `needRoot(sh)` у C++-командах (reboot mount umount mkfs usbdrive dmesg -E/-D);
+  `su`, `sudo` — C++ (commands.cpp, runAs/pushUser). Terminal: `Terminal(out, autoLogin, name)` — "" -> login:/Password:
+  (`users::check`), консоль — "root"; після входу `loggedIn` (домашня папка, procs::setOwner). procs: `uid` власника, ps USER,
+  kill/killall — `procs::mayKill`. GUI (LVGL) — root; luarunner і Lua-шпалери — `users::become("nilka")`; сервіси — `user=`
+  (svc Unit, AddOptions::user, Lua opts.user), cron — root. Lua `users.*` (userslua.cpp), `term.getpass`; Lua-команди
+  whoami id groups passwd useradd userdel usermod (rom/bin); reset.lua видаляє /etc/passwd|group|shadow. Settings -> Користувачі
+  (settings.cpp: makeUsersMenu/makeUserMenu — пароль, sudo, додати/видалити). Перевірено в sim: telnet (su/sudo/passwd/права),
+  FTP (ftplib), Web (401/403).
 - Залізо: `sys::has/satisfies/missing/capabilities` (`system/caps.*`; screen round touch encoder keys audio buzzer vibro btaudio
   wifi sd psram uart|serial ext, "a|b" — будь-що), Lua `sys.has/capabilities`. Пакети: `requires = {...}` в install.lua
   (`pkg::Info::needs` — слово requires зарезервоване в C++20; .info "requires="), pkg::install відмовляє без force; pkg.lua
@@ -502,17 +525,17 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   для увімкнених; сервіси викликають announce у setEnabled), при втраті — end. Ім'я — prefs "wifi"/"host" ("" — `nilka-xxyyzz` з MAC,
   щоб кілька пристроїв не конфліктували), `wifi::setHostname` до увімкнення радіо. Потужність — prefs "wifi"/"txpower" (чверті дБм, 0 — ядро),
   Settings -> Network (WiFi, Telnet, FTP, Web); у WiFi — Power (до 19.5 дБм, більше S3 не дає) і Name.
-- `services/web` — HTTP 80 (sim: 80, зайнятий — 8080), prefs "web" (enabled, pass — Basic), один клієнт; `/` сторінка (XHR upload), `/info` JSON,
+- `services/web` — HTTP 80 (sim: 80, зайнятий — 8080), prefs "web"/enabled, Basic — користувач ОС (OTA — лише root, інакше 403), один клієнт; `/` сторінка (XHR upload), `/info` JSON,
   `/screenshot.png`, POST `/update` (тіло = firmware.bin, потрібен Content-Length) -> `nilka::ota` (Arduino Update; sim пише nilka_ota.bin) -> reboot.
   Таск 8 КБ внутр. (пише flash). `ServerConfigApp::forWeb`.
 - Скріншот: `system/screenshot.*` — `ui::captureScreen` (flushCb копіює px у captureBuf до swap, повний lv_refr_now), lodepng
-  (`LODEPNG_NO_COMPILE_CPP`) -> `/home/screenshots/ДАТА_ЧАС.png` (без часу — shot-NNN). Select+Start (Лілка), палець + поворот енкодера (Knob; не в Lua-полотні — там це керування ігор), shell `screenshot`, Lua
+  (`LODEPNG_NO_COMPILE_CPP`) -> `~/screenshots/ДАТА_ЧАС.png` (`users::dataDir`) (без часу — shot-NNN). Select+Start (Лілка), палець + поворот енкодера (Knob; не в Lua-полотні — там це керування ігор), shell `screenshot`, Lua
   `sys.screenshot`, web `/screenshot.png`. `fs::formatSd()` (esp_vfs_fat_sdcard_format) — Files -> sd/ властивості -> Format, shell `mkfs /sd`.
 - `nilka::crypto` (md5/sha256/crc32/aesCbc/random/hex/base64; ESP mbedtls, sim BCrypt). `net::connectTcp(host, port, timeout, err)`.
 - Lua `netlua.cpp`: net (fd + тайм-аути в реєстрі, закриваються в __gc), mqtt (власний 3.1.1, QoS 0-2 без повторів, черга 64),
   crypto (Keira: hex(IV+AES-CBC PKCS7)); на Lua (рядок NETLUA): httpserver, transforms (a b c d), geometry. `display.image(img, x, y, t)` —
   зворотне відображення по рамці, опора — (x, y); Keira `draw_image_transformed`. Тест mqtt — локальний брокер на python (без зовнішніх).
-- Робочий стіл: `apps/desktop` (перший у лаунчері) — `/home/desktop`, ярлики `.link` (`fs::isLink/readLink/makeLink`), Files -> деталі ->
+- Робочий стіл: `apps/desktop` (перший у лаунчері) — `~/desktop` (`users::dataDir("desktop")`; root — /home/nilka/desktop), ярлики `.link` (`fs::isLink/readLink/makeLink`), Files -> деталі ->
   «На робочий стіл»; Menu — прибрати (ask). `FileManagerApp::openPath(path)` — спільне відкриття (папка/lua/медіа з сусідами/текст/.link -> ціль).
 - Переклади Lua (`system/lua/lang.*`): ключ — англійський текст; `lang/<скрипт>.<мова>.lua` або `lang/<мова>.lua` поруч зі
   скриптом (мова "en"/"uk" = `ui::language()`; `languageShort` — "ua", але файли — uk), читається окремим порожнім станом Lua
@@ -529,7 +552,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   title/desc — рядок або {en, uk}), хуки install/upgrade/remove у повному luart-стані з таблицею `pkg` (copy write mkdir desktop
   service read exists files log; upvalue — Installer*). Облік: `/var/lib/pkg/NAME.{info,list,lua}` (list: "f шлях", "d нова
   папка" — лише створені пакетом, при видаленні — якщо порожні, "a app_dir" — removeAll, "s сервіс"). Встановлення —
-  `/home/apps/NAME` (без SD `/flash/apps`). Оновлення видаляє старі файли (сервіси зупиняє, повторно оголошені — replace),
+  `/usr/apps/NAME` (`fs::USR` — вбудований bind як /tmp: /sd/usr, без картки /flash/usr). Оновлення видаляє старі файли (сервіси зупиняє, повторно оголошені — replace),
   невдале оновлення прибирає пакет повністю. remove — хук, сервіси, файли; purge — `dataDirs` (appDir(script, create=false)).
   Shell `pkg` — Lua `rom/bin/pkg.lua`, Lua `pkg.*`/`desktop.*` (`lua/pkglua.cpp`, C++-об'єкти в userdata з __gc — `box<T>`),
   GUI `apps/packages` (Settings -> Пакети; дії в таску "pkg" 24 КБ PSRAM; Files: тап на .zip -> askInstall) — обгортка:
@@ -537,13 +560,13 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `Shell::runChild`), zip/remove — ядро pkg::install/remove. Залежності — лише в ядрі: `pkg::parseDep/versionOk/neededBy`
   (Lua `pkg.dep/satisfies/needed_by`), pkg.lua і GUI їх кличуть. RepoApp — «Доступні».
   Збирання — `tools/mkpkg.py DIR` (NAME-VERSION.zip), приклад `packages/hello`.
-  bin/ архіву -> `pkg::binDir()` (/home/bin, без SD /flash/bin; у хуках pkg.bin_dir). 
+  bin/ архіву -> `pkg::binDir()` (/usr/bin; у хуках pkg.bin_dir). 
   Репозиторії (rom/bin/pkg.lua): /etc/pkg/sources.list (немає — https://raw.githubusercontent.com/drronnie85/nilka_pkgs/main),
   BASE/index.lua (лише дані, load з порожнім env; {packages = {{name, version, title, desc, author, depends, file, size, sha256}}}),
   кеш /var/lib/pkg/lists; update/search/install NAME (залежності, sha256 через crypto.sha256, /tmp)/upgrade/sources, source add|rm.
   Репозиторій — ../nilka_pkgs (github drronnie85/nilka_pkgs): packages/NAME/{install.lua, app/|bin/}, `python tools/build.py`
   -> відтворювані pkgs/*.zip + index.lua (фіксовані дати; LF через .gitattributes). Там: asteroids cat climate craters lc tracker
-  (прибрані з data/ і /rom). Бібліотеки: `lib/` архіву -> `pkg::libDir()` (/home/lib, без SD /flash/lib; у package.path
+  (прибрані з data/ і /rom). Бібліотеки: `lib/` архіву -> `pkg::libDir()` (/usr/lib; у package.path
   після cwd, Lua `pkg.dirs()`). Користувач навів tracker -> gps -> uart лише як ПРИКЛАД ієрархії — такі пакети
   не створювати (створив і прибрав; tracker 1.4 знову з власним libs/gps.lua). pkg.lua: залежності з версіями (ставить/оновлює ланцюжок), remove без -f
   відмовляє, якщо потрібен іншим, autoremove, info «Needed by»; sources.list створюється з типовим URL при першому запуску.
@@ -588,10 +611,14 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 На потом (запит користувача, 12.2026):
 - Переробити Settings в UI (запит 12.2026): меню вже задовге — згрупувати (напр. Мережа / Екран / Звук / Система / Застосунки),
   рідкісне — глибше; перевірити на круглому (карусель) і прямокутному.
-- Користувачі й групи (бо команди переїжджають у Lua — щоб ніхто не підмінив їхній код): за замовчуванням `nilka` (звичайний)
-  і `root` (усі права), група `root` (у ній root). Звичайним — частина папок ro, root — усе rw. Має діяти для сервісів, Lua
-  й утиліт. Паролі за замовч. nilka:nilka, root:nilka, зберігати не відкритим текстом (хеш, без надмірної безпеки).
-  FTP і telnet — без власних паролів, вхід паролем користувача. Утиліта на кшталт sudo.
+- Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SSH — sshd з ключами (~/.ssh/authorized_keys), scp/sftp
+  (mbedTLS є; разом з аудитом безпеки — telnet шле паролі відкрито); (5) tar, gzip/gunzip, zip/unzip (inflate і zip вже є) —
+  бекап /home одним файлом; (6) picocom /dev/ttyS2 115200 — термінал у UART; (7) netstat/ss (хто слухає/підключений),
+  traceroute, httpd DIR (віддати папку); (8) man CMD з docs/*.md, Tab для опцій і підкоманд (service <Tab>, pkg <Tab>);
+  (9) screen/tmux-подібне: від'єднатися від команди й підключитися з іншого сеансу; (10) cal, bc, sync, df -h, du -h, ls --color.
+- Аудит безпеки (запит 12.2026): після користувачів — пройтись по всіх шляхах обходу прав (Lua native()/fopen повз fs,
+  C++-команди без needRoot, сервіси/cron/web/ftp, os.execute/io.popen, require/package.path з папок, куди пише nilka,
+  /etc/profile і PATH, bind-монтування, /sys, prefs), перебір паролів (паузи, ліміти), telnet/FTP без шифрування.
 - /rom (12.2026: ~32 КБ сирого Lua у прошивці 3.29 МБ, вільно ~3 МБ у слоті app): (а) стискати deflate у romfs.py,
   розпаковувати при читанні (lodepng_inflate уже є) — ~-20 КБ; (б) у /rom лишити лише потрібне для відновлення
   (pkg, reset, service), решту — пакетами; (в) збірка без вмісту /rom (прапорець, напр. `-DNILKA_NO_ROM` або

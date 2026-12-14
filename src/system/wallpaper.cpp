@@ -9,6 +9,7 @@
 
 #include "system/imagecodec.h"
 #include "system/lua/runtime.h"
+#include "system/users.h"
 #include "system/shell/shell.h"
 #include "system/screen.h"
 #include "system/statusbar.h"
@@ -170,6 +171,7 @@ bool luaFrame(const std::shared_ptr<LuaJob>& j, void* frame, const int32_t* area
 
 void luaTask(void* arg) {
     std::unique_ptr<LuaStart> st(static_cast<LuaStart*>(arg));
+    users::become(users::DEFAULT_USER); // скрипт шпалер — звичайний користувач
     LogOutput out;
     luart::Context ctx;
     ctx.out = &out;

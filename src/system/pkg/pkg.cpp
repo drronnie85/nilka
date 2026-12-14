@@ -10,6 +10,7 @@
 #include <nilka.h>
 
 #include "system/caps.h"
+#include "system/users.h"
 #include "system/lua/lang.h"
 #include "system/lua/manifest.h"
 #include "system/lua/runtime.h"
@@ -493,8 +494,10 @@ struct Installer {
             err = target + ": not found";
             return false;
         }
-        noteNewDirs(fs::join(fs::HOME, "desktop"));
-        const std::string link = fs::makeLink(fs::join(fs::HOME, "desktop"), target, args);
+        const std::string desk = users::dataDir("desktop");
+        noteNewDirs(desk);
+        users::dataDir("desktop", true);
+        const std::string link = fs::makeLink(desk, target, args);
         if (link.empty()) {
             err = "can't create shortcut";
             return false;
@@ -865,15 +868,15 @@ std::vector<std::string> neededBy(const std::string& name) {
 }
 
 std::string appsRoot() {
-    return fs::mounted(fs::HOME) ? std::string(fs::HOME) + "/apps" : std::string(fs::FLASH) + "/apps";
+    return std::string(fs::USR) + "/apps";
 }
 
 std::string binDir() {
-    return fs::mounted(fs::HOME) ? std::string(fs::HOME) + "/bin" : std::string(fs::FLASH) + "/bin";
+    return std::string(fs::USR) + "/bin";
 }
 
 std::string libDir() {
-    return fs::mounted(fs::HOME) ? std::string(fs::HOME) + "/lib" : std::string(fs::FLASH) + "/lib";
+    return std::string(fs::USR) + "/lib";
 }
 
 int compareVersions(const std::string& a, const std::string& b) {
@@ -981,12 +984,12 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
                 return e.name.rfind("app/", 0) == 0;
             }))
             ok = in.copy("app", "");
-        // bin/ -> команди оболонки (у PATH): /home/bin, без картки /flash/bin
+        // bin/ -> команди оболонки (у PATH): /usr/bin
         if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
                 return e.name.rfind("bin/", 0) == 0;
             }))
             ok = in.copy("bin", binDir());
-        // lib/ -> спільні Lua-бібліотеки (require з будь-якого скрипта): /home/lib, без картки /flash/lib
+        // lib/ -> спільні Lua-бібліотеки (require з будь-якого скрипта): /usr/lib
         if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
                 return e.name.rfind("lib/", 0) == 0;
             }))
@@ -1125,10 +1128,12 @@ std::vector<std::string> dataDirs(const std::string& name) {
         const std::string script = r.substr(2);
         if (fs::basename(script) == "install.lua" || fs::parent(script).find("/lang") != std::string::npos)
             continue;
-        const std::string d = luart::appDir(script, false);
-        fs::Entry e;
-        if (fs::stat(d, e) && e.dir && std::find(out.begin(), out.end(), d) == out.end())
-            out.push_back(d);
+        for (const users::User& u : users::list()) { // дані кожного користувача
+            const std::string d = luart::appDir(script, false, u.home);
+            fs::Entry e;
+            if (fs::stat(d, e) && e.dir && std::find(out.begin(), out.end(), d) == out.end())
+                out.push_back(d);
+        }
     }
     return out;
 }

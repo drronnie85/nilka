@@ -11,5 +11,9 @@ struct Command {
 
 const Command* findCommand(const std::string& name);
 const Command* commands(size_t& count);
+// Лише root (users): інакше "CMD: permission denied (need root)", $? 1 -> false
+bool needRoot(Shell& sh);
+std::string quoteArg(const std::string& s); // слово для командного рядка (лапки, якщо треба)
+void cmdCdImpl(Shell& sh, const Args& a); // cmd_shell.cpp
 
 } // namespace shell

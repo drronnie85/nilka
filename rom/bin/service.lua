@@ -9,7 +9,7 @@ local USAGE = [[
 usage: service [list]
        service NAME status|start|stop|restart|enable|disable|log [N]
        service NAME restart-policy no|on-failure|always
-       service add SCRIPT [NAME]   (Lua service: enabled and started)
+       service add [-u USER] SCRIPT [NAME]   (Lua service: enabled and started; runs as USER, default root)
        service remove NAME
        service reload              (re-read /etc/services.d)
 ]]
@@ -54,6 +54,7 @@ local function printFull(i)
     print("   Script: " .. i.script .. (i.args ~= "" and " " .. i.args or ""))
     print("   Boot:   " .. (i.enabled and "enabled" or "disabled"))
     print("   Restart: " .. i.restart)
+    print("   User:   " .. i.user)
     local active = "   Active: " .. i.state
     if i.since > 0 then active = active .. " (" .. hms(i.since) .. " ago)" end
     if i.restarts > 0 then active = active .. ", restarts: " .. i.restarts end
@@ -86,8 +87,10 @@ if a1 == "reload" then
     os.exit(0)
 end
 if a1 == "add" then
-    if not arg[2] then usage() end
-    local name, err = service.add(arg[2], arg[3])
+    local user, k = nil, 2
+    if arg[2] == "-u" then user, k = arg[3], 4 end
+    if not arg[k] then usage() end
+    local name, err = service.add(arg[k], arg[k + 1], {user = user})
     if not name then die(err) end
     print(string.format("%s: added (/etc/services.d/%s), started", name, name))
     os.exit(0)

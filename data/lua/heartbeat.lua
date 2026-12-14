@@ -7,7 +7,7 @@
 
 service.interval = 1 -- nilka.update раз на секунду (замість nilka.fps)
 
-local LOG = fs.data_dir() .. "/heartbeat.log" -- /home/appdata/flash/lua/heartbeat/data/heartbeat.log
+local LOG = fs.data_dir() .. "/heartbeat.log" -- /home/nilka/appdata/flash/lua/heartbeat/data/heartbeat.log
 local since = 0
 
 local function log(msg)

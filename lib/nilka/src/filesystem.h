@@ -25,13 +25,15 @@ struct Entry {
 // Bind-монтування (як у Linux): будь-яка папка чи файл з /flash або /sd -> будь-який шлях (крім /, /flash, /sd),
 // опційно лише читання. Таблиця — /etc/fstab ("SRC DST none bind[,ro]"), зберігається одразу.
 // Ціль може бути вкладеною в іншу (/home/slua) чи нова в корені (/mnt) — її видно в списках батьківської папки.
-// /home є завжди: домашня папка (Lua-стан, автозапуск), за замовчуванням /sd/home — переживає перезапис flash.
+// /home є завжди: домашні папки користувачів (/home/nilka, /home/root), за замовчуванням /sd/home — переживає перезапис flash.
 constexpr const char* HOME = "/home";
 constexpr const char* ETC = "/etc"; // вбудований: /sd/etc (без картки /flash/etc); тут fstab
 // Тимчасові файли: вбудований /sd/tmp (без картки /flash/tmp), очищується при першому використанні після старту
 constexpr const char* TMP = "/tmp";
 // Змінні дані (журнали /var/log): вбудований /sd/var (без картки /flash/var)
 constexpr const char* VAR = "/var";
+// Програми з пакетів (/usr/apps, /usr/bin, /usr/lib): вбудований /sd/usr (без картки /flash/usr)
+constexpr const char* USR = "/usr";
 // Вбудовані файли ОС (лише читання): ESP — масиви в прошивці (setRom; обслуговує проксі /flash: real("/rom/x") =
 // "/flash/.rom/x"), симулятор — папка rom/ у робочій папці
 constexpr const char* ROM = "/rom";
@@ -73,7 +75,11 @@ std::vector<Mount> mounts();
 bool bind(const std::string& source, const std::string& target, bool readOnly, std::string* err);
 bool unbind(const std::string& target); // /home повертається на /sd/home
 bool readOnly(const std::string& path); // шлях на монтуванні "ro"
-bool writable(const std::string& path, const char* mode = nullptr); // mode fopen без w/a/+ — завжди true
+// Чи можна: mode nullptr чи з w/a/+ — писати (ro-монтування, /rom, права), інакше — читати (лише права).
+// Права — хук (src/system/users): false — Permission denied (errno EACCES)
+bool writable(const std::string& path, const char* mode = nullptr);
+using AccessHook = bool (*)(const std::string& path, bool write);
+void setAccessHook(AccessHook hook);
 bool isMountPoint(const std::string& path);
 std::vector<std::string> roots(); // "/home", "/sd", "/flash", далі цілі bind у корені ("/etc", "/mnt"...)
 void addMountPoints(const std::string& dir, std::vector<Entry>& out); // для list(): цілі, що лежать у dir

@@ -3,6 +3,7 @@
 #include "manifest.h"
 #include "lang.h"
 #include "system/procs.h"
+#include "system/users.h"
 #include "system/pkg/pkg.h"
 
 #include <stdio.h>
@@ -10,6 +11,7 @@
 #include <errno.h>
 #include <string.h>
 
+#include <initializer_list>
 #include <vector>
 
 #include <nilka.h>
@@ -276,12 +278,40 @@ void replacePath(lua_State* L, int i) {
     lua_replace(L, i);
 }
 
+// Права (users: не-root не пише в системні папки, не читає /etc/shadow). Окрема функція — див. replacePath
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+bool accessDenied(lua_State* L, int i, bool write) {
+    const std::string p = resolve(L, lua_tostring(L, i));
+    return !nilka::fs::writable(p, write ? nullptr : "r");
+}
+
+// Як перевіряти шляхи (upvalue 3)
+enum PathAccess { READ = 0, IO_OPEN = 1, WRITE = 2, READ_RAISE = 3 };
+
 int l_pathWrapper(lua_State* L) {
     const lua_Integer mask = lua_tointeger(L, lua_upvalueindex(2));
+    const int access = int(lua_tointeger(L, lua_upvalueindex(3)));
+    bool write = access == WRITE;
+    if (access == IO_OPEN && lua_type(L, 2) == LUA_TSTRING) {
+        const char* m = lua_tostring(L, 2);
+        write = strchr(m, 'w') || strchr(m, 'a') || strchr(m, '+');
+    }
     const int n = lua_gettop(L);
     for (int i = 1; i <= n && i <= 8; i++) {
         if (!(mask & (1 << (i - 1))) || lua_type(L, i) != LUA_TSTRING)
             continue;
+        if (accessDenied(L, i, write)) {
+            if (access == READ_RAISE)
+                return luaL_error(L, "%s: Permission denied", lua_tostring(L, i));
+            lua_pushnil(L);
+            lua_pushfstring(L, "%s: Permission denied", lua_tostring(L, i));
+            lua_pushinteger(L, 13); // EACCES
+            return 3;
+        }
         replacePath(L, i);
     }
     lua_pushvalue(L, lua_upvalueindex(1));
@@ -366,7 +396,7 @@ void wrapVirtual(lua_State* L, const char* name, lua_CFunction fn) {
     lua_pop(L, 1);
 }
 
-void wrap(lua_State* L, const char* table, const char* name, int mask) {
+void wrap(lua_State* L, const char* table, const char* name, int mask, int access) {
     if (table) {
         lua_getglobal(L, table);
         lua_getfield(L, -1, name);
@@ -374,13 +404,51 @@ void wrap(lua_State* L, const char* table, const char* name, int mask) {
         lua_getglobal(L, name);
     }
     lua_pushinteger(L, mask);
-    lua_pushcclosure(L, l_pathWrapper, 2);
+    lua_pushinteger(L, access);
+    lua_pushcclosure(L, l_pathWrapper, 3);
     if (table) {
         lua_setfield(L, -2, name);
         lua_pop(L, 1);
     } else {
         lua_setglobal(L, name);
     }
+}
+
+// Системні дії — лише root (users): обгортка над функцією таблиці, оригінал — upvalue
+int l_rootOnly(lua_State* L) {
+    if (!users::isRoot())
+        return luaL_error(L, "%s: permission denied (need root)", lua_tostring(L, lua_upvalueindex(2)));
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
+    return lua_gettop(L);
+}
+
+void rootOnly(lua_State* L, const char* table, std::initializer_list<const char*> names) {
+    if (lua_getglobal(L, table) != LUA_TTABLE) {
+        lua_pop(L, 1);
+        return;
+    }
+    for (const char* n : names) {
+        if (lua_getfield(L, -1, n) != LUA_TFUNCTION) {
+            lua_pop(L, 1);
+            continue;
+        }
+        lua_pushfstring(L, "%s.%s", table, n);
+        lua_pushcclosure(L, l_rootOnly, 2);
+        lua_setfield(L, -2, n);
+    }
+    lua_pop(L, 1);
+}
+
+void protectSystem(lua_State* L) {
+    rootOnly(L, "sys", {"reboot", "ntp_sync"});
+    rootOnly(L, "wifi", {"set_enabled", "connect", "disconnect", "forget", "set_hostname"});
+    rootOnly(L, "prefs", {"set", "remove", "clear"});
+    rootOnly(L, "service", {"start", "stop", "restart", "enable", "disable", "add", "remove", "set_restart", "reload"});
+    rootOnly(L, "ext", {"set_enabled", "set_source", "pair", "pair_stop", "forget"});
+    rootOnly(L, "pkg", {"install", "remove"});
+    rootOnly(L, "users", {"add", "remove", "add_to_group", "remove_from_group"});
 }
 
 int msgHandler(lua_State* L) {
@@ -422,13 +490,13 @@ bool report(lua_State* L, int status) {
     return false;
 }
 
-// require шукає: папка скрипта (runFile), поточна, /flash/lua, /sd/lua
+// require шукає: папка скрипта (runFile), /usr/lib (пакети), /rom/lua (вбудовані: getopt...), ~/lib, поточна папка.
+// Системні — до тих, куди пише звичайний користувач: інакше його getopt.lua у /tmp виконав би root (sudo pkg ...)
 void setPackagePath(lua_State* L, const std::string& scriptDir = "") {
     const std::string cwd = context(L)->cwd;
     std::string path;
-    // lib — бібліотеки з пакетів (pkg: lib/ архіву); /rom/lua — вбудовані (getopt...), останні: файл на flash/sd перекриває
-    const std::string dirs[] = {scriptDir, cwd, ::pkg::libDir(), "/flash/lua", "/sd/lua", "/rom/lua"};
-    for (size_t i = 0; i < 6; i++) {
+    const std::string dirs[] = {scriptDir, ::pkg::libDir(), "/rom/lua", users::homeOf(users::current()) + "/lib", cwd};
+    for (size_t i = 0; i < 5; i++) {
         const std::string& dir = dirs[i];
         if (dir.empty() || (i > 0 && dir == scriptDir))
             continue;
@@ -641,14 +709,14 @@ lua_State* open(Context* ctx) {
     lua_setfield(L, -2, "write");
     lua_pop(L, 1);
 
-    wrap(L, "io", "open", 1);
-    wrap(L, "io", "lines", 1);
+    wrap(L, "io", "open", 1, IO_OPEN);
+    wrap(L, "io", "lines", 1, READ_RAISE);
     wrapVirtual(L, "open", l_ioOpen);
     wrapVirtual(L, "lines", l_ioLines);
-    wrap(L, nullptr, "dofile", 1);
-    wrap(L, nullptr, "loadfile", 1);
-    wrap(L, "os", "remove", 1);
-    wrap(L, "os", "rename", 3);
+    wrap(L, nullptr, "dofile", 1, READ_RAISE);
+    wrap(L, nullptr, "loadfile", 1, READ);
+    wrap(L, "os", "remove", 1, WRITE);
+    wrap(L, "os", "rename", 3, WRITE);
     setPackagePath(L);
 
     openModules(L);
@@ -659,6 +727,7 @@ lua_State* open(Context* ctx) {
     openNet(L);
     openTerm(L);
     openPkg(L);
+    openUsers(L);
     openProcIo(L);
     if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
         nilka::os::log("[lua] prelude: %s\n", lua_tostring(L, -1));
@@ -668,6 +737,7 @@ lua_State* open(Context* ctx) {
     lua_rawsetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
     openService(L); // modules.cpp: service.list/stopping/set_status/start/stop/...
     openKeira(L); // після прелюдії: lilka = nilka
+    protectSystem(L);
     ctx->pid = procs::add("lua", ctx->wallpaper ? "lua (wallpaper)" : "lua", [ctx] {
         ctx->killed = true;
     });

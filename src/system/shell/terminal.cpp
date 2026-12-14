@@ -1,6 +1,7 @@
 #include "terminal.h"
 
 #include "system/procs.h"
+#include "system/users.h"
 
 #include <string.h>
 
@@ -106,6 +107,7 @@ void jobTask(void* p) {
     auto* holder = static_cast<std::shared_ptr<Terminal::Job>*>(p);
     std::shared_ptr<Terminal::Job> j = *holder;
     delete holder;
+    nilka::os::setUid(j->sh->uid); // команда — від імені користувача оболонки
     j->ok = j->sh->exec(j->line);
     j->status = j->sh->status;
     procs::remove(j->pid);
@@ -115,9 +117,9 @@ void jobTask(void* p) {
 
 } // namespace
 
-Terminal::Terminal(Output& o, std::function<std::string()> password, std::string name)
+Terminal::Terminal(Output& o, std::string autoLogin, std::string name)
     : tout(std::make_shared<TermOut>(o)), out(*tout), sh(std::make_shared<Shell>(*tout)), table(std::make_shared<Table>()),
-      password(std::move(password)), name(std::move(name)) {
+      autoLogin(std::move(autoLogin)), name(std::move(name)) {
 }
 
 Terminal::~Terminal() {
@@ -145,6 +147,9 @@ std::shared_ptr<Shell> Terminal::cloneShell() {
     n->functions = sh->functions;
     n->status = sh->status;
     n->listJobs = sh->listJobs;
+    n->uid = sh->uid;
+    n->suStack = sh->suStack;
+    n->sudoUntil = sh->sudoUntil;
     return n;
 }
 
@@ -164,17 +169,44 @@ void Terminal::start() {
     // Сеанс — процес "sh" (ps, kill PID — закрити); команди — його дочірні процеси
     pid = procs::add("sh", "-sh (" + name + ")", [s = sessSig] { s->fetch_or(2); });
     sh->banner();
-    login = password && !password().empty();
-    if (!login) {
-        sh->profile();
-        loadHistory();
-        registerSession();
-    }
+    if (autoLogin.empty())
+        login = Login::User;
+    else
+        loggedIn(autoLogin);
     promptNow();
 }
 
+void Terminal::loggedIn(const std::string& user) {
+    users::User u;
+    if (!users::find(user, u)) {
+        u.name = "root";
+        u.uid = users::ROOT_UID;
+        u.home = "/";
+    }
+    { // домашня папка (root — /home/root) з'являється з першим входом
+        users::AsRoot r;
+        nilka::fs::Entry e;
+        if (!nilka::fs::stat(u.home, e))
+            nilka::fs::mkdir(u.home);
+    }
+    sh->become(u.uid);
+    nilka::fs::Entry e;
+    if (nilka::fs::stat(u.home, e) && e.dir)
+        sh->cwd = u.home;
+    procs::setOwner(pid, u.uid);
+    procs::rename(pid, "-sh (" + name + ", " + u.name + ")");
+    sh->profile();
+    loadHistory();
+    registerSession();
+}
+
 void Terminal::promptNow() {
-    out.print(login ? "Password: " : sh->prompt().c_str());
+    if (login == Login::User)
+        out.print("login: ");
+    else if (login == Login::Password)
+        out.print("Password: ");
+    else
+        out.print(sh->prompt().c_str());
 }
 
 void Terminal::key(uint8_t c) {
@@ -192,6 +224,15 @@ void Terminal::key(uint8_t c) {
             fg->io->buf += char(c);
         return;
     }
+    if (searching && esc == Esc::None) {
+        if (c == 0x1b || (c < 0x20 && c != 0x12 && c != 0x7f && c != 0x08 && c != 0x03 && c != 0x07 && c != '\r' &&
+                          c != '\n')) {
+            searchEnd(true); // інша клавіша — взяти знайдене й обробити її як звичайно
+        } else {
+            searchKey(c);
+            return;
+        }
+    }
     // ESC-послідовності: ESC [ (CSI, з числовим параметром для "~") і ESC O (SS3 — режим «application cursor»)
     if (esc == Esc::Esc) {
         esc = c == '[' ? Esc::Csi : c == 'O' ? Esc::Ss3 : Esc::None;
@@ -205,7 +246,7 @@ void Terminal::key(uint8_t c) {
         }
         if (c >= 0x40 && c <= 0x7e) {
             esc = Esc::None;
-            if (!login)
+            if (login == Login::None)
                 escape(char(c), escParam);
         }
         return; // ';' та інше всередині — ковтаємо
@@ -236,19 +277,26 @@ void Terminal::key(uint8_t c) {
     }
     if (c == '\n' || c == 0)
         return; // \r\n або \r\0
-    if (login) { // пароль: без ехо і редагування
+    if (login != Login::None) { // вхід: ім'я з відлунням, пароль без; без редагування
+        const bool echo = login == Login::User;
         if (c == 0x7f || c == 0x08) {
-            if (!line.empty())
+            if (!line.empty()) {
                 line.pop_back();
+                if (echo)
+                    out.print("\b \b");
+            }
         } else if (c == 0x03) {
+            login = Login::User;
             line.clear();
             out.print("^C\n");
             promptNow();
         } else if (c == 0x04 && line.empty()) {
             out.print("\n");
             alive_ = false;
-        } else if (c >= 0x20 && line.size() < MAX_LINE) {
+        } else if (c >= 0x20 && line.size() < 128) {
             line += char(c);
+            if (echo)
+                out.write(reinterpret_cast<const char*>(&c), 1);
         }
         return;
     }
@@ -288,6 +336,12 @@ void Terminal::key(uint8_t c) {
         case 0x0c: // ^L
             out.print("\x1b[2J\x1b[H");
             redraw();
+            return;
+        case 0x12: // ^R — пошук в історії
+            searching = true;
+            searchQuery.clear();
+            searchHit = -1;
+            searchShow();
             return;
         case 0x09: // Tab
             complete();
@@ -592,28 +646,47 @@ void Terminal::complete() {
 
 void Terminal::submit() {
     out.print("\n");
-    const std::string l = line;
+    std::string l = line;
     line.clear();
     cur = 0;
     histPos = -1;
-    if (login) {
-        if (l == password()) {
-            login = false;
-            nilka::os::log("[%s] logged in\n", name.c_str());
-            sh->profile();
-            loadHistory();
-            registerSession();
+    if (login == Login::User) {
+        if (!l.empty()) {
+            loginUser = l;
+            login = Login::Password;
+        }
+        promptNow();
+        return;
+    }
+    if (login == Login::Password) {
+        if (users::check(loginUser, l)) {
+            login = Login::None;
+            nilka::os::log("[%s] %s logged in\n", name.c_str(), loginUser.c_str());
+            loggedIn(loginUser);
         } else if (++tries >= MAX_LOGIN_TRIES) {
             out.print("Login incorrect\n");
-            nilka::os::log("[%s] wrong password\n", name.c_str());
+            nilka::os::log("[%s] login failed: %s\n", name.c_str(), loginUser.c_str());
             alive_ = false;
             return;
         } else {
             nilka::os::sleepMs(1000);
             out.print("Login incorrect\n");
+            login = Login::User;
         }
         promptNow();
         return;
+    }
+    if (!sh->mode && l.find('!') != std::string::npos) { // !! !n !$ ... — як у bash: показати розгорнутий рядок
+        std::string x, err;
+        if (!expandHistory(l, x, err)) {
+            out.printf("sh: %s: event not found\n", err.c_str());
+            promptNow();
+            return;
+        }
+        if (x != l) {
+            l = x;
+            out.printf("%s\n", l.c_str());
+        }
     }
     if (!l.empty() && (history.empty() || history.back() != l)) {
         history.push_back(l);
@@ -790,7 +863,7 @@ void Terminal::finishJobs() {
 void Terminal::registerSession() {
     loginTime = time(nullptr) > 1700000000 ? time(nullptr) : 0;
     std::lock_guard<std::mutex> l(regMutex);
-    registry.push_back({{name, nilka::os::millis(), loginTime}, tout, &redrawReq, this});
+    registry.push_back({{users::nameOf(sh->uid), name, nilka::os::millis(), loginTime}, tout, &redrawReq, this});
 }
 
 std::vector<Terminal::Session> Terminal::sessions() {
@@ -889,6 +962,166 @@ void Terminal::appendHistory(const std::string& l) {
         fputc('\n', fp);
         fclose(fp);
     }
+}
+
+void Terminal::searchFind(int from) {
+    searchHit = -1;
+    for (int i = std::min(from, int(history.size()) - 1); i >= 0; i--)
+        if (history[size_t(i)].find(searchQuery) != std::string::npos) {
+            searchHit = i;
+            return;
+        }
+}
+
+void Terminal::searchShow() {
+    const std::string m = searchHit >= 0 ? history[size_t(searchHit)] : std::string();
+    out.printf("\r\x1b[K(%sreverse-i-search)'%s': %s", searchHit < 0 && !searchQuery.empty() ? "failed " : "",
+               searchQuery.c_str(), m.c_str());
+}
+
+void Terminal::searchEnd(bool accept) {
+    searching = false;
+    if (accept && searchHit >= 0)
+        line = history[size_t(searchHit)];
+    cur = line.size();
+    histPos = -1;
+    out.print("\r\x1b[K");
+    redraw();
+}
+
+void Terminal::searchKey(uint8_t c) {
+    if (c == 0x12) { // ^R ще раз — старіший збіг
+        if (searchHit > 0)
+            searchFind(searchHit - 1);
+        else if (searchHit < 0)
+            searchFind(int(history.size()) - 1);
+        searchShow();
+        return;
+    }
+    if (c == 0x03 || c == 0x07) { // ^C ^G — скасувати (рядок як був)
+        searchEnd(false);
+        return;
+    }
+    if (c == '\r' || c == '\n') {
+        searchEnd(true);
+        if (c == '\r')
+            lastCr = true;
+        submit();
+        return;
+    }
+    if (c == 0x7f || c == 0x08) {
+        while (!searchQuery.empty() && (uint8_t(searchQuery.back()) & 0xC0) == 0x80)
+            searchQuery.pop_back();
+        if (!searchQuery.empty())
+            searchQuery.pop_back();
+    } else {
+        searchQuery += char(c);
+        if ((c & 0xC0) == 0x80 || c >= 0xC0) { // частина UTF-8 — показати, коли символ складеться
+            if (c >= 0xC0)
+                return;
+        }
+    }
+    searchFind(int(history.size()) - 1);
+    searchShow();
+}
+
+namespace {
+
+// Усі команди історії: з файла ($HISTFILE), інакше з пам'яті
+std::vector<std::string> allHistory(const Shell& sh, const std::deque<std::string>& mem) {
+    std::vector<std::string> r;
+    const std::string f = sh.historyFile();
+    if (!f.empty())
+        if (FILE* fp = nilka::fs::open(f, "r")) {
+            char buf[1100];
+            while (fgets(buf, sizeof buf, fp)) {
+                size_t n = strlen(buf);
+                while (n && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
+                    buf[--n] = 0;
+                if (n)
+                    r.emplace_back(buf);
+            }
+            fclose(fp);
+        }
+    if (r.empty())
+        r.assign(mem.begin(), mem.end());
+    return r;
+}
+
+std::string lastWord(const std::string& s) {
+    const Args a = split(s);
+    return a.empty() ? std::string() : quoteArg(a.back());
+}
+
+} // namespace
+
+bool Terminal::expandHistory(const std::string& in, std::string& res, std::string& err) const {
+    res.clear();
+    std::vector<std::string> all;
+    bool loaded = false;
+    auto get = [&]() -> const std::vector<std::string>& {
+        if (!loaded) {
+            all = allHistory(*sh, history);
+            loaded = true;
+        }
+        return all;
+    };
+    char quote = 0;
+    for (size_t i = 0; i < in.size(); i++) {
+        const char c = in[i];
+        if (c == '\\' && i + 1 < in.size()) {
+            res += c;
+            res += in[++i];
+            continue;
+        }
+        if (c == '\'' && quote != '"')
+            quote = quote ? 0 : c;
+        else if (c == '"' && quote != '\'')
+            quote = quote ? 0 : c;
+        if (c != '!' || quote == '\'' || i + 1 >= in.size() || strchr(" \t=(\"", in[i + 1])) {
+            res += c;
+            continue;
+        }
+        const auto& h = get();
+        const char d = in[i + 1];
+        size_t e = i + 2;
+        std::string ev;
+        bool found = false;
+        if (d == '!' || d == '$') {
+            if (!h.empty()) {
+                ev = d == '!' ? h.back() : lastWord(h.back());
+                found = true;
+            }
+        } else if (isdigit(uint8_t(d)) || (d == '-' && i + 2 < in.size() && isdigit(uint8_t(in[i + 2])))) {
+            e = i + 2;
+            while (e < in.size() && isdigit(uint8_t(in[e])))
+                e++;
+            const long n = atol(in.substr(i + 1, e - i - 1).c_str());
+            const long k = n > 0 ? n - 1 : long(h.size()) + n;
+            if (k >= 0 && size_t(k) < h.size()) {
+                ev = h[size_t(k)];
+                found = true;
+            }
+        } else {
+            e = i + 1;
+            while (e < in.size() && !strchr(" \t;|&<>\"'", in[e]))
+                e++;
+            const std::string pre = in.substr(i + 1, e - i - 1);
+            for (auto it = h.rbegin(); it != h.rend(); ++it)
+                if (it->compare(0, pre.size(), pre) == 0) {
+                    ev = *it;
+                    found = true;
+                    break;
+                }
+        }
+        if (!found) {
+            err = in.substr(i, e - i);
+            return false;
+        }
+        res += ev;
+        i = e - 1;
+    }
+    return true;
 }
 
 void Terminal::historyStep(int dir) {

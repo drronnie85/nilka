@@ -36,6 +36,7 @@
 #include "system/version.h"
 #include "system/svc.h"
 #include "system/caps.h"
+#include "system/users.h"
 #include "system/screen.h"
 #include "services/network/network.h"
 #include <lvgl.h>
@@ -372,7 +373,7 @@ const char* scriptArg(lua_State* L, int i) {
     return s.c_str();
 }
 
-// fs.data_dir([script]) -> /home/appdata/<шлях скрипта>/data — папка для даних застосунку (створюється)
+// fs.data_dir([script]) -> ~/appdata/<шлях скрипта>/data — папка для даних застосунку (створюється)
 int fs_data_dir(lua_State* L) {
     const char* s = scriptArg(L, 1);
     char b[256];
@@ -381,7 +382,7 @@ int fs_data_dir(lua_State* L) {
     return 1;
 }
 
-// fs.app_dir([script]) -> /home/appdata/<шлях скрипта> (state, config, data/)
+// fs.app_dir([script]) -> ~/appdata/<шлях скрипта> (state, config, data/)
 int fs_app_dir(lua_State* L) {
     const char* s = scriptArg(L, 1);
     char b[256];
@@ -496,6 +497,7 @@ void pushInfo(lua_State* L, const svc::Info& i) {
     if (!i.builtin) {
         setField(L, "script", i.script.c_str());
         setField(L, "restart", i.restart.c_str());
+        setField(L, "user", i.user.c_str());
         setField(L, "restarts", lua_Integer(i.restarts));
         setField(L, "uptime", lua_Integer(i.running() ? (nilka::os::millis() - i.since) / 1000 : 0));
         setField(L, "args", i.args.c_str());
@@ -609,12 +611,13 @@ int svc_wait_stopped(lua_State* L) {
 }
 
 // service.add(script [, name]) -> name або nil, помилка (увімкнений і запущений)
-// service.add(script [, name [, {args=, enabled=, restart=, desc=, start=}]])
+// service.add(script [, name [, {args=, enabled=, restart=, desc=, start=, user=}]])
 int svc_add(lua_State* L) {
     const char* script = argPath(L, 1);
     const char* name = luaL_optstring(L, 2, "");
     const char* restart = "no";
     const char* desc = "";
+    const char* user = "root";
     const char* args = "";
     bool enabled = true, start = true;
     if (lua_istable(L, 3)) {
@@ -624,6 +627,9 @@ int svc_add(lua_State* L) {
         lua_getfield(L, 3, "desc");
         if (lua_isstring(L, -1))
             desc = lua_tostring(L, -1);
+        lua_getfield(L, 3, "user");
+        if (lua_isstring(L, -1))
+            user = lua_tostring(L, -1);
         lua_getfield(L, 3, "enabled");
         if (lua_isboolean(L, -1))
             enabled = lua_toboolean(L, -1);
@@ -660,6 +666,7 @@ int svc_add(lua_State* L) {
         o.args = splitArgs(args);
         o.restart = restart;
         o.desc = desc;
+        o.user = user;
         o.enabled = enabled;
         o.start = start;
         const std::string n = svc::add(script, name, &err, o);
@@ -1344,9 +1351,16 @@ void openService(lua_State* L) {
 // Енергонезалежні налаштування «простір/ключ -> рядок» (NVS; простір і ключ до 15 символів)
 
 // prefs.get(ns, key [, default]) -> рядок або default (nil)
+// Паролі WiFi (wifi/p<хеш SSID>) бачить лише root
+bool secretPref(const char* ns, const char* key) {
+    return !users::isRoot() && strcmp(ns, "wifi") == 0 && key[0] == 'p' && isxdigit((unsigned char)key[1]);
+}
+
 int prefs_get(lua_State* L) {
     const char* ns = luaL_checkstring(L, 1);
     const char* key = luaL_checkstring(L, 2);
+    if (secretPref(ns, key))
+        return luaL_error(L, "prefs.get: permission denied (need root)");
     if (!nilka::prefs::has(ns, key)) {
         lua_settop(L, 3);
         return 1;
@@ -1391,7 +1405,10 @@ int prefs_list(lua_State* L) {
             lua_createtable(L, 0, 3);
             setField(L, "ns", v[i].ns.c_str());
             setField(L, "key", v[i].key.c_str());
-            lua_pushlstring(L, v[i].value.data(), v[i].value.size());
+            if (secretPref(v[i].ns.c_str(), v[i].key.c_str()))
+                lua_pushliteral(L, "******");
+            else
+                lua_pushlstring(L, v[i].value.data(), v[i].value.size());
             lua_setfield(L, -2, "value");
             lua_rawseti(L, -2, lua_Integer(i + 1));
         }

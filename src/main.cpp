@@ -20,6 +20,7 @@
 #include "system/feedback.h"
 #include "system/i18n.h"
 #include "system/svc.h"
+#include "system/users.h"
 #include "system/lua/manifest.h"
 #include "system/ui.h"
 #include "system/romfs.h"
@@ -35,6 +36,7 @@ void startOs() {
     memStep("boot");
     nilka::begin();
     sys::mountRom(); // /rom — вбудовані Lua-команди й бібліотеки
+    users::begin(); // права доступу до файлів (не-root — без запису в системні папки)
     memStep("nilka");
 #if NILKA_HAS_DISPLAY
     ui::begin();

@@ -12,6 +12,7 @@
 #include "apps/madplayer/madplayer.h"
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/dialogs/ask.h"
+#include "system/users.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/imagecodec.h"
@@ -71,7 +72,6 @@ bool isLua(const std::string& name) {
     return n > 4 && (name.compare(n - 4, 4, ".lua") == 0 || name.compare(n - 4, 4, ".LUA") == 0);
 }
 
-const std::string DESKTOP = std::string(fs::HOME) + "/desktop";
 
 bool validName(const std::string& n) {
     return !n.empty() && n != "." && n != ".." && n.find('/') == std::string::npos;
@@ -132,9 +132,9 @@ protected:
                 });
             });
         }
-        if (fs::mounted(fs::HOME) && fs::parent(path) != DESKTOP)
+        if (fs::mounted(fs::HOME) && fs::parent(path) != users::dataDir("desktop"))
             menu->add(LV_SYMBOL_HOME, ui::tr("To desktop"), [this] {
-                const std::string l = fs::makeLink(DESKTOP, path);
+                const std::string l = fs::makeLink(users::dataDir("desktop", true), path);
                 ui::notify(l.empty() ? ui::tr("Can't write") : ui::tr("Added to desktop"));
             });
         menu->add(LV_SYMBOL_EDIT, ui::tr("Rename"), [this] {

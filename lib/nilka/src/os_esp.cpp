@@ -75,16 +75,20 @@ void freeFrame(void* p) {
 }
 
 namespace {
+thread_local int tlsUid = 0; // TLS таску FreeRTOS (ESP-IDF перемикає THREADPTR разом із задачею)
+
 struct TaskStart {
     TaskFn fn;
     void* arg;
     bool caps; // створено з ...WithCaps — видаляти відповідно
+    int uid; // успадковано від того, хто запустив
 };
 
 // Задача FreeRTOS не може просто повернутись — видаляємо себе
 void taskTrampoline(void* p) {
     TaskStart s = *static_cast<TaskStart*>(p);
     delete static_cast<TaskStart*>(p);
+    tlsUid = s.uid;
     s.fn(s.arg);
     if (s.caps)
         vTaskDeleteWithCaps(nullptr);
@@ -188,6 +192,7 @@ namespace {
 struct FlashJob {
     const std::function<void()>* fn;
     SemaphoreHandle_t done;
+    int uid; // перевірки прав у fn — від імені того, хто кличе
 };
 QueueHandle_t volatile flashJobs = nullptr;
 
@@ -197,7 +202,9 @@ void flashWorker(void* arg) {
     for (;;) {
         if (xQueueReceive(q, &j, portMAX_DELAY) != pdTRUE)
             continue;
+        tlsUid = j.uid;
         (*j.fn)();
+        tlsUid = 0;
         xSemaphoreGive(j.done);
     }
 }
@@ -223,7 +230,7 @@ void runInternal(const std::function<void()>& fn) {
     }
     while (!flashJobs) // хтось інший саме створює
         vTaskDelay(1);
-    FlashJob j{&fn, xSemaphoreCreateBinary()};
+    FlashJob j{&fn, xSemaphoreCreateBinary(), tlsUid};
     xQueueSend(flashJobs, &j, portMAX_DELAY);
     xSemaphoreTake(j.done, portMAX_DELAY);
     vSemaphoreDelete(j.done);
@@ -232,7 +239,7 @@ void runInternal(const std::function<void()>& fn) {
 void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack) {
     rememberStack(name, stackBytes);
     psramStack = psramStack && heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
-    auto* s = new TaskStart{fn, arg, psramStack};
+    auto* s = new TaskStart{fn, arg, psramStack, tlsUid};
     const BaseType_t c = core < 0 ? tskNO_AFFINITY : core;
     const BaseType_t ok = psramStack
         ? xTaskCreatePinnedToCoreWithCaps(taskTrampoline, name, stackBytes, s, priority, nullptr, c, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
@@ -241,6 +248,14 @@ void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int 
         log("[os] can't start task %s\n", name);
         delete s;
     }
+}
+
+int uid() {
+    return tlsUid;
+}
+
+void setUid(int u) {
+    tlsUid = u;
 }
 
 uint32_t stackFree() {

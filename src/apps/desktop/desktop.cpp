@@ -10,12 +10,12 @@
 #include "system/menuapp.h"
 #include "system/notify.h"
 #include "system/ui.h"
+#include "system/users.h"
 
 namespace fs = nilka::fs;
 
-const std::string& DesktopApp::dir() {
-    static const std::string d = std::string(fs::HOME) + "/desktop";
-    return d;
+std::string DesktopApp::dir() {
+    return users::dataDir("desktop");
 }
 
 void DesktopApp::onCreate() {

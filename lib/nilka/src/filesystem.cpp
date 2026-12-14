@@ -1,5 +1,6 @@
 // Спільне для ESP і симулятора: шляхи, сортування, розміри.
 #include <ctype.h>
+#include <errno.h>
 #include <string.h>
 
 #include <algorithm>
@@ -82,6 +83,9 @@ const char* tmpSource() {
 const char* varSource() {
     return mounted(SD) ? "/sd/var" : "/flash/var";
 }
+const char* usrSource() {
+    return mounted(SD) ? "/sd/usr" : "/flash/usr";
+}
 bool tmpCleared[2] = {false, false}; // flash, sd — кожен том чистимо раз за запуск
 
 // /tmp цього запуску: стерти залишки минулого й створити папку (таблиця вже готова — рекурсії немає)
@@ -94,10 +98,11 @@ void prepareTmp() {
     mkdir(tmpSource());
     mkdir(varSource());
     mkdir(std::string(varSource()) + "/log");
+    mkdir(usrSource());
 }
 
 bool builtin(const std::string& target) {
-    return target == ETC || target == TMP || target == VAR;
+    return target == ETC || target == TMP || target == VAR || target == USR;
 }
 
 void ensureLoaded() {
@@ -107,6 +112,7 @@ void ensureLoaded() {
     table.push_back({etcSource(), ETC, false});
     table.push_back({tmpSource(), TMP, false});
     table.push_back({varSource(), VAR, false});
+    table.push_back({usrSource(), USR, false});
     if (!mounted(FLASH) && !mounted(SD)) { // fs::begin ще попереду — лише вбудовані, не кешуємо
         table.push_back({DEFAULT_HOME, HOME, false});
         loaded = false;
@@ -263,12 +269,27 @@ bool readOnly(const std::string& path) {
     return m && m->readOnly;
 }
 
+namespace {
+AccessHook accessHook = nullptr;
+
+bool allowed(const std::string& path, bool write) {
+    if (!accessHook || accessHook(path, write))
+        return true;
+    errno = EACCES;
+    return false;
+}
+} // namespace
+
+void setAccessHook(AccessHook hook) {
+    accessHook = hook;
+}
+
 bool writable(const std::string& path, const char* mode) {
     if (mode && !strchr(mode, 'w') && !strchr(mode, 'a') && !strchr(mode, '+'))
-        return true;
+        return allowed(path, false);
     if (isVirtual(path) || under(path, ROM))
         return false;
-    return !readOnly(path);
+    return !readOnly(path) && allowed(path, true);
 }
 
 // ---------------------------------------------------------------- /proc, /sys, /dev
@@ -528,10 +549,12 @@ bool virtualOpen(const std::string& path, const char* mode, FILE*& f) {
     if (!findVirtual(p, v))
         return true;
     if (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+')) {
-        if (v.write)
+        if (v.write && allowed(p, true))
             f = openWriter(v.write);
         return true;
     }
+    if (!allowed(p, false))
+        return true;
     if (v.stream)
         f = openStream(v.stream);
     else if (v.read)

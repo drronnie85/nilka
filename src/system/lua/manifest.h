@@ -15,7 +15,7 @@
 //   -- @requires screen wifi uart|ext  (залізо, system/caps.h; "|" — будь-що; робочий стіл ховає непридатне)
 //
 // Читається лише суцільний блок коментарів/порожніх рядків на початку файлу (#! першим рядком — можна).
-// Значення налаштувань — /home/appdata/<шлях скрипта>/config (рядки key=value), у Lua — глобальна таблиця config.
+// Значення налаштувань — ~/appdata/<шлях скрипта>/config (рядки key=value), у Lua — глобальна таблиця config.
 // Без Lua (LVGL — лише символи): цим користуються й Files / робочий стіл.
 #include <map>
 #include <string>
@@ -55,11 +55,12 @@ struct Manifest {
 // false — файл не відкрився (порожній маніфест — true)
 bool readManifest(const std::string& script, Manifest& m);
 
-// Папка застосунку: /home/appdata/<шлях скрипта без розширення> ("/flash/lua/bounce.lua" ->
-// /home/appdata/flash/lua/bounce; застосунок-папка "climate/climate.lua" -> .../climate); /home недоступна —
-// /flash/appdata/... Усередині: state, config (файли) і data/ (дані застосунку, Lua fs.data_dir()). create — створити; без потреби
+// Папка застосунку: ~/appdata/<шлях скрипта без розширення> ("/flash/lua/bounce.lua" ->
+// /home/nilka/appdata/flash/lua/bounce; застосунок-папка "climate/climate.lua" -> .../climate); ~ — users::dataHome()
+// (root — від імені nilka) або homeDir; /home недоступна — /flash/appdata/<користувач>/... Усередині: state, config (файли)
+// і data/ (дані застосунку, Lua fs.data_dir()). create — створити; без потреби
 // не створювати (порожніх папок в appdata не лишати; state/config створюють папку при записі).
-std::string appDir(const std::string& script, bool create = true);
+std::string appDir(const std::string& script, bool create = true, const std::string& homeDir = "");
 std::string dataDir(const std::string& script); // appDir + "/data" (створюється)
 // Файл у папці застосунку: ext ".state" -> appDir/state, ".config" -> appDir/config
 std::string dataPath(const std::string& script, const char* ext);

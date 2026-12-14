@@ -35,7 +35,7 @@ public:
 
 void consoleTask(void*) {
     SerialOutput out;
-    shell::Terminal term(out, nullptr, "console");
+    shell::Terminal term(out, "root", "console"); // фізичний доступ — одразу root
     uint32_t lastInput = os::millis();
     out.print("\n");
     term.start();

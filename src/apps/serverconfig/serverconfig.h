@@ -1,5 +1,6 @@
 #pragma once
-// Налаштування мережевого сервера (Telnet, FTP): увімкнути/вимкнути, пароль, стан (адреса / клієнт — лише коли увімкнено).
+// Налаштування мережевого сервера (Telnet, FTP, Web): увімкнути/вимкнути, стан (адреса / клієнт — лише коли увімкнено).
+// Вхід — користувачі ОС (Settings -> Users), власних паролів сервери не мають.
 #include <memory>
 #include <string>
 
@@ -13,9 +14,6 @@ public:
         const char* title;
         bool (*enabled)();
         void (*setEnabled)(bool);
-        bool (*hasPassword)();
-        std::string (*password)();
-        void (*setPassword)(const std::string&);
         std::string (*status)();
     };
 
@@ -30,7 +28,7 @@ protected:
     void onCreate() override;
     void onShow() override;
     void onDestroy() override;
-    bool onEvent(const nilka::Event& e) override; // довгий тап / Start на паролі — згенерувати новий
+    bool onEvent(const nilka::Event& e) override;
 
 private:
     void refresh();

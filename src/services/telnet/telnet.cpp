@@ -42,7 +42,6 @@ struct Guard {
 constexpr int MAX_SESSIONS = 3;
 
 bool on = false;
-std::string passwd;
 std::vector<std::string> peers; // під mtx: адреси відкритих сеансів
 bool started = false;
 bool running = false; // слухач живий (вимкнений telnet — без таска)
@@ -80,10 +79,7 @@ private:
 class Session {
 public:
     Session(int sock, const std::string& peer)
-        : sock(sock), out(sock), term(out, [] {
-              Guard g;
-              return passwd;
-          }, "telnet " + peer) {
+        : sock(sock), out(sock), term(out, "", "telnet " + peer) {
         // Сервер сам відлунює символи, клієнт — посимвольний режим
         const uint8_t neg[] = {IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA, IAC, DO, OPT_SGA};
         out.raw(neg, sizeof(neg));
@@ -245,7 +241,6 @@ void begin() {
         return;
     started = true;
     on = prefs::getInt(NS, "enabled", 1) != 0;
-    passwd = prefs::getString(NS, "pass", "");
     if (on)
         startTask();
 }
@@ -264,22 +259,6 @@ void setEnabled(bool v) {
 bool enabled() {
     Guard g;
     return on;
-}
-
-void setPassword(const std::string& pass) {
-    Guard g;
-    passwd = pass;
-    prefs::putString(NS, "pass", pass);
-}
-
-bool hasPassword() {
-    Guard g;
-    return !passwd.empty();
-}
-
-std::string password() {
-    Guard g;
-    return passwd;
 }
 
 std::string status() {

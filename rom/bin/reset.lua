@@ -34,8 +34,9 @@ for _i, ns in ipairs(prefs.spaces()) do
     if ours(ns) then spaces[#spaces + 1] = ns end
 end
 -- Сервіси — до fstab: /etc ще вказує туди, куди вказував
--- Кеш індексів репозиторіїв і список джерел — теж налаштування
-local files = {"/etc/services.d", "/etc/fstab", "/flash/etc/fstab", "/etc/pkg", "/var/lib/pkg/lists"}
+-- Кеш індексів репозиторіїв і список джерел — теж налаштування; користувачі — до типових (root і nilka, пароль nilka)
+local files = {"/etc/services.d", "/etc/fstab", "/flash/etc/fstab", "/etc/pkg", "/var/lib/pkg/lists",
+               "/etc/passwd", "/etc/group", "/etc/shadow"}
 
 local names = {}
 for _i, p in ipairs(packages) do names[#names + 1] = p.name end
@@ -56,7 +57,7 @@ if not yes then
     end
 end
 
--- Спершу пакети: їхні сервіси описані в /etc/services.d, дані — в /home/appdata
+-- Спершу пакети: їхні сервіси описані в /etc/services.d, дані — в ~/appdata
 for _i, p in ipairs(packages) do
     local ok, err = pkg.remove(p.name, true)
     if not ok then io.stderr:write("reset: ", p.name, ": ", tostring(err), "\n") end

@@ -1,6 +1,5 @@
 #pragma once
-// Скидання налаштувань — Lua-команда reset (вбудована /rom/bin/reset.lua; та сама на /flash/bin
-// чи /sd/bin перекриває): наші простори prefs (keepWifi — крім "wifi"), /etc/fstab, /etc/services.d.
+// Скидання налаштувань — Lua-команда reset (вбудована /rom/bin/reset.lua): наші простори prefs (keepWifi — крім "wifi"), /etc/fstab, /etc/services.d.
 // Файли користувача не чіпає.
 namespace sys {
 

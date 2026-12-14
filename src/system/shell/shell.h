@@ -6,7 +6,7 @@
 // Конвеєри й списки: a | b, a; b, a && b, a || b, a & (фоном). Перенаправлення: > >> < 2> 2>> 2>&1, /dev/null.
 // Код завершення ($?): 0 — успіх; помилки команди пишуть через fail() (у термінал, повз конвеєр) — статус 1.
 // Змінні: $NAME / ${NAME} (не в '...'), NAME=VALUE, export, unset, env. PATH — де шукати команди-файли
-// (NAME, NAME.sh, NAME.lua): /home/bin:/sd/bin:/flash/bin:/rom/bin (вбудовані). Вхід (Terminal) — source /etc/profile і $HOME/.profile.
+// (NAME, NAME.sh, NAME.lua): /usr/bin (пакети), /rom/bin (вбудовані), ~/bin. Вхід (Terminal) — source /etc/profile і $HOME/.profile.
 // Мова (script.cpp): if/elif/else/fi, for/while/until ... do/done, case/esac, функції f() { }, { ...; }, break/continue/
 // return/shift/local; $(...) `...` $((...)), $0..$9 $# $@ $*, ${X:-y} ${#X}; маски * ? [...]; here-doc <<EOF.
 // Незакінчена конструкція в терміналі — рядки збираються далі (запрошення "> ").
@@ -80,6 +80,20 @@ public:
     std::string cwd = "/";
     bool quit = false;
 
+    // Користувач оболонки (users): команди термінала виконуються з цим uid (таск "cmd" ставить його собі).
+    // Новий Shell — uid поточного таску. become — змінити (і таску, і env USER/HOME).
+    int uid = 0;
+    void become(int uid);
+    // su / sudo -s: попередній користувач і env; exit повертає його замість кінця сеансу
+    struct SuFrame {
+        int uid;
+        std::map<std::string, std::string> env;
+    };
+    std::vector<SuFrame> suStack;
+    uint32_t sudoUntil = 0; // os::millis: до цього часу sudo не питає пароль (0 — питати)
+    // Пароль з термінала без відлуння; false — ^C, розрив або немає термінала
+    bool readPassword(const char* prompt, std::string& out);
+
     // Транспорт: чи натиснули ^C (для довгих команд і Lua). Може бути порожнім.
     std::function<bool()> interrupted;
     // Сигнали: 1 — перервати поточну команду (kill, ^C), 4 — зупинено (^Z: interrupted і readByte чекають, поки
@@ -119,6 +133,7 @@ public:
     // Змінні середовища
     std::map<std::string, std::string> env;
     static std::map<std::string, std::string> defaultEnv(); // HOME PATH USER SHELL — нова оболонка, Lua без оболонки
+    static std::string defaultPath(const std::string& home); // /usr/bin:/rom/bin:HOME/bin
     std::string getenv(const std::string& name) const; // PWD — cwd; немає — ""
     // $NAME ${NAME} $1 $# $@ $? $(...) `...` $((...)); результати підстановок екрановано для split (лапки, \)
     std::string expand(const std::string& line);
@@ -132,7 +147,20 @@ public:
     bool readInputLine(std::string& line);
     // Файл команди за PATH: NAME, NAME.sh, NAME.lua у кожній папці; з '/' — сам шлях. "" — немає
     std::string which(const std::string& name) const;
-    void profile(); // /etc/profile, $HOME/.profile (source), якщо є
+    void profile(); // /etc/profile, $HOME/.profile, $HOME/.shrc (source), якщо є
+
+    // alias NAME=TEXT: перше слово простої команди замінюється (\NAME — без заміни)
+    std::map<std::string, std::string> aliases;
+    // set -e (скрипт завершується на першій невдалій команді поза умовами if/while/&&/||), -x (друк команд), -u (помилка
+    // на незаданій змінній)
+    bool errexit = false, xtrace = false, nounset = false;
+    int condDepth = 0; // всередині умови if/while — errexit не діє
+    std::map<std::string, std::string> traps; // trap 'CMD' EXIT|INT
+    void runTrap(const char* sig); // виконати й (EXIT) прибрати
+    // local NAME у функції: попереднє значення (було / значення) — відновлюється на виході з функції
+    std::vector<std::vector<std::pair<std::string, std::pair<bool, std::string>>>> locals;
+    std::vector<std::string> dirStack; // pushd / popd
+    bool isSet(const std::string& name) const; // для set -u: змінна чи спецзмінна існує
     // Файл історії команд: $HISTFILE, інакше $HOME/.sh_history; HISTFILE= (порожній) — не зберігати -> ""
     std::string historyFile() const;
     // Команда в новій оболонці (як sh -c; Lua os.execute / io.popen): cwd і env — копії (env порожній — типовий),
@@ -174,7 +202,8 @@ private:
 };
 
 // Розбити рядок на слова (лапки "..." і '...', \ екранує). wild — на кожне слово: є * ? [ поза лапками
-Args split(const std::string& line, std::vector<bool>* wild = nullptr);
+// wild — слово з масками поза лапками; quoted — перший символ слова в лапках чи екранований ('>' '\>' — не перенаправлення)
+Args split(const std::string& line, std::vector<bool>* wild = nullptr, std::vector<bool>* quoted = nullptr);
 
 // script.cpp
 size_t skipSubst(const std::string& s, size_t i); // кінець $(...) / $((...)) / `...` від i; npos — не закрита

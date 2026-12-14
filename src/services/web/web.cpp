@@ -11,6 +11,7 @@
 #include "services/network/network.h"
 #include "system/notify.h"
 #include "system/screenshot.h"
+#include "system/users.h"
 #include "system/version.h"
 
 namespace web {
@@ -43,7 +44,6 @@ struct Guard {
 bool on = false;
 bool started = false;
 bool running = false;
-std::string passwd;
 int listenPort = 0; // під mtx
 int progress = -1; // OTA, %
 
@@ -142,7 +142,7 @@ bool readRequest(int sock, Request& r) {
 }
 
 void respond(int sock, int code, const char* type, const void* body, size_t n, const char* extra = "") {
-    const char* text = code == 200 ? "OK" : code == 401 ? "Unauthorized" : code == 404 ? "Not Found" : code == 400 ? "Bad Request" : "Error";
+    const char* text = code == 200 ? "OK" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : code == 400 ? "Bad Request" : "Error";
     char head[256];
     snprintf(head, sizeof(head),
              "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %u\r\nCache-Control: no-store\r\n%sConnection: close\r\n\r\n",
@@ -156,22 +156,23 @@ void respondText(int sock, int code, const std::string& s) {
     respond(sock, code, "text/plain; charset=utf-8", s.data(), s.size());
 }
 
-bool authorized(const Request& r) {
-    std::string pass;
-    {
-        Guard g;
-        pass = passwd;
-    }
-    if (pass.empty())
-        return true;
+// HTTP Basic -> uid користувача (users); -1 — немає / неправильний пароль
+int authorized(const Request& r) {
     auto it = r.headers.find("authorization");
     if (it == r.headers.end() || it->second.compare(0, 6, "Basic ") != 0)
-        return false;
+        return -1;
     std::string up;
     if (!nilka::crypto::base64Decode(it->second.substr(6), up))
-        return false;
+        return -1;
     const size_t c = up.find(':');
-    return c != std::string::npos && up.substr(c + 1) == pass;
+    if (c == std::string::npos)
+        return -1;
+    users::User u;
+    if (!users::check(up.substr(0, c), up.substr(c + 1)) || !users::find(up.substr(0, c), u)) {
+        nilka::os::sleepMs(500);
+        return -1;
+    }
+    return u.uid;
 }
 
 std::string jsonEscape(const std::string& s) {
@@ -260,8 +261,9 @@ void handle(int sock) {
     Request r;
     if (!readRequest(sock, r))
         return;
-    if (!authorized(r))
-        return respond(sock, 401, "text/plain", "Password required", 17, "WWW-Authenticate: Basic realm=\"nilka\"\r\n");
+    const int uid = authorized(r);
+    if (uid < 0)
+        return respond(sock, 401, "text/plain", "Login required", 14, "WWW-Authenticate: Basic realm=\"nilka\"\r\n");
     if (r.method == "GET" && (r.path == "/" || r.path == "/index.html"))
         return respond(sock, 200, "text/html; charset=utf-8", PAGE, sizeof(PAGE) - 1);
     if (r.method == "GET" && r.path == "/info") {
@@ -274,8 +276,11 @@ void handle(int sock) {
             return respondText(sock, 500, "out of memory");
         return respond(sock, 200, "image/png", png.data(), png.size());
     }
-    if (r.method == "POST" && r.path == "/update")
+    if (r.method == "POST" && r.path == "/update") {
+        if (uid != users::ROOT_UID)
+            return respondText(sock, 403, "Firmware update: root only");
         return update(sock, r);
+    }
     respondText(sock, 404, "Not found");
 }
 
@@ -352,7 +357,6 @@ void begin() {
         return;
     started = true;
     on = prefs::getInt(NS, "enabled", 0) != 0;
-    passwd = prefs::getString(NS, "pass", "");
     if (on)
         startTask();
 }
@@ -371,22 +375,6 @@ void setEnabled(bool v) {
 bool enabled() {
     Guard g;
     return on;
-}
-
-void setPassword(const std::string& pass) {
-    Guard g;
-    passwd = pass;
-    prefs::putString(NS, "pass", pass);
-}
-
-bool hasPassword() {
-    Guard g;
-    return !passwd.empty();
-}
-
-std::string password() {
-    Guard g;
-    return passwd;
 }
 
 int port() {

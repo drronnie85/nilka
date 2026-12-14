@@ -1,5 +1,5 @@
 #pragma once
-// Робочий стіл: /home/desktop — ярлики (.link, створюються з деталей файлу: «На робочий стіл») і будь-які файли/папки.
+// Робочий стіл: ~/desktop (/home/nilka/desktop) — ярлики (.link, створюються з деталей файлу: «На робочий стіл») і будь-які файли/папки.
 // Тап — відкрити ціль (як у файловому менеджері); Menu (довгий тап / Start) — прибрати з робочого столу.
 #include <memory>
 #include <string>
@@ -10,7 +10,7 @@
 
 class DesktopApp : public ui::App {
 public:
-    static const std::string& dir(); // "/home/desktop"
+    static std::string dir(); // "/home/nilka/desktop" (users::dataDir)
 
     DesktopApp() : App("desktop") {
     }
@@ -22,7 +22,7 @@ protected:
 
 private:
     struct Item {
-        std::string file; // у /home/desktop
+        std::string file; // у ~/desktop
         std::string target; // ціль ярлика або сам файл
         bool dir;
         std::string label; // як у меню

@@ -3,13 +3,13 @@
 //   install.lua   — return { name="hello", version="1.0", title=, desc=, author=, main="hello.lua",
 //                            depends={"other>=1.2"}, requires={"screen", "uart|ext"}, desktop="hello.lua", services={...},
 //                            install=function(pkg) ... end, upgrade=function(pkg, old) ... end, remove=function(pkg) ... end }
-//   app/...       — файли застосунку (за замовчуванням копіюються в app_dir = /home/apps/NAME; без SD — /flash/apps/NAME)
+//   app/...       — файли застосунку (за замовчуванням копіюються в app_dir = /usr/apps/NAME; /usr — /sd/usr, без SD /flash/usr)
 //   будь-що інше  — копіюють хуки (pkg.copy)
 // Поля читаються в пісочниці (лише string/table/math, без доступу до ФС); хуки — під час дії, у повному Lua.
 // requires — залізо (system/caps.h); чого немає — встановлення відмовляє (Options::force — все одно).
 // Без install() — типова дія: app/ -> app_dir, desktop (рядок або список) -> ярлики, services -> сервіси.
 // upgrade(pkg, old) — замість install() при оновленні (немає — install()). Старі файли видаляються перед оновленням,
-// дані (/home/appdata/...) не чіпаються. remove(pkg) — перед видаленням файлів (копія install.lua — у базі).
+// дані (~/appdata/... кожного користувача) не чіпаються. remove(pkg) — перед видаленням файлів (копія install.lua — у базі).
 // Усе, що створюють pkg.copy/write/mkdir/desktop/service, записується в /var/lib/pkg/NAME.list і прибирається при видаленні.
 // Майбутнє (apt): /etc/pkg/sources.list — репозиторії з індексом тих самих полів + URL zip.
 #include <string>
@@ -33,9 +33,9 @@ struct Info {
     bool hasRemoveHook = false;
 };
 
-std::string appsRoot(); // /home/apps або /flash/apps
-std::string binDir(); // команди пакетів (bin/ архіву, pkg.bin_dir у хуках): /home/bin, без картки /flash/bin
-std::string libDir(); // спільні Lua-бібліотеки (lib/ архіву, pkg.lib_dir; у package.path): /home/lib або /flash/lib
+std::string appsRoot(); // /usr/apps
+std::string binDir(); // команди пакетів (bin/ архіву, pkg.bin_dir у хуках): /usr/bin
+std::string libDir(); // спільні Lua-бібліотеки (lib/ архіву, pkg.lib_dir; у package.path): /usr/lib
 // <0 / 0 / >0 — як strcmp, по числах через крапку ("1.10" > "1.9")
 int compareVersions(const std::string& a, const std::string& b);
 // Залежність "uart>=1.1" -> name "uart", op ">=", ver "1.1" (без версії — op і ver порожні). false — не ім'я пакета
@@ -55,7 +55,7 @@ struct Options {
 };
 // Встановити / оновити. Повідомлення — в out (може бути nullptr — у лог)
 bool install(const std::string& zipPath, shell::Output* out, const Options& o, std::string* err = nullptr);
-// Видалити; purge — ще й дані застосунку (/home/appdata/...)
+// Видалити; purge — ще й дані застосунку (~/appdata/... усіх користувачів)
 bool remove(const std::string& name, bool purge, shell::Output* out, std::string* err = nullptr);
 
 std::vector<Info> installed(); // за іменем

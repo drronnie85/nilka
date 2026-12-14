@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "system/shell/shell.h"
+#include "system/users.h"
 #include "system/version.h"
 
 namespace ftp {
@@ -47,7 +48,6 @@ struct Guard {
 };
 
 bool on = false;
-std::string passwd;
 std::string peerIp; // під mtx
 bool started = false;
 bool running = false; // таск живий (вимкнений ftp — без таска)
@@ -93,6 +93,7 @@ public:
     }
 
     ~Session() {
+        nilka::os::setUid(users::ROOT_UID); // таск сервера — знову root
         net::close(pasv);
         if (buf)
             nilka::os::reallocLarge(buf, 0);
@@ -377,26 +378,23 @@ private:
             return false;
         }
         if (cmd == "USER") {
-            Guard g;
-            if (passwd.empty()) {
-                loggedIn = true;
-                reply(230, "Logged in");
-            } else {
-                reply(331, "Password required");
-            }
+            loggedIn = false;
+            nilka::os::setUid(users::ROOT_UID);
+            user = arg;
+            reply(331, "Password required");
             return true;
         }
         if (cmd == "PASS") {
-            bool ok;
-            {
-                Guard g;
-                ok = passwd.empty() || arg == passwd;
-            }
-            if (ok) {
+            users::User u;
+            if (!user.empty() && users::check(user, arg) && users::find(user, u)) {
                 loggedIn = true;
+                nilka::os::setUid(u.uid); // файли — з правами користувача
+                log("[ftp] %s logged in as %s\n", peer.c_str(), user.c_str());
                 reply(230, "Logged in");
                 return true;
             }
+            nilka::os::sleepMs(1000);
+            log("[ftp] %s login failed: %s\n", peer.c_str(), user.c_str());
             reply(530, "Login incorrect");
             return ++failures < 3;
         }
@@ -520,6 +518,7 @@ private:
     int pasv = -1;
     uint64_t rest = 0;
     bool loggedIn = false;
+    std::string user;
     int failures = 0;
     uint32_t lastActivity = 0;
     char* buf = nullptr; // CHUNK, PSRAM
@@ -616,7 +615,6 @@ void begin() {
         return;
     started = true;
     on = prefs::getInt(NS, "enabled", 0) != 0;
-    passwd = prefs::getString(NS, "pass", "");
     if (on)
         startTask();
 }
@@ -635,22 +633,6 @@ void setEnabled(bool v) {
 bool enabled() {
     Guard g;
     return on;
-}
-
-void setPassword(const std::string& pass) {
-    Guard g;
-    passwd = pass;
-    prefs::putString(NS, "pass", pass);
-}
-
-bool hasPassword() {
-    Guard g;
-    return !passwd.empty();
-}
-
-std::string password() {
-    Guard g;
-    return passwd;
 }
 
 std::string status() {

@@ -5,6 +5,7 @@
 #include <nilka.h>
 
 #include "system/lua/runtime.h"
+#include "system/users.h"
 
 namespace {
 
@@ -41,6 +42,7 @@ struct LuaRun {
         auto* holder = static_cast<std::shared_ptr<LuaRun>*>(p);
         std::shared_ptr<LuaRun> r = *holder;
         delete holder;
+        users::become(users::DEFAULT_USER); // застосунки з інтерфейсу — звичайний користувач
 
         // Пам'ять до/після — у Serial (шукати витоки: різниця має бути ~0 після закриття полотна)
         const uint32_t ram0 = nilka::sys::freeHeap(), ps0 = nilka::sys::freePsram();
