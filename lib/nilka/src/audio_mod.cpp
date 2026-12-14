@@ -435,7 +435,7 @@ private:
     }
 
     void mix(int16_t* out, size_t n) {
-        static int32_t acc[1152 * 2];
+        static int32_t* const acc = os::permanentLarge<int32_t>(1152 * 2); // PSRAM
         while (n) {
             const size_t k = n < 1152 ? n : 1152;
             memset(acc, 0, k * 8);

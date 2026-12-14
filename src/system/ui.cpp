@@ -810,6 +810,28 @@ QuietOverlayChange::~QuietOverlayChange() {
     ownInvalidation--;
 }
 
+namespace {
+uint32_t renderStart = 0;
+std::atomic<uint32_t> rsFrames{0}, rsTotal{0}, rsMax{0};
+
+void onRenderEvent(lv_event_t* e) {
+    const uint32_t now = nilka::os::millis();
+    if (lv_event_get_code(e) == LV_EVENT_RENDER_START) {
+        renderStart = now;
+        return;
+    }
+    const uint32_t d = now - renderStart;
+    rsFrames++;
+    rsTotal += d;
+    if (d > rsMax)
+        rsMax = d;
+}
+} // namespace
+
+RenderStats takeRenderStats() {
+    return {rsFrames.exchange(0), rsTotal.exchange(0), rsMax.exchange(0)};
+}
+
 void frameCounters(uint32_t& lvgl, uint32_t& pushed) {
     lvgl = lvglFrames;
     pushed = directFrames;
@@ -842,6 +864,8 @@ void begin() {
     lv_indev_set_read_cb(encDev, encReadCb);
 
     lv_display_add_event_cb(disp, onDisplayInvalidate, LV_EVENT_INVALIDATE_AREA, nullptr);
+    lv_display_add_event_cb(disp, onRenderEvent, LV_EVENT_RENDER_START, nullptr);
+    lv_display_add_event_cb(disp, onRenderEvent, LV_EVENT_RENDER_READY, nullptr);
     statusbar::begin(); // таск LVGL ще не запущено — Lock не потрібен
 
     // 8 КБ переповнювались (рендер + переривання) і псували купу — падіння в чужих мʼютексах

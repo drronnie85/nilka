@@ -214,10 +214,11 @@ void update(int sock, Request& r) {
         ok = nilka::ota::write(r.body.data(), r.body.size());
         got = r.body.size();
     }
-    static uint8_t buf[4096];
+    std::vector<uint8_t> buffer(4096); // лише на час оновлення (PSRAM), не статичний у внутрішній RAM
+    uint8_t* const buf = buffer.data();
     uint32_t last = nilka::os::millis();
     while (ok && got < total) {
-        const int n = net::recv(sock, buf, std::min(sizeof(buf), total - got));
+        const int n = net::recv(sock, buf, std::min(buffer.size(), total - got));
         if (n < 0) {
             ok = false;
             break;

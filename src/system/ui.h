@@ -84,4 +84,10 @@ private:
 // Лічильники показаних кадрів (ростуть): домальованих LVGL і переданих pushFrame — для FPS
 void frameCounters(uint32_t& lvgl, uint32_t& pushed);
 
+// Час рендера LVGL (від RENDER_START до RENDER_READY, з передачею) з останнього виклику: кадрів, сума і максимум (мс)
+struct RenderStats {
+    uint32_t frames, totalMs, maxMs;
+};
+RenderStats takeRenderStats();
+
 } // namespace ui

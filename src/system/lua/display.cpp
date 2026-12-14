@@ -394,7 +394,7 @@ Canvas* canvas(lua_State* L) {
         // Стек як у LVGL-таску: pushFrame домальовує смужку під статусбаром (lv_refr_now) прямо в цьому таску
         // Ядро 1 — там LVGL і переривання SPI дисплея: з іншого ядра нова передача могла стартувати, поки ISR
         // попередньої ще не вийшов (flushDone кличеться всередині ISR) -> panic у spi_bus_lock_bg_exit
-        nilka::os::startTask("lua push", pusher, new Handle(*static_cast<Handle*>(lua_touserdata(L, -1))), 10240, 2, 1, true); // лише SPI/LVGL, без flash
+        nilka::os::startTask("lua push", pusher, new Handle(*static_cast<Handle*>(lua_touserdata(L, -1))), 16384, 2, 1, true); // лише SPI/LVGL, без flash; рендер LVGL (знімки) — з -O2 стек більший
         lua_pop(L, 1);
     }
     return c;

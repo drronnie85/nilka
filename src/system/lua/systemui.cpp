@@ -8,6 +8,9 @@
 //     "files" path, "folder_ro" path, "volume" path, "text" path, "usbdrive", "icon" user, "switch_user", "logout"
 //   ui.can_open(what) -> bool (напр. "usbdrive" — є лише з TinyUSB MSC)
 //   ui.user_icon(name) -> іконка користувача для пункту меню (символ або шлях картинки)
+//   ui.inject(kind, ...) — подія вводу, як від заліза (root): "rotate" n | "key" name (натиснути й відпустити) |
+//     "gesture" name [x y] (назви — як у controller: "tap", "from_top"...)
+//   ui.render_stats() -> frames, avg_ms, max_ms — рендер LVGL з попереднього виклику (і скидає)
 #include "runtime.h"
 
 #include <lua.hpp>
@@ -28,6 +31,7 @@
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/appmanager.h"
 #include "system/i18n.h"
+#include "system/screen.h"
 #include "system/ui.h"
 
 namespace luart {
@@ -199,6 +203,58 @@ int u_user_icon(lua_State* L) {
     return 1;
 }
 
+const char* const KEY_NAMES[] = {"up", "down", "left", "right", "a", "b", "c", "d", "select", "start"};
+const char* const GESTURE_NAMES[] = {"tap", "long_press", "swipe_up", "swipe_down", "swipe_left", "swipe_right",
+                                     "from_top", "from_bottom", "from_left", "from_right", "to_top", "to_bottom",
+                                     "to_left", "to_right", "top_to_bottom", "bottom_to_top", "left_to_right",
+                                     "right_to_left"};
+
+int u_inject(lua_State* L) {
+    const char* kind = luaL_checkstring(L, 1);
+    nilka::Event e = {};
+    if (!strcmp(kind, "rotate")) {
+        e.type = nilka::EventType::Rotate;
+        e.delta = int16_t(luaL_checkinteger(L, 2));
+        nilka::input.inject(e);
+        return 0;
+    }
+    if (!strcmp(kind, "key")) {
+        const char* name = luaL_checkstring(L, 2);
+        for (int k = 0; k < int(nilka::Key::Count); k++)
+            if (!strcmp(name, KEY_NAMES[k])) {
+                e.key = nilka::Key(k);
+                e.type = nilka::EventType::KeyDown;
+                nilka::input.inject(e);
+                e.type = nilka::EventType::KeyUp;
+                nilka::input.inject(e);
+                return 0;
+            }
+        return luaL_error(L, "unknown key: %s", name);
+    }
+    if (!strcmp(kind, "gesture")) {
+        const char* name = luaL_checkstring(L, 2);
+        for (int g = 0; g <= int(nilka::Gesture::RightToLeft); g++)
+            if (!strcmp(name, GESTURE_NAMES[g])) {
+                e.type = nilka::EventType::Gesture;
+                e.gesture = nilka::Gesture(g);
+                e.pt.x = int16_t(luaL_optinteger(L, 3, ui::screen().w / 2));
+                e.pt.y = int16_t(luaL_optinteger(L, 4, ui::screen().h / 2));
+                nilka::input.inject(e);
+                return 0;
+            }
+        return luaL_error(L, "unknown gesture: %s", name);
+    }
+    return luaL_error(L, "unknown event kind: %s", kind);
+}
+
+int u_render_stats(lua_State* L) {
+    const ui::RenderStats s = ui::takeRenderStats();
+    lua_pushinteger(L, lua_Integer(s.frames));
+    lua_pushnumber(L, s.frames ? lua_Number(s.totalMs) / s.frames : 0);
+    lua_pushinteger(L, lua_Integer(s.maxMs));
+    return 3;
+}
+
 } // namespace
 
 void openSystemUi(lua_State* L) {
@@ -206,7 +262,8 @@ void openSystemUi(lua_State* L) {
         {"brightness", u_brightness}, {"set_brightness", u_set_brightness}, {"rotation", u_rotation},
         {"set_rotation", u_set_rotation}, {"language", u_language}, {"languages", u_languages},
         {"set_language", u_set_language}, {"launch", u_launch}, {"open", u_open},
-        {"can_open", u_can_open}, {"user_icon", u_user_icon}, {nullptr, nullptr},
+        {"can_open", u_can_open}, {"user_icon", u_user_icon}, {"inject", u_inject},
+        {"render_stats", u_render_stats}, {nullptr, nullptr},
     };
     if (lua_getglobal(L, "ui") == LUA_TTABLE)
         luaL_setfuncs(L, fns, 0);

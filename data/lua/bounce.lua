@@ -1,6 +1,7 @@
 -- Демо display + циклу кадрів + state.
 -- nilka.init() — один раз; nilka.update(dt) і nilka.draw() — щокадру (nilka.fps, за замовчуванням 30).
 -- state зберігається у bounce.state поруч і відновлюється при наступному запуску. Back — вийти.
+nilka.need_gui() -- графічний: з оболонки — помилка
 nilka.fps = 60
 nilka.fullscreen = true
 local W, H = display.width, display.height

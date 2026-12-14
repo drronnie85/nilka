@@ -221,7 +221,7 @@ void VideoPlayerApp::onCreate() {
     lv_obj_add_flag(pauseLabel, LV_OBJ_FLAG_HIDDEN);
 
     // Стек: pushFrame домальовує смужку під статусбаром у цьому таску (як "lua push")
-    os::startTask("video", videoTask, new std::shared_ptr<VideoState>(st), 10 * 1024, 2, 1);
+    os::startTask("video", videoTask, new std::shared_ptr<VideoState>(st), 14 * 1024, 2, 1); // pushFrame може рендерити LVGL (-O2 — більші кадри)
 }
 
 void VideoPlayerApp::onDestroy() {

@@ -1,5 +1,6 @@
 #include "menu.h"
 
+#include <atomic>
 #include <math.h>
 #include <string.h>
 
@@ -105,16 +106,35 @@ void Menu::setBackdrops(bool on) {
 void Menu::styleBackdrop(Item& it) {
     if (it.sep)
         return;
-    if (backdrops) {
-        lv_obj_set_style_bg_color(it.obj, COLOR_ITEM_BG, 0);
-        lv_obj_set_style_radius(it.obj, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_pad_hor(it.obj, 18, 0);
-        lv_obj_set_style_pad_ver(it.obj, 6, 0);
-    } else {
-        lv_obj_set_style_bg_opa(it.obj, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_pad_hor(it.obj, 0, 0);
-        lv_obj_set_style_pad_ver(it.obj, 0, 0);
+    setPill(it, backdrops, 18, 6);
+}
+
+void Menu::setPill(Item& it, bool on, int16_t padH, int16_t padV) {
+    if (!on) {
+        if (it.pill)
+            lv_obj_delete(it.pill);
+        it.pill = nullptr;
+        it.pillH = it.pillV = 0;
+        return;
     }
+    if (!it.pill) {
+        it.pill = lv_obj_create(root);
+        lv_obj_remove_style_all(it.pill);
+        lv_obj_remove_flag(it.pill, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(it.pill, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_style_bg_color(it.pill, COLOR_ITEM_BG, 0);
+        lv_obj_set_style_bg_opa(it.pill, ITEM_BG_OPA, 0);
+        lv_obj_set_style_radius(it.pill, LV_RADIUS_CIRCLE, 0);
+        lv_obj_move_to_index(it.pill, lv_obj_get_index(it.obj)); // під своїм пунктом
+    }
+    it.pillH = padH;
+    it.pillV = padV;
+}
+
+void Menu::deleteItemObjs(Item& it) {
+    if (it.pill)
+        lv_obj_delete(it.pill);
+    lv_obj_delete(it.obj);
 }
 
 Menu::Menu(lv_obj_t* parent) : round(screen().round) {
@@ -208,12 +228,8 @@ void Menu::setBack(Callback onBack) {
         marquee++; // індекси зсунулись
     lv_obj_t* o = createItem(items[0]);
     if (round) {
-        lv_obj_set_style_bg_opa(o, ITEM_BG_OPA, 0);
-        lv_obj_set_style_bg_color(o, COLOR_ITEM_BG, 0);
-        lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_pad_hor(o, 22, 0);
-        lv_obj_set_style_pad_ver(o, 8, 0);
-        refreshItem(items[0]); // точка масштабу — з урахуванням відступів
+        setPill(items[0], true, 22, 8);
+        refreshItem(items[0]);
     } else {
         lv_obj_move_to_index(o, 0);
     }
@@ -287,14 +303,19 @@ void Menu::layoutRound() {
         lv_obj_t* o = items[i].obj;
         const float d = float(i) - p;
         const float ad = fabsf(d);
+        lv_obj_t* pill = items[i].pill;
         if (ad > VISIBLE_RANGE + 0.5f) {
             lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+            if (pill)
+                lv_obj_add_flag(pill, LV_OBJ_FLAG_HIDDEN);
             continue;
         }
         lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
         const float k = ad < 1.5f ? ad : 1.5f;
-        lv_obj_align(o, LV_ALIGN_CENTER, 0, int32_t(d * spacing));
-        lv_obj_set_style_transform_scale(o, int32_t(256 * (1.0f - 0.32f * k)), 0);
+        const float scale = 1.0f - 0.32f * k;
+        const int32_t y = int32_t(d * spacing);
+        lv_obj_align(o, LV_ALIGN_CENTER, 0, y);
+        lv_obj_set_style_transform_scale(o, int32_t(256 * scale), 0);
         const float opa = 255 * (1.0f - 0.6f * (ad < 1.6f ? ad : 1.6f));
         // text_opa (успадковують мітки), а не opa: LVGL 9.3 не малює opa < 255 разом із transform_scale
         const lv_opa_t a = lv_opa_t(opa < 0 ? 0 : opa);
@@ -303,8 +324,13 @@ void Menu::layoutRound() {
             lv_obj_set_style_image_opa(items[i].iconImg, a, 0); // картинка text_opa не успадковує
         if (items[i].sep)
             lv_obj_set_style_bg_opa(o, lv_opa_t(a * LV_OPA_60 / 255), 0);
-        else if ((hasBack && i == 0) || backdrops)
-            lv_obj_set_style_bg_opa(o, lv_opa_t(a * ITEM_BG_OPA / 255), 0); // кружечок «назад» / підкладки під шпалерами
+        if (pill) { // кружечок «назад» / підкладки під шпалерами
+            lv_obj_remove_flag(pill, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_size(pill, lroundf((lv_obj_get_width(o) + 2 * items[i].pillH) * scale),
+                            lroundf((lv_obj_get_height(o) + 2 * items[i].pillV) * scale));
+            lv_obj_align(pill, LV_ALIGN_CENTER, 0, y);
+            lv_obj_set_style_bg_opa(pill, lv_opa_t(a * ITEM_BG_OPA / 255), 0);
+        }
     }
 
     if (items.size() > 1) {
@@ -322,6 +348,17 @@ void Menu::animExec(void* var, int32_t v) {
     m->layoutRound();
 }
 
+namespace {
+std::atomic<int> runningAnims{0};
+void animDeleted(lv_anim_t*) {
+    runningAnims--;
+}
+} // namespace
+
+bool Menu::animating() {
+    return runningAnims > 0;
+}
+
 void Menu::animateTo(int index) {
     lv_anim_delete(this, animExec);
     if (!animations) {
@@ -336,6 +373,8 @@ void Menu::animateTo(int index) {
     lv_anim_set_values(&a, pos, index * 1000);
     lv_anim_set_duration(&a, STEP_ANIM_MS);
     lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_set_deleted_cb(&a, animDeleted); // і після завершення, і після lv_anim_delete
+    runningAnims++;
     lv_anim_start(&a);
 }
 
@@ -466,7 +505,7 @@ void Menu::refreshItem(Item& it) {
         return;
     int32_t avail;
     if (round) {
-        avail = lv_obj_get_width(root) * 78 / 100;
+        avail = lv_obj_get_width(root) * 78 / 100 - 2 * it.pillH; // з підкладкою — разом з нею
     } else {
         lv_obj_update_layout(list);
         avail = lv_obj_get_content_width(list) - 24; // мінус pad_hor пункту
@@ -585,7 +624,7 @@ void Menu::remove(int index) {
     if (index < off() || index >= int(items.size()))
         return;
     lv_anim_delete(this, animExec);
-    lv_obj_delete(items[index].obj);
+    deleteItemObjs(items[index]);
     items.erase(items.begin() + index);
     marquee = -1;
     if (round && items.size() <= 1)
@@ -597,7 +636,7 @@ void Menu::clear() {
     // «назад» лишається
     lv_anim_delete(this, animExec);
     for (size_t i = off(); i < items.size(); i++)
-        lv_obj_delete(items[i].obj);
+        deleteItemObjs(items[i]);
     items.resize(off());
     marquee = -1;
     sel = 0;

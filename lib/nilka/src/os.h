@@ -22,6 +22,16 @@ void* allocDma(size_t bytes);
 
 // Велика пам'ять (ESP — PSRAM, якщо є; інакше звичайна). n == 0 — звільнити, повертає nullptr.
 void* reallocLarge(void* p, size_t n);
+// Обнулений масив у великій пам'яті на весь час роботи — замість статичного (static T buf[N] лежав би у внутрішній RAM).
+// Виділяти лінивою ініціалізацією: static T* const buf = os::permanentLarge<T>(N);
+template <class T>
+T* permanentLarge(size_t n) {
+    T* p = static_cast<T*>(reallocLarge(nullptr, n * sizeof(T)));
+    if (p)
+        for (size_t i = 0; i < n; i++)
+            p[i] = T();
+    return p;
+}
 // Буфер кадру для DMA прямо з PSRAM: вирівняний на 64 байти (рядок кешу). Звільняти freeFrame.
 void* allocFrame(size_t n);
 void freeFrame(void* p);

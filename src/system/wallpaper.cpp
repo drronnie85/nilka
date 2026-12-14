@@ -16,6 +16,7 @@
 #include "system/ui.h"
 #include "system/widgets/menu.h"
 
+#include "src/display/lv_display_private.h"
 #include "src/libs/gif/gifdec.h"
 
 namespace ui {
@@ -55,7 +56,6 @@ const void* src = nullptr;
 Mode curMode = Mode::None; // з apply() — щоб не читати NVS на кожну анімацію // lv_draw_buf_t* (зображення, кадр Lua) або lv_image_dsc_t* (кадр GIF)
 uint32_t scaleX = 256, scaleY = 256;
 lv_draw_buf_t* buf = nullptr; // декодоване зображення
-bool streamed = false; // Lua або GIF: кадри напряму (ui::pushWallpaper), меню й переходи без анімацій
 std::shared_ptr<DecodeJob> job;
 std::shared_ptr<LuaJob> lua;
 lv_timer_t* timer = nullptr; // очікування декодування
@@ -168,6 +168,12 @@ struct LuaStart {
 };
 
 bool luaFrame(const std::shared_ptr<LuaJob>& j, void* frame, const int32_t* area);
+
+// Іде анімація зміни екрана (lv_screen_load_anim)
+bool transitioning() {
+    const lv_display_t* d = lv_display_get_default();
+    return d && (d->prev_scr || d->scr_to_load);
+}
 
 void luaTask(void* arg) {
     std::unique_ptr<LuaStart> st(static_cast<LuaStart*>(arg));
@@ -303,6 +309,10 @@ bool luaFrame(const std::shared_ptr<LuaJob>& j, void* frame, const int32_t* area
             setSource(frame);
             fresh = true; // нове джерело — перемалювати все засобами LVGL
         }
+        // Поки їде анімація (карусель меню, перехід між екранами) — кадр не беремо: інакше кожен кадр шпалер змушує
+        // LVGL складати весь екран заново і на анімацію лишається 2 кадри замість 4. Скрипт/GIF чекає (~0.2 с).
+        if (Menu::animating() || transitioning())
+            return false;
         lv_image_cache_drop(frame);
         if (!fresh && view && scaleX == 256 && scaleY == 256) {
             if (!invalidateActive(nullptr, false))
@@ -539,17 +549,11 @@ bool active() {
     return curMode != Mode::None;
 }
 
-bool animated() {
-    return !streamed;
-}
-
 void apply() {
     clear();
     curMode = mode();
-    streamed = curMode == Mode::Lua || (curMode == Mode::Image && image::isGifPath(imagePath()));
     applyLayer();
     Menu::setBackdrops(curMode != Mode::None); // на картинці білий текст пунктів інакше може не читатись
-    Menu::setAnimations(!streamed); // під Lua/GIF-шпалерами нерухоме меню передається знімком (ui::pushWallpaper)
     for (lv_obj_t* scr : screens)
         applyBg(scr);
     const Mode m = curMode;
@@ -568,8 +572,8 @@ void apply() {
     if (image::isGifPath(p)) {
         lua = std::make_shared<LuaJob>(); // той самий шлях кадрів, що в Lua (luaFrame)
         const uint16_t bg = lv_color_to_u16(lv_color_hex(color()));
-        os::startTask("wallpaper", gifTask, new GifStart{lua, p, fit(), w, h, uint16_t((bg >> 8) | (bg << 8))}, 6144, 1,
-                      0, true); // стек у PSRAM (файл — через fs)
+        os::startTask("wallpaper", gifTask, new GifStart{lua, p, fit(), w, h, uint16_t((bg >> 8) | (bg << 8))}, 16 * 1024, 1,
+                      0, true); // стек у PSRAM (файл — через fs); 16 КБ — luaFrame рендерить накладку екрана LVGL (-O2: 6 КБ переповнювались)
         return;
     }
     job = std::make_shared<DecodeJob>();

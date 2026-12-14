@@ -157,7 +157,7 @@ Voice nextId = 1;
 uint32_t nextOrder = 1;
 int masterVolume = 70;
 int16_t sine[256];
-int16_t scopeBuf[SCOPE];
+int16_t* scopeBuf = nullptr; // SCOPE (PSRAM, з begin)
 int scopePos = 0;
 
 // Feed-таск
@@ -262,8 +262,8 @@ inline int32_t toneSample(Slot& s) {
 
 // Мікшує CHUNK кадрів; false — жодного голосу (тиша)
 bool mix(int16_t* out) {
-    static int32_t acc[CHUNK * 2];
-    memset(acc, 0, sizeof(acc));
+    static int32_t* const acc = os::permanentLarge<int32_t>(CHUNK * 2); // PSRAM: внутрішня RAM дорожча
+    memset(acc, 0, CHUNK * 2 * sizeof(int32_t));
     bool any = false;
     const int master = gainOf(masterVolume);
     for (Slot& s : slots) {
@@ -367,7 +367,7 @@ bool mix(int16_t* out) {
 }
 
 void task(void*) {
-    static int16_t buf[CHUNK * 2];
+    static int16_t* const buf = os::permanentLarge<int16_t>(CHUNK * 2);
     uint32_t lastActive = os::millis();
     bool paused = false;
     for (;;) {
@@ -418,7 +418,7 @@ void task(void*) {
 
 // Декодування потоків наперед. Видалення декодерів — теж тут (закриття файлів не в мікшері).
 void feedTask(void*) {
-    static int16_t tmp[FEED_FRAMES * 2];
+    static int16_t* const tmp = os::permanentLarge<int16_t>(FEED_FRAMES * 2);
     std::vector<StreamStatePtr> list;
     uint32_t idleSince = os::millis();
     for (;;) {
@@ -487,6 +487,7 @@ void begin() {
         os::log("[audio] output init failed\n");
         return;
     }
+    scopeBuf = os::permanentLarge<int16_t>(SCOPE);
     mtx = new os::RecursiveMutex();
     feedMtx = new os::RecursiveMutex();
     // Ядро 0, вищий пріоритет: тиша під час рендеру LVGL / Lua — «хрипи»

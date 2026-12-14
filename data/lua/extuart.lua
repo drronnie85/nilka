@@ -13,6 +13,7 @@
 -- прийняте з піна RX — "uart0 < ..." там же і тут на екрані.
 -- Тап / A — надіслати "tap"; енкодер / стрілки — рядок з лічильником; утримання / Start — бінарні байти 00..0F.
 
+nilka.need_gui() -- графічний: з оболонки — помилка
 local cfg = config or {}
 local PORT = tonumber(cfg.port) or 0
 local TX = tonumber(cfg.tx) or 21

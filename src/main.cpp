@@ -92,8 +92,16 @@ int main(int argc, char** argv) {
 
 #else
 #include <Arduino.h>
+#include <esp_heap_caps.h>
+
+// startOs (лаунчер, статусбар зі знімками LVGL) іде в loopTask: 8 КБ за замовчуванням не вистачало — з LVGL на -O2
+// переповнення тихо псувало купу (interrupt wdt на замку купи). Таск видаляється в loop(), тож стек — лише на старті.
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 void setup() {
+    // malloc від 512 Б — спершу в PSRAM (ядро: від 4 КБ, CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL). Внутрішня RAM — для стеків,
+    // DMA і дрібного; кому потрібна саме внутрішня (ISR, DMA, стеки FreeRTOS) — просять її явно через heap_caps.
+    heap_caps_malloc_extmem_enable(512);
     Serial.begin(115200);
     delay(200);
     Serial.println("\n[nilka] boot");

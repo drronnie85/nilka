@@ -449,6 +449,7 @@ void rootOnly(lua_State* L, const char* table, std::initializer_list<const char*
 void protectSystem(lua_State* L) {
     rootOnly(L, "sys", {"reboot", "ntp_sync", "set_timezone", "factory_reset"});
     rootOnly(L, "fs", {"set_home"});
+    rootOnly(L, "ui", {"inject"});
     rootOnly(L, "wifi", {"set_enabled", "connect", "disconnect", "forget", "set_hostname", "set_txpower"});
     rootOnly(L, "prefs", {"set", "remove", "clear"});
     rootOnly(L, "service", {"start", "stop", "restart", "enable", "disable", "add", "remove", "set_restart", "reload"});

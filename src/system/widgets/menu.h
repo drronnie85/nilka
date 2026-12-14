@@ -35,6 +35,7 @@ public:
     static void setBackdrops(bool on);
     // Анімації (прокрутка каруселі/списку, бігучий текст); вимкнені — під Lua-шпалерами: кожна зміна екрана там дорога
     static void setAnimations(bool on);
+    static bool animating(); // крутиться анімація каруселі (будь-якого меню)
 
     void setTitle(const char* title);
     void setBack(Callback onBack); // пункт «назад» на початку списку (круглий — стрілка в кружечку, прямокутний — «< Back»); вибір за замовчуванням — перший після нього
@@ -70,6 +71,11 @@ private:
         lv_obj_t* valueLbl = nullptr; // прямокутний: значення праворуч
         lv_obj_t* iconImg = nullptr; // іконка-картинка (створюється, коли потрібна)
         bool sep = false; // роздільник (без міток)
+        // Круглий: підкладка — окремий об'єкт під пунктом, розмір = пункт × масштаб (+ відступи). Не фон самого
+        // пункту: масштабований пункт LVGL малює в ARGB-шар і перетворює попіксельно — з фоном шар більший і
+        // непрозорий (прокрутка під шпалерами була вдвічі повільнішою)
+        lv_obj_t* pill = nullptr;
+        int16_t pillH = 0, pillV = 0; // відступи підкладки навколо пункту
     };
 
     // Внутрішні індекси (з урахуванням пункту «назад»)
@@ -83,6 +89,8 @@ private:
     void createItemRect(Item& it);
     void refreshItem(Item& it);
     void styleBackdrop(Item& it); // круглий: пігулка під пунктом (або без неї)
+    void setPill(Item& it, bool on, int16_t padH, int16_t padV);
+    static void deleteItemObjs(Item& it);
     void updateMarquee(); // довгий текст прокручується лише на вибраному пункті // тексти, ширина міток (і точка масштабу на круглому)
     void layoutRound(); // розставити пункти каруселі за поточною позицією pos
     void highlightRect();

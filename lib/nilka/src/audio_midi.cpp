@@ -20,12 +20,13 @@ constexpr int MIDI_VOICES = 24;
 constexpr int TABLE = 256;
 
 enum WaveKind : uint8_t { W_SINE, W_TRI, W_SAW, W_SQUARE, W_PULSE, W_ORGAN, W_PIANO, W_COUNT };
-int16_t tables[W_COUNT][TABLE + 1]; // +1 — для інтерполяції без перевірки
+int16_t (*tables)[TABLE + 1] = nullptr; // [W_COUNT][TABLE + 1], PSRAM; +1 — для інтерполяції без перевірки
 bool tablesReady = false;
 
 void buildTables() {
     if (tablesReady)
         return;
+    tables = reinterpret_cast<int16_t(*)[TABLE + 1]>(os::permanentLarge<int16_t>(W_COUNT * (TABLE + 1)));
     for (int i = 0; i <= TABLE; i++) {
         const double ph = double(i % TABLE) / TABLE, a = ph * 6.283185307179586;
         const double tri = ph < 0.5 ? ph * 4 - 1 : 3 - ph * 4;

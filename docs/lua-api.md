@@ -560,6 +560,12 @@ servers, services, sound, statusbar, wallpaper, wifi); запускаються 
   `edit(script) -> changed` (те саме, що `ui.config`), `details(script)` (опис, версія, автор, вимоги, папки),
   `reset_state(script [, title])`, `clear_data(script [, title])` (з підтвердженням), `icon(man)`, `about(man)`;
 - `ui.user_icon(name)` — іконка користувача для пункту меню;
+- `ui.inject(kind, ...)` (root) — подія вводу, ніби від заліза (тести, віддалене керування): `"rotate", n` (енкодер),
+  `"key", name` (натиснути й відпустити: up down left right a b c d select start), `"gesture", name [, x, y]`
+  (назви — як у `controller`: `"tap"`, `"long_press"`, `"from_top"`, `"top_to_bottom"`...);
+- `ui.render_stats() -> frames, avg_ms, max_ms` — кадри LVGL з попереднього виклику (час рендера разом із передачею)
+  і скидає лічильники. Замір прокрутки меню: `ui.render_stats() for i=1,12 do ui.inject("rotate", i%2==0 and 1 or -1)
+  sys.sleep(500) end print(ui.render_stats())`;
 - `ui.brightness() -> % | nil` (немає керованої підсвітки), `ui.set_brightness(p [, save = true])`;
   `ui.rotation() -> 0..3`, `ui.set_rotation(r)`;
 - `ui.language() -> "en" | "uk"`, `ui.languages() -> {{code, name, short}, ...}`, `ui.set_language(code [, arg...])` —

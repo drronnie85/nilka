@@ -101,10 +101,7 @@ struct AppAccess {
     static void show(App* app, lv_screen_load_anim_t anim, bool deletePrev) {
         lv_indev_set_group(encoderIndev(), app->grp);
         statusbar::setVisible(!app->fullscreen);
-        if (!wallpaper::animated()) // Lua-шпалери: кожен кадр анімації LVGL складав би з них заново (~5 к/с) — одразу.
-            lv_screen_load_anim(app->scr, LV_SCR_LOAD_ANIM_NONE, 0, 1, deletePrev); // delay 1: старий екран видаляється таймером, не тут
-        else
-            lv_screen_load_anim(app->scr, wallpaper::active() ? moveAnim(anim) : anim, ANIM_MS, 0, deletePrev);
+        lv_screen_load_anim(app->scr, wallpaper::active() ? moveAnim(anim) : anim, ANIM_MS, 0, deletePrev);
         app->onShow();
     }
 

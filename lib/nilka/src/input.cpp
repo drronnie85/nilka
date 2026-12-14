@@ -294,6 +294,11 @@ bool Input::poll(Event& e) {
     return queue && queue->receive(&e);
 }
 
+void Input::inject(const Event& e) {
+    if (queue)
+        push(e);
+}
+
 bool Input::touchState(int16_t& x, int16_t& y) const {
     const uint32_t v = touchPacked;
     x = int16_t((v >> 16) & 0x7FFF);

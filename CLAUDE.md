@@ -63,7 +63,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   центр = activate, сусід = select; анімація ease_out 180 мс); прямокутний — вертикальний список з підсвіткою
   (колір primary теми), scroll_to_view, тап = activate. `handle(e)` — Next/Prev/Activate з енкодера/кнопок
   (жести ігнорує: тач обробляє саме меню). Мітки — `fitLabel()`: ширина за текстом, а якщо не влазить — на вибраному пункті SCROLL (туди-назад, паузи 2 с — шаблон style anim), на інших
-  фіксована ширина + висота в 1 рядок + LONG_DOT. Прозорість сусідів — text_opa (+bg_opa кружечка «назад»), НЕ opa: LVGL 9.3.0 не малює opa<255 разом із transform_scale. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; «< Back» на обох; круглий — у пігулці-підкладці);
+  фіксована ширина + висота в 1 рядок + LONG_DOT. Підкладки (кружечок «назад», пігулки під шпалерами) — окремі об'єкти `Item::pill` під пунктом, розмір = пункт × масштаб +
+  відступи (layoutRound), а не фон самого пункту: масштабований пункт LVGL малює в ARGB-шар і перетворює попіксельно, з фоном
+  шар більший і непрозорий (прокрутка під шпалерами 80 -> 57 мс/кадр). Прозорість сусідів — text_opa (+bg_opa підкладки), НЕ opa: LVGL 9.3.0 не малює opa<255 разом із transform_scale. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; «< Back» на обох; круглий — у пігулці-підкладці);
   публічні індекси його не враховують (selected() == -1 на «назад»), вибір за замовчуванням — перший власний пункт.
   Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
   видаляє анімацію (LVGL-об'єкти видаляє екран).
@@ -96,7 +98,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   lv_timer_handler — інакше рендерив би в ті самі буфери (артефакти, коли статусбар видно). Віджети застосунків `statusbar::add/setText/remove`,
   Lua `statusbar.add(text, align)` -> w:set/w:remove (__gc). USB — батарейка з блискавкою. FPS (за замовч. off) — max(кадри LVGL, кадри pushFrame) за секунду (`ui::frameCounters`). pushFrame передає напряму область кадру мінус
   `statusbar::covered()` (круглий — рамки повернутих віджетів, прямокутний — смужка), під віджетами — лише якщо пікселі там змінились
-  (хеш пікселів під кожним віджетом; копії пікселів не тримати — це внутрішня RAM) — інвалідує і одразу lv_refr_now (складає LVGL; тому стек "lua push" 10 КБ); зсув кадру — з координат canvas. `system/notify.*` — `ui::notify(text, ms)`
+  (хеш пікселів під кожним віджетом; копії пікселів не тримати — це внутрішня RAM) — інвалідує і одразу lv_refr_now (складає LVGL; тому стек "lua push" 16 КБ; з -O2 LVGL 10 замало); зсув кадру — з координат canvas. `system/notify.*` — `ui::notify(text, ms)`
   з будь-якого таску: пігулка знизу, черга; Lua `ui.notify(text [, ms])`. pushFrame змішує пігулку в кадр сам
   (знімок, див. шпалери нижче). Сервіс network при підключенні: `timesync::start()` + notify.
 - `nilka::timesync` — POSIX TZ у prefs "clock"/"tz" (за замовч. Київ), SNTP (configTzTime) після підключення; до синхронізації
@@ -229,13 +231,18 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Тому стеки в PSRAM: telnet, console, lua (luarunner), autorun, wallpaper-Lua, ftp. НЕ в PSRAM: web (OTA пише flash напряму), lvgl,
   network, btlink. Новий код, що звертається до flash повз fs/prefs/wifi, з таску зі стеком у PSRAM — обгорнути в os::runInternal.
   Перевірено на Knob: shell/Lua/FTP над /flash, prefs, wifi off/on, HTTPS у файл, полотно; вільно ~105 КБ (було ~63 з консоллю).
-  Резерви на потім (якщо знову впремося в RAM):
-  (а) стек LVGL (16 КБ) у PSRAM — тепер можливо через flash-проксі, але LVGL ще й рендерить і викликає esp_lcd; не пробували.
+  Резерви на потім (якщо знову впремося в RAM; 12.2026 вільно 112 КБ у спокої, ~103 з telnet):
+  (а) стек LVGL 16 -> 12 КБ (використано ~8.4 з -O2) — +4 КБ, просто. У PSRAM — ризиковано: таск викликає esp_lcd/SPI,
+      ISR передачі під час запису у flash (кеш вимкнено) не дістане до PSRAM; не пробували.
   (б) перезбирання ядра (pioarduino `custom_sdkconfig` у platformio.ini; перша збірка ~15 хв, далі повільніше):
       CONFIG_ESP_TIMER_TASK_STACK_SIZE 8192 -> 3072, CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y, буфери WiFi
       (ESP_WIFI_*_BUFFER_NUM, MGMT_SBUF), стеки sys_evt/ipc — разом ~10-15 КБ. Зараз ядро: TRY_ALLOCATE_WIFI_LWIP=y,
-      FATFS_ALLOC_PREFER_EXTRAM=y, SPIRAM_MALLOC_ALWAYSINTERNAL=4096, WiFi useStaticBuffers(false) (Arduino за замовч.).
+      FATFS_ALLOC_PREFER_EXTRAM=y, SPIRAM_MALLOC_ALWAYSINTERNAL=4096 (під час роботи — 512, main.cpp), WiFi useStaticBuffers(false).
+  (б2) там само — менше коду в IRAM (у S3 IRAM і DRAM з одного SRAM): CONFIG_ESP_WIFI_IRAM_OPT=n, ESP_WIFI_RX_IRAM_OPT=n,
+      LWIP_IRAM_OPTIMIZATION=n — десятки КБ купи, ціна — пропускна здатність WiFi.
   (в) рендер LVGL у PSRAM + малі DMA-буфери передачі (~20 КБ на Knob, повільніші анімації).
+  (г) таск "audio feed" (12 КБ внутр., лише поки грає) — стек у PSRAM: декодування MP3 повільніше (перевірити на хрипи).
+  (ґ) telnet-сеанс ~9 КБ дрібних виділень (історія, оболонка) — поріг malloc у PSRAM нижче 512 або історію одним буфером.
 - Меню: значення пункту — після '\t' ("FPS\ton"): окрема мітка праворуч (без двокрапки, як у Keira); на круглому такий пункт — рядок на 78% ширини, шрифт 20 (без значення — 28).
   `Menu::remove(i)`. Режими статусбару по колу off -> value -> icon.
   `Menu::addSeparator()` / `MenuApp::separator()` — риска, займає індекс як пункт, але вибір її перескакує (selectAt з dir).
@@ -289,9 +296,23 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Шрифти Montserrat 14/20/28/48 — свої (`src/system/fonts`, `tools/gen_fonts.sh`, lv_font_conv): латиниця, Latin-1, кирилиця
   з Ґґ, «»—№€ і символи LVGL; ті самі імена lv_font_montserrat_N, вбудовані вимкнено в lv_conf (LV_FONT_CUSTOM_DECLARE).
   lv_font_conv 1.5 пише LV_VERSION_CHECK(8,0,0) і cache — скрипт виправляє під LVGL 9; без стиснення.
-- `tools/lua_flags.py` — middleware: Lua (будь-який *.c у шляху з `/lua/`; копія бібліотеки в .pio/build/<env>/libXXX/lua)
-  з `-O2 -fjump-tables -ftree-switch-conversion` (ядро — `-Os -fno-jump-tables`, switch у luaV_execute ставав ланцюжком порівнянь).
-  Разом з одноразовим хуком: цикл 300k з 208 до 118 мс, 100k викликів з 245 до ~100 мс.
+- `tools/opt_flags.py` — middleware: Lua і LVGL (будь-який *.c у шляху з `/lua/` або `/lvgl/`; копії бібліотек у
+  .pio/build/<env>/libXXX/) з `-O2 -fjump-tables -ftree-switch-conversion` (ядро — `-Os -fno-jump-tables`, switch у luaV_execute
+  ставав ланцюжком порівнянь). Lua разом з одноразовим хуком: цикл 300k з 208 до 118 мс, 100k викликів з 245 до ~100 мс.
+  LVGL: прокрутка каруселі -17..19% (+10 КБ прошивки). З -O2 кадри стека LVGL більші: startOs (лаунчер, знімки статусбару)
+  у loopTask переповнював 8 КБ -> зіпсована купа, interrupt wdt на замку купи — `SET_LOOP_TASK_STACK_SIZE(16 КБ)` у main.cpp
+  (loopTask видаляється після старту). `heap_caps_malloc_extmem_enable(512)` на початку setup(): malloc від 512 Б — спершу
+  PSRAM (ядро — від 4 КБ): +12 КБ внутрішньої (72 -> 84 КБ у спокої з консоллю), рендер не змінився, HTTPS/telnet працюють.
+  Статичні буфери — НЕ `static T buf[N]` (лежить у внутрішній .bss назавжди), а `static T* const buf = os::permanentLarge<T>(N)`
+  (PSRAM, ліниво) або вектор на час роботи; таблиці — constexpr (rodata). Так перенесено звук (мікшер, feed, MOD, MIDI,
+  осцилограф), буфер OTA у web, CRC32: .bss 122 -> 94 КБ. Разом (12.2026, Knob): у спокої з консоллю 112 КБ вільно, блок 68 КБ;
+  telnet-сеанс -9 КБ (з'єднання ~3, вхід ~6.5 — дрібні рядки історії/оболонки; після закриття повертається) -> ~103 КБ.
+  Перевірка статичних: nm -S --size-sort firmware.elf, адреси 0x3FC88000..0x3FD00000. Таск lvgl з -O2: використано ~8.4 з 16 КБ. Так само всі таски, що рендерять LVGL
+  поза таском lvgl (знімки, накладка шпалер): GIF-шпалери 6 -> 16 КБ (переповнювався), "lua push" 10 -> 16, video 10 -> 14.
+- Заміри UI на залізі без рук: Lua `ui.inject` (події в чергу `nilka::input.inject`) + `ui.render_stats` (RENDER_START..READY
+  дисплея LVGL). Прокрутка каруселі лаунчера, мс/кадр (Knob, 12.2026): без шпалер 53 (-Os) -> 43 (-O2); колір/картинка 96 -> 80
+  (-O2) -> 57 колір / 69 JPEG (окремі підкладки, див. Menu); без масштабу пунктів було б ~24 — решта — transform_scale (ARGB-шар
+  і попіксельне перетворення кожного пункту).
 - Продуктивність Lua-графіки (Knob): примітиви прямі (лінія ~28 мкс, rect/pixel ~5-9 мкс); `canvas()` не бере ui::Lock
   (`closed` атомарний — LVGL тримає Lock на весь рендер). pushCopy копіює шматки на всю ширину `os::dmaCopy` (async memcpy
   GDMA + cache msync; sim — false -> memcpy). waitPending чекає `os::Signal` з колбека DMA (не sleepMs(1): шматок ~0.6 мс,
@@ -313,9 +334,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   рядках (scrRowStart), `blendScreen` у pushCopy перед статусбаром. Змінився екран — подія LV_EVENT_INVALIDATE_AREA
   дисплея (крім `ui::OwnInvalidation` — кадр шпалер, finish_layer прихованого canvas, домальовування під віджетами; крім смужки
   статусбару на прямокутному; крім проби LVGL get_max_row — область x1=x2=y1=0 у КОЖНОМУ рендері) -> назад до LVGL, поки
-  не постоїть 100 мс; повна перезйомка ~140 мс. Зорі під меню: 5.2 -> ~22 к/с. Під Lua-шпалерами (`wallpaper::animated()` false)
-  без анімацій: `Menu::setAnimations(false)` (карусель/список/бігучий текст) і переходи AppManager (NONE, delay 1 — старий екран
-  видаляє таймер). Повідомлення (notify) над прямими кадрами (pushFrame і pushWallpaper): знімок пігулки (`notifyPill(serial)`)
+  не постоїть 100 мс; повна перезйомка ~140 мс. Зорі під меню: 5.2 -> ~22 к/с. Під Lua/GIF-шпалерами анімації є, але поки
+  крутиться карусель (`Menu::animating()` — лічильник анімацій, deleted_cb) або йде перехід екранів (prev_scr/scr_to_load дисплея),
+  luaFrame кадр не бере (скрипт/GIF чекає): інакше кожен кадр шпалер — повне складання екрана LVGL, 2 кадри на анімацію замість 4
+  (~90-100 мс/кадр; раніше анімації під ними вимикали зовсім). Повідомлення (notify) над прямими кадрами (pushFrame і pushWallpaper): знімок пігулки (`notifyPill(serial)`)
   змішується в pushCopy там, де вона зараз; рух/поява/зникнення — у `ui::QuietOverlayChange` (поки йдуть прямі кадри — без
   інвалідації, смугу «було/стало» передає наступний кадр; припинились — `stopStreaming` інвалідує, де пігулку малювали ми).
 - `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
@@ -461,7 +483,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   рекурсивно, між томами — копія+видалення; перегляд до 256 КБ). Цифри 1-8/0 дублюють F-клавіші. Вивід буферизований:
   свій ANSI (обгортка `term` у скрипті), кадр — одним term.write перед getkey (кожен term.* — окремий пакет telnet).
 - GIF-шпалери — як Lua-шпалери: свій таск "wallpaper" декодує gifdec LVGL (`gd_*`) у два буфери RGB565_SWAPPED і віддає
-  `luaFrame()` -> `ui::pushWallpaper`; `streamed` — без анімацій меню й переходів (`wallpaper::animated()` false).
+  `luaFrame()` -> `ui::pushWallpaper`; під час анімацій меню/переходів кадри стоять (див. вище).
 - «Скинути стан» (appconfig.reset_state: лише ~/appdata/.../state) і «Стерти дані» (clear_data: уся папка appDir —
   state, config, data/, напр. тайли трекера) — пункти є завжди: сторінка пакета, довгий тап на робочому столі, деталі Files.
 - `apps/textviewer` — текстові файли (до 64 КБ; `isTextFile` — без NUL, мало керівних), Files відкриває невідоме, якщо текст.
@@ -644,8 +666,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 (^Z fg bg nohup), кілька telnet-сеансів, who/wall; Lua-команди mosquitto_pub/sub, ntpdate (`timesync::syncNow`, Lua
 `sys.ntp_sync`), iwlist, ip (`wifi::ipInfo`, Lua `wifi.info`).
 На потом (запит користувача, 12.2026):
-- Шпалери-картинка (зображення, не Lua/GIF): прокрутка меню підгальмовує (Knob) — розібратися (кожен кадр анімації
-  LVGL перемальовує lv_image шпалер з PSRAM під меню; варіанти: кешувати шар, менша область інвалідації, рендер у DMA-RAM).
+- Шпалери-картинка: прокрутка меню 96 -> 69 мс/кадр (12.2026: -O2 LVGL + окремі підкладки). Решта: transform_scale пунктів
+  каруселі (~20 мс; варіант — масштабувати лише мітку, без шару на весь пункт, або кешувати відмасштабовані мітки) і сама
+  картинка з PSRAM (~12 мс).
 - Settings на прямокутному (Лілка) після перегрупування (12.2026) — не перевірено; вхід/«Увійти як…» на залізі — не перевірено.
 - UI-застосунки на Lua (план 12.2026): системні екрани — Lua у /rom/apps (менше C++, правки без прошивки, ті самі
   service/wifi/pkg API, що й командний рядок). Зроблено: крок 0 (ui.Menu — `LMenu` у modules.cpp: пункти живуть у
@@ -676,6 +699,12 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Часовий пояс і ім'я пристрою (запит 12.2026) — у /etc/timezone, /etc/hostname, як у Linux? Зараз NVS ("clock"/"tz",
   "wifi"/"host"). Проблема: /etc — на SD або /flash, тож без картки ім'я й пояс мінялись би; вирішити, звідки брати
   (напр. /flash/etc завжди для системних файлів) — тоді й інші системні налаштування.
+- GUI-застосунок без дисплея сесії (запит 12.2026): зараз захист — добровільний `nilka.need_gui()` у кожному скрипті (забули
+  або сховали в `--[[` коментар — asteroids/tracker так і запускались з telnet). Зробити в ядрі: з CLI (Context::gui false)
+  графічний застосунок не стартує взагалі — напр. перший display.*/controller.*/ui.Menu|menu|alert|input без gui -> помилка
+  «graphical app, start it from the screen» (exit 1), а маніфест `-- @requires screen` / ознака пакета — відмова ще до запуску
+  (runFile, `lua FILE`, PATH). Скрипти з обома режимами (termdemo: ui.alert без термінала) — явний виняток. Тоді need_gui
+  можна прибрати зі скриптів.
 - Аудит безпеки (запит 12.2026): після користувачів — пройтись по всіх шляхах обходу прав (Lua native()/fopen повз fs,
   C++-команди без needRoot, сервіси/cron/web/ftp, os.execute/io.popen, require/package.path з папок, куди пише nilka,
   /etc/profile і PATH, bind-монтування, /sys, prefs), перебір паролів (паузи, ліміти), telnet/FTP без шифрування.

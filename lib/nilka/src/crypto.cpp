@@ -4,18 +4,23 @@
 namespace nilka {
 namespace crypto {
 
-uint32_t crc32(const void* data, size_t n, uint32_t crc) {
-    static uint32_t table[256];
-    static bool ready = false;
-    if (!ready) {
+namespace {
+struct Crc32Table {
+    uint32_t v[256];
+    constexpr Crc32Table() : v() {
         for (uint32_t i = 0; i < 256; i++) {
             uint32_t c = i;
             for (int k = 0; k < 8; k++)
                 c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            table[i] = c;
+            v[i] = c;
         }
-        ready = true;
     }
+};
+constexpr Crc32Table CRC32; // у flash (rodata), не у внутрішній RAM
+} // namespace
+
+uint32_t crc32(const void* data, size_t n, uint32_t crc) {
+    const uint32_t* table = CRC32.v;
     const uint8_t* p = static_cast<const uint8_t*>(data);
     crc = ~crc;
     while (n--)

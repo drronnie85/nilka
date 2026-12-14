@@ -92,6 +92,8 @@ public:
     bool poll(Event& e);
     // Поточний стан тачу (для LVGL pointer-indev)
     bool touchState(int16_t& x, int16_t& y) const;
+    // Подія ззовні (тести, віддалене керування): у ту саму чергу, Action — як у справжньої
+    void inject(const Event& e);
 };
 
 const char* toString(EventType t);
