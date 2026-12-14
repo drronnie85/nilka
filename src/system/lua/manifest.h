@@ -76,5 +76,7 @@ std::string displayValue(const ConfigField& f, const std::string& value);
 
 // @icon без розширення картинки — символ LVGL за назвою: "home" -> LV_SYMBOL_HOME; nullptr — невідомий
 const char* symbolByName(const std::string& name);
+// Іконка скрипта для меню: картинка з @icon (якщо файл є), символ з @icon або LV_SYMBOL_PLAY
+std::string iconFor(const Manifest& m);
 
 } // namespace luart

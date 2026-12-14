@@ -7,7 +7,8 @@
 #include <nilka.h>
 
 #include "apps/filemanager/filemanager.h"
-#include "apps/luaconfig/luaconfig.h"
+#include "apps/luarunner/luarunner.h"
+#include "system/lua/manifest.h"
 #include "system/appmanager.h"
 #include "system/dialogs/ask.h"
 #include "system/dialogs/auth.h"
@@ -59,16 +60,16 @@ bool DesktopApp::onEvent(const nilka::Event& e) {
                 app->add(LV_SYMBOL_SETTINGS, ui::tr("Settings"), [a, t] {
                     ui::post([a, t] {
                         a->close();
-                        ui::AppManager::open(new LuaConfigApp(t));
+                        LuaRunnerApp::appInfo("settings", t);
                     });
                 });
             {
                 const std::string title = m.title();
                 app->add(LV_SYMBOL_REFRESH, ui::tr("Reset state"), [t, title] {
-                    LuaConfigApp::askResetState(t, title);
+                    LuaRunnerApp::appInfo("reset", t, title);
                 });
                 app->add(LV_SYMBOL_CLOSE, ui::tr("Clear data"), [t, title] {
-                    LuaConfigApp::askClearData(t, title);
+                    LuaRunnerApp::appInfo("clear", t, title);
                 });
             }
             app->add(LV_SYMBOL_TRASH, ui::tr("Remove"), [this, a, i] {
@@ -79,7 +80,7 @@ bool DesktopApp::onEvent(const nilka::Event& e) {
             });
             app->separator();
             app->add(LV_SYMBOL_LIST, ui::tr("Details"), [t] {
-                ui::AppManager::open(LuaConfigApp::makeDetails(t));
+                LuaRunnerApp::appInfo("details", t);
             });
             ui::AppManager::open(app);
         } else {

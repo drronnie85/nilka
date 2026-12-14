@@ -33,6 +33,9 @@ public:
     void start(); // банер і перше запрошення
     void key(uint8_t c); // один байт від користувача
     void poll(); // завершення задач, повідомлення (wall)
+    // Розмір вікна від транспорту (telnet NAWS): $COLUMNS/$LINES оболонки; команді на передньому плані — у ввід
+    // послідовність ESC [ 8 ; рядки ; стовпці t (Lua term.getkey -> "resize")
+    void resize(int cols, int rows);
     bool alive() const {
         return alive_ && !(sessSig->load() & 2); // kill сеансу (ps) — закрити
     }
@@ -67,6 +70,7 @@ private:
     void loggedIn(const std::string& user); // від імені user: uid, env, домашня папка, profile, історія
 
     void promptNow();
+    void applySize(); // COLUMNS/LINES у env оболонки (лише коли команда не виконується — env читає її таск)
     void submit();
     void historyStep(int dir);
     void loadHistory(); // після входу: останні рядки файлу історії; задовгий файл — обрізати
@@ -94,6 +98,7 @@ private:
     std::string loginUser; // введене ім'я (етап пароля)
     std::string name;
     int pid = 0; // у таблиці процесів (після start)
+    int cols = 0, rows = 0; // розмір вікна (0 — невідомий)
     std::string line;
     size_t cur = 0; // курсор (байт у line, на межі символу)
     std::string utf8; // незавершений символ UTF-8

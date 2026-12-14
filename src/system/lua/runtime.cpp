@@ -5,6 +5,7 @@
 #include "system/procs.h"
 #include "system/users.h"
 #include "system/pkg/pkg.h"
+#include "system/i18n.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -153,7 +154,11 @@ int l_tr(lua_State* L) {
     lua_pushvalue(L, 1);
     if (lua_rawget(L, lua_upvalueindex(1)) != LUA_TSTRING) {
         lua_pop(L, 1);
-        lua_pushvalue(L, 1);
+        // Системні застосунки (/rom) — ще й словник ОС (i18n.cpp): спільні слова не дублюються в lang/
+        if (context(L)->script.compare(0, 5, "/rom/") == 0)
+            lua_pushstring(L, ui::tr(lua_tostring(L, 1)));
+        else
+            lua_pushvalue(L, 1);
     }
     if (n == 1)
         return 1;
@@ -442,7 +447,8 @@ void rootOnly(lua_State* L, const char* table, std::initializer_list<const char*
 }
 
 void protectSystem(lua_State* L) {
-    rootOnly(L, "sys", {"reboot", "ntp_sync", "set_timezone"});
+    rootOnly(L, "sys", {"reboot", "ntp_sync", "set_timezone", "factory_reset"});
+    rootOnly(L, "fs", {"set_home"});
     rootOnly(L, "wifi", {"set_enabled", "connect", "disconnect", "forget", "set_hostname", "set_txpower"});
     rootOnly(L, "prefs", {"set", "remove", "clear"});
     rootOnly(L, "service", {"start", "stop", "restart", "enable", "disable", "add", "remove", "set_restart", "reload"});

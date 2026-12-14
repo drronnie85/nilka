@@ -14,8 +14,8 @@ namespace {
 constexpr uint32_t ANIM_MS = 220;
 
 std::vector<App*> stack;
-std::function<App*()> settingsFactory;
-App* settingsApp = nullptr; // відкриті налаштування (onClose скидає)
+std::function<void()> settingsLauncher;
+App* settingsApp = nullptr; // відкриті налаштування (destroy скидає)
 
 } // namespace
 
@@ -120,6 +120,8 @@ struct AppAccess {
         app->onHide();
     }
     static void destroy(App* app) {
+        if (app == settingsApp)
+            settingsApp = nullptr;
         app->onDestroy();
         if (app->onClose) {
             auto cb = std::move(app->onClose);
@@ -244,7 +246,7 @@ bool AppManager::dispatch(const nilka::Event& e) {
         home(closeAnimFor(e));
         return true;
     }
-    if (e.action == nilka::Action::Settings && settingsFactory) {
+    if (e.action == nilka::Action::Settings && settingsLauncher) {
         openSettings();
         return true;
     }
@@ -262,8 +264,12 @@ void AppManager::home(lv_screen_load_anim_t anim) {
     close(t, anim);
 }
 
-void AppManager::setSettings(std::function<App*()> factory) {
-    settingsFactory = std::move(factory);
+void AppManager::setSettings(std::function<void()> launcher) {
+    settingsLauncher = std::move(launcher);
+}
+
+void AppManager::markSettings(App* app) {
+    settingsApp = app;
 }
 
 void AppManager::openSettings() {
@@ -282,16 +288,8 @@ void AppManager::openSettings() {
             }
         settingsApp = nullptr;
     }
-    if (!settingsFactory)
-        return;
-    App* s = settingsFactory();
-    if (!s)
-        return;
-    settingsApp = s;
-    s->setOnClose([] {
-        settingsApp = nullptr;
-    });
-    open(s);
+    if (settingsLauncher)
+        settingsLauncher(); // відкриє сам (Lua-застосунок — асинхронно), корінь позначить markSettings
 }
 
 } // namespace ui

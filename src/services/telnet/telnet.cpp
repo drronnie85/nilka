@@ -23,7 +23,7 @@ constexpr uint32_t IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 
 // Telnet-протокол
 constexpr uint8_t IAC = 255, DONT = 254, DO = 253, WONT = 252, WILL = 251, SB = 250, SE = 240;
-constexpr uint8_t OPT_ECHO = 1, OPT_SGA = 3;
+constexpr uint8_t OPT_ECHO = 1, OPT_SGA = 3, OPT_NAWS = 31; // NAWS — розмір вікна (RFC 1073)
 
 nilka::os::RecursiveMutex& mtx() {
     static nilka::os::RecursiveMutex m;
@@ -80,8 +80,8 @@ class Session {
 public:
     Session(int sock, const std::string& peer)
         : sock(sock), out(sock), term(out, "", "telnet " + peer) {
-        // Сервер сам відлунює символи, клієнт — посимвольний режим
-        const uint8_t neg[] = {IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA, IAC, DO, OPT_SGA};
+        // Сервер сам відлунює символи, клієнт — посимвольний режим і повідомляє розмір вікна (при кожній зміні)
+        const uint8_t neg[] = {IAC, WILL, OPT_ECHO, IAC, WILL, OPT_SGA, IAC, DO, OPT_SGA, IAC, DO, OPT_NAWS};
         out.raw(neg, sizeof(neg));
         lastInput = nilka::os::millis();
         term.start();
@@ -115,6 +115,7 @@ private:
         switch (tn) {
             case Tn::Iac:
                 tn = (c == SB) ? Tn::Sb : (c >= WILL && c <= DONT) ? Tn::Opt : Tn::Data;
+                sbLen = 0;
                 return false; // у т.ч. екранований 0xFF — не символ рядка
             case Tn::Opt:
                 tn = Tn::Data;
@@ -122,9 +123,19 @@ private:
             case Tn::Sb:
                 if (c == IAC)
                     tn = Tn::SbIac;
+                else if (sbLen < sizeof(sb))
+                    sb[sbLen++] = c;
                 return false;
             case Tn::SbIac:
-                tn = (c == SE) ? Tn::Data : Tn::Sb;
+                if (c == SE) {
+                    tn = Tn::Data;
+                    if (sbLen >= 5 && sb[0] == OPT_NAWS) // IAC SB NAWS w16 h16 IAC SE
+                        term.resize(sb[1] << 8 | sb[2], sb[3] << 8 | sb[4]);
+                } else {
+                    tn = Tn::Sb;
+                    if (c == IAC && sbLen < sizeof(sb)) // IAC IAC — байт 255 даних
+                        sb[sbLen++] = c;
+                }
                 return false;
             case Tn::Data:
                 if (c == IAC) {
@@ -140,6 +151,8 @@ private:
     SocketOutput out;
     shell::Terminal term;
     Tn tn = Tn::Data;
+    uint8_t sb[8]; // підпереговори (SB ... SE)
+    size_t sbLen = 0;
     uint32_t lastInput = 0;
 };
 

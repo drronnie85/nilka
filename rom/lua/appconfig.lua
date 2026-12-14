@@ -1,0 +1,190 @@
+-- appconfig — екрани Lua-застосунку за його маніфестом (@config, @name, @desc...):
+--   edit(script)        налаштування @config: пункт на поле «назва  значення» (bool — перемикач, select — список,
+--                       number — ui.pick_number, text/password — ui.input, color — ui.pick_color), зберігається одразу;
+--                       довгий тап — підказка (help); «Скинути все»; далі рядки «про застосунок»
+--   details(script)     опис, версія, автор, вимоги, папки застосунку й даних (тап — Files)
+--   reset_state(script [, title]), clear_data(script [, title]) — з підтвердженням (за замовчуванням «Ні»)
+-- Тексти — словником ОС (ui.tr): модуль кличуть і чужі скрипти (ui.config), у них `_` — свій.
+-- Блокують скрипт, поки екран відкритий; edit повертає true, якщо щось змінилось.
+local M = {}
+local tr = ui.tr
+
+local TYPE_ICON = {bool = "ok", select = "list", number = "plus", password = "eye_close", color = "tint"}
+
+local function display(f, v)
+  if f.type == "password" then return v == "" and "-" or "******" end
+  if f.type == "bool" then return tr(v == "true" and "on" or "off") end
+  if f.type == "number" and f.unit ~= "" then return v .. " " .. f.unit end
+  if f.type == "select" then
+    for k, o in ipairs(f.options) do
+      if o == v then return f.option_labels[k] end
+    end
+  end
+  return v == "" and "-" or v
+end
+
+-- Іконка застосунку для меню: картинка з @icon (якщо файл є), символ з @icon або "play"
+function M.icon(man)
+  local i = man and man.icon or ""
+  if i:sub(1, 1) == "/" then return fs.exists(i) and i or "play" end
+  return i ~= "" and i or "play"
+end
+
+-- Рядки «про застосунок»: {icon, text, value}
+function M.about(man)
+  local r = {}
+  if man.name ~= "" then r[#r + 1] = {M.icon(man), man.name} end
+  if man.author ~= "" then r[#r + 1] = {"edit", tr("Author"), man.author} end
+  if man.version ~= "" then r[#r + 1] = {"file", tr("Version"), man.version} end
+  if man.desc ~= "" then r[#r + 1] = {"list", man.desc} end
+  if #man.requires > 0 then
+    local miss = {}
+    for _i, q in ipairs(man.requires) do
+      if not sys.has(q) then miss[#miss + 1] = q end
+    end
+    r[#r + 1] = {#miss == 0 and "ok" or "warning", tr("Needs"), table.concat(man.requires, " ")}
+    if #miss > 0 then r[#r + 1] = {"warning", tr("Missing"), table.concat(miss, ", ")} end
+  end
+  return r
+end
+
+function M.edit(script)
+  local man = sys.manifest(script)
+  if not man then
+    ui.notify(tr("Can't open"))
+    return false
+  end
+  local values = sys.app_config(script)
+  local fields = man.fields
+  local changed = false
+  local m = ui.Menu(man.title)
+
+  local function set(i, v)
+    local f = fields[i]
+    if values[f.key] == v then return end
+    local res, err = sys.set_app_config(script, f.key, v)
+    if not res then
+      ui.notify(tr("Can't write"))
+      return
+    end
+    values[f.key] = res
+    changed = true
+    m:set_value(i, display(f, res))
+  end
+
+  local function pick_option(i)
+    local f = fields[i]
+    local s = ui.Menu(f.label)
+    for k, o in ipairs(f.options) do
+      s:add(o == values[f.key] and "ok" or "", f.option_labels[k], function()
+        set(i, o)
+        return true -- закрити
+      end)
+    end
+    s:show()
+  end
+
+  local function edit(i)
+    local f, cur = fields[i], values[fields[i].key]
+    if f.type == "bool" then
+      set(i, cur == "true" and "false" or "true")
+    elseif f.type == "select" then
+      pick_option(i)
+    elseif f.type == "number" then
+      local v = ui.pick_number(f.label, tonumber(cur) or 0,
+        {min = f.min, max = f.max, step = f.step, unit = f.unit, help = f.help})
+      if v then set(i, string.format("%.10g", v)) end
+    elseif f.type == "color" then
+      local v = ui.pick_color(f.label, tonumber(cur:sub(2), 16) or 0)
+      if v then set(i, string.format("#%06X", v)) end
+    else -- text / password
+      local v = ui.input(f.label, cur, f.type == "password")
+      if v then set(i, v) end
+    end
+  end
+
+  for i, f in ipairs(fields) do
+    m:add(TYPE_ICON[f.type] or "edit", f.label, display(f, values[f.key]), function() edit(i) end)
+  end
+  if #fields > 0 then
+    m:add("refresh", tr("Reset all"), function()
+      if ui.ask(tr("Reset to defaults?"), man.title, false) then
+        for i, f in ipairs(fields) do set(i, f.default) end
+      end
+    end)
+  else
+    m:add("warning", tr("No settings"))
+  end
+  for _i, r in ipairs(M.about(man)) do m:add(r[1], r[2], r[3]) end
+  m.on_menu = function(_m, i)
+    local f = fields[i]
+    if f and f.help ~= "" then ui.notify(f.help, 5000) end
+  end
+  m:show()
+  return changed
+end
+
+-- Папка застосунку-папки ("x/x.lua" -> ".../x"), інакше сам скрипт
+local function app_folder(script)
+  local dir = script:match("^(.*)/[^/]*$") or ""
+  local base = dir:match("([^/]*)$") or ""
+  local name = script:match("([^/]*)$")
+  return base .. ".lua" == name and dir or nil
+end
+
+function M.details(script)
+  local man = sys.manifest(script)
+  if not man then
+    ui.notify(tr("Can't open"))
+    return
+  end
+  local m = ui.Menu(man.title)
+  if man.desc ~= "" then
+    m:add("file", tr("Description"), function() ui.view_text(man.title, man.desc) end)
+  end
+  for _i, r in ipairs(M.about(man)) do
+    if r[2] ~= man.desc and r[2] ~= man.name then m:add(r[1], r[2], r[3]) end -- назва — у заголовку, опис — окремо
+  end
+  local folder = app_folder(script)
+  local paths = {folder or script}
+  local data = fs.app_dir(script)
+  if data ~= "" and fs.exists(data) then paths[#paths + 1] = data end
+  for _i, p in ipairs(paths) do
+    m:add("directory", p, function() -- файл скрипта — відкрити його папку, а не запустити
+      ui.open("folder_ro", p == script and (p:match("^(.*)/[^/]*$") or "/") or p)
+    end)
+  end
+  m:show()
+end
+
+function M.reset_state(script, title)
+  local dir = fs.app_dir(script)
+  local st = dir ~= "" and dir .. "/state"
+  if not st or not fs.exists(st) then -- пункт є завжди; стану ще немає — нічого скидати
+    ui.notify(tr("No saved state"))
+    return false
+  end
+  title = title or sys.manifest(script).title
+  if not ui.ask(tr("Reset state?"), title .. "\n" .. tr("Progress and records will be deleted"), false) then
+    return false
+  end
+  os.remove(st)
+  ui.notify(tr("State reset"))
+  return true
+end
+
+function M.clear_data(script, title)
+  local dir = fs.app_dir(script)
+  if dir == "" or not fs.exists(dir) then
+    ui.notify(tr("No app data"))
+    return false
+  end
+  title = title or sys.manifest(script).title
+  if not ui.ask(tr("Clear app data?"), title .. "\n" .. tr("Settings, state and saved files of the app"), false) then
+    return false
+  end
+  ui.notify(tr(fs.remove_all(dir) and "Data cleared" or "Can't delete"))
+  return true
+end
+
+return M

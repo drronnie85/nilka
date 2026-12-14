@@ -240,7 +240,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `Menu::remove(i)`. Режими статусбару по колу off -> value -> icon.
   `Menu::addSeparator()` / `MenuApp::separator()` — риска, займає індекс як пункт, але вибір її перескакує (selectAt з dir).
 - Меню застосунку (сторінка пакета, довгий тап на робочому столі, Files -> .lua): дії — Налаштування, Скинути стан, Стерти дані, (Оновити),
-  Видалити/Прибрати; --- ; «Деталі» (`LuaConfigApp::makeDetails`; пакет — свої: версія, Needs, Depends, Needed by): Опис —
+  Видалити/Прибрати; --- ; «Деталі» (appconfig.details; пакет — свої: версія, Needs, Depends, Needed by): Опис —
   `TextViewerApp::fromText`, версія, автор, вимоги, папки застосунку й даних (тап -> Files).
 - `services/ftp` — FTP-сервер (порт 21, один клієнт, лише пасивний PASV/EPSV; LIST/NLST/MLSD, RETR+REST, STOR/APPE, DELE,
   MKD/RMD, RNFR/RNTO, SIZE), корінь "/" — flash і sd; prefs "ftp"/enabled; USER/PASS — користувач ОС, після входу таск
@@ -277,18 +277,15 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `ui::MenuApp` (`system/menuapp.*`) — застосунок-меню: title + add(icon, text, cb) до відкриття, «назад» автоматично;
   пункти без cb — рядки інформації. `opener<T>()` — колбек «відкрити T». Версія ОС — `system/version.h`.
 - `nilka::sys::info()` (`sysinfo.h`) — причина скидання (`resetReason()`, у лозі старту і About → Board), чип, ядра/МГц, flash/PSRAM, вільна RAM, MAC; `NILKA_BOARD_TITLE` у boards/*.h.
-- Лаунчер (корінь): Робочий стіл, Files, Settings. Settings (`apps/settings`, як Android; корінь — SettingsApp: MenuApp зі
-  значеннями праворуч, оновлюються в onShow; на круглому назву мережі не показує — не влазить): Мережа (WiFi, Сервери:
+- Лаунчер (корінь): Робочий стіл, Files, Settings. Settings (`rom/apps/settings/settings.lua`, як Android; `apps/settings` — лише
+  `launchSettings()`; корінь — ui.Menu зі значеннями праворуч, оновлюються в on_show; на круглому назву мережі не показує — не влазить): Мережа (WiFi, Сервери:
   Telnet/FTP/Web), Пристрої (BT-колонка, Розширення, USB-накопичувач), Екран (яскравість, поворот, шпалери, статусбар),
   Звук (без Bluetooth — він у Пристроях), Застосунки (Пакети, Сервіси), Користувачі, Система (Мова, Дата й час — пояси ZONES + SNTP syncNow у таску, Сховище (SD/Flash — `FileManagerApp::openVolume`, домашня папка), Ім'я, Журнал — знімок syslog у
   /tmp/dmesg.txt -> TextViewer, Звіт про збій — /var/log/crash.log, якщо є, Скидання), Про пристрій (About: Program / Board).
   Назви пунктів — короткі, щоб на круглому не прокручувались (пункт ≤ ~210 px шрифтом 28, «назва\tзначення» разом ≤ ~185 px
   шрифтом 20; перевірка — ширини Montserrat-Medium через PIL і кадри симулятора обома мовами); довге (час+дата, ввід) — окремими рядками.
-  Демо dial/list/screeninfo з лаунчера прибрано (код лишився).
-- Застосунки: `apps/settings`, `apps/about`, `apps/filemanager` (корінь Flash/SD, кожна папка — окремий App у стеку; деталі: розмір/перейменувати/
-  видалити; «New folder»), `apps/wificonfig` (вкл/викл, скан, підключення, деталі/забути — довгий тап / Start), `apps/launcher` (LauncherApp — корінь, таблиця `entries` {icon, name, factory} -> Menu),
-  `apps/demos/dial` (дуга на весь екран, ADV_HITTEST), `apps/demos/list` (20 пунктів),
-  `apps/tests/screeninfo` (safe-рамка, події вводу).
+- Застосунки: `apps/filemanager` (корінь Flash/SD, кожна папка — окремий App у стеку; деталі: розмір/перейменувати/
+  видалити; «New folder»), `rom/apps/wifi` (вкл/викл, скан у фоні, підключення, деталі/забути — довгий тап / Start), `apps/launcher` (LauncherApp — корінь, таблиця `entries` {icon, name, open} -> Menu),
   Шрифти Montserrat 14/20/28/48 — свої (`src/system/fonts`, `tools/gen_fonts.sh`, lv_font_conv): латиниця, Latin-1, кирилиця
   з Ґґ, «»—№€ і символи LVGL; ті самі імена lv_font_montserrat_N, вбудовані вимкнено в lv_conf (LV_FONT_CUSTOM_DECLARE).
   lv_font_conv 1.5 пише LV_VERSION_CHECK(8,0,0) і cache — скрипт виправляє під LVGL 9; без стиснення.
@@ -374,6 +371,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (`Shell::takeInput` + JobInput::buf) після її кінця подається в key() знову (як буфер tty; з ^C — відкидається). MAX_LINE 1024. `nohup` — jobs::start (dmesg).
   Реєстр сеансів (після входу): `Terminal::sessions()` (who), `Terminal::wall()`. telnet: слухач "telnetd" (4 КБ PSRAM) +
   таск "telnet" на сеанс (24 КБ PSRAM), до 3 сеансів (`peers`). Перевірено в sim і на Knob (12.2026; RAM у спокої ~87 КБ).
+- Розмір вікна: telnet просить NAWS (IAC DO 31), SB -> `Terminal::resize` -> $COLUMNS/$LINES оболонки (поки команда
+  йде — після неї), команді — у ввід `ESC [ 8 ; рядки ; стовпці t` -> Lua `term.getkey()` "resize" (оновлює ctx env), `term.size()`
+  бере env без запиту ESC[6n. lc 1.5 перераховує розкладку.
 - `shell::Terminal` (`system/shell/terminal.*`) — спільний редактор рядка (логін, історія, курсор по символах UTF-8, вставка в
   середину, Home/End/Del, ^A^E^U^K^W^L, Tab — команди й шляхи; CSI і SS3 стрілки) для telnet і
   COM-консолі; транспорт лише подає байти в `key()`. telnet лишає собі тільки IAC і тайм-аут.
@@ -396,8 +396,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   скрипта; `@config KEY TYPE "Назва" default= help= options= min= max= step= unit= maxlen=` (text password bool select
   number color). Значення — `luart::dataPath(script, ".config")` = ~/appdata/<шлях без розширення>/config (key=value; state —
   `.../state`; `luart::appDir` — застосунок-папка "x/x.lua" -> ".../x"; ~ — `users::dataHome()` (root -> nilka; `appDir(script, create, homeDir)` — чужа, для purge); без /home — /flash/appdata/<ім'я>; `data/` — `fs.data_dir()`),
-  у Lua — глобальна `config` (`setConfig` у runFile), `ui.config()` -> `apps/luaconfig` (LuaConfigApp: поля,
-  довгий тап — help, «Скинути»; `iconFor`, `aboutRows`). Діалог числа — `system/dialogs/numberinput.*` (`ui::pickNumber`).
+  у Lua — глобальна `config` (`setConfig` у runFile), `ui.config()` -> `rom/lua/appconfig.lua` (поля через sys.manifest().fields,
+  sys.app_config/set_app_config; довгий тап — help, «Скинути все»; потім `ui._reload_config` перечитує config). C++ (Files, робочий
+  стіл) — `LuaRunnerApp::appInfo(what, script)` -> `rom/apps/appinfo` (settings/details/reset/clear); `luart::iconFor`. Діалог числа — `system/dialogs/numberinput.*` (`ui::pickNumber`).
   Іконка: `Menu::add(icon)` — символ або шлях картинки (починається з '/'): `system/icons.*` `ui::iconImage(path, size)` —
   зменшена під висоту шрифту пункту ARGB8888, кеш (ключ — шлях+розмір+розмір файлу); сусіди каруселі — image_opa.
   `MenuApp` копіює рядок іконки. Files і файлпікер — ім'я файлу і значок типу (`FileManagerApp::typeIcon`); деталі .lua —
@@ -420,7 +421,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   перенаправлення (`\>`). Terminal: `!! !$ !N !-N !prefix` (expandHistory у submit; !N — з $HISTFILE), ^R (searching),
   PS1 (Shell::prompt: \u \h \w \W \$ \n \e; типово `\u@\h:\w\$ `).
 - Дії ОС: `Action::Home` (BottomToTop / C) — `AppManager::home()` (проміжні мовчки, верхній з анімацією), `Action::Settings`
-  (RightToLeft / D) — `openSettings()` (фабрика `setSettings(makeSettingsApp)` у main; поверх, уже є — закрити все над ним).
+  (RightToLeft / D) — `openSettings()` (`setSettings(launchSettings)` у main — Lua-застосунок, корінь позначає себе
+  `AppManager::markSettings` (Lua `m.settings = true`); уже є в стеку — закрити все над ним).
   Спершу подію бачить застосунок (програвачі гортають RightToLeft); полотно Lua пропускає Home/Settings без capture_back.
   Menu: тап не рахується, якщо палець від PRESSED відʼїхав > 30 px (`movedTooFar`) — інакше свайп ще й відкривав пункт.
 - Інтерактивні консольні Lua-програми: `Shell::setInput(raw)` (транспорт дає неблокуючий читач; telnet — без IAC) —
@@ -460,7 +462,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   свій ANSI (обгортка `term` у скрипті), кадр — одним term.write перед getkey (кожен term.* — окремий пакет telnet).
 - GIF-шпалери — як Lua-шпалери: свій таск "wallpaper" декодує gifdec LVGL (`gd_*`) у два буфери RGB565_SWAPPED і віддає
   `luaFrame()` -> `ui::pushWallpaper`; `streamed` — без анімацій меню й переходів (`wallpaper::animated()` false).
-- «Скинути стан» (`LuaConfigApp::askResetState`: лише ~/appdata/.../state) і «Стерти дані» (`askClearData`: уся папка appDir —
+- «Скинути стан» (appconfig.reset_state: лише ~/appdata/.../state) і «Стерти дані» (clear_data: уся папка appDir —
   state, config, data/, напр. тайли трекера) — пункти є завжди: сторінка пакета, довгий тап на робочому столі, деталі Files.
 - `apps/textviewer` — текстові файли (до 64 КБ; `isTextFile` — без NUL, мало керівних), Files відкриває невідоме, якщо текст.
 - Сервіси — `system/svc.*` (замість колишнього services/autorun): одна таблиця вбудованих (wifi telnet ftp web cron syslogd —
@@ -471,7 +473,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Shell `service` (Lua `rom/bin/service.lua`): list, NAME status|start|stop|restart|enable|disable [--now]|log|restart-policy, add, remove, reload
   (enable/disable — як systemctl: лише автозапуск, `--now` — ще й старт/стоп; Lua `service.enable(name, now)`; у GUI «Автозапуск», «Рестарт»).
   Пояси — `nilka::timesync::zones()` (спільні для Settings і `timedatectl`, Lua sys.timezone/set_timezone/timezones); `wifi txpower`.
-  Lua `service.*` — openService у modules.cpp. UI: `apps/services` (Settings -> Застосунки -> Сервіси; ServiceApp — сторінка сервісу).
+  Lua `service.*` — openService у modules.cpp. UI: `rom/apps/services` (Settings -> Застосунки -> Сервіси; сторінка сервісу).
   Демо — `data/lua/heartbeat.lua`.
 - `ui::pickFile/pickFolder` (`system/dialogs/filepicker.*`): одне вікно, корінь /home /sd /flash, папки з "/", фільтр розширень;
   колбек через post після close. Lua `ui.pick_file/pick_folder`. Settings -> Система -> Сховище -> Домашня папка — pickFolder.
@@ -587,7 +589,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `/usr/apps/NAME` (`fs::USR` — вбудований bind як /tmp: /sd/usr, без картки /flash/usr). Оновлення видаляє старі файли (сервіси зупиняє, повторно оголошені — replace),
   невдале оновлення прибирає пакет повністю. remove — хук, сервіси, файли; purge — `dataDirs` (appDir(script, create=false)).
   Shell `pkg` — Lua `rom/bin/pkg.lua`, Lua `pkg.*`/`desktop.*` (`lua/pkglua.cpp`, C++-об'єкти в userdata з __gc — `box<T>`),
-  GUI `apps/packages` (Settings -> Застосунки -> Пакети; дії в таску "pkg" 24 КБ PSRAM; Files: тап на .zip -> askInstall) — обгортка:
+  GUI `rom/apps/packages` (Settings -> Застосунки -> Пакети; Lua, дії блокують екран до кінця; Files: тап на .zip-пакет ->
+  `packages.lua install FILE`) — обгортка:
   репозиторії лише в pkg.lua (GUI кличе `pkg avail` — рядки з табуляцією, `pkg install NAME`, `upgrade`, `update` через
   `Shell::runChild`), zip/remove — ядро pkg::install/remove. Залежності — лише в ядрі: `pkg::parseDep/versionOk/neededBy`
   (Lua `pkg.dep/satisfies/needed_by`), pkg.lua і GUI їх кличуть. RepoApp — «Доступні».
@@ -641,6 +644,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 (^Z fg bg nohup), кілька telnet-сеансів, who/wall; Lua-команди mosquitto_pub/sub, ntpdate (`timesync::syncNow`, Lua
 `sys.ntp_sync`), iwlist, ip (`wifi::ipInfo`, Lua `wifi.info`).
 На потом (запит користувача, 12.2026):
+- Шпалери-картинка (зображення, не Lua/GIF): прокрутка меню підгальмовує (Knob) — розібратися (кожен кадр анімації
+  LVGL перемальовує lv_image шпалер з PSRAM під меню; варіанти: кешувати шар, менша область інвалідації, рендер у DMA-RAM).
 - Settings на прямокутному (Лілка) після перегрупування (12.2026) — не перевірено; вхід/«Увійти як…» на залізі — не перевірено.
 - UI-застосунки на Lua (план 12.2026): системні екрани — Lua у /rom/apps (менше C++, правки без прошивки, ті самі
   service/wifi/pkg API, що й командний рядок). Зроблено: крок 0 (ui.Menu — `LMenu` у modules.cpp: пункти живуть у
@@ -652,11 +657,17 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   API `lua/settingslua.cpp` (statusbar.widgets/set_mode, feedback.*, wallpaper.get/set — особисті prefs сеансу),
   `Menu.on_tick/interval` (wait(timeout) -> "tick"); Settings відкриває їх `romApp(name)`. Усі rom/apps — `nilka.need_gui()`.
   (3) BT-колонка, Розширення — `rom/apps/{bluetooth,extension}`, C++ видалено; Lua `btaudio.*`, `m:selected()`.
-  Далі: (4) Services; (5) WiFi (скан, пароль — ui.input);
-  (6) Packages — лише фронт до pkg.lua (-509 рядків C++); (7) корінь Settings і решта підменю (дата й час, мова,
-  користувачі) — останнім. Лишити C++: launcher/login/desktop (старт і відновлення), filemanager (пікери), luarunner,
-  luaconfig, textviewer, переглядачі й програвачі (швидкодія), usbdrive. Демо dial/list/screeninfo — у пакети або прибрати.
-  Ризики: Lua-стан на кожен відкритий екран (PSRAM, час старту ~?) — заміряти на About; переклади — lang/ поруч.
+  (4-7) Services, WiFi, Packages, корінь Settings з усіма підменю — `rom/apps/{services,wifi,packages,settings}`, C++
+  (apps/services, wificonfig, packages, settings.cpp) видалено. API: `lua/systemui.cpp` (ui.launch/open/can_open/user_icon,
+  brightness/rotation, language/set_language — rebuild({Launcher}) + `LuaRunnerApp::relaunch` того ж скрипта з аргументом),
+  wifi.scan_start/scan_result/hold/saved/last_error/default_hostname, connect(.., wait=false), fs.info/home/set_home,
+  sys.manifest/factory_reset, ui.config(script), pick_number preview="brightness", m.settings (markSettings), on_tick можна
+  ставити/прибирати під час показу. `_()` у /rom падає на словник ОС (i18n.cpp) — lang/ лише для нового.
+  Цілі Lua — 32-бітні (LUA_32BITS, і float 32-біт): розміри > 2 ГБ — числами з комою (fs.info).
+  Налаштування застосунку (@config), деталі, скинути стан / стерти дані — `rom/lua/appconfig.lua` (+ `rom/apps/appinfo` для
+  C++), apps/luaconfig видалено; демо dial/list/screeninfo видалено.
+  Лишились на C++: launcher/login/desktop (старт і відновлення), filemanager (пікери), luarunner, textviewer,
+  переглядачі й програвачі (швидкодія), usbdrive.
 - Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SSH — sshd з ключами (~/.ssh/authorized_keys), scp/sftp
   (mbedTLS є; разом з аудитом безпеки — telnet шле паролі відкрито); (5) tar, gzip/gunzip, zip/unzip (inflate і zip вже є) —
   бекап /home одним файлом; (6) picocom /dev/ttyS2 115200 — термінал у UART; (7) netstat/ss (хто слухає/підключений),

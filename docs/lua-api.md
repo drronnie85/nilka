@@ -115,7 +115,7 @@ bin/lang/lc.uk.lua         -- кілька скриптів в одній пап
 Англійського файлу не треба. Той самий файл перекладає маніфест: `@name`, `@desc`, назви, `help`, `unit` і
 варіанти `select` у `@config` (значення в `config` лишаються англійськими) — ключем є англійський текст з маніфесту.
 Файл перекладу — лише дані (виконується без доступу до функцій). Увага: `for _, v in ipairs(t)` затіняє `_` —
-пишіть `for _i, v in ...`.
+пишіть `for _i, v in ...`. Системні застосунки (`/rom`) ще й беруть переклад зі словника ОС, якщо в їхньому `lang/` його немає.
 
 ## service — фонові сервіси
 
@@ -335,7 +335,13 @@ Lua API менеджера:
 `sys.inputs()` (`"touch, encoder"`), `sys.audio()` (`"i2s, buzzer, vibro"`),
 `sys.caps() -> {keys, encoder, touch, round, audio, buzzer, vibro}`, `sys.reboot()`,
 `sys.syslog()` — текст системного журналу поточного запуску (як `dmesg`),
-`sys.screenshot([path]) -> path | nil, err` — PNG екрана (за замовчуванням `~/screenshots/ДАТА_ЧАС.png`).
+`sys.screenshot([path]) -> path | nil, err` — PNG екрана (за замовчуванням `~/screenshots/ДАТА_ЧАС.png`),
+`sys.manifest([path]) -> {name, title, desc, author, version, icon, config, requires, runnable, fields} | nil` — маніфест
+скрипта (перекладений; без path — цей; `config` — кількість полів `@config`, `fields` — самі поля: `{key, type, label,
+default, help, unit, min, max, step, maxlen, options, option_labels}`),
+`sys.app_config([script]) -> {key = "значення"}` — збережені налаштування (рядками), `sys.set_app_config(script | nil, key,
+value) -> значення | nil, err` — записати одне (приводиться до типу поля),
+`sys.factory_reset([keep_wifi]) -> bool` — скидання з перезавантаженням (команда `reset`, лише root).
 
 Змінні середовища: `os.getenv(name) -> string | nil`, `sys.env() -> {NAME = value, ...}` (копія). Скрипт, запущений
 з оболонки (`lua x.lua`, `x.lua`, telnet / COM), бачить її змінні (`export`); інакше — типові `HOME PATH USER SHELL TMPDIR`.
@@ -378,7 +384,8 @@ Lua API менеджера:
 
 `fs.list(dir) -> {{name, dir, size}, ...}`, `fs.exists(p)`, `fs.isdir(p)`, `fs.size(p)`, `fs.mkdir(p)`,
 `fs.remove(p)`, `fs.remove_all(p)` (папка з усім вмістом), `fs.rename(a, b)`, `fs.path(p)` (абсолютний), `fs.cwd()`, `fs.data_dir([script])`, `fs.app_dir([script])`
-(див. «Папка застосунку»).
+(див. «Папка застосунку»), `fs.info(path) -> {total, used, free} | nil` — місце на томі (байти, числа з рухомою комою),
+`fs.home()` — куди вказує `/home`, `fs.set_home(path) -> bool` — лише на /sd чи /flash (root).
 
 Тимчасові файли (`/tmp` очищується при кожному старті; як `System.IO.Path` у .NET):
 
@@ -401,10 +408,13 @@ Lua API менеджера:
 
 - `wifi.enabled()`, `wifi.set_enabled(bool)`;
 - `wifi.scan() -> {{ssid, rssi, channel, security, secure, saved}...} | nil, err` — блокує до ~10 с;
-- `wifi.connect(ssid [, password]) -> true | nil, причина` — чекає до 20 с; без пароля — збережений (або відкрита мережа);
-  пароль запам'ятовується після успішного підключення;
+  у фоні: `wifi.scan_start() -> true | nil, err`, далі `wifi.scan_result()` — список, `nil` (ще шукає) або `false` (помилка);
+- `wifi.hold() -> h` — поки `h` живе (`h:release()` / кінець скрипта), автопідключення не заважає скануванню;
+- `wifi.connect(ssid [, password [, wait = true]]) -> true | nil, причина` — чекає до 20 с (`wait = false` — лише почати;
+  стан — `wifi.state()`, причина невдачі — `wifi.last_error()`); без пароля — збережений (або відкрита мережа);
+  пароль запам'ятовується після успішного підключення; `wifi.saved(ssid) -> bool`;
 - `wifi.disconnect()` (без автопідключення, доки не попросять), `wifi.forget(ssid)`;
-- `wifi.hostname()`, `wifi.set_hostname(name)` (`""` — за замовчуванням `nilka-xxyyzz`);
+- `wifi.hostname()`, `wifi.set_hostname(name)` (`""` — за замовчуванням `nilka-xxyyzz`, `wifi.default_hostname()`);
 - `wifi.txpower() -> дБм | nil` (типова), `wifi.set_txpower(дБм | nil)` — 2..19.5, nil/0 — типова (лише root);
 - `wifi.info() -> {ip, netmask, gateway, dns, bssid, channel} | nil` — не підключено — nil.
 - `sys.ntp_sync([server = "pool.ntp.org" [, timeout_s = 5]]) -> зсув у секундах | nil, err` — синхронізувати годинник зараз.
@@ -475,7 +485,8 @@ UTF-8, `tu.col(s, i)` — видима ширина до байта `i` (таб�
 - `term.available` — є термінал (інакше `getkey` — помилка).
 - `term.getkey([timeout_ms]) -> key | nil` — одна клавіша без Enter; `nil` — час вийшов (`0` — лише перевірити).
   Клавіші: символ (`"a"`, `"я"`, `" "`), `"enter"`, `"backspace"`, `"tab"`, `"esc"`, `"up"`, `"down"`, `"left"`,
-  `"right"`, `"home"`, `"end"`, `"pgup"`, `"pgdn"`, `"insert"`, `"delete"`, `"f1"`..`"f12"`, `"ctrl+a"`..., `"alt+x"`.
+  `"right"`, `"home"`, `"end"`, `"pgup"`, `"pgdn"`, `"insert"`, `"delete"`, `"f1"`..`"f12"`, `"ctrl+a"`..., `"alt+x"`;
+  `"resize"` — вікно термінала змінилось (telnet повідомляє розмір сам): `term.size()` уже новий, перемалюйте екран.
 - `term.readline([prompt]) -> text | nil` — як `io.read()`, з підказкою.
 - `term.getpass([prompt]) -> text | nil` — рядок без відлуння (пароль; за замовч. підказка "Password: ").
 - `term.write(...)` — без переведення рядка (як `io.write`).
@@ -483,7 +494,8 @@ UTF-8, `tu.col(s, i)` — видима ширина до байта `i` (таб�
   окремий екран (як у `vim`/`top`: після виходу повертається попередній вміст).
 - `term.color(fg [, bg])` — назва (`"red"`, `"bright_green"`, `"default"`...), `0..255` (палітра 256) або `0xRRGGBB`;
   `term.style("bold", "underline", "reverse", "dim", "italic", "blink", "reset")`, `term.reset()`.
-- `term.size() -> cols, rows` — питає термінал (немає відповіді — 80, 24).
+- `term.size() -> cols, rows` — з telnet — розмір, що повідомив клієнт (`$COLUMNS`/`$LINES`), інакше питає термінал
+  (немає відповіді — 80, 24).
 
 Наприкінці скрипта колір, курсор і alt-екран відновлюються самі.
 
@@ -499,8 +511,9 @@ UTF-8, `tu.col(s, i)` — видима ширина до байта `i` (таб�
   відкриває свою папку з ним підсвіченим, папка — відкривається, `nil` — корінь; `exts` —
   `{"png", "jpg"}` або `"png,jpg"`, без — усі файли; `ui.pick_folder(title [, dir]) -> path | nil` — вибір папки;
 - `ui.pick_color(title [, rgb = 0x808080]) -> rgb | nil` — вибір кольору (відтінок / насиченість / яскравість), 0xRRGGBB;
-- `ui.config() -> changed` — налаштування скрипта з `@config` (див. «Маніфест і налаштування»);
-- `ui.pick_number(title, value [, {min, max, step, unit, help}]) -> number | nil` — число (енкодер / ←→, тап — OK);
+- `ui.config([script]) -> changed` — налаштування скрипта з `@config` (див. «Маніфест і налаштування»; без аргументу — цього);
+- `ui.pick_number(title, value [, {min, max, step, unit, help, preview}]) -> number | nil` — число (енкодер / ←→, тап — OK;
+  `preview = "brightness"` — яскравість змінюється наживо);
 - `ui.view_text(title, text)` — прочитати довгий текст (тап / Back — закрити);
 - `ui.require_admin(fn, ...) -> true, результати fn | false` — як pkexec: `fn` виконується від root. Системні
   застосунки (`/rom`) пускає як екран (сеанс із sudo або пароль root за останні 5 хв), решту — лише з паролем root;
@@ -532,8 +545,25 @@ m:show()
 - `m:separator() -> i`, `m:set(i, {text=, value=, icon=, fn=})`, `m:set_value(i, v)`, `m:get(i)`, `m:count()`,
   `m:remove(i)`, `m:clear()`, `m:select(i)`, `m:selected() -> i | nil`, `m:close()`, `m:is_open()`. Пункти можна міняти й до, й під час показу.
 
-Системні екрани ОС на Lua лежать у `/rom/apps` (about, bluetooth, extension, servers, sound, statusbar, wallpaper); запускаються без консолі
-і починаються з `nilka.need_gui()` (з оболонки не запускаються).
+Системні екрани ОС на Lua лежать у `/rom/apps` (settings — корінь налаштувань, about, bluetooth, extension, packages,
+servers, services, sound, statusbar, wallpaper, wifi); запускаються без консолі і починаються з `nilka.need_gui()`
+(з оболонки не запускаються). `m.settings = true` — меню є коренем налаштувань (жест «налаштування» повертає до нього).
+
+### Екрани ОС (для системних застосунків)
+
+- `ui.launch(path [, arg...])` — Lua-застосунок без консолі (той самий, поки працює, вдруге не запускається);
+- `ui.open(what [, arg]) -> bool` — екран ОС поверх, не чекає: `"files"` path, `"folder_ro"` path (лише перегляд),
+  `"volume"` path (властивості тому), `"text"` path, `"usbdrive"`, `"icon"` user (вибір іконки), `"switch_user"`, `"logout"`;
+  `ui.can_open(what) -> bool`;
+- `ui.tr(text)` — переклад словником ОС;
+- модуль `appconfig` (`/rom/lua`, `require("appconfig")`) — екрани Lua-застосунку за маніфестом, блокують скрипт:
+  `edit(script) -> changed` (те саме, що `ui.config`), `details(script)` (опис, версія, автор, вимоги, папки),
+  `reset_state(script [, title])`, `clear_data(script [, title])` (з підтвердженням), `icon(man)`, `about(man)`;
+- `ui.user_icon(name)` — іконка користувача для пункту меню;
+- `ui.brightness() -> % | nil` (немає керованої підсвітки), `ui.set_brightness(p [, save = true])`;
+  `ui.rotation() -> 0..3`, `ui.set_rotation(r)`;
+- `ui.language() -> "en" | "uk"`, `ui.languages() -> {{code, name, short}, ...}`, `ui.set_language(code [, arg...])` —
+  особиста мова сеансу; екрани перебудовуються (лаунчер), скрипт запускається знову з `arg`.
 
 ### Особисті налаштування екрана
 

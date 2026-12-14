@@ -1,5 +1,6 @@
 #pragma once
-// Налаштування: Network (WiFi, Telnet, FTP), Display (Status bar, Rotation), Sound, Language.
-#include "system/app.h"
+// Налаштування — Lua-застосунок /rom/apps/settings (розділи й підменю там). Тут лише запуск.
 
-ui::App* makeSettingsApp();
+// Відкрити налаштування (жест / кнопка «налаштування», пункт лаунчера): Lua-скрипт, корінь позначає себе
+// ui::AppManager::markSettings — тоді повторний виклик лише закриває все над ним
+void launchSettings();

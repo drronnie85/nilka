@@ -419,7 +419,7 @@ const char* symbolByName(const std::string& name) {
         {"image", LV_SYMBOL_IMAGE}, {"tint", LV_SYMBOL_TINT}, {"prev", LV_SYMBOL_PREV}, {"play", LV_SYMBOL_PLAY},
         {"pause", LV_SYMBOL_PAUSE}, {"stop", LV_SYMBOL_STOP}, {"next", LV_SYMBOL_NEXT}, {"eject", LV_SYMBOL_EJECT},
         {"left", LV_SYMBOL_LEFT}, {"right", LV_SYMBOL_RIGHT}, {"plus", LV_SYMBOL_PLUS}, {"minus", LV_SYMBOL_MINUS},
-        {"eye", LV_SYMBOL_EYE_OPEN}, {"warning", LV_SYMBOL_WARNING}, {"shuffle", LV_SYMBOL_SHUFFLE},
+        {"eye", LV_SYMBOL_EYE_OPEN}, {"eye_close", LV_SYMBOL_EYE_CLOSE}, {"warning", LV_SYMBOL_WARNING}, {"shuffle", LV_SYMBOL_SHUFFLE},
         {"up", LV_SYMBOL_UP}, {"down", LV_SYMBOL_DOWN}, {"loop", LV_SYMBOL_LOOP}, {"folder", LV_SYMBOL_DIRECTORY},
         {"upload", LV_SYMBOL_UPLOAD}, {"call", LV_SYMBOL_CALL}, {"cut", LV_SYMBOL_CUT}, {"copy", LV_SYMBOL_COPY},
         {"save", LV_SYMBOL_SAVE}, {"bars", LV_SYMBOL_BARS}, {"envelope", LV_SYMBOL_ENVELOPE},
@@ -436,6 +436,17 @@ const char* symbolByName(const std::string& name) {
         if (n == e.name)
             return e.sym;
     return nullptr;
+}
+
+std::string iconFor(const Manifest& m) {
+    if (!m.icon.empty()) {
+        fs::Entry st;
+        if (m.icon[0] == '/' && fs::stat(m.icon, st) && !st.dir)
+            return m.icon;
+        if (const char* s = symbolByName(m.icon))
+            return s;
+    }
+    return LV_SYMBOL_PLAY;
 }
 
 } // namespace luart

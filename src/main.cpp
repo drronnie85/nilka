@@ -63,7 +63,7 @@ void startOs() {
     ui::Lock l;
     login::start(); // автовхід (лаунчер) або екран входу
     ui::splash::hide();
-    ui::AppManager::setSettings(makeSettingsApp); // жест / кнопка «налаштування» звідусіль
+    ui::AppManager::setSettings(launchSettings); // жест / кнопка «налаштування» звідусіль
     ui::wallpaper::apply(); // шпалери під усіма звичайними екранами
     memStep("launcher");
 #endif

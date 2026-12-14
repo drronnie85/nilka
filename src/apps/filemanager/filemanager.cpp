@@ -6,9 +6,7 @@
 #include "apps/textviewer/textviewer.h"
 #include "apps/videoplayer/videoplayer.h"
 #include "apps/imageviewer/imageviewer.h"
-#include "apps/luaconfig/luaconfig.h"
 #include "apps/luarunner/luarunner.h"
-#include "apps/packages/packages.h"
 #include "apps/madplayer/madplayer.h"
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/dialogs/ask.h"
@@ -24,6 +22,7 @@
 #include "system/caps.h"
 #include "system/lua/manifest.h"
 #include "system/lua/runtime.h"
+#include "system/pkg/pkg.h"
 
 namespace fs = nilka::fs;
 
@@ -120,18 +119,18 @@ protected:
             luart::readManifest(path, m);
             if (!ro && !m.config.empty())
                 menu->add(LV_SYMBOL_SETTINGS, ui::tr("Settings"), [this] {
-                    ui::AppManager::open(new LuaConfigApp(path));
+                    LuaRunnerApp::appInfo("settings", path);
                 });
             if (!ro) {
                 menu->add(LV_SYMBOL_REFRESH, ui::tr("Reset state"), [this] {
-                    LuaConfigApp::askResetState(path, fs::basename(path));
+                    LuaRunnerApp::appInfo("reset", path, fs::basename(path));
                 });
                 menu->add(LV_SYMBOL_CLOSE, ui::tr("Clear data"), [this] {
-                    LuaConfigApp::askClearData(path, fs::basename(path));
+                    LuaRunnerApp::appInfo("clear", path, fs::basename(path));
                 });
             }
             menu->add(LV_SYMBOL_LIST, ui::tr("Details"), [this] {
-                ui::AppManager::open(LuaConfigApp::makeDetails(path));
+                LuaRunnerApp::appInfo("details", path);
             });
             menu->add(LV_SYMBOL_PLAY, ui::tr("Run"), [this] {
                 const std::string p = path;
@@ -366,7 +365,7 @@ std::string FileManagerApp::iconOf(const std::string& path, bool dir) {
     if (!dir && isLua(path)) {
         luart::Manifest m;
         luart::readManifest(path, m);
-        return LuaConfigApp::iconFor(m);
+        return luart::iconFor(m);
     }
     return iconFor(fs::Entry{fs::basename(path), dir, 0});
 }
@@ -387,6 +386,13 @@ bool isZip(const std::string& p) {
     for (char& c : e)
         c = char(tolower(static_cast<unsigned char>(c)));
     return e == ".zip";
+}
+
+// Пакет nilka: zip з install.lua (інший zip — відкриється як звичайний файл)
+bool isPackage(const std::string& p) {
+    pkg::Info i;
+    std::string err;
+    return pkg::readPackage(p, i, &err) || (err.find("install.lua") != std::string::npos && err.find("no install.lua") != 0);
 }
 } // namespace
 
@@ -411,10 +417,8 @@ bool FileManagerApp::openPath(const std::string& p) {
         }
     } else if (isLua(p))
         runLua(p);
-    else if (isZip(p) && !users::sessionAdmin()) // встановлення пакета — адміністратору
-        ui::requireAdmin([p] { PackagesApp::askInstall(p); });
-    else if (isZip(p) && PackagesApp::askInstall(p))
-        ; // пакет nilka — спитати й встановити
+    else if (isZip(p) && isPackage(p)) // пакет nilka — Settings -> Пакети спитає й встановить (пароль — там)
+        LuaRunnerApp::launch("/rom/apps/packages/packages.lua", {"install", p});
     else if (nilka::audio::isAudioPath(p))
         openMedia(p, 0);
     else if (ui::image::isImagePath(p) || ui::image::isGifPath(p))

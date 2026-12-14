@@ -1,0 +1,218 @@
+// Lua: системні екрани ОС для Settings на Lua (rom/apps/settings) — лише плати з екраном.
+//   ui.brightness() -> % | nil (немає керованої підсвітки);  ui.set_brightness(p [, save = true])
+//   ui.rotation() -> 0..3;  ui.set_rotation(r)
+//   ui.language() -> "en" | "uk";  ui.languages() -> {{code, name, short}, ...}
+//   ui.set_language(code [, arg...]) — змінити мову: екрани перебудовуються (лаунчер), цей скрипт запускається знову з arg
+//   ui.launch(path [, arg...]) — Lua-застосунок без консолі (як системні з /rom/apps)
+//   ui.open(what [, arg]) -> bool — відкрити екран ОС поверх (не чекає):
+//     "files" path, "folder_ro" path, "volume" path, "text" path, "usbdrive", "icon" user, "switch_user", "logout"
+//   ui.can_open(what) -> bool (напр. "usbdrive" — є лише з TinyUSB MSC)
+//   ui.user_icon(name) -> іконка користувача для пункту меню (символ або шлях картинки)
+#include "runtime.h"
+
+#include <lua.hpp>
+#include <nilka.h>
+
+#if NILKA_HAS_DISPLAY
+
+#include <string.h>
+
+#include <string>
+#include <vector>
+
+#include "apps/filemanager/filemanager.h"
+#include "apps/launcher/launcher.h"
+#include "apps/login/login.h"
+#include "apps/luarunner/luarunner.h"
+#include "apps/textviewer/textviewer.h"
+#include "apps/usbdrive/usbdriveapp.h"
+#include "system/appmanager.h"
+#include "system/i18n.h"
+#include "system/ui.h"
+
+namespace luart {
+namespace {
+
+// Налаштування екрана спільні (prefs "display") — пише root; змінювати їх з екрана може будь-хто (як і раніше)
+struct AsRoot {
+    int prev = nilka::os::uid();
+    AsRoot() {
+        nilka::os::setUid(0);
+    }
+    ~AsRoot() {
+        nilka::os::setUid(prev);
+    }
+};
+
+int u_brightness(lua_State* L) {
+    if (!ui::brightnessSupported())
+        lua_pushnil(L);
+    else
+        lua_pushinteger(L, ui::brightness());
+    return 1;
+}
+
+int u_set_brightness(lua_State* L) {
+    const int p = int(luaL_checkinteger(L, 1));
+    const bool save = lua_isnone(L, 2) || lua_toboolean(L, 2);
+    AsRoot r;
+    ui::setBrightness(p, save);
+    return 0;
+}
+
+int u_rotation(lua_State* L) {
+    lua_pushinteger(L, ui::rotation());
+    return 1;
+}
+
+int u_set_rotation(lua_State* L) {
+    const int r = int(luaL_checkinteger(L, 1)) & 3;
+    ui::post([r] { // перекладка екранів — у LVGL-таску (він root)
+        ui::setRotation(r);
+    });
+    return 0;
+}
+
+const char* code(ui::Lang l) {
+    return l == ui::Lang::Uk ? "uk" : "en";
+}
+
+int u_language(lua_State* L) {
+    lua_pushstring(L, code(ui::language()));
+    return 1;
+}
+
+int u_languages(lua_State* L) {
+    lua_newtable(L);
+    int i = 0;
+    for (ui::Lang l : {ui::Lang::En, ui::Lang::Uk}) {
+        lua_createtable(L, 0, 3);
+        lua_pushstring(L, code(l));
+        lua_setfield(L, -2, "code");
+        lua_pushstring(L, ui::languageName(l));
+        lua_setfield(L, -2, "name");
+        lua_pushstring(L, ui::languageShort(l));
+        lua_setfield(L, -2, "short");
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
+
+std::vector<std::string>* argsFrom(lua_State* L, int first) {
+    auto* v = new std::vector<std::string>();
+    for (int i = first; i <= lua_gettop(L); i++)
+        if (const char* s = lua_tostring(L, i))
+            v->push_back(s);
+    return v;
+}
+
+int u_set_language(lua_State* L) {
+    const char* c = luaL_checkstring(L, 1);
+    const ui::Lang l = strcmp(c, "uk") == 0 ? ui::Lang::Uk : ui::Lang::En;
+    if (l == ui::language())
+        return 0;
+    std::vector<std::string>* args = argsFrom(L, 2);
+    std::string* script = new std::string(context(L)->script);
+    ui::setLanguage(l); // особисте налаштування сеансу
+    // Усі екрани — новою мовою: лаунчер заново, цей скрипт (його меню закриються) — знову, коли завершиться
+    ui::post([script, args] {
+        ui::AppManager::rebuild({new LauncherApp()});
+        if (!script->empty())
+            LuaRunnerApp::relaunch(*script, *args);
+        delete script;
+        delete args;
+    });
+    return 0;
+}
+
+int u_launch(lua_State* L) {
+    const std::string* path = new std::string(luaL_checkstring(L, 1));
+    std::vector<std::string>* args = argsFrom(L, 2);
+    LuaRunnerApp::launch(*path, *args);
+    delete path;
+    delete args;
+    return 0;
+}
+
+bool canOpen(const std::string& what) {
+    if (what == "usbdrive")
+        return nilka::usbdrive::available();
+    static const char* const ALL[] = {"files", "folder_ro", "volume", "text", "icon", "switch_user", "logout"};
+    for (const char* a : ALL)
+        if (what == a)
+            return true;
+    return false;
+}
+
+void openNow(const std::string& what, const std::string& arg) {
+    if (what == "files")
+        FileManagerApp::openPath(arg);
+    else if (what == "folder_ro")
+        FileManagerApp::openReadOnly(arg);
+    else if (what == "volume")
+        FileManagerApp::openVolume(arg);
+    else if (what == "text")
+        ui::AppManager::open(new TextViewerApp(arg));
+    else if (what == "usbdrive")
+        ui::AppManager::open(new UsbDriveApp());
+    else if (what == "icon")
+        ui::AppManager::open(login::makeIconPicker(arg, nullptr));
+    else if (what == "switch_user")
+        login::changeUser();
+    else if (what == "logout")
+        login::logout();
+}
+
+int u_open(lua_State* L) {
+    const char* what = luaL_checkstring(L, 1);
+    const char* arg = luaL_optstring(L, 2, "");
+    bool ok;
+    {
+        const std::string w = what, a = arg;
+        ok = canOpen(w);
+        if (ok) {
+            ui::post([w, a] {
+                openNow(w, a);
+            });
+        }
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+int u_can_open(lua_State* L) {
+    bool ok;
+    {
+        const std::string w = luaL_checkstring(L, 1);
+        ok = canOpen(w);
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+int u_user_icon(lua_State* L) {
+    {
+        const std::string n = luaL_checkstring(L, 1);
+        const std::string i = login::iconOf(n);
+        lua_pushstring(L, i.c_str());
+    }
+    return 1;
+}
+
+} // namespace
+
+void openSystemUi(lua_State* L) {
+    static const luaL_Reg fns[] = {
+        {"brightness", u_brightness}, {"set_brightness", u_set_brightness}, {"rotation", u_rotation},
+        {"set_rotation", u_set_rotation}, {"language", u_language}, {"languages", u_languages},
+        {"set_language", u_set_language}, {"launch", u_launch}, {"open", u_open},
+        {"can_open", u_can_open}, {"user_icon", u_user_icon}, {nullptr, nullptr},
+    };
+    if (lua_getglobal(L, "ui") == LUA_TTABLE)
+        luaL_setfuncs(L, fns, 0);
+    lua_pop(L, 1);
+}
+
+} // namespace luart
+
+#endif

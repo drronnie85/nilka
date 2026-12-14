@@ -290,8 +290,11 @@ void pushList(lua_State* L, const char* const* names) {
 }
 } // namespace
 
+void openSystemUi(lua_State* L); // systemui.cpp
+
 void openSettings(lua_State* L) {
     openBtaudio(L);
+    openSystemUi(L);
     if (lua_getglobal(L, "statusbar") == LUA_TTABLE) {
         lua_pushcfunction(L, sb_widgets);
         lua_setfield(L, -2, "widgets");

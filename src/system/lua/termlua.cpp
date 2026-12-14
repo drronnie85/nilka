@@ -2,6 +2,7 @@
 // (клавіші, курсор, кольори ANSI). Байти дає Context::readByte (Shell::readByte); без термінала (консоль
 // luarunner на екрані) io.read відкриває діалог ui.input.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <string>
@@ -100,6 +101,16 @@ bool readKey(lua_State* L, int timeoutMs, std::string& key) {
             case 'Q': key = "f2"; break;
             case 'R': key = "f3"; break;
             case 'S': key = "f4"; break;
+            case 't': { // ESC [ 8 ; рядки ; стовпці t — вікно змінилось (telnet NAWS, shell::Terminal::resize)
+                int r = 0, cl = 0;
+                if (sscanf(params.c_str(), "8;%d;%d", &r, &cl) == 2 && r > 0 && cl > 0) {
+                    Context* ctx = context(L);
+                    ctx->env["COLUMNS"] = std::to_string(cl);
+                    ctx->env["LINES"] = std::to_string(r);
+                    key = "resize";
+                }
+                break;
+            }
             case '~': {
                 static const struct {
                     int code;
@@ -376,10 +387,18 @@ int t_write(lua_State* L) {
     return 0;
 }
 
-// Розмір: запит позиції курсора після переходу в кут (ESC [ 6 n -> ESC [ рядок ; стовпець R); немає відповіді — 80x24
+// Розмір: $COLUMNS/$LINES (telnet повідомляє розмір сам), інакше запит позиції курсора після переходу в кут
+// (ESC [ 6 n -> ESC [ рядок ; стовпець R); немає відповіді — 80x24
 int t_size(lua_State* L) {
     int cols = 80, rows = 24;
-    if (interactive(L)) {
+    Context* ctx = context(L);
+    const auto ce = ctx->env.find("COLUMNS"), le = ctx->env.find("LINES");
+    const int ec = ce != ctx->env.end() ? atoi(ce->second.c_str()) : 0;
+    const int er = le != ctx->env.end() ? atoi(le->second.c_str()) : 0;
+    if (ec > 0 && er > 0) {
+        cols = ec;
+        rows = er;
+    } else if (interactive(L)) {
         out(L, "\x1b" "7\x1b[999;999H\x1b[6n\x1b" "8");
         std::string resp;
         const uint32_t start = nilka::os::millis();

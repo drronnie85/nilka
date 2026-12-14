@@ -15,6 +15,10 @@ public:
     // Lua-застосунок без консолі (екрани — ui.Menu і діалоги скрипта): print -> журнал, помилка -> повідомлення.
     // Той самий шлях, поки скрипт ще працює, вдруге не запускається
     static void launch(const std::string& path, std::vector<std::string> args = {});
+    // Запустити ще раз з новими аргументами: працює — після його завершення (напр. мова: екрани закрили, відкрити знову)
+    static void relaunch(const std::string& path, std::vector<std::string> args = {});
+    // Екрани Lua-застосунку (rom/apps/appinfo, модуль appconfig): what — "settings", "details", "reset", "clear"
+    static void appInfo(const char* what, const std::string& script, const std::string& title = "");
 
 protected:
     void onCreate() override;

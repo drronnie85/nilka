@@ -80,7 +80,8 @@ struct LuaRun {
                        int(nilka::sys::freePsram() / 1024) - int(ps0 / 1024));
         r->finished = true;
         if (r->quiet) {
-            launched().remove(r->path);
+            std::vector<std::string> again;
+            const bool relaunch = launched().remove(r->path, &again);
             if (!r->ok) { // перший рядок помилки
                 std::string m = r->pending;
                 const size_t nl = m.find('\n');
@@ -88,6 +89,8 @@ struct LuaRun {
                     m.resize(nl);
                 ui::notify(m.empty() ? nilka::fs::basename(r->path) + ": error" : m, 5000);
             }
+            if (relaunch) // попросили запустити ще раз, поки працював (relaunch)
+                LuaRunnerApp::launch(r->path, std::move(again));
         }
     }
 
@@ -95,6 +98,7 @@ struct LuaRun {
     struct Launched {
         nilka::os::RecursiveMutex mtx;
         std::vector<std::string> paths;
+        std::vector<std::pair<std::string, std::vector<std::string>>> again; // relaunch: після завершення — ще раз
         bool add(const std::string& p) {
             mtx.lock();
             const bool fresh = std::find(paths.begin(), paths.end(), p) == paths.end();
@@ -103,10 +107,32 @@ struct LuaRun {
             mtx.unlock();
             return fresh;
         }
-        void remove(const std::string& p) {
+        // Запланувати повторний запуск; false — зараз не працює (тоді запускати одразу)
+        bool later(const std::string& p, std::vector<std::string> args) {
+            mtx.lock();
+            const bool running = std::find(paths.begin(), paths.end(), p) != paths.end();
+            if (running) {
+                for (auto it = again.begin(); it != again.end();)
+                    it = it->first == p ? again.erase(it) : it + 1;
+                again.push_back({p, std::move(args)});
+            }
+            mtx.unlock();
+            return running;
+        }
+        // -> true і аргументи, якщо треба запустити знову
+        bool remove(const std::string& p, std::vector<std::string>* args) {
+            bool rerun = false;
             mtx.lock();
             paths.erase(std::remove(paths.begin(), paths.end(), p), paths.end());
+            for (auto it = again.begin(); it != again.end(); ++it)
+                if (it->first == p) {
+                    *args = std::move(it->second);
+                    again.erase(it);
+                    rerun = true;
+                    break;
+                }
             mtx.unlock();
+            return rerun;
         }
     };
     static Launched& launched() {
@@ -114,6 +140,18 @@ struct LuaRun {
         return l;
     }
 };
+
+void LuaRunnerApp::appInfo(const char* what, const std::string& script, const std::string& title) {
+    std::vector<std::string> args{what, script};
+    if (!title.empty())
+        args.push_back(title);
+    launch("/rom/apps/appinfo/appinfo.lua", std::move(args));
+}
+
+void LuaRunnerApp::relaunch(const std::string& path, std::vector<std::string> args) {
+    if (!LuaRun::launched().later(path, args))
+        launch(path, std::move(args));
+}
 
 void LuaRunnerApp::launch(const std::string& path, std::vector<std::string> args) {
     if (!LuaRun::launched().add(path))

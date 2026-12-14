@@ -3,6 +3,7 @@
 #include "system/procs.h"
 #include "system/users.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include <ctype.h>
@@ -190,6 +191,7 @@ void Terminal::loggedIn(const std::string& user) {
             nilka::fs::mkdir(u.home);
     }
     sh->become(u.uid);
+    applySize();
     nilka::fs::Entry e;
     if (nilka::fs::stat(u.home, e) && e.dir)
         sh->cwd = u.home;
@@ -207,6 +209,29 @@ void Terminal::promptNow() {
         out.print("Password: ");
     else
         out.print(sh->prompt().c_str());
+}
+
+void Terminal::applySize() {
+    if (cols <= 0 || rows <= 0 || fg)
+        return;
+    sh->env["COLUMNS"] = std::to_string(cols);
+    sh->env["LINES"] = std::to_string(rows);
+}
+
+void Terminal::resize(int c, int r) {
+    if (c <= 0 || r <= 0 || (c == cols && r == rows))
+        return;
+    cols = c;
+    rows = r;
+    if (fg) {
+        char b[32];
+        snprintf(b, sizeof(b), "\x1b[8;%d;%dt", r, c);
+        std::lock_guard<std::mutex> l(fg->io->m);
+        if (fg->io->buf.size() < 4096)
+            fg->io->buf += b;
+        return; // env — після команди (poll)
+    }
+    applySize();
 }
 
 void Terminal::key(uint8_t c) {
@@ -822,6 +847,7 @@ void Terminal::poll() {
                 return;
             }
         }
+        applySize(); // вікно могли змінити під час команди
         redrawReq = false; // повідомлення (wall) прийшло під час команди — запрошення й так нове
         promptNow();
         for (char c : ahead) // може запустити наступну команду — решта піде вже їй

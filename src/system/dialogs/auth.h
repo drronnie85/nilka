@@ -4,7 +4,7 @@
 // requireAdmin. Користувач сеансу з sudo (nilka) — одразу; без sudo (mira) — пароль root, запам'ятовується на 5 хв
 // (до виходу).
 //
-//   ui::requireAdmin([] { ui::AppManager::open(new PackagesApp()); });
+//   ui::requireAdmin([] { ui::AppManager::open(new UsbDriveApp()); });
 #include <functional>
 
 #include "system/widgets/menu.h"

@@ -20,15 +20,14 @@
 
 #include "runtime.h"
 #include "manifest.h"
+#include "system/i18n.h"
 #if NILKA_HAS_DISPLAY
-#include "apps/luaconfig/luaconfig.h"
 #include "system/dialogs/ask.h"
 #include "system/dialogs/colorpicker.h"
 #include "system/dialogs/filepicker.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/dialogs/auth.h"
-#include "system/i18n.h"
 #include "system/dialogs/numberinput.h"
 #include "apps/textviewer/textviewer.h"
 #include "system/menuapp.h"
@@ -40,6 +39,7 @@
 #include "system/version.h"
 #include "system/svc.h"
 #include "system/caps.h"
+#include "system/factoryreset.h"
 #include "system/users.h"
 #include "system/screen.h"
 #include "services/network/network.h"
@@ -330,6 +330,37 @@ int fs_size(lua_State* L) {
         lua_pushinteger(L, lua_Integer(e.size));
     else
         lua_pushnil(L);
+    return 1;
+}
+
+// fs.info(path) -> {total, used, free} тому, на якому лежить path | nil (не змонтовано)
+int fs_info(lua_State* L) {
+    fs::Info inf;
+    if (!fs::info(argPath(L, 1), inf)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 3);
+    lua_pushnumber(L, lua_Number(inf.total)); // числа з рухомою комою: цілі Lua тут 32-бітні, а картки > 2 ГБ
+    lua_setfield(L, -2, "total");
+    lua_pushnumber(L, lua_Number(inf.used));
+    lua_setfield(L, -2, "used");
+    lua_pushnumber(L, lua_Number(inf.total > inf.used ? inf.total - inf.used : 0));
+    lua_setfield(L, -2, "free");
+    return 1;
+}
+
+// fs.home() -> куди вказує /home ("/sd/home"); fs.set_home(path) -> bool (лише /sd чи /flash; root)
+int fs_home(lua_State* L) {
+    {
+        const std::string h = fs::home();
+        lua_pushstring(L, h.c_str());
+    }
+    return 1;
+}
+
+int fs_set_home(lua_State* L) {
+    lua_pushboolean(L, fs::setHome(argPath(L, 1)));
     return 1;
 }
 
@@ -757,6 +788,141 @@ int sys_has(lua_State* L) {
     return 1;
 }
 
+// sys.manifest([path]) -> {name, title, desc, author, version, icon, config (кількість полів), requires = {...}, runnable,
+// fields = {{key, type, label, default, help, unit, min, max, step, maxlen, options, option_labels}, ...}} | nil (файл не
+// відкрився). Без path — цей скрипт. Перекладено мовою інтерфейсу (lang/ поруч зі скриптом)
+int sys_manifest(lua_State* L) {
+    const char* path = scriptArg(L, 1);
+    bool ok;
+    {
+        luart::Manifest m;
+        ok = luart::readManifest(path, m);
+        if (ok) {
+            lua_createtable(L, 0, 9);
+            setField(L, "name", m.name.c_str());
+            setField(L, "title", m.title().c_str());
+            setField(L, "desc", m.desc.c_str());
+            setField(L, "author", m.author.c_str());
+            setField(L, "version", m.version.c_str());
+            setField(L, "icon", m.icon.c_str());
+            setField(L, "config", lua_Integer(m.config.size()));
+            lua_createtable(L, int(m.needs.size()), 0);
+            for (size_t i = 0; i < m.needs.size(); i++) {
+                lua_pushstring(L, m.needs[i].c_str());
+                lua_rawseti(L, -2, lua_Integer(i + 1));
+            }
+            lua_setfield(L, -2, "requires");
+            lua_pushboolean(L, m.runnable());
+            lua_setfield(L, -2, "runnable");
+            lua_createtable(L, int(m.config.size()), 0); // поля @config
+            for (size_t i = 0; i < m.config.size(); i++) {
+                const luart::ConfigField& f = m.config[i];
+                lua_createtable(L, 0, 12);
+                setField(L, "key", f.key.c_str());
+                setField(L, "type", f.type.c_str());
+                setField(L, "label", f.label.c_str());
+                setField(L, "default", f.def.c_str());
+                setField(L, "help", f.help.c_str());
+                setField(L, "unit", f.unit.c_str());
+                if (f.hasMin) {
+                    lua_pushnumber(L, f.min);
+                    lua_setfield(L, -2, "min");
+                }
+                if (f.hasMax) {
+                    lua_pushnumber(L, f.max);
+                    lua_setfield(L, -2, "max");
+                }
+                lua_pushnumber(L, f.step);
+                lua_setfield(L, -2, "step");
+                setField(L, "maxlen", lua_Integer(f.maxlen));
+                lua_createtable(L, int(f.options.size()), 0);
+                lua_createtable(L, int(f.options.size()), 0);
+                for (size_t k = 0; k < f.options.size(); k++) {
+                    lua_pushstring(L, f.options[k].c_str());
+                    lua_rawseti(L, -3, lua_Integer(k + 1));
+                    lua_pushstring(L, k < f.optionLabels.size() ? f.optionLabels[k].c_str() : f.options[k].c_str());
+                    lua_rawseti(L, -2, lua_Integer(k + 1));
+                }
+                lua_setfield(L, -3, "option_labels");
+                lua_setfield(L, -2, "options");
+                lua_rawseti(L, -2, lua_Integer(i + 1));
+            }
+            lua_setfield(L, -2, "fields");
+        }
+    }
+    if (!ok)
+        lua_pushnil(L);
+    return 1;
+}
+
+// sys.app_config([script]) -> {key = "значення", ...} — збережені налаштування @config (рядками, як у файлі)
+int sys_app_config(lua_State* L) {
+    const char* path = scriptArg(L, 1);
+    {
+        luart::Manifest m;
+        luart::readManifest(path, m);
+        const luart::ConfigValues v = luart::loadConfig(m);
+        lua_createtable(L, 0, int(v.size()));
+        for (const auto& kv : v) {
+            lua_pushlstring(L, kv.second.data(), kv.second.size());
+            lua_setfield(L, -2, kv.first.c_str());
+        }
+    }
+    return 1;
+}
+
+// sys.set_app_config(script | nil, key, value) -> значення (приведене до типу поля) | nil, помилка
+int sys_set_app_config(lua_State* L) {
+    const char* path = scriptArg(L, 1);
+    const char* key = luaL_checkstring(L, 2);
+    const char* value = luaL_checkstring(L, 3);
+    char res[512] = "", err[64] = "";
+    {
+        luart::Manifest m;
+        luart::readManifest(path, m);
+        if (const luart::ConfigField* f = m.field(key)) {
+            luart::ConfigValues v = luart::loadConfig(m);
+            v[key] = luart::normalize(*f, value);
+            if (luart::saveConfig(m, v))
+                snprintf(res, sizeof(res), "%s", v[key].c_str());
+            else
+                snprintf(err, sizeof(err), "can't write");
+        } else {
+            snprintf(err, sizeof(err), "no such setting: %s", key);
+        }
+    }
+    if (err[0]) {
+        lua_pushnil(L);
+        lua_pushstring(L, err);
+        return 2;
+    }
+    lua_pushstring(L, res);
+    return 1;
+}
+
+// ui.tr(text) — переклад словником ОС (i18n.cpp)
+int ui_tr(lua_State* L) {
+    lua_pushstring(L, ui::tr(luaL_checkstring(L, 1)));
+    return 1;
+}
+
+// ui._reload_config([script]) — перечитати глобальну config, якщо це налаштування цього скрипта
+int ui_reload_config(lua_State* L) {
+    const std::string own = context(L)->script;
+    if (own.empty())
+        return 0;
+    const std::string script = lua_isnoneornil(L, 1) ? own : std::string(argPath(L, 1));
+    if (script == own)
+        setConfig(L, script);
+    return 0;
+}
+
+// sys.factory_reset([keep_wifi]) -> bool — скидання з перезавантаженням у фоні (команда reset; root)
+int sys_factory_reset(lua_State* L) {
+    lua_pushboolean(L, sys::factoryReset(lua_toboolean(L, 1)));
+    return 1;
+}
+
 int sys_capabilities(lua_State* L) {
     {
         const std::vector<std::string> caps = sys::capabilities();
@@ -910,7 +1076,8 @@ int wifi_scan(lua_State* L) {
     return 1;
 }
 
-// wifi.connect(ssid [, password]) -> true | nil, причина. Без пароля — збережений (або відкрита мережа). Чекає до 20 с
+// wifi.connect(ssid [, password [, wait = true]]) -> true | nil, причина. Без пароля (nil) — збережений (або відкрита
+// мережа). Чекає до 20 с; wait = false — лише почати
 int wifi_connect(lua_State* L) {
     {
         const std::string ssid = luaL_checkstring(L, 1);
@@ -918,6 +1085,10 @@ int wifi_connect(lua_State* L) {
             network::connect(ssid, lua_tostring(L, 2));
         else if (!network::connectSaved(ssid))
             network::connect(ssid, "");
+    }
+    if (lua_isboolean(L, 3) && !lua_toboolean(L, 3)) { // не чекати: стан — wifi.state(), причина — wifi.last_error()
+        lua_pushboolean(L, 1);
+        return 1;
     }
     for (int t = 0; t < 200 && wifi::state() != wifi::State::Connected; t++) {
         if (aborted(L))
@@ -933,6 +1104,100 @@ int wifi_connect(lua_State* L) {
     lua_pushnil(L);
     lua_pushstring(L, wifi::toString(wifi::lastError()));
     return 2;
+}
+
+// wifi.scan_start() -> true | nil, err — сканування у фоні; wifi.scan_result() -> список (як scan) | nil (ще триває) |
+// false (помилка / не запускалось)
+int wifi_scan_start(lua_State* L) {
+    if (!wifi::startScan()) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "wifi is off");
+        return 2;
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+void pushNetworks(lua_State* L, const std::vector<wifi::Network>& v) {
+    lua_createtable(L, int(v.size()), 0);
+    for (size_t k = 0; k < v.size(); k++) {
+        const wifi::Network& w = v[k];
+        lua_createtable(L, 0, 6);
+        setField(L, "ssid", w.ssid.c_str());
+        setField(L, "rssi", w.rssi);
+        setField(L, "channel", w.channel);
+        setField(L, "security", w.security ? w.security : "");
+        lua_pushboolean(L, w.secure);
+        lua_setfield(L, -2, "secure");
+        lua_pushboolean(L, network::isSaved(w.ssid));
+        lua_setfield(L, -2, "saved");
+        lua_rawseti(L, -2, lua_Integer(k + 1));
+    }
+}
+
+int wifi_scan_result(lua_State* L) {
+    auto* v = new (lua_newuserdatauv(L, sizeof(std::vector<wifi::Network>), 0)) std::vector<wifi::Network>();
+    const int n = wifi::scanResult(*v);
+    if (n == -1)
+        lua_pushnil(L);
+    else if (n < 0)
+        lua_pushboolean(L, 0);
+    else
+        pushNetworks(L, *v);
+    v->~vector();
+    lua_remove(L, -2);
+    return 1;
+}
+
+// wifi.saved(ssid) -> bool — пароль збережено
+int wifi_saved(lua_State* L) {
+    bool ok;
+    {
+        const std::string s = luaL_checkstring(L, 1);
+        ok = network::isSaved(s);
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+// wifi.last_error() -> причина останнього невдалого підключення ("Wrong password", ...)
+int wifi_last_error(lua_State* L) {
+    lua_pushstring(L, wifi::toString(wifi::lastError()));
+    return 1;
+}
+
+int wifi_default_hostname(lua_State* L) {
+    {
+        const std::string h = wifi::defaultHostname();
+        lua_pushstring(L, h.c_str());
+    }
+    return 1;
+}
+
+// wifi.hold() -> h — поки h живе (h:release() / збирач сміття / кінець скрипта), автопідключення не заважає скануванню
+const char* const HOLD_META = "nilka.wifihold";
+int hold_release(lua_State* L) {
+    bool* held = static_cast<bool*>(luaL_checkudata(L, 1, HOLD_META));
+    if (*held) {
+        *held = false;
+        network::holdAutoConnect(false);
+    }
+    return 0;
+}
+int wifi_hold(lua_State* L) {
+    bool* held = static_cast<bool*>(lua_newuserdatauv(L, sizeof(bool), 0));
+    *held = true;
+    network::holdAutoConnect(true);
+    if (luaL_newmetatable(L, HOLD_META)) {
+        lua_pushcfunction(L, hold_release);
+        lua_setfield(L, -2, "__gc");
+        lua_newtable(L);
+        lua_pushcfunction(L, hold_release);
+        lua_setfield(L, -2, "release");
+        lua_setfield(L, -2, "__index");
+    }
+    lua_setmetatable(L, -2);
+    return 1;
 }
 
 int wifi_disconnect(lua_State* L) {
@@ -1101,28 +1366,6 @@ int ui_ask(lua_State* L) {
         lua_pushnil(L);
     else
         lua_pushboolean(L, answer == 1);
-    return 1;
-}
-
-// ui.config() — екран налаштувань цього скрипта (@config у маніфесті). Після закриття глобальна config
-// перечитана; -> true, якщо щось змінили
-int ui_config(lua_State* L) {
-    const std::string script = context(L)->script;
-    if (script.empty())
-        return luaL_error(L, "ui.config: script has no file");
-    bool ok, changed;
-    {
-        luart::Manifest m;
-        luart::readManifest(script, m);
-        const luart::ConfigValues before = luart::loadConfig(m);
-        auto w = std::make_shared<Wait>();
-        ok = runDialog(L, w, new LuaConfigApp(script), false);
-        changed = luart::loadConfig(m) != before;
-    }
-    if (!ok)
-        return luaL_error(L, "interrupted");
-    setConfig(L, script);
-    lua_pushboolean(L, changed);
     return 1;
 }
 
@@ -1317,6 +1560,7 @@ struct LMenu {
     };
     std::string title;
     std::vector<Item> items;
+    bool settings = false; // корінь налаштувань (AppManager::openSettings знаходить його в стеку)
     ui::MenuApp* app = nullptr; // під ui::Lock; nullptr — закрито
     nilka::os::RecursiveMutex mtx; // events
     std::vector<std::pair<int, int>> events; // (вид, індекс з 1)
@@ -1489,6 +1733,18 @@ int menu_open(lua_State* L) {
         }
     });
     ui::AppManager::open(app);
+    if (m->settings)
+        ui::AppManager::markSettings(app);
+    return 0;
+}
+
+// h:mark_settings() — це меню — корінь налаштувань (жест «налаштування» повертає до нього, а не відкриває ще раз)
+int menu_mark_settings(lua_State* L) {
+    auto& m = lmenu(L);
+    ui::Lock lock;
+    m->settings = true;
+    if (m->app)
+        ui::AppManager::markSettings(m->app);
     return 0;
 }
 
@@ -1570,6 +1826,7 @@ void openMenuMeta(lua_State* L) {
         {"clear", menu_clear},
         {"select", menu_select},
         {"selected", menu_selected},
+        {"mark_settings", menu_mark_settings},
         {"open", menu_open},
         {"close", menu_close},
         {"is_open", menu_is_open},
@@ -1585,7 +1842,7 @@ void openMenuMeta(lua_State* L) {
     lua_pop(L, 1);
 }
 
-// ui.pick_number(title, value [, {min=, max=, step=, unit=, help=}]) -> число | nil (Back)
+// ui.pick_number(title, value [, {min=, max=, step=, unit=, help=, preview=}]) -> число | nil (Back)
 int ui_pick_number(lua_State* L) {
     const char* title = luaL_checkstring(L, 1);
     ui::NumberSpec s;
@@ -1610,7 +1867,12 @@ int ui_pick_number(lua_State* L) {
         lua_getfield(L, 3, "help");
         if (const char* h = lua_tostring(L, -1))
             s.help = h;
-        lua_pop(L, 5);
+        // preview = "brightness" — яскравість змінюється наживо, поки крутять (без збереження)
+        lua_getfield(L, 3, "preview");
+        if (const char* p = lua_tostring(L, -1))
+            if (strcmp(p, "brightness") == 0)
+                s.onChange = [](double v) { ui::setBrightness(int(v), false); };
+        lua_pop(L, 6);
     }
     bool ok, picked;
     double v = 0;
@@ -1712,6 +1974,12 @@ int ui_require_admin(lua_State* L) {
 // m:set_value(i, v), m:remove(i), m:clear(), m:select(i), m:show() — блокує до закриття; m:close();
 // m.on_show(m) — відкрили / повернулись; m.on_menu(m, i) — довгий тап. fn(m, i) повертає true — закрити меню.
 const char UIMENU[] = R"lua(
+-- ui.config([script]) -> changed — екран налаштувань @config (rom/lua/appconfig.lua); свої — config перечитано
+function ui.config(script)
+  local changed = require("appconfig").edit(script)
+  ui._reload_config(script)
+  return changed
+end
 local Menu = {}
 Menu.__index = Menu
 local function label(it)
@@ -1754,15 +2022,18 @@ function Menu:selected() return self.h:selected() end
 function Menu:close() self.h:close() end
 function Menu:is_open() return self.h:is_open() end
 function Menu:show()
+  if self.settings then self.h:mark_settings() end
   self.h:open()
   local ok, err = pcall(function()
-    local next_tick = self.on_tick and sys.millis() + (self.interval or 1000)
+    local next_tick -- on_tick можна поставити / прибрати будь-коли
     while true do
+      if not self.on_tick then next_tick = nil
+      elseif not next_tick then next_tick = sys.millis() + (self.interval or 1000) end
       local ev, i = self.h:wait(next_tick and math.max(0, next_tick - sys.millis()))
       if ev == "closed" then return end
       if ev == "tick" then
-        next_tick = sys.millis() + (self.interval or 1000)
-        self.on_tick(self)
+        next_tick = nil
+        if self.on_tick then self.on_tick(self) end
       elseif ev == "show" then
         if self.on_show then self.on_show(self) end
       elseif ev == "activate" then
@@ -1875,7 +2146,6 @@ int ui_noScreen(lua_State* L) {
 #define ui_menu ui_noScreen
 #define ui_input ui_noScreen
 #define ui_pick_color ui_noScreen
-#define ui_config ui_noScreen
 
 int sb_noop(lua_State* L) {
     lua_newtable(L); // w:set / w:remove — нічого не роблять
@@ -2035,6 +2305,10 @@ void openModules(lua_State* L) {
         {"timezones", sys_timezones},
         {"has", sys_has},
         {"capabilities", sys_capabilities},
+        {"manifest", sys_manifest},
+        {"app_config", sys_app_config},
+        {"set_app_config", sys_set_app_config},
+        {"factory_reset", sys_factory_reset},
         {nullptr, nullptr},
     };
     static const luaL_Reg fsl[] = {
@@ -2054,6 +2328,9 @@ void openModules(lua_State* L) {
         {"temp_file", fs_temp_file},
         {"temp_dir", fs_temp_dir},
         {"random_name", fs_random_name},
+        {"info", fs_info},
+        {"home", fs_home},
+        {"set_home", fs_set_home},
         {nullptr, nullptr},
     };
     static const luaL_Reg wifil[] = {
@@ -2073,6 +2350,12 @@ void openModules(lua_State* L) {
         {"set_txpower", wifi_set_txpower},
         {"mac", wifi_mac},
         {"info", wifi_info},
+        {"scan_start", wifi_scan_start},
+        {"scan_result", wifi_scan_result},
+        {"saved", wifi_saved},
+        {"last_error", wifi_last_error},
+        {"default_hostname", wifi_default_hostname},
+        {"hold", wifi_hold},
         {nullptr, nullptr},
     };
     static const luaL_Reg uil[] = {
@@ -2084,7 +2367,8 @@ void openModules(lua_State* L) {
         {"menu", ui_menu},
         {"input", ui_input},
         {"pick_color", ui_pick_color},
-        {"config", ui_config},
+        {"tr", ui_tr},
+        {"_reload_config", ui_reload_config},
 #if NILKA_HAS_DISPLAY
         {"_menu", menu_new},
         {"pick_number", ui_pick_number},
