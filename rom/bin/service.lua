@@ -20,6 +20,15 @@ local function die(msg, code)
     os.exit(code or 1)
 end
 
+-- Виклик service.* без трасування: відмова (не root) — просто повідомлення
+local function try(f, ...)
+    local r = table.pack(pcall(f, ...))
+    if not r[1] then
+        return nil, (tostring(r[2]):gsub("^[^\n]-:%d+: ", ""))
+    end
+    return table.unpack(r, 2, r.n)
+end
+
 local function usage()
     io.stderr:write(USAGE)
     os.exit(2)
@@ -84,21 +93,22 @@ if a1 == "help" or a1 == "-h" or a1 == "--help" then
     os.exit(0)
 end
 if a1 == "reload" then
-    service.reload()
+    local ok, err = try(service.reload)
+    if err then die(err) end
     os.exit(0)
 end
 if a1 == "add" then
     local user, k = nil, 2
     if arg[2] == "-u" then user, k = arg[3], 4 end
     if not arg[k] then usage() end
-    local name, err = service.add(arg[k], arg[k + 1], {user = user})
+    local name, err = try(service.add, arg[k], arg[k + 1], {user = user})
     if not name then die(err) end
     print(string.format("%s: added (/etc/services.d/%s), started", name, name))
     os.exit(0)
 end
 if a1 == "remove" or a1 == "rm" then
     if not arg[2] then usage() end
-    local ok, err = service.remove(arg[2])
+    local ok, err = try(service.remove, arg[2])
     if not ok then die(err) end
     print(arg[2] .. ": removed")
     os.exit(0)
@@ -116,25 +126,25 @@ elseif act == "log" then
     printLog(name, tonumber(arg[3]) or 20)
     os.exit(0)
 elseif act == "start" then
-    ok, err = service.start(name)
+    ok, err = try(service.start, name)
 elseif act == "stop" then
-    ok, err = service.stop(name)
+    ok, err = try(service.stop, name)
     if ok and not info.builtin and not service.wait_stopped(name, 6000) then
         print(name .. ": still stopping")
     end
 elseif act == "restart" then
-    ok, err = service.restart(name)
+    ok, err = try(service.restart, name)
 elseif act == "enable" or act == "disable" then
     local now = arg[3] == "--now"
     if arg[3] and not now then usage() end
     if act == "enable" then
-        ok, err = service.enable(name, now)
+        ok, err = try(service.enable, name, now)
     else
-        ok, err = service.disable(name, now)
+        ok, err = try(service.disable, name, now)
     end
 elseif act == "restart-policy" then
     if not arg[3] then usage() end
-    ok, err = service.set_restart(name, arg[3])
+    ok, err = try(service.set_restart, name, arg[3])
 else
     usage()
 end

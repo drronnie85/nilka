@@ -504,7 +504,11 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Системні дії з екрана — `ui::requireAdmin(fn)` / `ui::adminOnly(cb)` (`system/dialogs/auth.*`, як polkit): сеанс із sudo — одразу,
   без sudo — TextInput «Пароль root» (users::check("root")), пам'ять 5 хв, `forgetAdmin` при вході/виході. Загорнуто:
   Settings Мережа/Пристрої/Застосунки/Сховище, Дата й час, Ім'я, Скидання, користувачі (крім «Вийти» і свого пароля), у Files —
-  Format, USB drive, .zip. Files змінює файли під `AsFilesUser` (без sudo — uid сеансу, з sudo — root).
+  Format, USB drive, .zip. Ядро перевіряє саме (`os::requireRoot(what)` — не root: лог "what: permission denied", false):
+  prefs put/remove/clear (`prefs::writable` — не root лише "u<uid>.*"), network set*/connect/disconnect/forget, timesync::setTimezone,
+  ext setSource/setEnabled/startPairing/forget, sys::reboot, svc start/stop/restart/setEnabled/setBoot/setRestart/add/remove/reload,
+  pkg install/remove. Екран — root-демон (як polkitd): пускає через requireAdmin; Lua rootOnly/needRoot — ранні гарні помилки.
+  Files змінює файли під `AsFilesUser` (без sudo — uid сеансу, з sudo — root).
   Особисті налаштування — `users::prefInt/prefString/putPref*(base, key)`: простір "u<uid>.<base>" (≤15 символів), немає — спільний
   "<base>"; так wallpaper, statusbar, sound (feedback), "ui"/"lang". login::switchTo -> applyPersonal (loadLanguage,
   statusbar::reloadConfig, feedback::reload) + rebuild + wallpaper::apply. Автовхід «Off» = "". Вимкнений — "!" перед хешем
@@ -638,8 +642,16 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 `sys.ntp_sync`), iwlist, ip (`wifi::ipInfo`, Lua `wifi.info`).
 На потом (запит користувача, 12.2026):
 - Settings на прямокутному (Лілка) після перегрупування (12.2026) — не перевірено; вхід/«Увійти як…» на залізі — не перевірено.
-- Права з екрана: зараз GUI — root, обмеження лише requireAdmin на розділах. Ще: перевірки root у функціях ядра (pkg, wifi,
-  svc, prefs), щоб екран, telnet і Lua спирались на одне правило.
+- UI-застосунки на Lua (план 12.2026): системні екрани — Lua у /rom/apps (менше C++, правки без прошивки, ті самі
+  service/wifi/pkg API, що й командний рядок). Крок 0 — API: ui.menu як об'єкт (add(icon, text, value, fn), set, remove,
+  separator, setBack, on_show — оновити значення), ui.pick_number, ui.view_text, довгий тап (menu-дія пункту),
+  `ui.require_admin(fn)` (як pkexec: пароль root / sudo-сеанс -> fn від root; Lua-застосунок працює від сеансу), запуск
+  Lua-застосунку з C++ (AppManager -> luarunner без консолі). Далі за складністю: (1) About; (2) Status bar, Sound,
+  сервери Telnet/FTP/Web, Wallpaper; (3) BT-колонка, Розширення; (4) Services; (5) WiFi (скан, пароль — ui.input);
+  (6) Packages — лише фронт до pkg.lua (-509 рядків C++); (7) корінь Settings і решта підменю (дата й час, мова,
+  користувачі) — останнім. Лишити C++: launcher/login/desktop (старт і відновлення), filemanager (пікери), luarunner,
+  luaconfig, textviewer, переглядачі й програвачі (швидкодія), usbdrive. Демо dial/list/screeninfo — у пакети або прибрати.
+  Ризики: Lua-стан на кожен відкритий екран (PSRAM, час старту ~?) — заміряти на About; переклади — lang/ поруч.
 - Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SSH — sshd з ключами (~/.ssh/authorized_keys), scp/sftp
   (mbedTLS є; разом з аудитом безпеки — telnet шле паролі відкрито); (5) tar, gzip/gunzip, zip/unzip (inflate і zip вже є) —
   бекап /home одним файлом; (6) picocom /dev/ttyS2 115200 — термінал у UART; (7) netstat/ss (хто слухає/підключений),

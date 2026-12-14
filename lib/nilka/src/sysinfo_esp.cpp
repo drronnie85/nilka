@@ -157,6 +157,8 @@ const char* resetReason() {
 }
 
 void reboot() {
+    if (!os::requireRoot("reboot"))
+        return;
     esp_restart();
 }
 

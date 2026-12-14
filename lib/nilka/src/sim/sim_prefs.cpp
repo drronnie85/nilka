@@ -6,9 +6,20 @@
 #include <stdlib.h>
 
 #include "../prefs.h"
+#include "../os.h"
 
 namespace nilka {
 namespace prefs {
+
+bool writable(const char* ns) {
+    const int u = os::uid();
+    if (u == 0)
+        return true;
+    const std::string own = "u" + std::to_string(u) + ".";
+    if (ns && std::string(ns).compare(0, own.size(), own) == 0)
+        return true;
+    return os::requireRoot((std::string("prefs ") + (ns ? ns : "")).c_str());
+}
 
 namespace {
 
@@ -82,6 +93,8 @@ std::string getString(const char* ns, const char* key, const char* def) {
 }
 
 bool putString(const char* ns, const char* key, const std::string& value) {
+    if (!writable(ns))
+        return false;
     std::lock_guard<std::mutex> l(mtx);
     load();
     data[k(ns, key)] = value;
@@ -103,6 +116,8 @@ std::vector<Item> list(const char* ns) {
 }
 
 bool clear(const char* ns) {
+    if (!writable(ns))
+        return false;
     std::lock_guard<std::mutex> l(mtx);
     load();
     const std::string pre = std::string(ns) + '\t';
@@ -119,6 +134,8 @@ bool has(const char* ns, const char* key) {
 }
 
 bool remove(const char* ns, const char* key) {
+    if (!writable(ns))
+        return false;
     std::lock_guard<std::mutex> l(mtx);
     load();
     const bool erased = data.erase(k(ns, key)) != 0;

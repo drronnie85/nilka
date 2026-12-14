@@ -30,6 +30,10 @@ void freeFrame(void* p);
 // uid того, хто його запустив (startTask), runInternal виконує fn з uid того, хто кличе.
 int uid();
 void setUid(int uid);
+// Єдине правило для системних змін (prefs, WiFi, час, сервіси, пакети, розширення...): лише root. Ядро перевіряє
+// саме, хоч би хто кликав (екран, telnet, Lua, FTP); інтерфейс працює як root і пускає далі через ui::requireAdmin.
+// Не root — пише в журнал "<what>: permission denied" і повертає false.
+bool requireRoot(const char* what);
 
 using TaskFn = void (*)(void*);
 // core: -1 — будь-яке ядро. fn може повернутись — таск завершиться сам.

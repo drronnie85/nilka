@@ -10,6 +10,16 @@
 namespace nilka {
 namespace prefs {
 
+bool writable(const char* ns) {
+    const int u = os::uid();
+    if (u == 0)
+        return true;
+    const std::string own = "u" + std::to_string(u) + ".";
+    if (ns && std::string(ns).compare(0, own.size(), own) == 0)
+        return true;
+    return os::requireRoot((std::string("prefs ") + (ns ? ns : "")).c_str());
+}
+
 namespace {
 
 os::RecursiveMutex& mtx() {
@@ -51,6 +61,8 @@ std::string getString(const char* ns, const char* key, const char* def) {
 }
 
 bool putString(const char* ns, const char* key, const std::string& value) {
+    if (!writable(ns))
+        return false;
     return internal([&] {
         Session s(ns, false);
         return s.ok && s.p.putString(key, value.c_str()) == value.size();
@@ -65,6 +77,8 @@ bool has(const char* ns, const char* key) {
 }
 
 bool remove(const char* ns, const char* key) {
+    if (!writable(ns))
+        return false;
     return internal([&] {
         Session s(ns, false);
         return s.ok && s.p.remove(key);
@@ -108,6 +122,8 @@ std::vector<Item> list(const char* ns) {
 }
 
 bool clear(const char* ns) {
+    if (!writable(ns))
+        return false;
     return internal([&] {
         Session s(ns, false);
         return s.ok && s.p.clear();

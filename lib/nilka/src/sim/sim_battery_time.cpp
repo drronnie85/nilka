@@ -2,6 +2,7 @@
 #include "../battery.h"
 #include "../config.h"
 #include "../prefs.h"
+#include "../os.h"
 #include "../timesync.h"
 
 #if defined(NILKA_SIM)
@@ -39,6 +40,8 @@ std::string timezone() {
     return prefs::getString("clock", "tz", "EET-2EEST,M3.5.0/3,M10.5.0/4");
 }
 void setTimezone(const std::string& posixTz) {
+    if (!nilka::os::requireRoot("timezone"))
+        return;
     prefs::putString("clock", "tz", posixTz);
 }
 bool syncNow(const std::string&, uint32_t, double* offsetSec) {

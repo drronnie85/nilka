@@ -912,6 +912,8 @@ bool readPackage(const std::string& zipPath, Info& out, std::string* err) {
 }
 
 bool install(const std::string& zipPath, shell::Output* out, const Options& o, std::string* err) {
+    if (!nilka::os::requireRoot("pkg"))
+        return fail(err, "permission denied");
     Guard g;
     zip::Reader z;
     Meta m;
@@ -1050,6 +1052,8 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
 }
 
 bool remove(const std::string& name, bool purge, shell::Output* out, std::string* err) {
+    if (!nilka::os::requireRoot("pkg"))
+        return fail(err, "permission denied");
     Guard g;
     Info i;
     if (!readInfo(name, i))

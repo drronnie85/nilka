@@ -4,6 +4,7 @@
 #include <thread>
 
 #include "../config.h"
+#include "../os.h"
 #include "../sysinfo.h"
 
 namespace nilka {
@@ -52,6 +53,8 @@ const char* resetReason() {
 }
 
 void reboot() {
+    if (!nilka::os::requireRoot("reboot"))
+        return;
     _Exit(0);
 }
 

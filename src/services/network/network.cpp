@@ -130,6 +130,8 @@ void begin() {
 }
 
 void setEnabled(bool on) {
+    if (!nilka::os::requireRoot("wifi enable"))
+        return;
     Guard g;
     prefs::putInt(NS, "enabled", on ? 1 : 0);
     wifi::setEnabled(on);
@@ -140,12 +142,16 @@ void setEnabled(bool on) {
 }
 
 void setHostname(const std::string& name) {
+    if (!nilka::os::requireRoot("hostname"))
+        return;
     prefs::putString(NS, "host", name);
     wifi::setHostname(name);
     announce();
 }
 
 void setTxPower(int q) {
+    if (!nilka::os::requireRoot("wifi txpower"))
+        return;
     prefs::putInt(NS, "txpower", q);
     wifi::setTxPower(q);
 }
@@ -171,6 +177,8 @@ bool enabled() {
 }
 
 void connect(const std::string& ssid, const std::string& password) {
+    if (!nilka::os::requireRoot("wifi connect"))
+        return;
     Guard g;
     pending = true;
     pendingSsid = ssid;
@@ -189,6 +197,8 @@ bool connectSaved(const std::string& ssid) {
 }
 
 void disconnect() {
+    if (!nilka::os::requireRoot("wifi disconnect"))
+        return;
     Guard g;
     pending = false;
     userDisconnected = true;
@@ -200,6 +210,8 @@ bool isSaved(const std::string& ssid) {
 }
 
 void forget(const std::string& ssid) {
+    if (!nilka::os::requireRoot("wifi forget"))
+        return;
     Guard g;
     prefs::remove(NS, passKey(ssid).c_str());
     if (prefs::getString(NS, "last", "") == ssid)

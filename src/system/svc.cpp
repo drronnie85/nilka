@@ -453,6 +453,8 @@ void begin() {
 }
 
 void reload() {
+    if (!nilka::os::requireRoot("service"))
+        return;
     loadAll();
 }
 
@@ -480,6 +482,8 @@ bool get(const std::string& name, Info& out) {
 }
 
 bool start(const std::string& name, std::string* err) {
+    if (!nilka::os::requireRoot("service"))
+        return fail(err, "permission denied");
     if (const Builtin* b = builtin(name)) {
         if (!b->setEnabled)
             return true;
@@ -494,6 +498,8 @@ bool start(const std::string& name, std::string* err) {
 }
 
 bool stop(const std::string& name, std::string* err) {
+    if (!nilka::os::requireRoot("service"))
+        return fail(err, "permission denied");
     if (const Builtin* b = builtin(name)) {
         if (!b->setEnabled)
             return fail(err, name + " can't be stopped");
@@ -527,6 +533,8 @@ bool waitStopped(const std::string& name, uint32_t timeoutMs) {
 }
 
 bool restart(const std::string& name, std::string* err) {
+    if (!nilka::os::requireRoot("service"))
+        return fail(err, "permission denied");
     if (const Builtin* b = builtin(name)) {
         if (!b->setEnabled)
             return fail(err, name + " can't be restarted");
@@ -542,6 +550,8 @@ bool restart(const std::string& name, std::string* err) {
 }
 
 bool setEnabled(const std::string& name, bool on, std::string* err) {
+    if (!nilka::os::requireRoot("service"))
+        return fail(err, "permission denied");
     if (builtin(name))
         return on ? start(name, err) : stop(name, err);
     Guard g;
@@ -558,6 +568,8 @@ bool setEnabled(const std::string& name, bool on, std::string* err) {
 }
 
 bool setBoot(const std::string& name, bool on, std::string* err) {
+    if (!nilka::os::requireRoot("service"))
+        return fail(err, "permission denied");
     Guard g;
     auto it = units().find(name);
     if (it == units().end())
@@ -569,6 +581,8 @@ bool setBoot(const std::string& name, bool on, std::string* err) {
 }
 
 bool setRestart(const std::string& name, const std::string& policy, std::string* err) {
+    if (!nilka::os::requireRoot("service"))
+        return fail(err, "permission denied");
     if (policy != "no" && policy != "on-failure" && policy != "always")
         return fail(err, "restart: no | on-failure | always");
     Guard g;
@@ -586,6 +600,8 @@ std::string add(const std::string& script, const std::string& name, std::string*
 }
 
 std::string add(const std::string& script, const std::string& name, std::string* err, const AddOptions& o) {
+    if (!nilka::os::requireRoot("service"))
+        return fail(err, "permission denied"), "";
     fs::Entry e;
     if (!fs::stat(script, e) || e.dir)
         return fail(err, script + ": not found"), "";
@@ -622,6 +638,8 @@ std::string add(const std::string& script, const std::string& name, std::string*
 }
 
 bool remove(const std::string& name, std::string* err) {
+    if (!nilka::os::requireRoot("service"))
+        return fail(err, "permission denied");
     if (builtin(name))
         return fail(err, name + " is built in");
     Guard g;

@@ -258,6 +258,13 @@ void setUid(int u) {
     tlsUid = u;
 }
 
+bool requireRoot(const char* what) {
+    if (uid() == 0)
+        return true;
+    log("%s: permission denied (uid %d)\n", what, uid());
+    return false;
+}
+
 uint32_t stackFree() {
     return uint32_t(uxTaskGetStackHighWaterMark(nullptr));
 }

@@ -664,6 +664,8 @@ Source source() {
 }
 
 void setSource(Source s) {
+    if (!os::requireRoot("ext source"))
+        return;
     Guard g;
     if (s == Source::Local && !hasLocal())
         return;
@@ -681,6 +683,8 @@ void setSource(Source s) {
 }
 
 void setEnabled(bool on) {
+    if (!os::requireRoot("ext enable"))
+        return;
     Guard g;
     en = on;
     prefs::putString(NS, "enabled", on ? "1" : "0");
@@ -733,6 +737,8 @@ std::string pairedMac() {
 }
 
 void startPairing() {
+    if (!os::requireRoot("ext pair"))
+        return;
     Guard g;
     ensureStarted();
     if (!b::genKey(pairKey)) {
@@ -762,6 +768,8 @@ void stopPairing() {
 }
 
 void forget() {
+    if (!os::requireRoot("ext forget"))
+        return;
     Guard g;
     if (isPaired && radioOn)
         b::radioRemovePeer(modMac);

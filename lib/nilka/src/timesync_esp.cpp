@@ -54,6 +54,8 @@ std::string timezone() {
 }
 
 void setTimezone(const std::string& posixTz) {
+    if (!os::requireRoot("timezone"))
+        return;
     prefs::putString(NS, "tz", posixTz);
     apply(posixTz);
 }

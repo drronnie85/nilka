@@ -144,6 +144,13 @@ void setUid(int u) {
     tlsUid = u;
 }
 
+bool requireRoot(const char* what) {
+    if (uid() == 0)
+        return true;
+    log("%s: permission denied (uid %d)\n", what, uid());
+    return false;
+}
+
 void startTask(const char*, TaskFn fn, void* arg, uint32_t, int, int, bool) {
     std::thread([fn, arg, u = tlsUid] {
         tlsUid = u; // успадковано від того, хто запустив
