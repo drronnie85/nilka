@@ -1,5 +1,5 @@
 // Особисті налаштування екрана для системних Lua-застосунків (rom/apps): статусбар, звук відгуку, шпалери.
-// Значення — у просторі prefs сеансу ("u<uid>.<base>"): писати може root або сам користувач сеансу.
+// Значення — у ~/.config/nilka/<base>.conf користувача сеансу: писати може root або сам користувач сеансу.
 //   statusbar.widgets() -> {{key, name, modes = {...}, mode}, ...}  (лише віджети цієї плати; "psram" — після "mem")
 //   statusbar.set_mode(key, mode)                                  ("off" | "on" | "value" | "icon")
 //   feedback.volume() / set_volume(0..100), feedback.vibro() / set_vibro(bool)

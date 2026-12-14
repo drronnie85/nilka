@@ -84,7 +84,8 @@ bool sessionAdmin(); // може керувати системою з інтер
 std::string autoLogin();
 void setAutoLogin(const std::string& name);
 
-// Особисті налаштування користувача сеансу (шпалери, статусбар, мова, звук): prefs "u<uid>.<base>"; немає свого
+// Особисті налаштування користувача сеансу (шпалери, статусбар, мова, звук): файл ~/.config/nilka/<base>.conf
+// (key=value; пише сам користувач або root); немає свого значення / до входу — спільне з prefs "<base>"
 // значення — спільне з "<base>" (типове для всіх; до входу — лише воно)
 int prefInt(const char* base, const char* key, int def);
 std::string prefString(const char* base, const char* key, const char* def = "");

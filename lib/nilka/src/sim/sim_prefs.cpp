@@ -12,11 +12,7 @@ namespace nilka {
 namespace prefs {
 
 bool writable(const char* ns) {
-    const int u = os::uid();
-    if (u == 0)
-        return true;
-    const std::string own = "u" + std::to_string(u) + ".";
-    if (ns && std::string(ns).compare(0, own.size(), own) == 0)
+    if (os::uid() == 0)
         return true;
     return os::requireRoot((std::string("prefs ") + (ns ? ns : "")).c_str());
 }

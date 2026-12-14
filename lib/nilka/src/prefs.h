@@ -8,7 +8,7 @@
 namespace nilka {
 namespace prefs {
 
-// Запис (put/remove/clear): root — будь-який простір; інші — лише свої особисті "u<uid>.*" (users::putPref*).
+// Запис (put/remove/clear) — лише root (особисті налаштування — файли ~/.config/nilka, users::putPref*).
 bool writable(const char* ns);
 
 std::string getString(const char* ns, const char* key, const char* def = "");

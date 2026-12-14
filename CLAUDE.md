@@ -505,12 +505,12 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   без sudo — TextInput «Пароль root» (users::check("root")), пам'ять 5 хв, `forgetAdmin` при вході/виході. Загорнуто:
   Settings Мережа/Пристрої/Застосунки/Сховище, Дата й час, Ім'я, Скидання, користувачі (крім «Вийти» і свого пароля), у Files —
   Format, USB drive, .zip. Ядро перевіряє саме (`os::requireRoot(what)` — не root: лог "what: permission denied", false):
-  prefs put/remove/clear (`prefs::writable` — не root лише "u<uid>.*"), network set*/connect/disconnect/forget, timesync::setTimezone,
+  prefs put/remove/clear (`prefs::writable` — лише root), network set*/connect/disconnect/forget, timesync::setTimezone,
   ext setSource/setEnabled/startPairing/forget, sys::reboot, svc start/stop/restart/setEnabled/setBoot/setRestart/add/remove/reload,
   pkg install/remove. Екран — root-демон (як polkitd): пускає через requireAdmin; Lua rootOnly/needRoot — ранні гарні помилки.
   Files змінює файли під `AsFilesUser` (без sudo — uid сеансу, з sudo — root).
-  Особисті налаштування — `users::prefInt/prefString/putPref*(base, key)`: простір "u<uid>.<base>" (≤15 символів), немає — спільний
-  "<base>"; так wallpaper, statusbar, sound (feedback), "ui"/"lang". login::switchTo -> applyPersonal (loadLanguage,
+  Особисті налаштування — `users::prefInt/prefString/putPref*(base, key)`: файл `~/.config/nilka/<base>.conf` користувача
+  сеансу (key=value, кеш 2 с, запис через fs — права як у файлів), немає / до входу — спільний prefs "<base>"; так wallpaper, statusbar, sound (feedback), "ui"/"lang". login::switchTo -> applyPersonal (loadLanguage,
   statusbar::reloadConfig, feedback::reload) + rebuild + wallpaper::apply. Автовхід «Off» = "". Вимкнений — "!" перед хешем
   (`users::enabled/setEnabled`: не останнього ввімкненого, не сеанс; вимкнули автовхідного — автовхід ""), Lua users.enable/disable,
   `usermod -L/-U`. Третій типовий — mira (1001, без sudo, вимкнена, пароль nilka; лише без /etc/passwd).
@@ -662,6 +662,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   бекап /home одним файлом; (6) picocom /dev/ttyS2 115200 — термінал у UART; (7) netstat/ss (хто слухає/підключений),
   traceroute, httpd DIR (віддати папку); (8) man CMD з docs/*.md, Tab для опцій і підкоманд (service <Tab>, pkg <Tab>);
   (9) screen/tmux-подібне: від'єднатися від команди й підключитися з іншого сеансу; (10) cal, bc, sync, df -h, du -h, ls --color.
+- Часовий пояс і ім'я пристрою (запит 12.2026) — у /etc/timezone, /etc/hostname, як у Linux? Зараз NVS ("clock"/"tz",
+  "wifi"/"host"). Проблема: /etc — на SD або /flash, тож без картки ім'я й пояс мінялись би; вирішити, звідки брати
+  (напр. /flash/etc завжди для системних файлів) — тоді й інші системні налаштування.
 - Аудит безпеки (запит 12.2026): після користувачів — пройтись по всіх шляхах обходу прав (Lua native()/fopen повз fs,
   C++-команди без needRoot, сервіси/cron/web/ftp, os.execute/io.popen, require/package.path з папок, куди пише nilka,
   /etc/profile і PATH, bind-монтування, /sys, prefs), перебір паролів (паузи, ліміти), telnet/FTP без шифрування.

@@ -11,11 +11,7 @@ namespace nilka {
 namespace prefs {
 
 bool writable(const char* ns) {
-    const int u = os::uid();
-    if (u == 0)
-        return true;
-    const std::string own = "u" + std::to_string(u) + ".";
-    if (ns && std::string(ns).compare(0, own.size(), own) == 0)
+    if (os::uid() == 0)
         return true;
     return os::requireRoot((std::string("prefs ") + (ns ? ns : "")).c_str());
 }
@@ -33,7 +29,7 @@ struct Session {
     Session(const char* ns, bool readOnly) {
         mtx().lock();
         if (readOnly) {
-            // Простору ще немає (особисті "u<uid>.*") — тихо: Preferences::begin друкує "nvs_open failed" у Serial
+            // Простору ще немає — тихо: Preferences::begin друкує "nvs_open failed" у Serial
             nvs_handle_t h;
             if (nvs_open(ns, NVS_READONLY, &h) != ESP_OK) {
                 ok = false;

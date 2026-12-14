@@ -23,6 +23,7 @@ local keep_wifi, yes, reboot, dry = opts.keep_wifi, opts.yes, opts.reboot, opts.
 
 -- Простори ESP-IDF (nvs.net80211, phy, misc) — не наші, не чіпаємо
 local function ours(ns)
+    if ns:match("^u%d+%.") then return true end -- колишні особисті простори (тепер — ~/.config/nilka)
     return not ns:find(".", 1, true) and ns ~= "phy" and ns ~= "misc"
         and not (keep_wifi and ns == "wifi")
 end
@@ -37,6 +38,10 @@ end
 -- Кеш індексів репозиторіїв і список джерел — теж налаштування; користувачі — до типових (root і nilka, пароль nilka)
 local files = {"/etc/services.d", "/etc/fstab", "/flash/etc/fstab", "/etc/pkg", "/var/lib/pkg/lists",
                "/etc/passwd", "/etc/group", "/etc/shadow"}
+-- Особисті налаштування (шпалери, статусбар, звук, мова) — у домашніх папках; до видалення /etc/passwd
+for _i, u in ipairs(users.list()) do
+    if u.home and u.home ~= "" then files[#files + 1] = u.home .. "/.config/nilka" end
+end
 
 local names = {}
 for _i, p in ipairs(packages) do names[#names + 1] = p.name end

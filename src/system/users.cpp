@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include <algorithm>
+#include <map>
 #include <mutex>
 
 #include <nilka.h>
@@ -680,32 +681,112 @@ void setAutoLogin(const std::string& name) {
 }
 
 namespace {
-std::string prefsNs(const char* base) { // NVS: простір ≤ 15 символів ("u1001.wallpaper")
+// Особисті налаштування — текстові файли в домашній папці користувача сеансу: ~/.config/nilka/<base>.conf
+// (рядки key=value). Кеш на 2 с (файл можуть правити й з оболонки); запис — через fs (права: свій home або root).
+struct Conf {
+    uint32_t at = 0;
+    std::map<std::string, std::string> kv;
+};
+std::mutex confMutex;
+std::map<std::string, Conf> confs;
+constexpr uint32_t CONF_TTL_MS = 2000;
+
+std::string confPath(const char* base) { // "" — до входу (тоді спільне значення з NVS)
     const std::string s = session();
-    if (s.empty())
-        return base;
-    return "u" + std::to_string(sessionUid()) + "." + base;
+    User u;
+    if (s.empty() || !find(s, u) || u.home.empty())
+        return "";
+    return u.home + "/.config/nilka/" + base + ".conf";
+}
+
+// Під confMutex
+Conf& confAt(const std::string& path) {
+    Conf& c = confs[path];
+    const uint32_t now = os::millis();
+    if (c.at && now - c.at < CONF_TTL_MS)
+        return c;
+    c.kv.clear();
+    c.at = now ? now : 1;
+    if (FILE* f = fs::open(path, "r")) {
+        char line[320];
+        while (fgets(line, sizeof(line), f)) {
+            std::string l = line;
+            while (!l.empty() && (l.back() == '\n' || l.back() == '\r'))
+                l.pop_back();
+            const size_t eq = l.find('=');
+            if (eq != std::string::npos && eq > 0 && l[0] != '#')
+                c.kv[l.substr(0, eq)] = l.substr(eq + 1);
+        }
+        fs::close(f);
+    }
+    return c;
+}
+
+bool confGet(const char* base, const char* key, std::string& out) {
+    const std::string path = confPath(base);
+    if (path.empty())
+        return false;
+    std::lock_guard<std::mutex> l(confMutex);
+    const Conf& c = confAt(path);
+    auto it = c.kv.find(key);
+    if (it == c.kv.end())
+        return false;
+    out = it->second;
+    return true;
+}
+
+void confPut(const char* base, const char* key, const std::string& v) {
+    const std::string path = confPath(base);
+    if (path.empty()) { // до входу — спільне типове значення (NVS, лише root)
+        nilka::prefs::putString(base, key, v);
+        return;
+    }
+    std::lock_guard<std::mutex> l(confMutex);
+    Conf& c = confAt(path);
+    c.kv[key] = v;
+    std::string text = "# nilka: " + std::string(base) + " (key=value)\n";
+    for (const auto& kv : c.kv)
+        text += kv.first + "=" + kv.second + "\n";
+    // ~/.config/nilka — створити (по одному рівню; уже є — mkdir просто не вдається)
+    const std::string dir = fs::parent(path);
+    fs::mkdir(fs::parent(dir));
+    fs::mkdir(dir);
+    FILE* f = fs::open(path, "w");
+    if (!f) {
+        os::log("[users] %s: can't write\n", path.c_str());
+        c.at = 0; // перечитати з диска наступного разу
+        return;
+    }
+    fwrite(text.data(), 1, text.size(), f);
+    if (!fs::close(f))
+        c.at = 0;
 }
 } // namespace
 
 int prefInt(const char* base, const char* key, int def) {
-    const std::string ns = prefsNs(base);
-    const int common = nilka::prefs::getInt(base, key, def);
-    return ns == base ? common : nilka::prefs::getInt(ns.c_str(), key, common);
+    std::string v;
+    if (confGet(base, key, v) && !v.empty()) {
+        char* end = nullptr;
+        const long n = strtol(v.c_str(), &end, 0);
+        if (end && *end == 0)
+            return int(n);
+    }
+    return nilka::prefs::getInt(base, key, def);
 }
 
 std::string prefString(const char* base, const char* key, const char* def) {
-    const std::string ns = prefsNs(base);
-    const std::string common = nilka::prefs::getString(base, key, def);
-    return ns == base ? common : nilka::prefs::getString(ns.c_str(), key, common.c_str());
+    std::string v;
+    if (confGet(base, key, v))
+        return v;
+    return nilka::prefs::getString(base, key, def);
 }
 
 void putPrefInt(const char* base, const char* key, int v) {
-    nilka::prefs::putInt(prefsNs(base).c_str(), key, v);
+    confPut(base, key, std::to_string(v));
 }
 
 void putPrefString(const char* base, const char* key, const std::string& v) {
-    nilka::prefs::putString(prefsNs(base).c_str(), key, v);
+    confPut(base, key, v);
 }
 
 AsSession::AsSession() : prev(os::uid()) {
