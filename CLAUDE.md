@@ -637,8 +637,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 (^Z fg bg nohup), кілька telnet-сеансів, who/wall; Lua-команди mosquitto_pub/sub, ntpdate (`timesync::syncNow`, Lua
 `sys.ntp_sync`), iwlist, ip (`wifi::ipInfo`, Lua `wifi.info`).
 На потом (запит користувача, 12.2026):
-- Переробити Settings в UI (запит 12.2026): меню вже задовге — згрупувати (напр. Мережа / Екран / Звук / Система / Застосунки),
-  рідкісне — глибше; перевірити на круглому (карусель) і прямокутному.
+- Settings на прямокутному (Лілка) після перегрупування (12.2026) — не перевірено; вхід/«Увійти як…» на залізі — не перевірено.
+- Права з екрана: зараз GUI — root, обмеження лише requireAdmin на розділах. Ще: перевірки root у функціях ядра (pkg, wifi,
+  svc, prefs), щоб екран, telnet і Lua спирались на одне правило.
 - Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SSH — sshd з ключами (~/.ssh/authorized_keys), scp/sftp
   (mbedTLS є; разом з аудитом безпеки — telnet шле паролі відкрито); (5) tar, gzip/gunzip, zip/unzip (inflate і zip вже є) —
   бекап /home одним файлом; (6) picocom /dev/ttyS2 115200 — термінал у UART; (7) netstat/ss (хто слухає/підключений),
