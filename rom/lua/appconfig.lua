@@ -2,7 +2,8 @@
 --   edit_text(script)   те саме текстом у термінал (ui.config без екрана)
 --   edit(script)        налаштування @config: пункт на поле «назва  значення» (bool — перемикач, select — список,
 --                       number — ui.pick_number, text/password — ui.input, color — ui.pick_color), зберігається одразу;
---                       довгий тап — підказка (help); «Скинути все»; далі рядки «про застосунок»
+--                       довгий тап — підказка (help); «Скинути все»
+--   menu(script)        меню застосунку (віджет статусбару): Налаштування (якщо є) | Деталі
 --   details(script)     опис, версія, автор, вимоги, папки застосунку й даних (тап — Files)
 --   reset_state(script [, title]), clear_data(script [, title]) — з підтвердженням (за замовчуванням «Ні»)
 -- Тексти — словником ОС (ui.tr): модуль кличуть і чужі скрипти (ui.config), у них `_` — свій.
@@ -116,7 +117,6 @@ function M.edit(script)
   else
     m:add("warning", tr("No settings"))
   end
-  for _i, r in ipairs(M.about(man)) do m:add(r[1], r[2], r[3]) end
   m.on_menu = function(_m, i)
     local f = fields[i]
     if f and f.help ~= "" then ui.notify(f.help, 5000) end
@@ -216,6 +216,22 @@ function M.details(script)
       ui.open("folder_ro", p == script and (p:match("^(.*)/[^/]*$") or "/") or p)
     end)
   end
+  m:show()
+end
+
+-- Як меню застосунку на робочому столі / у Files: дії, риска, «Деталі»
+function M.menu(script)
+  local man = sys.manifest(script)
+  if not man then
+    ui.notify(tr("Can't open"))
+    return
+  end
+  local m = ui.Menu(man.title)
+  if #man.fields > 0 then
+    m:add("settings", tr("Settings"), function() M.edit(script) end)
+    m:separator()
+  end
+  m:add("list", tr("Details"), function() M.details(script) end)
   m:show()
 end
 

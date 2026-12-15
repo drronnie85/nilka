@@ -19,7 +19,9 @@ constexpr uint32_t STEP_ANIM_MS = 180;
 constexpr int DRAG_THRESHOLD = 8; // px: менше — це тап, а не прокрутка
 constexpr int VISIBLE_RANGE = 2; // скільки сусідів з кожного боку видно в каруселі
 
-constexpr lv_opa_t ITEM_BG_OPA = 190; // напівпрозорі вибраний рядок / кружечок «назад» — крізь них видно шпалери
+constexpr int HL_PAD = 22; // круглий: відступ підкладки вибраного від тексту
+
+constexpr lv_opa_t ITEM_BG_OPA = 190; // напівпрозора підкладка вибраного — крізь неї видно шпалери
 
 int32_t textWidth(lv_obj_t* obj, const char* txt) {
     const lv_font_t* f = lv_obj_get_style_text_font(obj, LV_PART_MAIN);
@@ -88,34 +90,6 @@ void Menu::setAnimations(bool on) {
     }
 }
 
-void Menu::setPill(Item& it, bool on, int16_t padH, int16_t padV) {
-    if (!on) {
-        if (it.pill)
-            lv_obj_delete(it.pill);
-        it.pill = nullptr;
-        it.pillH = it.pillV = 0;
-        return;
-    }
-    if (!it.pill) {
-        it.pill = lv_obj_create(root);
-        lv_obj_remove_style_all(it.pill);
-        lv_obj_remove_flag(it.pill, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_remove_flag(it.pill, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_style_bg_color(it.pill, theme::surface(), 0);
-        lv_obj_set_style_bg_opa(it.pill, ITEM_BG_OPA, 0);
-        lv_obj_set_style_radius(it.pill, LV_RADIUS_CIRCLE, 0);
-        lv_obj_move_to_index(it.pill, lv_obj_get_index(it.obj)); // під своїм пунктом
-    }
-    it.pillH = padH;
-    it.pillV = padV;
-}
-
-void Menu::deleteItemObjs(Item& it) {
-    if (it.pill)
-        lv_obj_delete(it.pill);
-    lv_obj_delete(it.obj);
-}
-
 Menu::Menu(lv_obj_t* parent) : round(screen().round) {
     allMenus.push_back(this);
     root = lv_obj_create(parent);
@@ -131,6 +105,18 @@ Menu::Menu(lv_obj_t* parent) : round(screen().round) {
         spacing = lv_obj_get_height(root) * 22 / 100;
 
         // Індикатор позиції — коротка дуга по правому краю (330°..30°, 0° = «3 години»)
+        if (theme::highlight()) { // підкладка вибраного — під усіма пунктами
+            hl = lv_obj_create(root);
+            lv_obj_remove_style_all(hl);
+            lv_obj_remove_flag(hl, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_remove_flag(hl, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_set_style_bg_color(hl, lv_theme_get_color_primary(root), 0);
+            lv_obj_set_style_bg_opa(hl, ITEM_BG_OPA, 0);
+            lv_obj_set_style_radius(hl, LV_RADIUS_CIRCLE, 0);
+            lv_obj_align(hl, LV_ALIGN_CENTER, 0, 0);
+            lv_obj_add_flag(hl, LV_OBJ_FLAG_HIDDEN);
+        }
+
         indicator = lv_arc_create(root);
         lv_obj_set_size(indicator, lv_pct(100), lv_pct(100));
         lv_obj_center(indicator);
@@ -314,18 +300,14 @@ void Menu::setBack(Callback onBack) {
         items[0].cb = std::move(onBack);
         return;
     }
-    // «<  Back» на обох; круглий — ще й пігулка-підкладка
+    // «<  Back» на обох
     items.insert(items.begin(), Item{tr("Back"), LV_SYMBOL_LEFT, std::move(onBack), nullptr, nullptr, nullptr});
     hasBack = true;
     if (marquee >= 0)
         marquee++; // індекси зсунулись
     lv_obj_t* o = createItem(items[0]);
-    if (round) {
-        setPill(items[0], true, 22, 8);
-        refreshItem(items[0]);
-    } else {
+    if (!round)
         lv_obj_move_to_index(o, 0);
-    }
     selectAt(items.size() > 1 ? sel + 1 : 1, false); // вибір лишається на тому ж власному пункті
 }
 
@@ -370,12 +352,13 @@ int Menu::addSeparator(const char* text) {
 }
 
 int Menu::add(const char* icon, const char* text, Callback onActivate) {
+    const bool first = std::all_of(items.begin() + off(), items.end(), [](const Item& i) { return i.sep; });
     items.push_back({text ? text : "", icon ? icon : "", std::move(onActivate), nullptr, nullptr, nullptr});
     createItem(items.back());
     if (round && items.size() > 1)
         lv_obj_remove_flag(indicator, LV_OBJ_FLAG_HIDDEN);
-    // Перший власний пункт — вибраний (а не «назад»)
-    selectAt(count() == 1 ? off() : sel, false);
+    // Перший власний пункт (і після підпису групи) — вибраний, а не «назад»
+    selectAt(first ? int(items.size()) - 1 : sel, false);
     return count() - 1;
 }
 
@@ -404,23 +387,120 @@ void Menu::createItemRound(Item& it) {
     refreshItem(it);
 }
 
+// Половина висоти, яку пункт займає в каруселі
+int32_t Menu::halfHeight(const Item& it) const {
+    if (!it.sep)
+        return spacing / 2;
+    return it.text.empty() ? 5 : spacing * 3 / 10;
+}
+
+void Menu::calcCenters() {
+    centers.resize(items.size());
+    int32_t y = 0;
+    for (size_t i = 0; i < items.size(); i++) {
+        if (i)
+            y += halfHeight(items[i - 1]) + halfHeight(items[i]);
+        centers[i] = y;
+    }
+}
+
+int32_t Menu::yOf(int32_t p) const {
+    const int n = int(centers.size());
+    if (n == 0 || p <= 0)
+        return p * spacing / 1000;
+    const int i = p / 1000;
+    if (i >= n - 1)
+        return centers[size_t(n - 1)] + (p - (n - 1) * 1000) * spacing / 1000;
+    return centers[size_t(i)] + (centers[size_t(i) + 1] - centers[size_t(i)]) * (p % 1000) / 1000;
+}
+
+int32_t Menu::posOf(int32_t y) const {
+    const int n = int(centers.size());
+    if (n == 0 || y <= 0)
+        return y * 1000 / spacing;
+    for (int i = 0; i + 1 < n; i++)
+        if (y < centers[size_t(i) + 1])
+            return i * 1000 + (y - centers[size_t(i)]) * 1000 / (centers[size_t(i) + 1] - centers[size_t(i)]);
+    return (n - 1) * 1000 + (y - centers[size_t(n - 1)]) * 1000 / spacing;
+}
+
+int Menu::itemAt(int32_t y) const {
+    const int n = int(centers.size());
+    for (int i = 0; i < n; i++)
+        if (y < centers[size_t(i)] + halfHeight(items[size_t(i)]))
+            return i;
+    return n - 1;
+}
+
+void Menu::setTone(int index, Tone t) {
+    Item& it = items[size_t(index)];
+    if (it.sep || it.tone == t)
+        return; // без змін — не інвалідуємо
+    it.tone = t;
+    const lv_color_t accent = t == Moved ? lv_theme_get_color_secondary(root) : lv_theme_get_color_primary(root);
+    lv_color_t text = theme::text(), value = theme::textDim();
+    if (t != Normal && theme::highlight()) {
+        // На тлі акценту: білий, а на світлому (жовтий) — чорний
+        text = lv_color_luminance(accent) > 160 ? lv_color_black() : lv_color_white();
+        value = lv_color_mix(text, accent, 200);
+    } else if (t != Normal) {
+        text = accent;
+    }
+    lv_obj_set_style_text_color(it.obj, text, 0);
+    lv_obj_set_style_text_color(it.valueLbl, value, 0);
+    if (!round) {
+        lv_obj_set_style_bg_color(it.obj, accent, 0);
+        lv_obj_set_style_bg_opa(it.obj, t != Normal && theme::highlight() ? ITEM_BG_OPA : LV_OPA_TRANSP, 0);
+    }
+}
+
+// Підкладка стоїть у центрі, пункти їдуть крізь неї; ширина плавно переходить від пункту до сусіднього
+void Menu::layoutHighlight(int32_t y) {
+    if (!hl)
+        return;
+    int a = -1, b = -1; // найближчі пункти (не роздільники) над центром і під ним
+    for (int i = 0; i < int(items.size()); i++) {
+        if (items[size_t(i)].sep)
+            continue;
+        if (centers[size_t(i)] <= y || a < 0)
+            a = i;
+        if (centers[size_t(i)] >= y) {
+            b = i;
+            break;
+        }
+    }
+    if (a < 0) {
+        lv_obj_add_flag(hl, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    int32_t w = lv_obj_get_width(items[size_t(a)].obj);
+    if (b > a) {
+        const int32_t wb = lv_obj_get_width(items[size_t(b)].obj);
+        w += (wb - w) * (y - centers[size_t(a)]) / (centers[size_t(b)] - centers[size_t(a)]);
+    }
+    lv_obj_remove_flag(hl, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_size(hl, w + 2 * HL_PAD, spacing * 2 / 3);
+    lv_obj_set_style_bg_color(hl, moveIdx >= 0 ? lv_theme_get_color_secondary(root) : lv_theme_get_color_primary(root), 0);
+}
+
 void Menu::layoutRound() {
+    calcCenters();
     const float p = pos / 1000.0f;
+    const int32_t cy = yOf(pos);
+    const int lit = itemAt(cy);
+    layoutHighlight(cy);
     for (int i = 0; i < int(items.size()); i++) {
         lv_obj_t* o = items[i].obj;
-        const float d = float(i) - p;
-        const float ad = fabsf(d);
-        lv_obj_t* pill = items[i].pill;
+        const int32_t y = centers[size_t(i)] - cy;
+        const float ad = fabsf(float(y)) / float(spacing);
+        setTone(i, i == moveIdx ? Moved : i == lit && moveIdx < 0 ? Selected : Normal);
         if (ad > VISIBLE_RANGE + 0.5f) {
             lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-            if (pill)
-                lv_obj_add_flag(pill, LV_OBJ_FLAG_HIDDEN);
             continue;
         }
         lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
         const float k = ad < 1.5f ? ad : 1.5f;
         const float scale = 1.0f - 0.32f * k;
-        const int32_t y = int32_t(d * spacing);
         lv_obj_align(o, LV_ALIGN_CENTER, 0, y);
         lv_obj_set_style_transform_scale(o, int32_t(256 * scale), 0);
         const float opa = 255 * (1.0f - 0.6f * (ad < 1.6f ? ad : 1.6f));
@@ -433,13 +513,6 @@ void Menu::layoutRound() {
             lv_obj_set_style_image_opa(items[i].iconImg, a, 0); // картинка text_opa не успадковує
         if (items[i].sep && items[i].text.empty())
             lv_obj_set_style_bg_opa(o, lv_opa_t(a * LV_OPA_60 / 255), 0);
-        if (pill) { // кружечок «назад»
-            lv_obj_remove_flag(pill, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_size(pill, lroundf((lv_obj_get_width(o) + 2 * items[i].pillH) * scale),
-                            lroundf((lv_obj_get_height(o) + 2 * items[i].pillV) * scale));
-            lv_obj_align(pill, LV_ALIGN_CENTER, 0, y);
-            lv_obj_set_style_bg_opa(pill, lv_opa_t(a * ITEM_BG_OPA / 255), 0);
-        }
     }
 
     if (items.size() > 1) {
@@ -509,7 +582,7 @@ void Menu::onRootEvent(lv_event_t* e) {
     if (code == LV_EVENT_PRESSED) {
         lv_indev_get_point(indev, &m->pressPt);
         lv_anim_delete(m, animExec);
-        m->dragStartPos = m->pos;
+        m->dragStartY = m->yOf(m->pos);
         m->dragAccum = 0;
         m->dragging = false;
     } else if (code == LV_EVENT_PRESSING) {
@@ -520,14 +593,14 @@ void Menu::onRootEvent(lv_event_t* e) {
             m->dragging = true;
         if (m->dragging) {
             // Палець вгору — до наступних пунктів; трохи пружинимо за межами
-            const int32_t p = m->dragStartPos - m->dragAccum * 1000 / m->spacing;
+            const int32_t p = m->posOf(m->dragStartY - m->dragAccum);
             m->pos = LV_CLAMP(-300, p, (n - 1) * 1000 + 300);
             m->layoutRound();
         }
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
         if (m->dragging) {
             // Доводимо до найближчого пункту
-            const int idx = LV_CLAMP(0, int(lroundf(m->pos / 1000.0f)), n - 1);
+            const int idx = m->itemAt(m->yOf(m->pos));
             if (m->items[idx].sep) { // роздільник — до сусіда з того боку, куди тягнули далі
                 m->selectAt(idx, true, m->pos > idx * 1000 ? 1 : -1);
                 return;
@@ -545,11 +618,11 @@ void Menu::onRootEvent(lv_event_t* e) {
         lv_area_t c;
         lv_obj_get_coords(m->root, &c);
         const int32_t dy = p.y - (c.y1 + lv_area_get_height(&c) / 2);
-        const int d = int(lroundf(float(dy) / float(m->spacing)));
-        if (d == 0)
-            m->activate(m->sel);
+        const int i = m->itemAt(m->yOf(m->sel * 1000) + dy);
+        if (i == m->sel)
+            m->activate(i);
         else
-            m->selectAt(m->sel + d);
+            m->selectAt(i);
     }
 }
 
@@ -579,7 +652,7 @@ void Menu::createItemRect(Item& it) {
     it.valueLbl = lv_label_create(it.obj);
     lv_obj_set_flex_grow(it.valueLbl, 1); // решта рядка, текст — праворуч
     lv_obj_set_style_text_align(it.valueLbl, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_style_text_opa(it.valueLbl, LV_OPA_70, 0);
+    lv_obj_set_style_text_color(it.valueLbl, theme::textDim(), 0);
     if (it.slider) {
         // Повзунок у рядку між назвою і значенням; тач — тягнути (клік по ньому до рядка не доходить)
         it.bar = lv_slider_create(it.obj);
@@ -608,17 +681,9 @@ void Menu::createItemRect(Item& it) {
 }
 
 void Menu::highlightRect() {
-    const lv_color_t accent = lv_theme_get_color_primary(root);
     for (int i = 0; i < int(items.size()); i++)
         if (!items[i].sep) {
-            // переноситься — інший колір (secondary теми): видно, що пункт «в руці»
-            // Решта рядків — без тла (як на круглому): читабельність на шпалерах дає тема
-            lv_obj_set_style_bg_color(items[i].obj, i == moveIdx ? lv_theme_get_color_secondary(root) : accent, 0);
-            lv_obj_set_style_bg_opa(items[i].obj, i == sel || i == moveIdx ? ITEM_BG_OPA : LV_OPA_TRANSP, 0);
-            // На тлі акценту: білий, а на світлому (жовтий Star Wars) — чорний
-            const lv_color_t on = lv_color_luminance(i == moveIdx ? lv_theme_get_color_secondary(root) : accent) > 160
-                                      ? lv_color_black() : lv_color_white();
-            lv_obj_set_style_text_color(items[i].obj, i == sel ? on : theme::text(), 0);
+            setTone(i, i == moveIdx ? Moved : i == sel ? Selected : Normal);
             lv_obj_set_style_text_opa(items[i].obj, dimmed(i) ? LV_OPA_40 : LV_OPA_COVER, 0);
         }
     if (!items.empty())
@@ -660,7 +725,7 @@ void Menu::refreshItem(Item& it) {
         return;
     int32_t avail;
     if (round) {
-        avail = lv_obj_get_width(root) * 78 / 100 - 2 * it.pillH; // з підкладкою — разом з нею
+        avail = lv_obj_get_width(root) * 78 / 100;
     } else {
         lv_obj_update_layout(list);
         avail = lv_obj_get_content_width(list) - 24; // мінус pad_hor пункту
@@ -811,18 +876,9 @@ void Menu::startMove(int index, MoveCallback onMove, Callback onEnd) {
     moveCb = std::move(onMove);
     moveEndCb = std::move(onEnd);
     if (round)
-        markMove();
+        layoutRound();
     else
         highlightRect();
-}
-
-void Menu::markMove() {
-    if (!round)
-        return;
-    const lv_color_t sec = lv_theme_get_color_secondary(root);
-    for (int i = 0; i < int(items.size()); i++)
-        if (!items[i].sep)
-            lv_obj_set_style_text_color(items[i].obj, i == moveIdx ? sec : theme::text(), 0);
 }
 
 void Menu::stopMove() {
@@ -833,7 +889,7 @@ void Menu::stopMove() {
     Callback end = std::move(moveEndCb); // копія: колбек може змінити меню
     moveEndCb = nullptr;
     if (round)
-        markMove();
+        layoutRound();
     else
         highlightRect();
     if (end)
@@ -852,7 +908,6 @@ void Menu::stepMove(int d) {
     marquee = -1;
     updateMarquee();
     if (round) {
-        markMove();
         animateTo(sel);
         layoutRound();
     } else {
@@ -871,7 +926,7 @@ void Menu::remove(int index) {
     lv_anim_delete(this, animExec);
     stopEdit();
     stopMove();
-    deleteItemObjs(items[index]);
+    lv_obj_delete(items[index].obj);
     items.erase(items.begin() + index);
     marquee = -1;
     if (round && items.size() <= 1)
@@ -885,7 +940,7 @@ void Menu::clear() {
     stopEdit();
     stopMove();
     for (size_t i = off(); i < items.size(); i++)
-        deleteItemObjs(items[i]);
+        lv_obj_delete(items[i].obj);
     items.resize(off());
     marquee = -1;
     sel = 0;

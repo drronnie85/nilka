@@ -940,6 +940,8 @@ bool captureScreen(uint16_t* buf) {
     lv_display_t* d = lv_display_get_default();
     if (!d)
         return false;
+    while (direct) // буфери LVGL зайняті кадром pushFrame: перша смуга знімка була б зіпсована
+        nilka::os::sleepMs(1);
     captureBuf = buf;
     lv_obj_invalidate(lv_layer_sys()); // шар на весь екран — перемалювати все (з усіма шарами)
     lv_refr_now(d);

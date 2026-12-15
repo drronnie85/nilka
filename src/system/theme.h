@@ -5,6 +5,7 @@
 //     name = {en = "Sunset", uk = "Захід"},   -- або рядок
 //     base = "light",                          -- dark | light: основа lv_theme_default і типові кольори
 //     colors = {primary = 0xFF7A3D, secondary = 0x3DB8FF, text = ..., text_dim = ..., surface = ..., surface2 = ...},
+//     highlight = true,                        -- вибраний пункт меню: підкладка кольору primary (типово) чи лише текст primary
 //     wallpaper = {file = "wallpaper.jpg", fit = "fill"} | {script = "stars.lua"} | {color = 0x102030} | nil (без шпалер),
 //     preview = "preview.png",                 -- мініатюра для вибору (типово preview.png, якщо є)
 //     sounds = {notify = "rtttl-рядок", screenshot = {file = "sounds/shot.wav", rtttl = "...", wave = "sine"}, ...},
@@ -41,6 +42,7 @@ std::vector<Info> list();
 bool sound(const std::string& event, SoundSpec& out); // звук події в активній темі
 std::string current();
 bool light();
+bool highlight();                                      // вибраний пункт меню — на підкладці (інакше — кольором тексту)
 void load();                                          // кольори активної теми сеансу
 bool set(const std::string& id, std::string* err);    // зберегти, кольори, шпалери теми (під ui::Lock)
 

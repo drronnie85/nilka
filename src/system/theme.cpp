@@ -31,6 +31,7 @@ struct Theme {
     std::string nameEn, nameUk;
     bool light = false;
     Palette pal = DARK;
+    bool highlight = true;
     bool hasWallpaper = false;
     std::string wpFile, wpScript, wpFit;
     bool wpColor = false;
@@ -44,6 +45,7 @@ std::vector<std::pair<std::string, SoundSpec>> curSounds; // під soundMtx: ч
 nilka::os::RecursiveMutex* soundMtx = nullptr;
 Palette pal = DARK;
 bool isLight = false;
+bool hasHighlight = true;
 
 bool exists(const std::string& p) {
     fs::Entry e;
@@ -110,6 +112,9 @@ int extract(lua_State* L) {
     t.light = strField(L, "base") == "light";
     t.pal = t.light ? LIGHT : DARK;
     t.preview = strField(L, "preview");
+    if (lua_getfield(L, 1, "highlight") == LUA_TBOOLEAN)
+        t.highlight = lua_toboolean(L, -1);
+    lua_pop(L, 1);
     if (lua_getfield(L, 1, "colors") == LUA_TTABLE) {
         colorField(L, "primary", t.pal.primary);
         colorField(L, "secondary", t.pal.secondary);
@@ -221,9 +226,10 @@ void setSounds(std::vector<std::pair<std::string, SoundSpec>>&& s) {
     soundMtx->unlock();
 }
 
-void apply(const Palette& p, bool light) {
+void apply(const Palette& p, bool light, bool highlight) {
     pal = p;
     isLight = light;
+    hasHighlight = highlight;
     lv_display_t* d = display();
     if (!d)
         return;
@@ -282,6 +288,10 @@ bool light() {
     return isLight;
 }
 
+bool highlight() {
+    return hasHighlight;
+}
+
 void load() {
     curId = users::prefString("ui", "theme", DEFAULT_ID);
     Theme t;
@@ -289,11 +299,11 @@ void load() {
     if (dir.empty() || !parse(dir, t, nullptr)) {
         if (!dir.empty() || curId != DEFAULT_ID)
             nilka::os::log("[theme] '%s' not found, using built-in dark\n", curId.c_str());
-        apply(DARK, false);
+        apply(DARK, false, true);
         setSounds({});
         return;
     }
-    apply(t.pal, t.light);
+    apply(t.pal, t.light, t.highlight);
     setSounds(std::move(t.sounds));
 }
 
@@ -324,7 +334,7 @@ bool set(const std::string& id, std::string* err) {
         return false;
     curId = id;
     users::putPrefString("ui", "theme", id);
-    apply(t.pal, t.light);
+    apply(t.pal, t.light, t.highlight);
     setSounds(std::move(t.sounds));
     // Тема замінює шпалери: свої (картинка / Lua / колір) або без шпалер
     namespace wp = wallpaper;

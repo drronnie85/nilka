@@ -205,6 +205,7 @@ return {
   base = "light",                             -- dark | light: основа і типові кольори
   colors = {primary = 0xE0703A, secondary = 0x5B9A6A, text = 0x2A1E16, text_dim = 0x6E5A4C,
             surface = 0xFFF6EE, surface2 = 0xF3DCC8},   -- чого немає — з base
+  highlight = true,                           -- вибраний пункт меню: підкладка кольору primary (типово); false — лише текст primary
   wallpaper = {file = "wallpaper.jpg", fit = "fill"},  -- або {script = "stars.lua"}, {color = 0x102030}, нічого — без шпалер
   preview = "preview.png",                    -- мініатюра (типово preview.png, якщо є)
   sounds = {                                  -- системні звуки (див. sounds); чого немає — звук ОС
@@ -630,7 +631,7 @@ servers, services, sound, statusbar, wallpaper, wifi); запускаються 
   `ui.can_open(what) -> bool`;
 - `ui.tr(text)` — переклад словником ОС;
 - модуль `appconfig` (`/rom/lua`, `require("appconfig")`) — екрани Lua-застосунку за маніфестом, блокують скрипт:
-  `edit(script) -> changed` (те саме, що `ui.config`), `details(script)` (опис, версія, автор, вимоги, папки),
+  `edit(script) -> changed` (те саме, що `ui.config`), `menu(script)` (меню «Налаштування | Деталі»), `details(script)` (опис, версія, автор, вимоги, папки),
   `reset_state(script [, title])`, `clear_data(script [, title])` (з підтвердженням), `icon(man)`, `about(man)`;
 - `ui.user_icon(name)` — іконка користувача для пункту меню;
 - `ui.inject(kind, ...)` (root) — подія вводу, ніби від заліза (тести, віддалене керування): `"rotate", n` (енкодер),

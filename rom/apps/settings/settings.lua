@@ -65,6 +65,7 @@ end
 
 local function theme_menu()
   local m = ui.Menu(_("Theme"))
+  local more = false
   local function build(m)
     m:clear()
     local cur = ui.theme()
@@ -74,13 +75,41 @@ local function theme_menu()
         return true
       end)
     end
-    m:separator()
-    m:add("download", _("More themes"), function()
-      ui.launch("/rom/apps/packages/packages.lua", "themes")
-    end)
+    if more then
+      m:separator()
+      m:add("download", _("More themes"), function()
+        ui.launch("/rom/apps/packages/packages.lua", "themes")
+      end)
+    end
+  end
+  -- «Ще теми» — лише коли в репозиторіях є невстановлені (або списків ще немає: невідомо). Перевірка — після показу
+  local function check(m)
+    m.on_tick = nil
+    local f = io.popen("pkg avail 2>/dev/null")
+    local known, left = false, false
+    for line in (f:read("a") or ""):gmatch("[^\r\n]+") do -- name version title desc installed missing kind
+      local c = {}
+      for v in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = v end
+      if c[7] then
+        known = true
+        if c[7] == "theme" and c[5] == "" then left = true end
+      end
+    end
+    f:close()
+    if more ~= (left or not known) then
+      more = not more
+      local sel = m:selected()
+      build(m)
+      if sel and sel <= m:count() then m:select(sel) end
+    end
   end
   build(m)
-  m.on_show = build -- з «Ще теми» могли поставити нову
+  m.interval = 100
+  m.on_tick = check
+  m.on_show = function(m) -- з «Ще теми» могли поставити нову
+    build(m)
+    m.on_tick = check
+  end
   m:show()
 end
 

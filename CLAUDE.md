@@ -63,9 +63,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   центр = activate, сусід = select; анімація ease_out 180 мс); прямокутний — вертикальний список з підсвіткою
   (колір primary теми), scroll_to_view, тап = activate. `handle(e)` — Next/Prev/Activate з енкодера/кнопок
   (жести ігнорує: тач обробляє саме меню). Мітки — `fitLabel()`: ширина за текстом, а якщо не влазить — на вибраному пункті SCROLL (туди-назад, паузи 2 с — шаблон style anim), на інших
-  фіксована ширина + висота в 1 рядок + LONG_DOT. Кружечок «назад» — окремий об'єкти `Item::pill` під пунктом, розмір = пункт × масштаб +
-  відступи (layoutRound), а не фон самого пункту: масштабований пункт LVGL малює в ARGB-шар і перетворює попіксельно, з фоном
-  шар більший і непрозорий (прокрутка під шпалерами 80 -> 57 мс/кадр). Прозорість сусідів — text_opa (+bg_opa підкладки), НЕ opa: LVGL 9.3.0 не малює opa<255 разом із transform_scale. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; «< Back» на обох; круглий — у пігулці-кружечку кольору theme::surface);
+  фіксована ширина + висота в 1 рядок + LONG_DOT. Підкладка вибраного (`hl`) — окремий об'єкт під
+  пунктами, а не фон пункту: масштабований пункт LVGL малює в ARGB-шар і перетворює попіксельно, з фоном шар більший і
+  непрозорий (прокрутка під шпалерами 80 -> 57 мс/кадр). Прозорість сусідів — text_opa (+bg_opa підкладки), НЕ opa: LVGL 9.3.0 не малює opa<255 разом із transform_scale. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; «< Back» на обох);
   публічні індекси його не враховують (selected() == -1 на «назад»), вибір за замовчуванням — перший власний пункт.
   Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
   видаляє анімацію (LVGL-об'єкти видаляє екран).
@@ -101,7 +101,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   влізло — з дальнього краю ховається, замість нього «...»; прямокутний — смужка `statusbar::HEIGHT` = 20 зверху
   (AppManager ставить екрану pad_top і зменшує content()), так само «...». Розкладка — раз за цикл LVGL (`relayoutSoon`).
   Settings -> Екран -> Статусбар (`rom/apps/statusbar`): підписи груп (`m:separator(text)`) «Ліворуч / По центру /
-  Праворуч / Вимкнено», тап — appconfig віджета, довгий тап — `m:move` (наживо). Індикатори — `rom/lua/indicators.lua`.
+  Праворуч / Вимкнено», тап — `appconfig.menu` (Налаштування | Деталі), довгий тап — `m:move` (наживо). Індикатори — `rom/lua/indicators.lua`.
   `App::setWallpaper(false)` у конструкторі — без шпалер під екраном (Lua-полотно: інакше Lua-шпалери рендерились би й під грою).
   `App::setFullscreen(true)` у конструкторі — без статусбару (dial; Lua — `nilka.fullscreen = true`). За замовчуванням: ліворуч пам'ять
   (число), PSRAM і FPS вимкнено; центр годинник; праворуч розширення, WiFi, BT, батарея (значок). Поки pushFrame передає кадр (`direct`), LVGL-таск не викликає
@@ -430,7 +430,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   usbdrive (відкриває UsbDriveApp через ui::post).
 - Статусбар: під кожним віджетом на круглому — напівпрозора пігулка (`backdrop()`); PSRAM — окремий віджет psram.
 - Menu: перенесення `startMove(i, onMove, onEnd)` (Lua `m:move`, події "move"/"move_end"): пункт кольором secondary теми
-  (круглий — текст, `markMove`; прямокутний — фон), Next/Prev міняють місцями з сусідом, тап / A / Back — кінець; тап-жест лише
+  (підкладка або текст — за темою), Next/Prev міняють місцями з сусідом, тап / A / Back — кінець; тап-жест лише
   ковтається — кінець робить LVGL-клік (інакше той самий тап відкривав пункт).
 - Lua display: `fill_rect/rect(..., radius, opa)`, `arc(..., width, opa, rounded)`, `text_arc(str, cx, cy, r, angle, color, size)` —
   літери через `lv_draw_letter` з rotation (піввисоти великої літери — зсув базової лінії, щоб рядок був по центру r).
@@ -603,13 +603,15 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (меню не накладаються, шпалери малюються раз на кадр — раніше по картинці на кожен екран лагало). Пігулок під пунктами
   меню більше немає (setBackdrops прибрано) — читабельність дає тема (`system/theme.*`). Тема — папка з theme.lua (лише
   дані: load у порожньому _ENV, хук кроків; name, base dark|light, colors{primary secondary text text_dim surface surface2},
-  wallpaper{file fit | script | color}, preview) + файли; пошук ~/.local/share/themes > /usr/share/themes (пакети: themes/
+  highlight true|false, wallpaper{file fit | script | color}, preview) + файли; пошук ~/.local/share/themes > /usr/share/themes (пакети: themes/
   архіву, `pkg::themesDir`, `kind = "theme"` в install.lua -> index.lua -> 7-ма колонка `pkg avail`) > /rom/share/themes
   (dark, light). Особисте "ui"/"theme" = id; `theme::load` при вході — лише кольори (lv_theme_default + `theme::text/textDim/
   surface/surface2` у Menu, Title, ask, textinput, numberinput); `theme::set` — ще й шпалери теми (тема замінює шпалери).
-  Lua `ui.theme/themes/set_theme` (rebuild + relaunch, як мова); Settings -> Екран -> Тема (мініатюри, «Ще теми» ->
-  packages.lua themes). Статусбар і notify — темні пігулки в будь-якій темі. Пакет теми — theme-starwars (nilka_pkgs; Lua-шпалери — колишній starfield).
-  Вибраний рядок прямокутного меню — єдиний з тлом (решта й заголовок — без підкладок); текст на ньому чорний, якщо акцент світлий.
+  Lua `ui.theme/themes/set_theme` (rebuild + relaunch, як мова); Settings -> Екран -> Тема (мініатюри, «Ще теми» — лише коли `pkg avail` має невстановлені ->
+  packages.lua themes). Статусбар і notify — темні пігулки в будь-якій темі. Пакети тем — theme-starwars, theme-it (nilka_pkgs; Lua-шпалери).
+  Вибраний пункт меню — однаково на обох екранах (`Menu::setTone`): `highlight` теми — підкладка primary (текст чорний, якщо
+  акцент світлий; круглий — нерухомий об'єкт `hl` у центрі, ширина переходить між пунктами), false — текст primary; перенесення —
+  secondary. Решта й заголовок — без підкладок. Карусель: центри пунктів у px (`calcCenters`), риска 10 px, підпис групи 0.6 пункту.
 - Системні звуки (`system/sounds.*`): події notify error charge discharge battery_low screenshot connect disconnect; звук —
   особисте "sounds"/<подія> ("" тема, off, шлях, RTTTL) -> theme.lua `sounds` (`theme::sound`) -> вбудований RTTTL; вихід
   "sounds"/output auto|speaker|buzzer|off; раз на 2 с на подію, тиша під час `audio::streaming()`. Таск "sounds" (6 КБ PSRAM; play() лише ставить біт події — network-таск має 4 КБ, переповнювався)

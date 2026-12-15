@@ -2,4 +2,5 @@
 return {
   name = {en = "Dark", uk = "Темна"},
   base = "dark",
+  highlight = true, -- вибраний пункт меню — на підкладці
 }

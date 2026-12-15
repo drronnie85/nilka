@@ -54,7 +54,7 @@ public:
     static bool animating(); // крутиться анімація каруселі (будь-якого меню)
 
     void setTitle(const char* title);
-    void setBack(Callback onBack); // пункт «назад» на початку списку (круглий — стрілка в кружечку, прямокутний — «< Back»); вибір за замовчуванням — перший після нього
+    void setBack(Callback onBack); // пункт «назад» на початку списку («< Back»); вибір за замовчуванням — перший після нього
     // icon — символ LVGL (LV_SYMBOL_*) або шлях картинки ("/flash/lua/x/icon.png" — PNG/BMP/JPEG, зменшується під
     // висоту рядка, кеш); nullptr / "" — без іконки
     int add(const char* icon, const char* text, Callback onActivate = nullptr);
@@ -101,11 +101,7 @@ private:
         lv_obj_t* valueLbl = nullptr; // прямокутний: значення праворуч
         lv_obj_t* iconImg = nullptr; // іконка-картинка (створюється, коли потрібна)
         bool sep = false; // роздільник (без міток)
-        // Круглий: підкладка — окремий об'єкт під пунктом, розмір = пункт × масштаб (+ відступи). Не фон самого
-        // пункту: масштабований пункт LVGL малює в ARGB-шар і перетворює попіксельно — з фоном шар більший і
-        // непрозорий (прокрутка під шпалерами була вдвічі повільнішою)
-        lv_obj_t* pill = nullptr;
-        int16_t pillH = 0, pillV = 0; // відступи підкладки навколо пункту
+        uint8_t tone = 0; // як пофарбований: звичайний / вибраний / переноситься (setTone)
         // Повзунок
         bool slider = false;
         std::string name; // текст без значення
@@ -124,11 +120,20 @@ private:
     void createItemRound(Item& it);
     void createItemRect(Item& it);
     void refreshItem(Item& it);
-    void setPill(Item& it, bool on, int16_t padH, int16_t padV);
-    static void deleteItemObjs(Item& it);
     void updateMarquee(); // довгий текст прокручується лише на вибраному пункті // тексти, ширина міток (і точка масштабу на круглому)
     void layoutRound(); // розставити пункти каруселі за поточною позицією pos
     void highlightRect();
+    // Вибраний пункт — однаково на обох екранах, за темою (theme::highlight): підкладка primary з контрастним текстом
+    // або текст кольору primary; той, що переноситься, — так само, але secondary
+    enum Tone : uint8_t { Normal, Selected, Moved };
+    void setTone(int index, Tone t);
+    // Карусель: центри пунктів у px (риска тонка, підпис групи нижчий за пункт) і переведення pos <-> px
+    int32_t halfHeight(const Item& it) const;
+    void calcCenters();
+    int32_t yOf(int32_t p) const;
+    int32_t posOf(int32_t y) const;
+    int itemAt(int32_t y) const;
+    void layoutHighlight(int32_t y);
     void animateTo(int index);
     std::string sliderText(const Item& it) const;
     void setValueAt(int index, int value, bool notify); // повзунок: значення (з кроком і межами)
@@ -159,12 +164,15 @@ private:
     bool dimmed(int i) const { // правка повзунка: решта пунктів блякне
         return editIdx >= 0 && i != editIdx;
     }
-    void markMove(); // круглий: пункт, що переноситься, — кольором secondary теми (прямокутний — фон, highlightRect)
 
     // Карусель: позиція у тисячних пункту (0 = перший у центрі)
     int32_t pos = 0;
-    int32_t spacing = 0;
-    int32_t dragStartPos = 0;
+    int32_t spacing = 0; // висота звичайного пункту
+    std::vector<int32_t> centers;
+    // Підкладка вибраного: стоїть у центрі, ширина — за пунктом. Окремий об'єкт, а не фон пункту: масштабований пункт LVGL
+    // малює в ARGB-шар і перетворює попіксельно — з фоном шар більший і непрозорий (прокрутка була вдвічі повільнішою)
+    lv_obj_t* hl = nullptr;
+    int32_t dragStartY = 0;
     int32_t dragAccum = 0;
     bool dragging = false;
     lv_point_t pressPt{0, 0}; // де палець торкнувся: зсув понад поріг — свайп (жест ОС), не тап
