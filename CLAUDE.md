@@ -133,7 +133,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   lv_canvas_init_layer + lv_draw_* під Lock, pixel/clear — напряму в буфер (значення переставлені). render() чекає
   попередню передачу, МІНЯЄ буфери місцями (лише data-вказівники в lv_draw_buf_t, без invalidate; задній стає stale —
   перша операція не-clear копіює останній кадр) і віддає таску "lua push" (core 1 — разом з LVGL і ISR SPI; з core 0 був panic у spi_bus_lock_bg_exit:
-  нова передача стартувала, поки ISR попередньої ще не вийшов; prio 2; скрипт "lua" — core 0) -> `ui::pushFrame`: Lock лише
+  нова передача стартувала, поки ISR попередньої ще не вийшов; prio 2; скрипт "lua" — core 0) — тепер це гарантує драйвер: Display::drawBitmap/writeCmd через `lcdcore::run`
+  (lib/nilka/src/lcd_core*: з іншого ядра — помічник "lcd", 3 КБ внутр., prio 10, на ядрі дисплея; так падали кадри
+  шпалер з таску "wallpaper" на core 0 і lv_refr_now знімків з тасків оболонки — IDLE1, spi_bus_lock_bg_exit) -> `ui::pushFrame`: Lock лише
   на старті (flushCb LVGL чекає, поки йде передача), кадр шматками по 20 рядків (BUF_LINES) memcpy у буфери LVGL (внутрішня DMA-RAM,
   подвійна буферизація; без перестановки байт — кадр уже swapped). DMA прямо з PSRAM (`psram_dma_direct`) ПРОБУВАЛИ:
   "E spi_master: DMA TX underflow" — PSRAM не встигає за QSPI, шина ламається. Не повертатись.

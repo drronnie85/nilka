@@ -32,7 +32,10 @@ public:
     void touchToLogical(int16_t& x, int16_t& y) const;
 
 private:
+    // Драйвер ESP: лише з ядра дисплея (lcdcore::run — з будь-якого таску переносить туди)
     void writeCmd(uint8_t cmd, const uint8_t* data, size_t len);
+    void writeCmdNow(uint8_t cmd, const uint8_t* data, size_t len);
+    bool drawBitmapNow(int x1, int y1, int x2, int y2, const void* pixels);
     void applyRotation(); // драйвер: записати поворот у панель
     uint8_t rot = 0;
     bool begun = false;

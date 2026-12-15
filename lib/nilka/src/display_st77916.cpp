@@ -1,6 +1,7 @@
 #include "display.h"
 #include "config.h"
 #include "os.h"
+#include "lcd_core.h"
 
 #if NILKA_DISPLAY_ST77916 && !defined(NILKA_SIM)
 // ST77916 по QSPI (Knob)
@@ -41,11 +42,12 @@ bool IRAM_ATTR onColorTransDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_even
 
 } // namespace
 
-void Display::writeCmd(uint8_t cmd, const uint8_t* data, size_t len) {
+void Display::writeCmdNow(uint8_t cmd, const uint8_t* data, size_t len) {
     esp_lcd_panel_io_tx_param(io, (OP_WRITE_CMD << 24) | (uint32_t(cmd) << 8), data, len);
 }
 
 void Display::begin(size_t maxTransferBytes) {
+    lcdcore::begin(); // ядро цього таску — ядро дисплея (тут же реєструється переривання шини)
     spi_bus_config_t bus = {};
     bus.sclk_io_num = NILKA_LCD_SCK;
     bus.data0_io_num = NILKA_LCD_D0;
@@ -105,16 +107,44 @@ void Display::setFlushDoneCallback(FlushDoneCb cb, void* ctx) {
     flushDoneCb = cb;
 }
 
-bool Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
+bool Display::drawBitmapNow(int x1, int y1, int x2, int y2, const void* pixels) {
     const uint8_t caset[4] = {uint8_t(x1 >> 8), uint8_t(x1), uint8_t(x2 >> 8), uint8_t(x2)};
     const uint8_t raset[4] = {uint8_t(y1 >> 8), uint8_t(y1), uint8_t(y2 >> 8), uint8_t(y2)};
-    writeCmd(0x2A, caset, 4);
-    writeCmd(0x2B, raset, 4);
+    writeCmdNow(0x2A, caset, 4);
+    writeCmdNow(0x2B, raset, 4);
     const size_t bytes = size_t(x2 - x1 + 1) * size_t(y2 - y1 + 1) * 2;
     const esp_err_t err = esp_lcd_panel_io_tx_color(io, (OP_WRITE_COLOR << 24) | (0x2Cu << 8), pixels, bytes);
     if (err != ESP_OK)
         os::log("[display] drawBitmap %p %u: %s\n", pixels, unsigned(bytes), esp_err_to_name(err));
     return err == ESP_OK;
+}
+
+// З будь-якого ядра: сама передача — на ядрі дисплея (lcd_core.h)
+void Display::writeCmd(uint8_t cmd, const uint8_t* data, size_t len) {
+    struct A {
+        Display* d;
+        uint8_t cmd;
+        const uint8_t* data;
+        size_t len;
+    } a{this, cmd, data, len};
+    lcdcore::run([](void* p) {
+        A* a = static_cast<A*>(p);
+        a->d->writeCmdNow(a->cmd, a->data, a->len);
+    }, &a);
+}
+
+bool Display::drawBitmap(int x1, int y1, int x2, int y2, const void* pixels) {
+    struct A {
+        Display* d;
+        int x1, y1, x2, y2;
+        const void* px;
+        bool ok;
+    } a{this, x1, y1, x2, y2, pixels, false};
+    lcdcore::run([](void* p) {
+        A* a = static_cast<A*>(p);
+        a->ok = a->d->drawBitmapNow(a->x1, a->y1, a->x2, a->y2, a->px);
+    }, &a);
+    return a.ok;
 }
 
 } // namespace nilka
