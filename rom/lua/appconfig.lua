@@ -1,4 +1,5 @@
 -- appconfig — екрани Lua-застосунку за його маніфестом (@config, @name, @desc...):
+--   edit_text(script)   те саме текстом у термінал (ui.config без екрана)
 --   edit(script)        налаштування @config: пункт на поле «назва  значення» (bool — перемикач, select — список,
 --                       number — ui.pick_number, text/password — ui.input, color — ui.pick_color), зберігається одразу;
 --                       довгий тап — підказка (help); «Скинути все»; далі рядки «про застосунок»
@@ -121,6 +122,67 @@ function M.edit(script)
     if f and f.help ~= "" then ui.notify(f.help, 5000) end
   end
   m:show()
+  return changed
+end
+
+-- Те саме текстом (ui.config з термінала): нумерований список «назва [значення]», діалоги ui.* — текстові
+function M.edit_text(script)
+  local man = sys.manifest(script)
+  if not man then
+    io.stderr:write(tr("Can't open"), "\n")
+    return false
+  end
+  local values = sys.app_config(script)
+  local fields = man.fields
+  if #fields == 0 then
+    print(man.title .. ": " .. tr("No settings"))
+    return false
+  end
+  local changed = false
+  local items = {}
+  local function refresh()
+    for i, f in ipairs(fields) do items[i] = f.label .. "\t" .. display(f, values[f.key]) end
+    items[#fields + 1] = tr("Reset all")
+  end
+  local function set(f, v)
+    if values[f.key] == v then return end
+    local res = sys.set_app_config(script, f.key, v)
+    if not res then
+      io.stderr:write(tr("Can't write"), "\n")
+      return
+    end
+    values[f.key] = res
+    changed = true
+  end
+  refresh()
+  ui.menu(man.title, items, function(i)
+    local f = fields[i]
+    if not f then
+      if ui.ask(tr("Reset to defaults?"), man.title, false) then
+        for _i, g in ipairs(fields) do set(g, g.default) end
+      end
+    else
+      if f.help ~= "" then print(f.help) end
+      local cur = values[f.key]
+      if f.type == "bool" then
+        local v = ui.ask(f.label, nil, cur == "true")
+        if v ~= nil then set(f, v and "true" or "false") end
+      elseif f.type == "select" then
+        local k = ui.menu(f.label, f.option_labels)
+        if k then set(f, f.options[k]) end
+      elseif f.type == "number" then
+        local v = ui.pick_number(f.label, tonumber(cur) or 0, {min = f.min, max = f.max, unit = f.unit})
+        if v then set(f, string.format("%.10g", v)) end
+      elseif f.type == "color" then
+        local v = ui.pick_color(f.label, tonumber(cur:sub(2), 16) or 0)
+        if v then set(f, string.format("#%06X", v)) end
+      else
+        local v = ui.input(f.label, cur, f.type == "password")
+        if v then set(f, v) end
+      end
+    end
+    refresh()
+  end)
   return changed
 end
 

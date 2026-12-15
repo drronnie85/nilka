@@ -32,8 +32,11 @@ function nilka.draw() end         -- після draw — display.render() авт
 ```
 
 `nilka.gui` — скрипт запущено з екрана (робочий стіл, Files, Settings, шпалери); `false` — з оболонки, telnet, cron,
-сервісом. `nilka.need_gui()` — графічний застосунок: не з екрана — «NAME: graphical app, start it from the screen» і
-вихід з кодом 1. Застосунок, що вміє обидва режими, дивиться `nilka.gui` сам (напр. з оболонки — друкує текстом).
+сервісом. `nilka.screen` — скрипт може показувати на екрані пристрою: запущено з екрана, сервіс з `screen=yes` або
+`lua --screen` (лише root). Без цього полотно (`display.*`, `controller.*`), `ui.Menu` і `statusbar.add` — помилка
+«graphical app — start it from the screen», а діалоги `ui.*` — текстом у термінал того, хто запустив (див. «ui»).
+`nilka.need_gui()` — необов'язкова рання перевірка: без `nilka.screen` — «NAME: graphical app, start it from the screen»
+і вихід з кодом 1 ще до будь-яких дій.
 
 Якщо `nilka.update`/`nilka.draw` визначені, після основного коду ОС сама крутить цикл кадрів.
 
@@ -134,6 +137,7 @@ enabled=yes             # запускати при старті
 restart=on-failure      # no | on-failure | always — пауза 5..60 с (подвоюється)
 desc=Мій сервіс         # необов'язково; інакше @desc / @name маніфесту
 user=nilka              # від чийого імені (права на файли й дії); за замовчуванням root (лише системні папки)
+screen=yes              # може показувати на екрані (полотно, діалоги з [ім'я]); без — діалоги дають nil
 ```
 
 Скрипт сервісу — звичайний: власний цикл або `nilka.init/update` (з `service.interval` — секунди між update
@@ -285,8 +289,7 @@ Lua API менеджера:
 ## display — полотно
 
 Без екрана (headless) `display`, `image` і `controller` — таблиці з `available = false` і `width = height = 0`: будь-яка
-функція дає помилку «no screen on this device»; так само `ui.ask/input/menu/pick_*`/`ui.config`, а `ui.notify`/`ui.alert`
-пишуть у термінал. Яскравість — файл `/sys/class/backlight/lcd/brightness` (`io.open`, docs/shell.md).
+функція дає помилку «no screen on this device»; діалоги `ui.*` — текстом у термінал (див. «ui»). Яскравість — файл `/sys/class/backlight/lcd/brightness` (`io.open`, docs/shell.md).
 
 | Функція | Опис |
 |---|---|
@@ -526,6 +529,15 @@ UTF-8, `tu.col(s, i)` — видима ширина до байта `i` (таб�
 - `ui.notify(text [, ms])` — не блокує.
 
 Діалоги блокують скрипт до відповіді; Back — `nil`.
+
+Де з'являються діалоги:
+- скрипт із правом на екран (`nilka.screen`) — на екрані; сервіс з `screen=yes` — з `[ім'я]` у заголовку (і в `ui.notify`);
+- інакше, якщо є термінал (telnet, консоль) — текстом у ньому: `alert` — Enter; `ask` — `[Y/n]` (y/yes/т/так, n/no/н/ні;
+  Enter — типова відповідь); `input` — рядок (Enter — `default`; `masked` — без відлуння); `menu` — нумерований список
+  (номер; Enter — назад); `pick_number` — число в межах (Enter — поточне); `pick_file/pick_folder` — шлях (відносний — від
+  `dir`), перевіряється наявність і розширення; `pick_color` — `#RRGGBB`; `view_text` — друкує; `notify` — у stderr;
+  `config` — нумерований список полів; `require_admin` — лише root (інакше — «run with sudo», `false`);
+- без екрана і без термінала (сервіс без `screen=yes`, cron, `nohup`) — `nil` і запис у журнал.
 
 ### ui.Menu — екрани застосунку
 

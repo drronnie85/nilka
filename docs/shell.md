@@ -151,7 +151,7 @@ Busybox-подібна оболонка. Однакова через:
 | `service NAME enable\|disable [--now]` | як systemctl: Lua — лише автозапуск (Settings: «Автозапуск»), `--now` — ще й запустити/зупинити; вбудовані — як start/stop |
 | `service NAME log [N]` | останні N (20) рядків логу сервісу |
 | `service NAME restart-policy no\|on-failure\|always` | перезапуск Lua-сервісу після завершення (Settings: «Рестарт / Restart») |
-| `service add [-u USER] SCRIPT [NAME]`, `service remove NAME`, `service reload` | Lua-сервіс зі скрипта (від root — лише зі скрипта в `/usr`, `/etc`, `/rom` або домашній root; інакше `-u USER`) (опис — `/etc/services.d/NAME`, `exec=` може мати аргументи: `exec=/x.lua A "B C"`; див. docs/lua-api.md) / прибрати / перечитати папку |
+| `service add [-u USER] [-s] SCRIPT [NAME]`, `service remove NAME`, `service reload` | Lua-сервіс зі скрипта (від root — лише зі скрипта в `/usr`, `/etc`, `/rom` або домашній root; інакше `-u USER`; `-s` — `screen=yes`: може показувати на екрані) (опис — `/etc/services.d/NAME`, `exec=` може мати аргументи: `exec=/x.lua A "B C"`; див. docs/lua-api.md) / прибрати / перечитати папку |
 | `pkg update`, `pkg search [WORD]` | (Lua-команда, `/rom/bin/pkg.lua`) оновити індекси репозиторіїв / шукати (`[i]` — встановлено, `[u]` — є оновлення) |
 | `pkg install [-f] [--nodeps] NAME\|FILE.zip...` | встановити / оновити пакет з репозиторію (із залежностями, перевірка sha256) або з файлу (`-f` — ту саму чи старішу версію, або без заліза з `requires`) |
 | `pkg upgrade [NAME...]` | оновити встановлені до версій з репозиторіїв |
@@ -329,7 +329,8 @@ Web (Settings -> Мережа -> Сервери -> Web): сторінка з і�
 
 ## Скрипти
 
-- `lua` — REPL; `lua -e CODE`; `lua FILE [ARG...]`; `x.lua` — напряму.
+- `lua` — REPL; `lua -e CODE`; `lua FILE [ARG...]`; `x.lua` — напряму. Скрипт з оболонки на екран не виходить: діалоги
+  `ui.*` — текстом у термінал, полотно — помилка; `lua --screen ...` (лише root) — показувати на екрані пристрою.
 - `sh FILE [ARG...]`, `./x.sh` — у підоболонці; `source FILE` / `. FILE` — у поточній.
   Файл виконується цілком (мова — вище), коментарі `#`, `$0..$9 $# $@`, `exit N` — завершує лише скрипт.
 

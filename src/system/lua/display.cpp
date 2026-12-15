@@ -339,6 +339,8 @@ Canvas* canvas(lua_State* L) {
         return c;
     }
     lua_pop(L, 1);
+    if (!context(L)->wallpaper)
+        needScreen(L, "display");
 
     void* mem = lua_newuserdatauv(L, sizeof(Handle), 0);
     bool ok;

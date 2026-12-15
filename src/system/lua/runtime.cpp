@@ -524,11 +524,11 @@ char PRELUDE_KEY; // реєстр: таблиця службових функц�
 // Службова частина на Lua: таблиця nilka (цикл init/update/draw) і збережуваний state.
 // Повертає {load_state, save_state, loop} для runFile.
 const char PRELUDE[] = R"lua(
-nilka = {fps = 30, fullscreen = false, lang = "en", gui = false}
--- Графічний застосунок, запущений не з екрана (оболонка, telnet, cron, сервіс): помилка й вихід з кодом 1.
--- Застосунок, що вміє обидва режими, замість цього дивиться nilka.gui сам.
+nilka = {fps = 30, fullscreen = false, lang = "en", gui = false, screen = false}
+-- Необов'язкова рання перевірка: без права на екран (nilka.screen) — повідомлення й вихід з кодом 1 ще до побічних
+-- дій. Без неї ядро однаково не відкриє полотно / ui.Menu (помилка), а діалоги ui.* підуть текстом у термінал.
 function nilka.need_gui()
-  if nilka.gui then return end
+  if nilka.screen then return end
   local name = (arg and arg[0] or "script"):match("([^/]+)$") or "script"
   io.stderr:write(name .. ": graphical app, start it from the screen\n")
   os.exit(1)
@@ -742,6 +742,12 @@ package.searchers[3], package.searchers[4] = nil, nil -- C-модулі не в�
 package.loadlib = nil
 )lua";
 
+void needScreen(lua_State* L, const char* fn) {
+    const Context* ctx = context(L);
+    if (!ctx || !ctx->screen)
+        luaL_error(L, "%s: graphical app — start it from the screen", fn);
+}
+
 lua_State* open(Context* ctx) {
     lua_State* L = lua_newstate(alloc, nullptr);
     if (!L)
@@ -804,13 +810,18 @@ lua_State* open(Context* ctx) {
         return nullptr;
     }
     lua_rawsetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
+    if (ctx->gui)
+        ctx->screen = true;
     if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
         lua_pushboolean(L, ctx->gui);
         lua_setfield(L, -2, "gui");
+        lua_pushboolean(L, ctx->screen);
+        lua_setfield(L, -2, "screen");
     }
     lua_pop(L, 1);
     openService(L); // modules.cpp: service.list/stopping/set_status/start/stop/...
     openKeira(L); // після прелюдії: lilka = nilka
+    openTextUi(L);
     protectSystem(L);
     if (luaL_loadbuffer(L, HARDEN, sizeof(HARDEN) - 1, "=harden") != LUA_OK ||
         (lua_rawgetp(L, LUA_REGISTRYINDEX, &RAW_LOADFILE_KEY), lua_pcall(L, 1, 0, 0)) != LUA_OK) {

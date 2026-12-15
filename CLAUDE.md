@@ -657,6 +657,14 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   fs::list теж через хук). Свідомо лишено: telnet увімкнено за замовчуванням і типовий пароль `nilka` (лише попередження
   при вході); telnet/FTP без шифрування; OTA без підпису.
 
+- Екран і термінал (`Context::screen`, Lua `nilka.screen`): право показувати на екрані — gui (luarunner, шпалери), сервіс
+  `screen=yes` (svc Unit/AddOptions/Info, `service add -s`, Lua opts.screen), `lua --screen` (root). Без нього `needScreen`
+  (runtime.cpp) у C: полотно (display.cpp canvas()), ui.Menu (menu_new), statusbar.add, усі ui-діалоги — помилка; а
+  `tui.cpp` (openTextUi, після openKeira) заміняє ui.alert/ask/input/menu/pick_*/view_text/notify/require_admin/config
+  текстовими (term.readline/getpass; є Context::readByte) або nil + sys.log (немає термінала). Сервіс зі screen — "[ім'я] "
+  у заголовках. ui.config без екрана — appconfig.edit_text. ui.launch/open — screen або root (`needScreenOrRoot`).
+  `nilka.need_gui()` лишився як рання перевірка (за nilka.screen).
+
 ## Статус
 - Knob: дисплей, тач, енкодер (1 клац = 1 крок) перевірені на залізі. Жести — не перевірені.
 - AppManager: перевірено в симуляторі на обох профілях (відкриття, Back, фокус, свайп лише від краю).
@@ -720,12 +728,6 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (mbedTLS є; разом з аудитом безпеки — telnet шле паролі відкрито); (5) tar, gzip/gunzip (zip/unzip і backup — зроблено); (6) picocom /dev/ttyS2 115200 — термінал у UART; (7) netstat/ss (хто слухає/підключений),
   traceroute, httpd DIR (віддати папку); (8) man CMD з docs/*.md, Tab для опцій і підкоманд (service <Tab>, pkg <Tab>);
   (9) screen/tmux-подібне: від'єднатися від команди й підключитися з іншого сеансу; (10) cal, bc, sync, df -h, du -h, ls --color.
-- GUI-застосунок без дисплея сесії (запит 12.2026): зараз захист — добровільний `nilka.need_gui()` у кожному скрипті (забули
-  або сховали в `--[[` коментар — asteroids/tracker так і запускались з telnet). Зробити в ядрі: з CLI (Context::gui false)
-  графічний застосунок не стартує взагалі — напр. перший display.*/controller.*/ui.Menu|menu|alert|input без gui -> помилка
-  «graphical app, start it from the screen» (exit 1), а маніфест `-- @requires screen` / ознака пакета — відмова ще до запуску
-  (runFile, `lua FILE`, PATH). Скрипти з обома режимами (termdemo: ui.alert без термінала) — явний виняток. Тоді need_gui
-  можна прибрати зі скриптів.
 - /rom (12.2026: ~32 КБ сирого Lua у прошивці 3.29 МБ, вільно ~3 МБ у слоті app): (а) стискати deflate у romfs.py,
   розпаковувати при читанні (lodepng_inflate уже є) — ~-20 КБ; (б) у /rom лишити лише потрібне для відновлення
   (pkg, reset, service), решту — пакетами; (в) збірка без вмісту /rom (прапорець, напр. `-DNILKA_NO_ROM` або

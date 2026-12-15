@@ -97,6 +97,7 @@ struct Unit {
     std::string desc;
     std::string restart = "no";
     std::string user = "root";
+    bool screen = false; // screen=yes: полотно й діалоги на екрані (інакше — ні; діалоги -> nil)
     bool enabled = true;
     std::shared_ptr<Run> run; // nullptr — ще не запускали
 };
@@ -181,6 +182,8 @@ bool readUnit(const std::string& name, Unit& u) {
             u.enabled = v == "yes" || v == "1" || v == "true" || v == "on";
         else if (k == "user" && !v.empty())
             u.user = v;
+        else if (k == "screen")
+            u.screen = v == "yes" || v == "1" || v == "true" || v == "on";
     }
     fclose(f);
     return !u.exec.empty();
@@ -199,6 +202,8 @@ bool writeUnit(const Unit& u) {
         fprintf(f, "desc=%s\n", u.desc.c_str());
     if (u.user != "root")
         fprintf(f, "user=%s\n", u.user.c_str());
+    if (u.screen)
+        fprintf(f, "screen=yes\n");
     fclose(f);
     return true;
 }
@@ -218,6 +223,7 @@ void setState(Run& r, State s) {
 struct TaskArg {
     std::string name, exec, restart, user;
     std::vector<std::string> args;
+    bool screen = false;
     std::shared_ptr<Run> run;
 };
 
@@ -239,6 +245,7 @@ void task(void* p) {
             ctx.out = &out;
             ctx.cwd = fs::parent(a->exec);
             ctx.service = a->name;
+            ctx.screen = a->screen;
             ctx.aborted = [r] {
                 return r->kill.load();
             };
@@ -310,7 +317,7 @@ bool startUnit(Unit& u, std::string* err) {
     setState(*r, State::Running);
     u.run = r;
     os::log("[svc] start %s (%s)\n", u.name.c_str(), u.exec.c_str());
-    os::startTask("svc", task, new TaskArg{u.name, u.exec, u.restart, u.user, u.args, r}, STACK, 1, 0, true); // стек у PSRAM
+    os::startTask("svc", task, new TaskArg{u.name, u.exec, u.restart, u.user, u.args, u.screen, r}, STACK, 1, 0, true); // стек у PSRAM
     return true;
 }
 
@@ -393,6 +400,7 @@ Info infoOf(const Unit& u) {
     i.args = luart::joinArgs(u.args);
     i.restart = u.restart;
     i.user = u.user;
+    i.screen = u.screen;
     i.enabled = u.enabled;
     if (u.run) {
         i.state = u.run->state;
@@ -624,6 +632,7 @@ std::string add(const std::string& script, const std::string& name, std::string*
     u.args = o.args;
     u.desc = o.desc;
     u.user = o.user.empty() ? "root" : o.user;
+    u.screen = o.screen;
     u.enabled = o.enabled;
     u.restart = o.restart == "always" || o.restart == "on-failure" ? o.restart : "no";
     if (!name.empty() && o.replace && !builtin(name) && units().count(name)) {

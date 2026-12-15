@@ -509,6 +509,14 @@ void cmdLua(Shell& sh, const Args& args) {
     Args a = args;
     if (shellCwd)
         a.erase(a.begin() + 1);
+    // --screen: показувати на екрані пристрою (полотно, діалоги) — лише root; інакше діалоги — текстом тут
+    bool onScreen = false;
+    if (a.size() > 1 && a[1] == "--screen") {
+        if (nilka::os::uid() != 0)
+            return sh.fail("lua: --screen: root only\n");
+        onScreen = true;
+        a.erase(a.begin() + 1);
+    }
     struct Vm {
         luart::Context ctx;
         lua_State* L = nullptr;
@@ -540,6 +548,7 @@ void cmdLua(Shell& sh, const Args& args) {
         };
     }
     vm->ctx.outTty = sh.interactive() && !sh.piped && &sh.o() == &sh.term();
+    vm->ctx.screen = onScreen;
     vm->L = luart::open(&vm->ctx);
     if (!vm->L)
         return sh.fail("lua: out of memory\n");
@@ -843,7 +852,7 @@ const Command COMMANDS[] = {
     {"sleep", "sleep SECONDS", cmdSleep},
     {"clear", "clear", cmdClear},
     {"reboot", "reboot", cmdReboot},
-    {"lua", "lua [-e CODE | FILE [ARG...]]", cmdLua},
+    {"lua", "lua [--screen] [-e CODE | FILE [ARG...]]", cmdLua},
     {"sh", "sh FILE [ARG...]  (or ./FILE.sh)", cmdSh},
     {"source", "source FILE [ARG...]  (or . FILE)", cmdSource},
     {".", ". FILE [ARG...]", cmdSource},

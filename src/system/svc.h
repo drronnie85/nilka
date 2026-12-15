@@ -33,6 +33,7 @@ struct Info {
     std::string args; // аргументи з exec= (рядком)
     std::string restart; // no | on-failure | always
     std::string user; // від чийого імені (user=, за замовчуванням root)
+    bool screen = false; // screen=yes — показує на екрані
     State state = State::Stopped;
     uint32_t since = 0; // os::millis() останньої зміни стану
     int restarts = 0;
@@ -63,6 +64,7 @@ struct AddOptions {
     std::string restart = "no";
     std::string desc;
     std::string user = "root"; // від чийого імені працює (users)
+    bool screen = false; // може показувати на екрані (полотно, ui.*; діалоги — з "[ім'я]" у заголовку)
     bool enabled = true; // автозапуск
     bool start = true; // запустити одразу (якщо enabled)
     bool replace = false; // сервіс з таким іменем уже є — перезаписати (інакше NAME-2)

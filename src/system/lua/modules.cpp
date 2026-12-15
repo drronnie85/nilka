@@ -533,6 +533,8 @@ void pushInfo(lua_State* L, const svc::Info& i) {
         setField(L, "script", i.script.c_str());
         setField(L, "restart", i.restart.c_str());
         setField(L, "user", i.user.c_str());
+        lua_pushboolean(L, i.screen);
+        lua_setfield(L, -2, "screen");
         setField(L, "restarts", lua_Integer(i.restarts));
         setField(L, "uptime", lua_Integer(i.running() ? (nilka::os::millis() - i.since) / 1000 : 0));
         setField(L, "args", i.args.c_str());
@@ -669,7 +671,7 @@ int svc_wait_stopped(lua_State* L) {
 }
 
 // service.add(script [, name]) -> name або nil, помилка (увімкнений і запущений)
-// service.add(script [, name [, {args=, enabled=, restart=, desc=, start=, user=}]])
+// service.add(script [, name [, {args=, enabled=, restart=, desc=, start=, user=, screen=}]])
 int svc_add(lua_State* L) {
     const char* script = argPath(L, 1);
     const char* name = luaL_optstring(L, 2, "");
@@ -677,8 +679,11 @@ int svc_add(lua_State* L) {
     const char* desc = "";
     const char* user = "root";
     const char* args = "";
-    bool enabled = true, start = true;
+    bool enabled = true, start = true, screen = false;
     if (lua_istable(L, 3)) {
+        lua_getfield(L, 3, "screen");
+        screen = lua_toboolean(L, -1);
+        lua_pop(L, 1);
         lua_getfield(L, 3, "restart");
         if (lua_isstring(L, -1))
             restart = lua_tostring(L, -1);
@@ -725,6 +730,7 @@ int svc_add(lua_State* L) {
         o.restart = restart;
         o.desc = desc;
         o.user = user;
+        o.screen = screen;
         o.enabled = enabled;
         o.start = start;
         const std::string n = svc::add(script, name, &err, o);
@@ -1310,6 +1316,7 @@ bool runDialog(lua_State* L, const std::shared_ptr<Wait>& w, ui::App* app, bool 
 
 // ui.notify(text [, ms]) — коротке повідомлення поверх усього, не блокує
 int ui_notify(lua_State* L) {
+    needScreen(L, "ui.notify");
     const char* t = luaL_checkstring(L, 1);
     const lua_Integer ms = luaL_optinteger(L, 2, 2500);
     ui::notify(t, uint32_t(ms < 300 ? 300 : ms));
@@ -1317,6 +1324,7 @@ int ui_notify(lua_State* L) {
 }
 
 int ui_alert(lua_State* L) {
+    needScreen(L, "ui.alert");
     const char* title = luaL_checkstring(L, 1);
     const char* text = luaL_optstring(L, 2, "");
     bool ok;
@@ -1345,6 +1353,7 @@ int ui_alert(lua_State* L) {
 
 // ui.ask(title, text [, default_yes]) -> true / false; Back — nil
 int ui_ask(lua_State* L) {
+    needScreen(L, "ui.ask");
     const char* title = luaL_checkstring(L, 1);
     const char* text = luaL_optstring(L, 2, "");
     const bool defYes = lua_isnoneornil(L, 3) ? true : lua_toboolean(L, 3);
@@ -1370,6 +1379,7 @@ int ui_ask(lua_State* L) {
 
 // ui.pick_color(title [, rgb]) -> 0xRRGGBB | nil (Back)
 int ui_pick_color(lua_State* L) {
+    needScreen(L, "ui.pick_color");
     const char* title = luaL_checkstring(L, 1);
     const uint32_t init = uint32_t(luaL_optinteger(L, 2, 0x808080)) & 0xFFFFFF;
     bool ok, picked;
@@ -1396,6 +1406,7 @@ int ui_pick_color(lua_State* L) {
 // ui.pick_file(title [, dir] [, exts]) / ui.pick_folder(title [, dir]) -> шлях | nil (скасовано).
 // exts — таблиця розширень ({"png", "jpg"}) або рядок "png,jpg"
 int pickCommon(lua_State* L, bool folder) {
+    needScreen(L, folder ? "ui.pick_folder" : "ui.pick_file");
     const char* title = luaL_checkstring(L, 1);
     const std::string dir = lua_isnoneornil(L, 2) ? std::string() : resolve(L, luaL_checkstring(L, 2));
     std::vector<std::string> exts;
@@ -1456,6 +1467,7 @@ int ui_pick_folder(lua_State* L) {
 // ui.menu(title, items, fn) — меню лишається відкритим (і на тому ж пункті): на кожен вибір fn(index);
 // fn повернула true — закрити. Back закриває. Помилка у fn закриває меню і йде далі.
 int ui_menu(lua_State* L) {
+    needScreen(L, "ui.menu");
     const char* title = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);
     const bool keep = lua_isfunction(L, 3);
@@ -1526,6 +1538,7 @@ int ui_menu(lua_State* L) {
 }
 
 int ui_input(lua_State* L) {
+    needScreen(L, "ui.input");
     const char* title = luaL_checkstring(L, 1);
     const char* def = luaL_optstring(L, 2, "");
     const bool masked = lua_toboolean(L, 3);
@@ -1588,6 +1601,7 @@ std::shared_ptr<LMenu>& lmenu(lua_State* L) {
 
 // ui._menu(title) -> h
 int menu_new(lua_State* L) {
+    needScreen(L, "ui.Menu");
     const char* title = luaL_checkstring(L, 1);
     auto* p = static_cast<std::shared_ptr<LMenu>*>(lua_newuserdatauv(L, sizeof(std::shared_ptr<LMenu>), 0));
     new (p) std::shared_ptr<LMenu>(std::make_shared<LMenu>());
@@ -1843,6 +1857,7 @@ void openMenuMeta(lua_State* L) {
 
 // ui.pick_number(title, value [, {min=, max=, step=, unit=, help=, preview=}]) -> число | nil (Back)
 int ui_pick_number(lua_State* L) {
+    needScreen(L, "ui.pick_number");
     const char* title = luaL_checkstring(L, 1);
     ui::NumberSpec s;
     s.value = luaL_checknumber(L, 2);
@@ -1899,6 +1914,7 @@ int ui_pick_number(lua_State* L) {
 
 // ui.view_text(title, text) — прочитати довгий текст (тап / Back — закрити)
 int ui_view_text(lua_State* L) {
+    needScreen(L, "ui.view_text");
     const char* title = luaL_checkstring(L, 1);
     const char* text = luaL_checkstring(L, 2);
     bool ok;
@@ -1913,6 +1929,7 @@ int ui_view_text(lua_State* L) {
 
 // Пароль root з екрана (Lua-таск чекає). true — вірний
 bool askRootPassword(lua_State* L, bool& interrupted) {
+    needScreen(L, "ui.require_admin");
     interrupted = false;
     bool entered;
     std::string pass;
@@ -2059,6 +2076,7 @@ int* sbId(lua_State* L) {
 }
 
 int sb_add(lua_State* L) {
+    needScreen(L, "statusbar.add");
     const char* t = luaL_checkstring(L, 1);
     static const char* const aligns[] = {"left", "center", "right", nullptr};
     const int a = luaL_checkoption(L, 2, "right", aligns);
