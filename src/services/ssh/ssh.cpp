@@ -138,6 +138,7 @@ struct Exec {
     users::User user;
     bool pty;
     int cols, rows;
+    bool sftp;
 };
 
 // Увесь stdin до EOF; false — задовгий або розрив
@@ -161,6 +162,8 @@ int runExec(Exec& x) {
     shell::Output& term = x.pty ? static_cast<shell::Output&>(out) : err;
     fs::Entry e;
     const std::string cwd = fs::stat(x.user.home, e) && e.dir ? x.user.home : "/";
+    if (x.sftp)
+        return sftp(p, cwd);
     std::string data;
     if (x.cmd.empty()) {
         if (!collect(p, x.cmd))
@@ -221,7 +224,7 @@ void execTask(void* arg) {
     std::unique_ptr<Exec> x(static_cast<Exec*>(arg));
     nilka::os::setUid(x->user.uid);
     std::shared_ptr<Pipe> p = x->pipe;
-    const std::string title = x->cmd.empty() ? "sh" : x->cmd.size() > 60 ? x->cmd.substr(0, 57) + "..." : x->cmd;
+    const std::string title = x->sftp ? "sftp" : x->cmd.empty() ? "sh" : x->cmd.size() > 60 ? x->cmd.substr(0, 57) + "..." : x->cmd;
     const int pid = procs::add("cmd", title, [p] { p->killed = true; });
     p->status = runExec(*x);
     procs::remove(pid);
@@ -261,7 +264,7 @@ public:
         }
         if (open)
             service(active);
-        const bool busy = term ? term->busy() : pipe && !pipe->done;
+        const bool busy = term ? term->busy() : pipe && !pipe->done && !sftpMode;
         if (busy)
             lastInput = millis();
         if (millis() - lastInput > IDLE_TIMEOUT_MS) {
@@ -288,6 +291,7 @@ private:
     bool byPassword = false;
 
     bool open = false; // канал
+    bool sftpMode = false; // простій рахуємо: клієнт може тримати сеанс відкритим без діла
     bool launched = false, eofSent = false, closeSent = false;
     uint32_t chan = 0; // номер каналу в клієнта
     uint32_t sendWindow = 0, maxPacket = 0;
@@ -403,7 +407,7 @@ private:
             maxPacket = std::min(packet, MAX_DATA);
             recvWindow = WINDOW;
             open = true;
-            launched = eofSent = closeSent = pty = false;
+            launched = eofSent = closeSent = pty = sftpMode = false;
             pipe = std::make_shared<Pipe>();
             return tr.send(Writer(MSG_OPEN_OK).u32(id).u32(0).u32(WINDOW).u32(MAX_DATA).b);
         }
@@ -494,17 +498,18 @@ private:
             termStarted = false;
             return true;
         }
-        if (type == "shell" || type == "exec") {
-            const Bytes cmd = type == "exec" ? r.str() : "";
-            if (!r.ok || (type == "exec" && cmd.empty()))
+        if (type == "shell" || type == "exec" || type == "subsystem") {
+            Bytes cmd = type == "shell" ? "" : r.str();
+            if (!r.ok || (type == "exec" && cmd.empty()) || (type == "subsystem" && cmd != "sftp"))
                 return false;
+            sftpMode = type == "subsystem";
             launched = true;
             log("[ssh %s] %s: %s\n", peer.c_str(), user.name.c_str(), cmd.empty() ? "(script)" : printable(cmd).c_str());
             // Стек: shell + fs + Lua, як таск "cmd" термінала
-            nilka::os::startTask("cmd", execTask, new Exec{pipe, cmd, user, pty, cols, rows}, 24 * 1024, 1, -1, true);
+            nilka::os::startTask("cmd", execTask, new Exec{pipe, cmd, user, pty, cols, rows, sftpMode}, 24 * 1024, 1, -1, true);
             return true;
         }
-        return false; // env, subsystem sftp, x11-req, auth-agent-req
+        return false; // env, x11-req, auth-agent-req
     }
 
     // Дані каналу в обидва боки

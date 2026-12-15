@@ -4,7 +4,8 @@
 //   return {
 //     name = {en = "Sunset", uk = "Захід"},   -- або рядок
 //     base = "light",                          -- dark | light: основа lv_theme_default і типові кольори
-//     colors = {primary = 0xFF7A3D, secondary = 0x3DB8FF, text = ..., text_dim = ..., surface = ..., surface2 = ...},
+//     colors = {primary = 0xFF7A3D, secondary = 0x3DB8FF, text = ..., text_dim = ..., surface = ..., surface2 = ...,
+//               move = ..., move_text = ...},  -- пункт меню під час перенесення: підкладка (типово secondary) і текст на ній
 //     highlight = true,                        -- вибраний пункт меню: підкладка кольору primary (типово) чи лише текст primary
 //     wallpaper = {file = "wallpaper.jpg", fit = "fill"} | {script = "stars.lua"} | {color = 0x102030} | nil (без шпалер),
 //     preview = "preview.png",                 -- мініатюра для вибору (типово preview.png, якщо є)
@@ -49,6 +50,8 @@ bool set(const std::string& id, std::string* err);    // зберегти, ко�
 lv_color_t text();       // основний текст
 lv_color_t textDim();    // значення в меню, підказки
 lv_color_t surface();    // панелі, рядки списку, поле вводу
+lv_color_t move();       // пункт меню під час перенесення: підкладка (без highlight — текст)
+lv_color_t moveText();   // текст на цій підкладці
 lv_color_t surface2();   // смужка заголовка, фон шкал
 
 } // namespace theme

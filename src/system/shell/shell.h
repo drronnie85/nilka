@@ -135,6 +135,7 @@ public:
     // Скрипт: кожен рядок — exec (коментарі #, $0..$9 $# $@). subshell — cd не виходить за межі скрипта (sh),
     // інакше — як source. exit завершує лише скрипт. false — файл не відкрито.
     bool runScript(const std::string& path, const Args& args, bool subshell);
+    void runText(const std::string& text, const Args& args, bool subshell); // те саме з готовим текстом (sh -c)
     int depth = 0; // вкладеність скриптів
 
     // Змінні середовища

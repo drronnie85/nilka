@@ -125,7 +125,7 @@ void cmdKillall(Shell& sh, const Args& a) {
 
 // Слово для командного рядка: з пробілами чи спецсимволами — в одинарних лапках
 std::string quoteArg(const std::string& s) {
-    if (!s.empty() && s.find_first_of(" \t'\"\\$`;&|<>*?()") == std::string::npos)
+    if (!s.empty() && s.find_first_of(" \t\n'\"\\$`;&|<>*?()") == std::string::npos)
         return s;
     std::string r = "'";
     for (char c : s)

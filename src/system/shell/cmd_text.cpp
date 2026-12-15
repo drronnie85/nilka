@@ -294,12 +294,28 @@ void cmdHead(Shell& sh, const Args& a) {
 }
 
 void cmdTail(Shell& sh, const Args& a) {
-    const Opts o = parseOpts(a, "n");
+    const Opts o = parseOpts(a, "nc");
     const size_t lines = o.n < 0 ? 10 : size_t(o.n);
     const std::string name = o.rest.empty() ? "" : o.rest[0];
+    long bytes = o.has('c') ? atol(o.value('c').c_str()) : -1; // -c N, -Nc — останні N байтів
+    for (const std::string& s : a)
+        if (s.size() > 2 && s[0] == '-' && isdigit(uint8_t(s[1])) && s.back() == 'c')
+            bytes = atol(s.c_str() + 1);
     Input in;
     if (!in.open(sh, name))
         return;
+    if (bytes >= 0) {
+        std::string end;
+        char b[512];
+        size_t k;
+        while ((k = in.read(b, sizeof(b))) > 0) {
+            end.append(b, k);
+            if (end.size() > size_t(bytes))
+                end.erase(0, end.size() - size_t(bytes));
+        }
+        sh.o().write(end.data(), end.size());
+        return;
+    }
     std::deque<std::string> last;
     std::string l;
     while (in.getline(l)) {
@@ -1101,7 +1117,7 @@ void cmdRead(Shell& sh, const Args& a) {
 extern const Command TEXT_COMMANDS[] = {
     {"cat", "cat [FILE...]  (no file - stdin)", cmdCat},
     {"head", "head [-n N | -N | -c BYTES] [FILE...]", cmdHead},
-    {"tail", "tail [-n N | -N] [-f] [FILE]  (-f - follow, ^C stops)", cmdTail},
+    {"tail", "tail [-n N | -N | -c BYTES] [-f] [FILE]  (-f - follow, ^C stops)", cmdTail},
     {"wc", "wc [-lwc] [FILE...]", cmdWc},
     {"grep", "grep [-ivncloqFr] PATTERN [FILE...]  (regex: . * + ? [] ^ $ | \\d \\w \\s)", cmdGrep},
     {"sort", "sort [-rnuf] [-k N] [-t SEP] [FILE...]", cmdSort},

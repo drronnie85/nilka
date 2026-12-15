@@ -437,11 +437,11 @@ void Menu::setTone(int index, Tone t) {
     if (it.sep || it.tone == t)
         return; // без змін — не інвалідуємо
     it.tone = t;
-    const lv_color_t accent = t == Moved ? lv_theme_get_color_secondary(root) : lv_theme_get_color_primary(root);
+    const lv_color_t accent = t == Moved ? theme::move() : lv_theme_get_color_primary(root);
     lv_color_t text = theme::text(), value = theme::textDim();
     if (t != Normal && theme::highlight()) {
         // На тлі акценту: білий, а на світлому (жовтий) — чорний
-        text = lv_color_luminance(accent) > 160 ? lv_color_black() : lv_color_white();
+        text = t == Moved ? theme::moveText() : lv_color_luminance(accent) > 160 ? lv_color_black() : lv_color_white();
         value = lv_color_mix(text, accent, 200);
     } else if (t != Normal) {
         text = accent;
@@ -480,7 +480,7 @@ void Menu::layoutHighlight(int32_t y) {
     }
     lv_obj_remove_flag(hl, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_size(hl, w + 2 * HL_PAD, spacing * 2 / 3);
-    lv_obj_set_style_bg_color(hl, moveIdx >= 0 ? lv_theme_get_color_secondary(root) : lv_theme_get_color_primary(root), 0);
+    lv_obj_set_style_bg_color(hl, moveIdx >= 0 ? theme::move() : lv_theme_get_color_primary(root), 0);
 }
 
 void Menu::layoutRound() {

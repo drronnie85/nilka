@@ -749,17 +749,19 @@ bool Shell::runScript(const std::string& path, const Args& args, bool subshell) 
     FILE* f = nilka::fs::open(path, "rb");
     if (!f)
         return false;
-    if (depth >= 8) {
-        fclose(f);
-        out->print("sh: scripts nested too deep\n");
-        return true;
-    }
     std::string text;
     char b[512];
     size_t k;
     while ((k = fread(b, 1, sizeof b, f)) > 0)
         text.append(b, k);
     fclose(f);
+    runText(text, args, subshell);
+    return true;
+}
+
+void Shell::runText(const std::string& text, const Args& args, bool subshell) {
+    if (depth >= 8)
+        return fail("sh: scripts nested too deep\n");
     depth++;
     const std::string savedCwd = cwd;
     const auto savedEnv = env;
@@ -793,7 +795,6 @@ bool Shell::runScript(const std::string& path, const Args& args, bool subshell) 
     quit = false; // exit у скрипті (і в source) завершує скрипт, не сесію
     returning = false;
     breakN = continueN = 0;
-    return true;
 }
 
 } // namespace shell

@@ -107,5 +107,7 @@ private:
 
 // Віддалений бік scp -O (-t прийняти, -f віддати): args — вже розгорнуті слова після "scp". -> код завершення
 int scp(Pipe& p, const std::vector<std::string>& args, const std::string& cwd);
+// Підсистема sftp, поки клієнт не закриє канал; home — від неї відносні шляхи
+int sftp(Pipe& p, const std::string& home);
 
 } // namespace ssh

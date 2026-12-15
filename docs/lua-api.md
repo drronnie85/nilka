@@ -204,7 +204,8 @@ return {
   name = {en = "Dawn", uk = "Світанок"},     -- або рядок
   base = "light",                             -- dark | light: основа і типові кольори
   colors = {primary = 0xE0703A, secondary = 0x5B9A6A, text = 0x2A1E16, text_dim = 0x6E5A4C,
-            surface = 0xFFF6EE, surface2 = 0xF3DCC8},   -- чого немає — з base
+            surface = 0xFFF6EE, surface2 = 0xF3DCC8,    -- чого немає — з base
+            move = 0x5B9A6A, move_text = 0xFFFFFF},     -- пункт під час перенесення: підкладка (типово secondary) і текст (типово чорний / білий)
   highlight = true,                           -- вибраний пункт меню: підкладка кольору primary (типово); false — лише текст primary
   wallpaper = {file = "wallpaper.jpg", fit = "fill"},  -- або {script = "stars.lua"}, {color = 0x102030}, нічого — без шпалер
   preview = "preview.png",                    -- мініатюра (типово preview.png, якщо є)
@@ -615,7 +616,7 @@ m:show()
   напр. раз на секунду в `on_tick`); `m:set_value(i, v)` — поставити без виклику `fn`; `m:get(i).value` — поточне;
 - `m:separator([text]) -> i` (з текстом — підпис групи), `m:set(i, {text=, value=, icon=, fn=})`, `m:set_value(i, v)`, `m:get(i)`, `m:count()`,
   `m:remove(i)`, `m:clear()`, `m:select(i)`, `m:selected() -> i | nil`, `m:close()`, `m:is_open()`. Пункти можна міняти й до, й під час показу.
-- `m:move(i)` — перенесення пункту: він виділений кольором secondary теми; енкодер / ↑↓ міняють його місцями з сусідом
+- `m:move(i)` — перенесення пункту: він виділений кольорами `move` / `move_text` теми; енкодер / ↑↓ міняють його місцями з сусідом
   (роздільник — теж сусід), тап / A / Back — готово. `m.on_move(m, from, to)` — після кожного кроку (`m.items` уже
   переставлено), `m.on_move_end(m)` — кінець. Зазвичай `m:move` кличуть з `on_menu` (довгий тап / Start).
 

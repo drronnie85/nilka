@@ -2,5 +2,6 @@
 return {
   name = {en = "Dark", uk = "Темна"},
   base = "dark",
+  colors = {move = 0xFF9F2E, move_text = 0x000000}, -- пункт меню під час перенесення
   highlight = true, -- вибраний пункт меню — на підкладці
 }

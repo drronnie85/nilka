@@ -133,7 +133,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   ed25519 = seed, ecdsa = priv||pub, hex — читає лише root: secretPref, rom/bin/prefs.lua). `transport.*` — пакети, KEX (curve25519,
   nistp256, strict kex), шифри (aes-gcm, aes-ctr + hmac-sha2-256[-etm]), rekey лише за запитом клієнта; `ssh.cpp` — вхід (пароль
   `users::checkRemote` / ключ з ~/.ssh/authorized_keys, рядки з опціями не діють), один канал: shell з pty -> Terminal, exec -> таск
-  "cmd" (24 КБ PSRAM, uid користувача) через `Pipe` (pipe.h); `scp.cpp` — лише `scp -O`. Зворотний тиск: команда чекає в
+  "cmd" (24 КБ PSRAM, uid користувача) через `Pipe` (pipe.h); `scp.cpp` — старий `scp -O`; `sftp.cpp` — SFTP v3
+  (subsystem, той самий таск/uid/Pipe; до 6 відкритих файлів на сеанс, простій сеансу рахується). RSA свідомо немає: ed25519/ecdsa.
+  `ssh-copy-id` працює (для нього — sh -c, exec, umask/chmod-заглушки, tail -c). Зворотний тиск: команда чекає в
   `Pipe::throttle` (16 КБ), Terminal — через `Output::throttle()` лише в таску "cmd" (inJob), поза м'ютексом TermOut. Крипто — `pkcrypto.h`:
   ESP PSA/esp_aes (crypto_esp.cpp), sim CNG, Ed25519/X25519 — свій `ed25519.cpp` (PSA Ed25519 не вміє). Вхід ~1.2 с, ~110 КБ/с.
   Перевірка: OpenSSH-клієнт (усі шифри/KEX, scp -r з порівнянням, RekeyLimit, зіпсовані пакети) у sim і на залізі (12.2026).
@@ -279,7 +281,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   MKD/RMD, RNFR/RNTO, SIZE), корінь "/" — flash і sd; prefs "ftp"/enabled; USER/PASS — користувач ОС, після входу таск
   FTP бере його uid (права на файли), кінець сеансу — знову root. Таск 8 КБ (внутрішня —
   пише у flash), буфер 8 КБ у PSRAM. `net::localPort/localIp` — для PASV. Файли — `fs::open` (у sim — UTF-8 імена через _wfopen).
-  UI: `rom/apps/servers` (Lua; аргумент — одразу сторінка сервера). Перевірено ftplib у sim.
+  UI: `rom/apps/servers` (Lua; тап — увімк/вимк, нижче спільні IP і mDNS). Перевірено ftplib у sim.
 - Shell-скрипти: `sh FILE [ARG]` (підоболонка — cd не виходить назовні), `. FILE` / `source`; `x.sh`, `./x.sh`, `x.lua` —
   запуск напряму. Коментарі #, #!, `$0..$9 $# $@`, `\$`; exit завершує лише скрипт; ^C перериває; вкладеність до 8.
 - Мови UI (`system/i18n.*`): `ui::tr("English")` — gettext-подібно, таблиця UK у i18n.cpp (нема — англійський рядок);
@@ -602,7 +604,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   екрани (AppManager::create -> `wallpaper::attach`) прозорі; поки шпалери є, AppManager міняє OVER/OUT-анімації на MOVE
   (меню не накладаються, шпалери малюються раз на кадр — раніше по картинці на кожен екран лагало). Пігулок під пунктами
   меню більше немає (setBackdrops прибрано) — читабельність дає тема (`system/theme.*`). Тема — папка з theme.lua (лише
-  дані: load у порожньому _ENV, хук кроків; name, base dark|light, colors{primary secondary text text_dim surface surface2},
+  дані: load у порожньому _ENV, хук кроків; name, base dark|light, colors{primary secondary text text_dim surface surface2 move move_text},
   highlight true|false, wallpaper{file fit | script | color}, preview) + файли; пошук ~/.local/share/themes > /usr/share/themes (пакети: themes/
   архіву, `pkg::themesDir`, `kind = "theme"` в install.lua -> index.lua -> 7-ма колонка `pkg avail`) > /rom/share/themes
   (dark, light). Особисте "ui"/"theme" = id; `theme::load` при вході — лише кольори (lv_theme_default + `theme::text/textDim/
@@ -611,7 +613,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   packages.lua themes). Статусбар і notify — темні пігулки в будь-якій темі. Пакети тем — theme-starwars, theme-it (nilka_pkgs; Lua-шпалери).
   Вибраний пункт меню — однаково на обох екранах (`Menu::setTone`): `highlight` теми — підкладка primary (текст чорний, якщо
   акцент світлий; круглий — нерухомий об'єкт `hl` у центрі, ширина переходить між пунктами), false — текст primary; перенесення —
-  secondary. Решта й заголовок — без підкладок. Карусель: центри пунктів у px (`calcCenters`), риска 10 px, підпис групи 0.6 пункту.
+  `move`/`move_text` (типово secondary і контрастний). Решта й заголовок — без підкладок. Карусель: центри пунктів у px (`calcCenters`), риска 10 px, підпис групи 0.6 пункту.
 - Системні звуки (`system/sounds.*`): події notify error charge discharge battery_low screenshot connect disconnect; звук —
   особисте "sounds"/<подія> ("" тема, off, шлях, RTTTL) -> theme.lua `sounds` (`theme::sound`) -> вбудований RTTTL; вихід
   "sounds"/output auto|speaker|buzzer|off; раз на 2 с на подію, тиша під час `audio::streaming()`. Таск "sounds" (6 КБ PSRAM; play() лише ставить біт події — network-таск має 4 КБ, переповнювався)
@@ -771,7 +773,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   C++), apps/luaconfig видалено; демо dial/list/screeninfo видалено.
   Лишились на C++: launcher/login/desktop (старт і відновлення), filemanager (пікери), luarunner, textviewer,
   переглядачі й програвачі (швидкодія), usbdrive.
-- Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SFTP для SSH (scp без -O, WinSCP); sshd, ключі, scp -O — зроблено; (5) tar, gzip/gunzip (zip/unzip і backup — зроблено); (7) netstat/ss (хто слухає/підключений),
+- Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SSH: sshd, ключі, scp, SFTP — зроблено; (5) tar, gzip/gunzip (zip/unzip і backup — зроблено); (7) netstat/ss (хто слухає/підключений),
   traceroute, httpd DIR (віддати папку); (9) screen/tmux-подібне: від'єднатися від команди й підключитися з іншого сеансу;
   (10) cal, bc, sync. Зроблено (12.2026): picocom (rom/bin, Ctrl-A Ctrl-X), man (rom/bin/man.lua; romfs.py і sim/run.ps1
   копіюють docs/{shell,lua-api,hardware}.md у rom/share/doc — не в git; /rom ~296 КБ), Tab для підкоманд

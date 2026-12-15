@@ -663,6 +663,8 @@ void runScriptCmd(Shell& sh, const Args& a, bool subshell) {
 }
 
 void cmdSh(Shell& sh, const Args& a) {
+    if (a.size() > 2 && a[1] == "-c") // sh -c 'CMD' [NAME [ARG...]]
+        return sh.runText(a[2], a.size() > 3 ? Args(a.begin() + 3, a.end()) : Args{"sh"}, true);
     runScriptCmd(sh, a, true);
 }
 
@@ -790,6 +792,36 @@ void cmdExit(Shell& sh, const Args& a) {
         sh.status = atoi(a[1].c_str());
 }
 
+// exec CMD [ARG...] — виконати замість оболонки: після команди — вихід
+void cmdExec(Shell& sh, const Args& a) {
+    if (a.size() < 2)
+        return;
+    std::string line;
+    for (size_t i = 1; i < a.size(); i++)
+        line += (i > 1 ? " " : "") + quoteArg(a[i]);
+    sh.runLine(line);
+    sh.quit = true;
+}
+
+// chmod, umask: прав доступу до файлів у наших ФС немає — лише для сумісності зі скриптами (ssh-copy-id)
+void cmdChmod(Shell& sh, const Args& a) {
+    size_t i = 1;
+    while (i < a.size() && a[i] == "-R")
+        i++;
+    if (a.size() < i + 2)
+        return sh.fail("usage: chmod MODE FILE...\n");
+    for (i++; i < a.size(); i++) {
+        fs::Entry e;
+        if (!fs::stat(sh.resolve(a[i]), e))
+            sh.fail("chmod: %s: no such file or directory\n", a[i].c_str());
+    }
+}
+
+void cmdUmask(Shell& sh, const Args& a) {
+    if (a.size() < 2)
+        sh.o().print("0022\n");
+}
+
 // export [NAME=VALUE | NAME]... — без аргументів: список (як env)
 void cmdEnv(Shell& sh, const Args& a) {
     if (a.size() < 2 || a[0] == "env") {
@@ -907,6 +939,9 @@ const Command COMMANDS[] = {
     {"pwd", "pwd", cmdPwd},
     {"echo", "echo [-n] [-e] TEXT... [> FILE]", cmdEcho},
     {"touch", "touch FILE...", cmdTouch},
+    {"chmod", "chmod MODE FILE...  (no effect: the file systems keep no permissions)", cmdChmod},
+    {"umask", "umask [MODE]  (no effect)", cmdUmask},
+    {"exec", "exec CMD [ARG...]  (run and exit the shell)", cmdExec},
     {"mkdir", "mkdir [-p] DIR...", cmdMkdir},
     {"rm", "rm [-r] PATH...", cmdRm},
     {"rmdir", "rmdir DIR...", cmdRmdir},
@@ -924,7 +959,7 @@ const Command COMMANDS[] = {
     {"clear", "clear", cmdClear},
     {"reboot", "reboot", cmdReboot},
     {"lua", "lua [--screen] [-e CODE | FILE [ARG...]]", cmdLua},
-    {"sh", "sh FILE [ARG...]  (or ./FILE.sh)", cmdSh},
+    {"sh", "sh FILE [ARG...] | sh -c CMD [NAME [ARG...]]  (or ./FILE.sh)", cmdSh},
     {"source", "source FILE [ARG...]  (or . FILE)", cmdSource},
     {".", ". FILE [ARG...]", cmdSource},
     {"dmesg", "dmesg [-c] [-p] [-w] [-D|-E]  (system log; -p before the last reset, -w follow, -E/-D to console on/off; files: /var/log)", cmdDmesg},

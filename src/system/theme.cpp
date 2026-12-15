@@ -22,9 +22,11 @@ constexpr const char* DEFAULT_ID = "dark";
 
 struct Palette {
     uint32_t primary, secondary, text, textDim, surface, surface2;
+    uint32_t move, moveText; // пункт меню під час перенесення
 };
-constexpr Palette DARK = {0x2E9BFF, 0xFF9F2E, 0xFFFFFF, 0xB0B0B0, 0x1E2228, 0x2A2F36};
-constexpr Palette LIGHT = {0x2E9BFF, 0xFF9F2E, 0x15191E, 0x4A525C, 0xF2F4F7, 0xDCE1E7};
+constexpr uint32_t AUTO = 0xFFFFFFFF; // чорний або білий — за яскравістю підкладки
+constexpr Palette DARK = {0x2E9BFF, 0xFF9F2E, 0xFFFFFF, 0xB0B0B0, 0x1E2228, 0x2A2F36, 0xFF9F2E, AUTO};
+constexpr Palette LIGHT = {0x2E9BFF, 0xFF9F2E, 0x15191E, 0x4A525C, 0xF2F4F7, 0xDCE1E7, 0xFF9F2E, AUTO};
 
 // Опис теми з theme.lua
 struct Theme {
@@ -117,7 +119,10 @@ int extract(lua_State* L) {
     lua_pop(L, 1);
     if (lua_getfield(L, 1, "colors") == LUA_TTABLE) {
         colorField(L, "primary", t.pal.primary);
-        colorField(L, "secondary", t.pal.secondary);
+        if (colorField(L, "secondary", t.pal.secondary))
+            t.pal.move = t.pal.secondary; // типово
+        colorField(L, "move", t.pal.move);
+        colorField(L, "move_text", t.pal.moveText);
         colorField(L, "text", t.pal.text);
         colorField(L, "text_dim", t.pal.textDim);
         colorField(L, "surface", t.pal.surface);
@@ -290,6 +295,16 @@ bool light() {
 
 bool highlight() {
     return hasHighlight;
+}
+
+lv_color_t move() {
+    return lv_color_hex(pal.move);
+}
+
+lv_color_t moveText() {
+    if (pal.moveText != AUTO)
+        return lv_color_hex(pal.moveText);
+    return lv_color_luminance(move()) > 160 ? lv_color_black() : lv_color_white();
 }
 
 void load() {
