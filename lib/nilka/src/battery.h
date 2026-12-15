@@ -9,7 +9,7 @@ namespace battery {
 void begin();
 int level(); // 0..100 %, -1 — батареї немає (або не під'єднана)
 int millivolts(); // напруга батареї, 0 — немає
-bool external(); // живлення ззовні (USB): напруга вища, ніж дає батарея
+bool external(); // живлення ззовні (USB): напруга вища, ніж дає батарея, або на USB — комп'ютер
 
 } // namespace battery
 } // namespace nilka

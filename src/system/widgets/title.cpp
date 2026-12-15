@@ -49,9 +49,6 @@ Title::Title(lv_obj_t* parent) : round(screen().round) {
         }, LV_EVENT_SIZE_CHANGED, this);
     } else {
         lv_obj_set_size(box, lv_pct(100), LV_SIZE_CONTENT);
-        lv_obj_set_style_bg_color(box, theme::surface2(), 0);
-        lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(box, 6, 0);
         lv_obj_set_style_pad_hor(box, 10, 0);
         lv_obj_set_style_pad_ver(box, 4, 0);
         lv_obj_set_style_border_side(box, LV_BORDER_SIDE_BOTTOM, 0);

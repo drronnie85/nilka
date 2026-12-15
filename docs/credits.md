@@ -9,10 +9,11 @@
 | [Lua](https://www.lua.org) 5.4 (`mischief/lua`) | скрипти | MIT |
 | [Arduino-ESP32](https://github.com/espressif/arduino-esp32) 3.x / ESP-IDF 5 ([pioarduino](https://github.com/pioarduino)) | ядро, WiFi, NVS, TinyUSB, esp_http_client, mbedTLS | Apache-2.0 / LGPL-2.1 (ядро Arduino) |
 | Helix MP3 (в ядрі Arduino-ESP32) | декодер MP3 | RPSL / RCSL (RealNetworks) |
+| [TweetNaCl](https://tweetnacl.cr.yp.to) (арифметика Ed25519/X25519 у `lib/nilka/src/ed25519.cpp`) | SSH | Public Domain |
 | Шрифти Montserrat (згенеровані `lv_font_conv`) | текст, кирилиця | SIL OFL 1.1 |
 
 Власні реалізації (без чужого коду): MOD- і MIDI-програвачі, мікшер, Lua-сумісність із Keira,
-оболонка, telnet/FTP-сервери, HTTP-черга.
+оболонка, SSH/telnet/FTP-сервери, HTTP-черга.
 
 ## Натхнення
 

@@ -2364,9 +2364,12 @@ void openService(lua_State* L) {
 // Енергонезалежні налаштування «простір/ключ -> рядок» (NVS; простір і ключ до 15 символів)
 
 // prefs.get(ns, key [, default]) -> рядок або default (nil)
-// Паролі WiFi (wifi/p<хеш SSID>) бачить лише root
+// Паролі WiFi (wifi/p<хеш SSID>) і ключі хоста SSH бачить лише root
 bool secretPref(const char* ns, const char* key) {
-    return !users::isRoot() && strcmp(ns, "wifi") == 0 && key[0] == 'p' && isxdigit((unsigned char)key[1]);
+    if (users::isRoot())
+        return false;
+    return (strcmp(ns, "wifi") == 0 && key[0] == 'p' && isxdigit((unsigned char)key[1])) ||
+           (strcmp(ns, "ssh") == 0 && strcmp(key, "enabled") != 0);
 }
 
 int prefs_get(lua_State* L) {

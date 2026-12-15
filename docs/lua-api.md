@@ -169,7 +169,7 @@ function service.on_stop() print("бувай") end
 | `service.list() -> {name...}` | працюючі Lua-сервіси (як у Keira) |
 | `service.all() -> {{...}}` | усі сервіси: `name desc status state builtin enabled running can_stop` (+ Lua: `script args restart restarts uptime pid since` — `since` — секунд від зміни стану) |
 | `service.info(name) -> {...} \| nil` | один сервіс |
-| `service.start/stop/restart(name)` | `true` або `nil, помилка`; працює і з вбудованими (`wifi`, `telnet`, `ftp`, `web`, `cron`) |
+| `service.start/stop/restart(name)` | `true` або `nil, помилка`; працює і з вбудованими (`wifi`, `ssh`, `telnet`, `ftp`, `web`, `cron`) |
 | `service.enable/disable(name [, now])` | як systemctl: Lua — лише автозапуск, `now` — ще й запустити/зупинити; вбудовані — увімк./вимк. |
 | `service.add(script [, name [, opts]]) -> name` | новий сервіс (за замовчуванням увімкнений і запущений); `opts`: `args` (рядок або список), `enabled`, `start`, `restart`, `desc`, `user` |
 | `service.remove(name)` | зупинити й видалити опис |

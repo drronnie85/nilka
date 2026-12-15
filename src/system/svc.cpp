@@ -13,6 +13,7 @@
 #include "services/cron/cron.h"
 #include "services/ftp/ftp.h"
 #include "services/network/network.h"
+#include "services/ssh/ssh.h"
 #include "services/telnet/telnet.h"
 #include "services/web/web.h"
 #include "system/lua/manifest.h"
@@ -63,6 +64,7 @@ std::string syslogStatus() {
 
 const Builtin BUILTINS[] = {
     {"wifi", "WiFi (auto-reconnect)", network::enabled, network::setEnabled, wifiStatus},
+    {"ssh", "SSH server, port 22", ssh::enabled, ssh::setEnabled, ssh::status},
     {"telnet", "telnet server, port 23", telnet::enabled, telnet::setEnabled, telnet::status},
     {"ftp", "FTP server, port 21", ftp::enabled, ftp::setEnabled, ftp::status},
     {"web", "web server, port 80 (OTA)", web::enabled, web::setEnabled, web::status},

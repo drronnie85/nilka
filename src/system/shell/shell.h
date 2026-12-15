@@ -27,6 +27,10 @@ class Output {
 public:
     virtual ~Output() = default;
     virtual void write(const char* s, size_t n) = 0;
+    // Чекання повільного клієнта (ssh): Terminal кличе після write, поза своїм м'ютексом, лише з таску команди
+    virtual std::function<void()> throttle() {
+        return nullptr;
+    }
     void print(const char* s);
     void print(const std::string& s) {
         write(s.data(), s.size());

@@ -19,7 +19,7 @@ constexpr uint32_t STEP_ANIM_MS = 180;
 constexpr int DRAG_THRESHOLD = 8; // px: менше — це тап, а не прокрутка
 constexpr int VISIBLE_RANGE = 2; // скільки сусідів з кожного боку видно в каруселі
 
-constexpr lv_opa_t ITEM_BG_OPA = 190; // напівпрозорі рядки / кружечок «назад» — крізь них видно шпалери
+constexpr lv_opa_t ITEM_BG_OPA = 190; // напівпрозорі вибраний рядок / кружечок «назад» — крізь них видно шпалери
 
 int32_t textWidth(lv_obj_t* obj, const char* txt) {
     const lv_font_t* f = lv_obj_get_style_text_font(obj, LV_PART_MAIN);
@@ -562,8 +562,6 @@ void Menu::createItemRect(Item& it) {
     lv_obj_set_style_pad_ver(it.obj, 10, 0);
     lv_obj_set_style_pad_hor(it.obj, 12, 0);
     lv_obj_set_style_radius(it.obj, 8, 0);
-    lv_obj_set_style_bg_opa(it.obj, ITEM_BG_OPA, 0);
-    lv_obj_set_style_bg_color(it.obj, theme::surface(), 0);
     lv_obj_set_flex_flow(it.obj, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(it.obj, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(it.obj, 10, 0);
@@ -614,9 +612,13 @@ void Menu::highlightRect() {
     for (int i = 0; i < int(items.size()); i++)
         if (!items[i].sep) {
             // переноситься — інший колір (secondary теми): видно, що пункт «в руці»
-            const lv_color_t bg = i == moveIdx ? lv_theme_get_color_secondary(root) : i == sel ? accent : theme::surface();
-            lv_obj_set_style_bg_color(items[i].obj, bg, 0);
-            lv_obj_set_style_text_color(items[i].obj, i == sel ? lv_color_white() : theme::text(), 0); // на синьому — білий
+            // Решта рядків — без тла (як на круглому): читабельність на шпалерах дає тема
+            lv_obj_set_style_bg_color(items[i].obj, i == moveIdx ? lv_theme_get_color_secondary(root) : accent, 0);
+            lv_obj_set_style_bg_opa(items[i].obj, i == sel || i == moveIdx ? ITEM_BG_OPA : LV_OPA_TRANSP, 0);
+            // На тлі акценту: білий, а на світлому (жовтий Star Wars) — чорний
+            const lv_color_t on = lv_color_luminance(i == moveIdx ? lv_theme_get_color_secondary(root) : accent) > 160
+                                      ? lv_color_black() : lv_color_white();
+            lv_obj_set_style_text_color(items[i].obj, i == sel ? on : theme::text(), 0);
             lv_obj_set_style_text_opa(items[i].obj, dimmed(i) ? LV_OPA_40 : LV_OPA_COVER, 0);
         }
     if (!items.empty())

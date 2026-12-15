@@ -5,6 +5,7 @@
 #if !defined(NILKA_SIM)
 
 #include <Arduino.h>
+#include <HWCDC.h>
 
 #include <algorithm>
 
@@ -46,7 +47,18 @@ int millivolts() {
 }
 
 bool external() {
-    return millivolts() > EXTERNAL_MV;
+    if (millivolts() > EXTERNAL_MV)
+        return true;
+#if ARDUINO_USB_MODE
+    // Лінії USB на АЦП немає (Лілка міряє лише батарею) — питаємо USB-контролер: хост шле SOF щомілісекунди.
+    // Тож видно комп'ютер, а зарядку без даних — ні. Під час запису у flash SOF губиться — перепитати.
+    for (int i = 0; i < 3; i++) {
+        if (HWCDC::isPlugged())
+            return true;
+        os::sleepMs(5);
+    }
+#endif
+    return false;
 }
 
 int level() {

@@ -175,15 +175,23 @@ void completionSource(Shell& sh, const std::string& src, std::vector<std::string
 }
 } // namespace
 
+namespace {
+thread_local bool inJob = false; // таск "cmd"
+}
+
 // Вивід сеансу, спільний із задачами: задача може пережити сеанс — тоді пише в нікуди
 class Terminal::TermOut : public Output {
 public:
-    explicit TermOut(Output& o) : target(&o) {
+    explicit TermOut(Output& o) : target(&o), slow(o.throttle()) {
     }
     void write(const char* s, size_t n) override {
-        std::lock_guard<std::recursive_mutex> l(m);
-        if (target)
-            target->write(s, n);
+        {
+            std::lock_guard<std::recursive_mutex> l(m);
+            if (target)
+                target->write(s, n);
+        }
+        if (slow && inJob) // таск сеансу чекати не може: саме він віддає вивід клієнтові
+            slow();
     }
     void detach() {
         std::lock_guard<std::recursive_mutex> l(m);
@@ -193,6 +201,7 @@ public:
 private:
     std::recursive_mutex m;
     Output* target;
+    std::function<void()> slow;
 };
 
 // Ввід задачі: байти від термінала, поки вона на передньому плані
@@ -259,6 +268,7 @@ void jobTask(void* p) {
     auto* holder = static_cast<std::shared_ptr<Terminal::Job>*>(p);
     std::shared_ptr<Terminal::Job> j = *holder;
     delete holder;
+    inJob = true;
     nilka::os::setUid(j->sh->uid); // команда — від імені користувача оболонки
     j->ok = j->sh->exec(j->line);
     j->status = j->sh->status;

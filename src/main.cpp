@@ -18,6 +18,7 @@
 #include "services/syslogd/syslogd.h"
 #include "services/serialconsole/serialconsole.h"
 #include "services/network/network.h"
+#include "services/ssh/ssh.h"
 #include "services/telnet/telnet.h"
 #include "system/feedback.h"
 #include "system/i18n.h"
@@ -56,6 +57,7 @@ void startOs() {
     memStep("network");
     telnet::begin();
     memStep("telnet");
+    ssh::begin();
     ftp::begin();
     web::begin();
     serialconsole::begin();

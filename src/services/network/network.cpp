@@ -5,6 +5,7 @@
 #include <lvgl.h>
 
 #include "services/ftp/ftp.h"
+#include "services/ssh/ssh.h"
 #include "services/telnet/telnet.h"
 #include "services/web/web.h"
 #include "system/notify.h"
@@ -179,6 +180,10 @@ void announce() {
         nilka::mdns::addService("_telnet", "_tcp", telnet::PORT);
     else
         nilka::mdns::removeService("_telnet", "_tcp");
+    if (ssh::enabled())
+        nilka::mdns::addService("_ssh", "_tcp", ssh::PORT);
+    else
+        nilka::mdns::removeService("_ssh", "_tcp");
     if (ftp::enabled())
         nilka::mdns::addService("_ftp", "_tcp", ftp::PORT);
     else

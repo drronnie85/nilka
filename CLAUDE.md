@@ -113,7 +113,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (знімок, див. шпалери нижче). Сервіс network при підключенні: `timesync::start()` + notify.
 - `nilka::timesync` — POSIX TZ у prefs "clock"/"tz" (за замовч. Київ), SNTP (configTzTime) після підключення; до синхронізації
   часу нема (годинник сховано). sim — час ПК. `nilka::battery` — `NILKA_BATTERY_PIN/MUL/DIV` (Лілка: GPIO3, 33k/100k; Knob: GPIO1 = BATT_ADC,
-  10k/10k від лінії 5V — понад 4.4 В `external()` = USB, статусбар показує блискавку), 3.2..4.1 В, -1 — немає. `sys::freeHeap()` — внутрішня RAM.
+  10k/10k від лінії 5V — понад 4.4 В `external()` = USB; інакше — `HWCDC::isPlugged()` (SOF від ПК; зарядку без даних Лілка не бачить)), 3.2..4.1 В, -1 — немає. `sys::freeHeap()` — внутрішня RAM.
 - LVGL 9.3 баг: `LONG_DOT` до першого set_text — перші байти тексту підміняються «Text». Спершу текст, потім режим.
 - `ui::post(fn)` (`ui.h`) — виконати наступним циклом LVGL; для open/close з колбеків віджетів екрана, що видаляється.
 - `src/system/dialogs/ask.*` — `ui::ask(title, text, cb(bool), defaultYes = true)` / `makeAsk` (не відкриває): заголовок+текст на підкладці, кнопки в ряд Так (зелена) / Ні (червона) у групі застосунку,
@@ -129,6 +129,14 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   віртуальний корінь "/" з /flash, /sd; `> >>`; лапки. Аплети: `commands.cpp` (COMMANDS) + cmd_text/cmd_proc/cmd_net (див. нижче).
 - `src/services/telnet` — сервер на 23, увімкнений за замовчуванням (prefs "telnet"/enabled). IAC WILL ECHO/SGA,
   посимвольний режим, ехо сервером, вхід login:/Password: користувачем ОС (3 спроби), idle 15 хв. Слухає при WiFi Connected (у sim — завжди).
+- `src/services/ssh` — SSH-2 сервер (порт 22, sim — ще й 2222, за замовч. увімкнений, prefs "ssh"/enabled; ключі хоста там само:
+  ed25519 = seed, ecdsa = priv||pub, hex — читає лише root: secretPref, rom/bin/prefs.lua). `transport.*` — пакети, KEX (curve25519,
+  nistp256, strict kex), шифри (aes-gcm, aes-ctr + hmac-sha2-256[-etm]), rekey лише за запитом клієнта; `ssh.cpp` — вхід (пароль
+  `users::checkRemote` / ключ з ~/.ssh/authorized_keys, рядки з опціями не діють), один канал: shell з pty -> Terminal, exec -> таск
+  "cmd" (24 КБ PSRAM, uid користувача) через `Pipe` (pipe.h); `scp.cpp` — лише `scp -O`. Зворотний тиск: команда чекає в
+  `Pipe::throttle` (16 КБ), Terminal — через `Output::throttle()` лише в таску "cmd" (inJob), поза м'ютексом TermOut. Крипто — `pkcrypto.h`:
+  ESP PSA/esp_aes (crypto_esp.cpp), sim CNG, Ed25519/X25519 — свій `ed25519.cpp` (PSA Ed25519 не вміє). Вхід ~1.2 с, ~110 КБ/с.
+  Перевірка: OpenSSH-клієнт (усі шифри/KEX, scp -r з порівнянням, RekeyLimit, зіпсовані пакети) у sim і на залізі (12.2026).
 - `nilka::sys::reboot()`. `os::reallocLarge` (PSRAM), `os::startTask` — fn може повернутись (таск видаляється сам).
 - Lua 5.4 (`mischief/lua @0.1.1`, MIT; у sim — бібліотека з `.pio/libdeps/knob/lua`, з `-DARDUINO_ARCH_ESP32` лише для неї,
   бо файловий I/O там під цим макросом). `src/system/lua/runtime.*` — `luart::open(Context{out, aborted, cwd})`, хук
@@ -600,7 +608,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (dark, light). Особисте "ui"/"theme" = id; `theme::load` при вході — лише кольори (lv_theme_default + `theme::text/textDim/
   surface/surface2` у Menu, Title, ask, textinput, numberinput); `theme::set` — ще й шпалери теми (тема замінює шпалери).
   Lua `ui.theme/themes/set_theme` (rebuild + relaunch, як мова); Settings -> Екран -> Тема (мініатюри, «Ще теми» ->
-  packages.lua themes). Статусбар і notify — темні пігулки в будь-якій темі. Пакети тем — theme-dawn, theme-ocean (nilka_pkgs).
+  packages.lua themes). Статусбар і notify — темні пігулки в будь-якій темі. Пакет теми — theme-starwars (nilka_pkgs; Lua-шпалери — колишній starfield).
+  Вибраний рядок прямокутного меню — єдиний з тлом (решта й заголовок — без підкладок); текст на ньому чорний, якщо акцент світлий.
 - Системні звуки (`system/sounds.*`): події notify error charge discharge battery_low screenshot connect disconnect; звук —
   особисте "sounds"/<подія> ("" тема, off, шлях, RTTTL) -> theme.lua `sounds` (`theme::sound`) -> вбудований RTTTL; вихід
   "sounds"/output auto|speaker|buzzer|off; раз на 2 с на подію, тиша під час `audio::streaming()`. Таск "sounds" (6 КБ PSRAM; play() лише ставить біт події — network-таск має 4 КБ, переповнювався)
@@ -693,7 +702,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Далі (рішення користувача 12.2026): сервіс root — лише з `users::rootOnlyPath` (/usr /etc /rom /var, домашня root;
   перевірка в svc::add і startUnit — інакше `user=`); домашні папки приватні (mayRead: у /home — список, своя, /home/public;
   fs::list теж через хук). Свідомо лишено: telnet увімкнено за замовчуванням і типовий пароль `nilka` (лише попередження
-  при вході); telnet/FTP без шифрування; OTA без підпису.
+  при вході); telnet/FTP без шифрування (є SSH); OTA без підпису.
 
 - Екран і термінал (`Context::screen`, Lua `nilka.screen`): право показувати на екрані — gui (luarunner, шпалери), сервіс
   `screen=yes` (svc Unit/AddOptions/Info, `service add -s`, Lua opts.screen), `lua --screen` (root). Без нього `needScreen`
@@ -760,8 +769,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   C++), apps/luaconfig видалено; демо dial/list/screeninfo видалено.
   Лишились на C++: launcher/login/desktop (старт і відновлення), filemanager (пікери), luarunner, textviewer,
   переглядачі й програвачі (швидкодія), usbdrive.
-- Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SSH — sshd з ключами (~/.ssh/authorized_keys), scp/sftp
-  (mbedTLS є; разом з аудитом безпеки — telnet шле паролі відкрито); (5) tar, gzip/gunzip (zip/unzip і backup — зроблено); (7) netstat/ss (хто слухає/підключений),
+- Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SFTP для SSH (scp без -O, WinSCP); sshd, ключі, scp -O — зроблено; (5) tar, gzip/gunzip (zip/unzip і backup — зроблено); (7) netstat/ss (хто слухає/підключений),
   traceroute, httpd DIR (віддати папку); (9) screen/tmux-подібне: від'єднатися від команди й підключитися з іншого сеансу;
   (10) cal, bc, sync. Зроблено (12.2026): picocom (rom/bin, Ctrl-A Ctrl-X), man (rom/bin/man.lua; romfs.py і sim/run.ps1
   копіюють docs/{shell,lua-api,hardware}.md у rom/share/doc — не в git; /rom ~296 КБ), Tab для підкоманд
