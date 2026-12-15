@@ -1,7 +1,7 @@
 #pragma once
-// Читання zip-архівів (пакети nilka): центральний каталог, методи stored (0) і deflate (8),
-// перевірка CRC32. Файл розпаковується цілком у PSRAM (inflate — lodepng зі складу LVGL), тож
-// окремий файл архіву — до MAX_ENTRY. Zip64, шифрування — ні.
+// Zip-архіви (пакети nilka, команди zip/unzip, резервні копії): центральний каталог, методи stored (0) і deflate (8),
+// CRC32. Deflate — цілком у PSRAM (lodepng зі складу LVGL), тож стиснений файл — до MAX_ENTRY; stored читається
+// і пишеться потоком (будь-якого розміру до 4 ГБ). Zip64, шифрування — ні.
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -39,6 +39,33 @@ private:
     bool readRaw(const Entry& e, uint8_t*& data, size_t& n, std::string* err);
     FILE* f = nullptr;
     std::vector<Entry> list;
+};
+
+// Запис архіву. Файли до DEFLATE_MAX (крім уже стиснених: jpg png gif mp3 zip ...) — deflate, якщо це менше;
+// решта — stored потоком (заголовок дописується після даних). Часи — поточний місцевий (або 1980-01-01).
+class Writer {
+public:
+    static constexpr uint32_t DEFLATE_MAX = 1024u * 1024;
+    ~Writer();
+    bool open(const std::string& path, std::string* err = nullptr);
+    // name — шлях в архіві (без '/' на початку); compress = false — лише stored
+    bool addFile(const std::string& name, const std::string& src, bool compress = true, std::string* err = nullptr);
+    bool addData(const std::string& name, const std::string& data, std::string* err = nullptr);
+    bool addDir(const std::string& name, std::string* err = nullptr); // "name/"
+    bool close(std::string* err = nullptr); // центральний каталог; false — архів зіпсований (видалено)
+    void abort();                           // закрити й видалити незавершений архів
+    size_t count() const {
+        return list.size();
+    }
+
+private:
+    bool put(const std::string& name, uint16_t method, uint32_t crc, uint32_t csize, uint32_t size,
+             const uint8_t* data, std::string* err);
+    bool header(const Entry& e);
+    FILE* f = nullptr;
+    std::string path;
+    std::vector<Entry> list;
+    uint16_t dosTime = 0, dosDate = (1 << 5) | 1;
 };
 
 // Безпечне ім'я з архіву: без "..", абсолютних шляхів і '\\'

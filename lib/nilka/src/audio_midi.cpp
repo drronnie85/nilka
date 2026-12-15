@@ -133,7 +133,6 @@ struct MidiFile {
     bool smpte = false;
     float smpteTicksPerSec = 0;
     std::vector<std::pair<const uint8_t*, const uint8_t*>> tracks;
-    std::string title;
     ~MidiFile() {
         os::reallocLarge(raw, 0);
     }
@@ -151,9 +150,6 @@ public:
     }
     float duration() const override {
         return dur;
-    }
-    std::string title() const override {
-        return f->title;
     }
     bool rewind() override {
         reset();
@@ -672,27 +668,6 @@ StreamPtr openMidiStream(const std::string& path, std::string* error) {
     }
     if (m->tracks.empty())
         return fail("no tracks");
-    // Назва — перша мета-подія 0x03 першої доріжки
-    {
-        const uint8_t* q = m->tracks[0].first;
-        const uint8_t* e = m->tracks[0].second;
-        for (int k = 0; k < 16 && q + 4 < e; k++) {
-            uint32_t dt;
-            if (!readVar(q, e, dt) || q + 2 > e || q[0] != 0xFF)
-                break;
-            const uint8_t type = q[1];
-            q += 2;
-            uint32_t len;
-            if (!readVar(q, e, len) || q + len > e)
-                break;
-            if (type == 0x03 && len) {
-                for (uint32_t j = 0; j < len && j < 64; j++)
-                    m->title += char(q[j] >= 32 && q[j] < 127 ? q[j] : ' ');
-                break;
-            }
-            q += len;
-        }
-    }
     MidiPlayer probe(m, RATE);
     const float dur = float(double(probe.measure(60 * 60)) / RATE);
     auto pl = std::unique_ptr<MidiPlayer>(new MidiPlayer(m, RATE));

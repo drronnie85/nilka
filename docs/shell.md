@@ -114,6 +114,8 @@ Busybox-подібна оболонка. Однакова через:
 | `echo [-n] [-e] TEXT... [> FILE]` | `-e` — `\n \t \e \c` |
 | `nano FILE` | (пакет `nano`: `pkg install nano`) редактор у терміналі: стрілки, PgUp/PgDn, Home/End, ^S — зберегти, ^X — вийти, ^K / ^U — вирізати / вставити рядок, ^F — пошук, ^G — рядок |
 | `lc [DIR [DIR2]]` | Lua Commander — двопанельний файловий менеджер як mc (пакет `lc`: `pkg install lc`; ліва панель — поточна папка або DIR, права — DIR2 чи `/home`): Tab — панель, Enter — папка / перегляд, Space — позначити, F3/3 перегляд, F4/4 правка (`$EDITOR` або `nano`, якщо встановлено), F5/5 копія, F6/6 перенос/перейменування, F7/7 папка, F8/8 видалити, F10/0/q вихід; цифри — для терміналів без F-клавіш |
+| `zip [-r] [-q] [-0] ARCHIVE PATH...` | архів .zip: імена — шляхи, як задано (абсолютні — без `/` на початку: `zip -r b /home` -> `home/...`); `-r` — папки рекурсивно, `-0` — без стиснення. Deflate — файли до 1 МБ, крім уже стиснених (jpg png mp3 zip...); більші — без стиснення, потоком. Пише в `ARCHIVE.tmp`, потім перейменовує; без розширення — `.zip`. Zip64 немає (до 4 ГБ, 65535 файлів). Читає лише доступне користувачу |
+| `unzip [-l] [-o] [-q] [-d DIR] ARCHIVE [NAME...]` | розпакувати в `DIR` (за замовч. — поточна папка); `-l` — список, `-o` — перезаписувати (інакше наявні пропускаються), `NAME` — лише ці файли/папки. Імена з `..`, абсолютні, з `\` — пропускаються (не вийдуть за межі `DIR`) |
 | `du [-s] [-a] [-h] [PATH...]`, `stat PATH...` | розмір у КБ (`-h` — читабельно); `stat` — тип, розмір, ціль ярлика, справжній шлях |
 | `ln -s TARGET [LINK]` | ярлик `.link` (як на робочому столі; файловий менеджер відкриває ціль) |
 | `touch`, `mkdir [-p]`, `rm [-r] [-f]`, `rmdir`, `mv`, `cp` | |
@@ -125,6 +127,7 @@ Busybox-подібна оболонка. Однакова через:
 | `reset [-k\|--keep-wifi] [-y] [-r\|--reboot] [-n\|--dry-run]` | скидання налаштувань — Lua-команда `/rom/bin/reset.lua` (його ж викликає Settings -> Система -> Скидання): стан «новий пристрій»: встановлені пакети з даними (purge), наші простори prefs і весь вміст `/etc`, `/var`, `/usr`, `/tmp`, `/home` (усі користувачі й їхні файли, `.sh_history`) на обох томах; медіа в корені SD і `/flash/lua` лишаються. Без `-y` питає (`yes`); `$?`: 0 — готово, 1 — скасовано, 2 — помилка аргументів |
 | `prefs [list [NS]]`, `prefs get NS KEY`, `prefs set NS KEY VALUE`, `prefs rm NS [KEY]` | (Lua) налаштування ОС (NVS); паролі в списку сховані (`get` показує) |
 | `prefs reset [--keep-wifi]` | те саме, що `reset -y`; далі `reboot` |
+| `backup [create] [FILE]`, `backup list`, `backup restore [-y] [-r] FILE` | (Lua, лише root) резервна копія в один .zip (Settings -> Система -> Копія): `/etc`, `/home`, `/usr`, `/var/lib/pkg`, налаштування prefs (з паролями WiFi) — `nilka-backup/prefs.lua`, опис — `nilka-backup/info.lua`. За замовч. `/sd/backup/nilka-ІМ'Я-ДАТА.zip` (без картки — `/flash/backup`); ці папки читає й пише лише root — в архіві хеші паролів і паролі WiFi. `restore` — скидання (`reset -y`), потім із архіву лише `etc/ home/ usr/ var/` і prefs; `-r` — перезапуск. Архів усередині папок, які стирає скидання, спершу копіюється в корінь тому |
 | `mount [--bind] [-r \| -o bind,ro] SRC DST` | bind: папка чи файл з /flash або /sd -> будь-який шлях (крім `/`, `/flash`, `/sd`, `/etc`, `/tmp`; папка, де лежить DST, має існувати — у корені можна будь-яке ім'я, напр. `/mnt`). `-r` — лише читання (запис, видалення, mkdir відхиляються; Lua `io.open` це не перевіряє). Зберігається в `/etc/fstab` (`SRC DST none bind[,ro]`, можна правити руками). `mount SRC /home` — перенести домашню папку (вміст не копіюється) |
 | `umount DST` | прибрати bind (`umount /home` — назад на `/sd/home`) |
 | `/tmp` | вбудований bind: `/sd/tmp` (без картки — `/flash/tmp`), очищується після кожного старту; Lua `os.tmpname()` дає ім'я тут |
@@ -148,7 +151,7 @@ Busybox-подібна оболонка. Однакова через:
 | `service NAME enable\|disable [--now]` | як systemctl: Lua — лише автозапуск (Settings: «Автозапуск»), `--now` — ще й запустити/зупинити; вбудовані — як start/stop |
 | `service NAME log [N]` | останні N (20) рядків логу сервісу |
 | `service NAME restart-policy no\|on-failure\|always` | перезапуск Lua-сервісу після завершення (Settings: «Рестарт / Restart») |
-| `service add SCRIPT [NAME]`, `service remove NAME`, `service reload` | Lua-сервіс зі скрипта (опис — `/etc/services.d/NAME`, `exec=` може мати аргументи: `exec=/x.lua A "B C"`; див. docs/lua-api.md) / прибрати / перечитати папку |
+| `service add [-u USER] SCRIPT [NAME]`, `service remove NAME`, `service reload` | Lua-сервіс зі скрипта (від root — лише зі скрипта в `/usr`, `/etc`, `/rom` або домашній root; інакше `-u USER`) (опис — `/etc/services.d/NAME`, `exec=` може мати аргументи: `exec=/x.lua A "B C"`; див. docs/lua-api.md) / прибрати / перечитати папку |
 | `pkg update`, `pkg search [WORD]` | (Lua-команда, `/rom/bin/pkg.lua`) оновити індекси репозиторіїв / шукати (`[i]` — встановлено, `[u]` — є оновлення) |
 | `pkg install [-f] [--nodeps] NAME\|FILE.zip...` | встановити / оновити пакет з репозиторію (із залежностями, перевірка sha256) або з файлу (`-f` — ту саму чи старішу версію, або без заліза з `requires`) |
 | `pkg upgrade [NAME...]` | оновити встановлені до версій з репозиторіїв |
@@ -172,7 +175,8 @@ Busybox-подібна оболонка. Однакова через:
 | Файл | Опис |
 |---|---|
 | `/proc/version uptime meminfo cpuinfo mounts tasks processes wifi battery` | лише читання |
-| `/proc/sys/kernel/hostname` | ім'я в мережі (запис — змінити) |
+| `/proc/sys/kernel/hostname`, `/etc/hostname` | ім'я в мережі (запис — змінити; лише root): літери, цифри, `-`, до 32 символів |
+| `/etc/timezone` | часовий пояс: IANA (`Europe/Kyiv`) або свій POSIX TZ; запис (root) — IANA, назва з `timedatectl list-timezones` чи POSIX TZ. Значення в NVS, тож не залежать від того, на якому томі `/etc`; видалити не можна |
 | `/sys/class/backlight/lcd/brightness`, `max_brightness` | яскравість 5..100 % (лише плати з керованою підсвіткою) |
 | `/sys/class/power_supply/battery/present capacity voltage_now status`, `power_supply/usb/online` | батарея (`voltage_now` — мкВ; `status` — Charging/Discharging/Full/Unknown) |
 | `/sys/class/net/wlan0/address operstate` | MAC, up/down |
@@ -225,8 +229,13 @@ Busybox-подібна оболонка. Однакова через:
 домашня `/home/bob` (створюється одразу).
 
 - Звичайний користувач не пише в `/etc`, `/var`, `/usr`, `/sys` (і їхні справжні папки на `/sd`, `/flash`) і в чужі
-  домашні папки, не читає `/etc/shadow` — так системні Lua-команди й пакети ніхто, крім root, не підмінить. Решта
-  (своя домашня, `/tmp`, `/sd`...) — усім.
+  домашні папки, не читає чужі домашні папки (видно лише список `/home`, свою й спільну `/home/public`), `/etc/shadow` і резервні копії (`/sd/backup`, `/flash/backup`) — так системні Lua-команди
+  й пакети ніхто, крім root, не підмінить. Решта (своя домашня, `/tmp`, `/sd`...) — усім. Крапки й пробіли в кінці частин
+  шляху (`/etc./shadow.` на FAT — той самий файл) перевірку не обходять.
+- Вхід по мережі (telnet, FTP, Web): після 5 невдалих спроб з однієї адреси вона заблокована на 30 с, далі кожна
+  невдача — удвічі довше (до 15 хв); 15 хв без невдач — лічильник з нуля (журнал: `[auth] ... locked`). Поки пароль
+  типовий (`nilka`), telnet і консоль попереджають при вході — змініть його `passwd`. Web OTA (`POST /update`) з чужим
+  `Origin` відхиляється (CSRF); FTP приймає з'єднання даних лише з адреси керівного.
 - Вхід на екрані: Settings -> Користувачі -> Автовхід (за замовчуванням `nilka`; «Питати» — при старті список
   увімкнених користувачів і пароль), «Вийти» — знову екран входу. Системні розділи з екрана (Мережа, Пристрої, Застосунки,
   Сховище, Дата й час, Ім'я, Скидання, керування користувачами, у Files — форматування, USB-накопичувач, встановлення
@@ -283,7 +292,7 @@ Busybox-подібна оболонка. Однакова через:
 | `ip [addr\|link\|route]` | адреси, інтерфейси, маршрути (як iproute2) |
 | `iwlist [wlan0] scan` | мережі поруч: ESSID, канал, якість, шифрування |
 | `ntpdate [SERVER]` | синхронізувати годинник зараз (за замовч. pool.ntp.org) і показати зсув |
-| `timedatectl [status\|list-timezones\|set-timezone ZONE]` | час, UTC, пояс і чи синхронізовано; ZONE — назва з `list-timezones` (без регістру) або POSIX TZ (Settings -> Система -> Дата й час) |
+| `timedatectl [status\|list-timezones\|set-timezone ZONE]` | час, UTC, пояс і чи синхронізовано; ZONE — назва з `list-timezones`, IANA (`Europe/Kyiv`; без регістру) або POSIX TZ (Settings -> Система -> Дата й час) |
 | `mosquitto_pub [-h HOST] [-p PORT] [-u U -P P] -t TOPIC -m MSG [-q QOS] [-r]` | MQTT: надіслати (`-s` — зі stdin, `-n` — порожнє) |
 | `mosquitto_sub [-h HOST] ... -t TOPIC... [-v] [-C N] [-W SEC]` | MQTT: підписатися й друкувати (`-v` — з топіком; ^C — вийти) |
 

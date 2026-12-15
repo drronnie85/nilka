@@ -193,9 +193,6 @@ void MadPlayerApp::onTimer(lv_timer_t* t) {
     if (self->job && self->job->done) {
         std::shared_ptr<TrackJob> j = std::move(self->job);
         if (j->stream) {
-            const std::string tt = j->stream->title();
-            if (!tt.empty())
-                self->title = tt;
             self->dur = j->stream->duration();
             self->voice = audio::playStream(std::move(j->stream));
             if (!self->voice)

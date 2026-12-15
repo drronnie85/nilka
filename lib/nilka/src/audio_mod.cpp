@@ -28,7 +28,6 @@ struct ModSample {
 };
 
 struct Module {
-    std::string title;
     int channels = 4;
     int songLen = 0;
     uint8_t order[128] = {};
@@ -76,9 +75,6 @@ public:
     }
     float duration() const override {
         return dur;
-    }
-    std::string title() const override {
-        return m->title;
     }
     bool rewind() override {
         reset();
@@ -538,14 +534,6 @@ StreamPtr openModStream(const std::string& path, std::string* error) {
     if (channels < 1 || channels > 32)
         return fail("unsupported MOD (need M.K./xCHN)");
     m->channels = channels;
-    char title[21] = {};
-    memcpy(title, d, 20);
-    for (char& c : title)
-        if (c && (c < 32 || c > 126))
-            c = ' ';
-    m->title = title;
-    while (!m->title.empty() && m->title.back() == ' ')
-        m->title.pop_back();
     m->songLen = d[950];
     if (m->songLen < 1 || m->songLen > 128)
         return fail("bad song length");

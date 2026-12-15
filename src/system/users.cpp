@@ -243,7 +243,8 @@ bool under(const std::string& path, const std::string& dir) {
 
 // Папки, куди пише лише root: логічні (їхня справжня ціль — теж) і справжні корені на томах
 const char* const PROTECTED[] = {"/etc", "/var", "/usr", "/sys", "/rom"};
-const char* const PROTECTED_REAL[] = {"/flash/etc", "/sd/etc", "/flash/var", "/sd/var", "/flash/usr", "/sd/usr", "/flash/.rom"};
+const char* const PROTECTED_REAL[] = {"/flash/etc", "/sd/etc", "/flash/var", "/sd/var", "/flash/usr", "/sd/usr", "/flash/.rom",
+                                      "/sd/backup", "/flash/backup"};
 
 // FAT не розрізняє регістр — порівнюємо без регістру (на LittleFS це лише суворіше)
 bool inside(const std::string& path, const char* const* list, size_t n, bool viaReal) {
@@ -347,15 +348,77 @@ bool check(const std::string& name, const std::string& pass) {
     bool known = false;
     for (const User& u : d.users)
         known = known || u.name == name;
-    if (!known)
+    if (!known) {
+        (void)hashPass("", pass); // той самий час, що й для наявного: за часом відповіді не вгадати, чи є такий користувач
         return false;
+    }
     const std::string s = shadowOf(d, name);
     if (s.compare(0, 3, "$5$") != 0)
         return false; // "!" — заблоковано
     const size_t d2 = s.find('$', 3);
     if (d2 == std::string::npos)
         return false;
-    return hashPass(s.substr(3, d2 - 3), pass) == s.substr(d2 + 1);
+    const std::string got = hashPass(s.substr(3, d2 - 3), pass), want = s.substr(d2 + 1);
+    if (got.size() != want.size())
+        return false;
+    unsigned diff = 0; // за сталий час
+    for (size_t i = 0; i < got.size(); i++)
+        diff |= unsigned(uint8_t(got[i]) ^ uint8_t(want[i]));
+    return diff == 0;
+}
+
+namespace {
+struct Throttle {
+    int fails = 0;
+    uint32_t last = 0, until = 0;
+};
+std::mutex throttleMutex;
+std::map<std::string, Throttle> throttles; // джерело -> невдачі
+constexpr int FREE_TRIES = 5;
+constexpr uint32_t LOCK_MS = 30000, LOCK_MAX_MS = 15 * 60 * 1000, FORGET_MS = 15 * 60 * 1000;
+} // namespace
+
+bool defaultPassword(const std::string& name) {
+    return check(name, DEFAULT_PASS);
+}
+
+bool checkRemote(const std::string& name, const std::string& pass, const std::string& source) {
+    const uint32_t now = os::millis();
+    {
+        std::lock_guard<std::mutex> l(throttleMutex);
+        auto it = throttles.find(source);
+        if (it != throttles.end()) {
+            if (it->second.until && int32_t(it->second.until - now) > 0)
+                return false;
+            if (int32_t(now - it->second.last) > int32_t(FORGET_MS))
+                throttles.erase(it);
+        }
+    }
+    if (check(name, pass)) {
+        std::lock_guard<std::mutex> l(throttleMutex);
+        throttles.erase(source);
+        return true;
+    }
+    std::lock_guard<std::mutex> l(throttleMutex);
+    if (throttles.size() >= 32 && !throttles.count(source)) { // забути найдавніше
+        auto oldest = throttles.begin();
+        for (auto it = throttles.begin(); it != throttles.end(); ++it)
+            if (int32_t(oldest->second.last - it->second.last) > 0)
+                oldest = it;
+        throttles.erase(oldest);
+    }
+    Throttle& t = throttles[source];
+    t.fails++;
+    t.last = now;
+    if (t.fails >= FREE_TRIES) {
+        const int k = t.fails - FREE_TRIES < 5 ? t.fails - FREE_TRIES : 5;
+        uint32_t ms = LOCK_MS << k;
+        if (ms > LOCK_MAX_MS)
+            ms = LOCK_MAX_MS;
+        t.until = now + ms;
+        os::log("[auth] %s: %d failed logins, locked for %u s\n", source.c_str(), t.fails, unsigned(ms / 1000));
+    }
+    return false;
 }
 
 bool hasPassword(const std::string& name) {
@@ -630,11 +693,28 @@ bool mayWrite(const std::string& path) {
     return byUid(current(), u) && under(rp, lower(fs::real(u.home)));
 }
 
+bool rootOnlyPath(const std::string& path) {
+    const std::string p = fs::canonical(path);
+    if (inside(p, PROTECTED, sizeof(PROTECTED) / sizeof(PROTECTED[0]), true) ||
+        inside(p, PROTECTED_REAL, sizeof(PROTECTED_REAL) / sizeof(PROTECTED_REAL[0]), false))
+        return true;
+    return under(lower(fs::real(p)), lower(fs::real(homeOf(ROOT_UID))));
+}
+
 bool mayRead(const std::string& path) {
     if (isRoot())
         return true;
-    static const char* const SECRET[] = {SHADOW, "/flash/etc/shadow", "/sd/etc/shadow"};
-    return !inside(path, SECRET, 3, true);
+    // Хеші паролів і резервні копії (у них shadow і паролі WiFi) — лише root
+    static const char* const SECRET[] = {SHADOW, "/flash/etc/shadow", "/sd/etc/shadow", "/sd/backup", "/flash/backup"};
+    if (inside(path, SECRET, sizeof(SECRET) / sizeof(SECRET[0]), true))
+        return false;
+    // Домашні папки приватні: у /home видно список, свою домашню і спільну /home/public; чужі — ні
+    // (історія команд, ~/.config, дані застосунків). Справжні шляхи — і через /sd/home/...
+    const std::string rp = lower(fs::real(path)), homes = lower(fs::real(fs::HOME));
+    if (!under(rp, homes) || rp == homes || under(rp, homes + "/public"))
+        return true;
+    User u;
+    return byUid(current(), u) && under(rp, lower(fs::real(u.home)));
 }
 
 AsRoot::AsRoot() : prev(os::uid()) {

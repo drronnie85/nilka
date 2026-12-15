@@ -44,6 +44,11 @@ std::vector<std::string> groupsOf(const std::string& user); // основна г
 bool inGroup(const std::string& user, const std::string& group);
 
 bool check(const std::string& name, const std::string& pass); // вхід (пауза при невдачі — на тому, хто кличе)
+// Вхід по мережі (telnet, FTP, web): check + обмеження перебору для джерела (IP): після 5 невдач поспіль джерело
+// заблоковано на 30 с, далі кожна невдача — удвічі довше (до 15 хв); 15 хв без невдач — лічильник з нуля. Поки
+// заблоковано — false без перевірки пароля. Успіх скидає лічильник.
+bool checkRemote(const std::string& name, const std::string& pass, const std::string& source);
+bool defaultPassword(const std::string& name); // пароль досі типовий ("nilka") — попередити при вході
 bool hasPassword(const std::string& name); // пароль задано (навіть якщо вимкнений)
 bool enabled(const std::string& name); // може входити: пароль задано і не вимкнений
 // Вимкнути/увімкнути (лише root): не можна вимкнути останнього ввімкненого і того, хто зараз в інтерфейсі;
@@ -94,6 +99,9 @@ void putPrefString(const char* base, const char* key, const std::string& v);
 
 bool mayWrite(const std::string& path); // для поточного таску
 bool mayRead(const std::string& path);
+// Куди пише лише root (/etc /var /usr /rom і їхні справжні папки, домашня root): звідси можна запускати код від root —
+// сервіс root з exec= у папці, куди пише звичайний користувач, той підмінив би (або поклав поруч модуль для require)
+bool rootOnlyPath(const std::string& path);
 
 // Тимчасово root у цьому таску (читання /etc/shadow, запис /etc/passwd)
 class AsRoot {

@@ -124,6 +124,8 @@ bool list(const std::string& dir, std::vector<Entry>& out) {
             return ok;
     }
     out.clear();
+    if (!writable(dir, "r")) // чужа домашня папка тощо — і список теж
+        return false;
     if (under(real(dir), SD) && !sdOn)
         return false;
     std::error_code ec;

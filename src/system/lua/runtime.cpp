@@ -699,6 +699,49 @@ Context* context(lua_State* L) {
     return *static_cast<Context**>(lua_getextraspace(L));
 }
 
+char RAW_LOADFILE_KEY; // реєстр: loadfile Lua до обгортки (для require)
+
+// Закрити обходи перевірки прав (виконується останнім, коли io.open/loadfile уже обгорнуті):
+// io.input/io.output з іменем файлу відкривали fopen напряму — тепер через обгорнутий io.open;
+// load/loadfile/dofile/require — лише текст (байткод Lua 5.4 не перевіряється: зламаний байткод псує пам'ять);
+// require шукає по package.path тим самим, але вантажить raw loadfile з режимом "t" (шляхи там — справжні).
+const char HARDEN[] = R"lua(
+local raw_loadfile = ...
+local open, input, output, load0, loadfile0 = io.open, io.input, io.output, load, loadfile
+local select, type, error = select, type, error
+io.input = function(f)
+    if type(f) == "string" then f = assert(open(f, "r")) end
+    return input(f)
+end
+io.output = function(f)
+    if type(f) == "string" then f = assert(open(f, "w")) end
+    return output(f)
+end
+load = function(...)
+    local c, name, _m, env = ...
+    if select("#", ...) >= 4 then return load0(c, name, "t", env) end
+    return load0(c, name, "t")
+end
+loadfile = function(...)
+    local f, _m, env = ...
+    if select("#", ...) >= 3 then return loadfile0(f, "t", env) end
+    return loadfile0(f, "t")
+end
+dofile = function(f)
+    local fn = assert(loadfile(f))
+    return fn()
+end
+package.searchers[2] = function(name)
+    local p, err = package.searchpath(name, package.path)
+    if not p then return "\n\t" .. err end
+    local fn, e = raw_loadfile(p, "t")
+    if not fn then error(string.format("error loading module '%s' from file '%s':\n\t%s", name, p, e), 2) end
+    return fn, p
+end
+package.searchers[3], package.searchers[4] = nil, nil -- C-модулі не вантажимо
+package.loadlib = nil
+)lua";
+
 lua_State* open(Context* ctx) {
     lua_State* L = lua_newstate(alloc, nullptr);
     if (!L)
@@ -708,6 +751,15 @@ lua_State* open(Context* ctx) {
     if (ctx->env.empty())
         ctx->env = shell::Shell::defaultEnv();
     luaL_openlibs(L);
+    // debug знімав будь-яку обгортку (getupvalue/setupvalue): rootOnly, перевірку шляхів io.open...
+    lua_pushnil(L);
+    lua_setglobal(L, "debug");
+    luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+    lua_pushnil(L);
+    lua_setfield(L, -2, "debug");
+    lua_pop(L, 1);
+    lua_getglobal(L, "loadfile");
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &RAW_LOADFILE_KEY);
 
     lua_register(L, "print", l_print);
     lua_getglobal(L, "os");
@@ -760,6 +812,12 @@ lua_State* open(Context* ctx) {
     openService(L); // modules.cpp: service.list/stopping/set_status/start/stop/...
     openKeira(L); // після прелюдії: lilka = nilka
     protectSystem(L);
+    if (luaL_loadbuffer(L, HARDEN, sizeof(HARDEN) - 1, "=harden") != LUA_OK ||
+        (lua_rawgetp(L, LUA_REGISTRYINDEX, &RAW_LOADFILE_KEY), lua_pcall(L, 1, 0, 0)) != LUA_OK) {
+        nilka::os::log("[lua] harden: %s\n", lua_tostring(L, -1));
+        lua_close(L);
+        return nullptr;
+    }
     ctx->pid = procs::add("lua", ctx->wallpaper ? "lua (wallpaper)" : "lua", [ctx] {
         ctx->killed = true;
     });

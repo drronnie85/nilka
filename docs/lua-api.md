@@ -123,14 +123,17 @@ bin/lang/lc.uk.lua         -- кілька скриптів в одній пап
 стартує при ввімкненні (якщо `enabled`) і перезапускається за політикою. `print` і помилки — у системний лог
 з префіксом `[ім'я]` (`service NAME log`, `dmesg`). Сервіс може відкрити полотно, як звичайний скрипт.
 
-Додати: `service add /flash/lua/heartbeat.lua` в оболонці, Settings -> Застосунки -> Сервіси -> Додати, або `service.add(path)`.
+Додати: `service add -u nilka /flash/lua/heartbeat.lua` в оболонці, Settings -> Застосунки -> Сервіси -> Додати, або
+`service.add(path, name, {user = "nilka"})`. Сервіс від root запускається лише зі скрипта в папці, куди пише тільки root
+(`/usr`, `/etc`, `/rom`, домашня root; пакети ставлять у `/usr/apps`) — інакше звичайний користувач підмінив би скрипт
+або поклав поруч модуль для `require`. Скрипт з `/flash/lua`, `/sd`, `/home/...` — лише з `user=`.
 Опис — файл `/etc/services.d/NAME` (можна писати руками, потім `service reload`):
 ```
 exec=/flash/lua/heartbeat.lua
 enabled=yes             # запускати при старті
 restart=on-failure      # no | on-failure | always — пауза 5..60 с (подвоюється)
 desc=Мій сервіс         # необов'язково; інакше @desc / @name маніфесту
-user=nilka              # від чийого імені (права на файли й дії); за замовчуванням root
+user=nilka              # від чийого імені (права на файли й дії); за замовчуванням root (лише системні папки)
 ```
 
 Скрипт сервісу — звичайний: власний цикл або `nilka.init/update` (з `service.interval` — секунди між update
@@ -351,7 +354,10 @@ value) -> значення | nil, err` — записати одне (приво
 
 ## users — користувачі й групи
 
-Див. [shell.md](shell.md#користувачі): хто що може. Скрипт працює від імені того, хто його запустив (оболонка —
+Див. [shell.md](shell.md#користувачі): хто що може. Обмеження середовища (щоб скрипт не обійшов права): бібліотеки
+`debug` немає; `load`/`loadfile`/`dofile`/`require` — лише текст (байткод — помилка), C-модулів і `package.loadlib` немає;
+`io.input`/`io.output` з іменем файлу — через ту саму перевірку, що й `io.open`; `ui.launch`/`ui.open` — лише застосунки,
+запущені з екрана (`nilka.gui`), або root; `ui.open("text", path)` — лише файл, який скрипт може прочитати. Скрипт працює від імені того, хто його запустив (оболонка —
 користувач сеансу; застосунок з екрана — `nilka`; сервіс — `user=`). Системні дії (`sys.reboot`, `prefs.set/remove/clear`,
 `wifi.set_enabled/connect/...`, `service.start/stop/add/...`, `pkg.install/remove`, `ext.pair/...`, `users.add/...`) —
 лише root, інакше помилка «permission denied (need root)»; запис у системні папки — `nil, "...: Permission denied"`.
@@ -414,11 +420,11 @@ value) -> значення | nil, err` — записати одне (приво
   стан — `wifi.state()`, причина невдачі — `wifi.last_error()`); без пароля — збережений (або відкрита мережа);
   пароль запам'ятовується після успішного підключення; `wifi.saved(ssid) -> bool`;
 - `wifi.disconnect()` (без автопідключення, доки не попросять), `wifi.forget(ssid)`;
-- `wifi.hostname()`, `wifi.set_hostname(name)` (`""` — за замовчуванням `nilka-xxyyzz`, `wifi.default_hostname()`);
+- `wifi.hostname()`, `wifi.set_hostname(name) -> true | nil, err` (літери, цифри, `-`, до 32; `""` — за замовчуванням `nilka-xxyyzz`, `wifi.default_hostname()`);
 - `wifi.txpower() -> дБм | nil` (типова), `wifi.set_txpower(дБм | nil)` — 2..19.5, nil/0 — типова (лише root);
 - `wifi.info() -> {ip, netmask, gateway, dns, bssid, channel} | nil` — не підключено — nil.
 - `sys.ntp_sync([server = "pool.ntp.org" [, timeout_s = 5]]) -> зсув у секундах | nil, err` — синхронізувати годинник зараз.
-- `sys.timezone() -> TZ, назва | nil`, `sys.timezones() -> {{name, tz}, ...}`, `sys.set_timezone(назва | POSIX TZ) -> TZ | nil, err`
+- `sys.timezone() -> TZ, назва | nil`, `sys.timezones() -> {{name, tz, id}, ...}` (`id` — IANA, `Europe/Kyiv`), `sys.set_timezone(назва | IANA | POSIX TZ) -> TZ | nil, err`
   (лише root; назва — без регістру, напр. "kyiv").
 - `sys.has("screen" | "uart|ext") -> bool` — чи є залізо (`|` — будь-що з переліченого); `sys.capabilities() -> {...}` —
   що є: `screen round touch encoder keys audio buzzer vibro btaudio wifi sd psram uart` (= `serial`) `ext`.

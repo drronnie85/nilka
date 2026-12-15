@@ -129,7 +129,16 @@ int u_set_language(lua_State* L) {
     return 0;
 }
 
+// Відкривати щось на екрані — лише скрипт, запущений з екрана (nilka.gui), або root. Інакше користувач з telnet
+// запускав би свої скрипти на екрані від імені того, хто сидить за пристроєм (і його sudo / пароль root у діалозі)
+void needScreen(lua_State* L, const char* fn) {
+    const Context* ctx = context(L);
+    if (!(ctx && ctx->gui) && nilka::os::uid() != 0)
+        luaL_error(L, "%s: only for apps started from the screen", fn);
+}
+
 int u_launch(lua_State* L) {
+    needScreen(L, "ui.launch");
     const std::string* path = new std::string(luaL_checkstring(L, 1));
     std::vector<std::string>* args = argsFrom(L, 2);
     LuaRunnerApp::launch(*path, *args);
@@ -168,12 +177,16 @@ void openNow(const std::string& what, const std::string& arg) {
 }
 
 int u_open(lua_State* L) {
+    needScreen(L, "ui.open");
     const char* what = luaL_checkstring(L, 1);
     const char* arg = luaL_optstring(L, 2, "");
     bool ok;
     {
         const std::string w = what, a = arg;
         ok = canOpen(w);
+        // Переглядач читає файл у таску LVGL (root) — право читати перевіряємо тут, з uid скрипта
+        if (ok && w == "text" && !nilka::fs::writable(a, "r"))
+            ok = false;
         if (ok) {
             ui::post([w, a] {
                 openNow(w, a);

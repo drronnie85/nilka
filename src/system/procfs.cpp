@@ -151,6 +151,28 @@ bool ttyOpen() {
     return u::isOpen() || u::begin(ttyBaud);
 }
 
+// Перший рядок без пробілів по краях (echo NAME > файл)
+std::string firstLine(const std::string& s) {
+    const size_t b = s.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos)
+        return "";
+    const size_t e = s.find_first_of("\r\n", b);
+    std::string r = s.substr(b, e == std::string::npos ? std::string::npos : e - b);
+    while (!r.empty() && (r.back() == ' ' || r.back() == '\t'))
+        r.pop_back();
+    return r;
+}
+
+fs::VirtualFile hostnameFile() {
+    fs::VirtualFile f;
+    f.read = [] { return nilka::wifi::hostname() + "\n"; };
+    f.write = [](const std::string& s) {
+        const std::string h = firstLine(s);
+        return !h.empty() && network::setHostname(h);
+    };
+    return f;
+}
+
 void addSys() {
     const std::string cls = std::string(fs::SYS) + "/class";
     if (ui::brightnessSupported()) {
@@ -213,21 +235,32 @@ void addSys() {
                            }
                            return true;
                        }));
-    fs::addVirtual(std::string(fs::PROC) + "/sys/kernel/hostname",
-                   [] {
-                       fs::VirtualFile f;
-                       f.read = [] { return nilka::wifi::hostname() + "\n"; };
-                       f.write = [](const std::string& s) {
-                           std::string h = s;
-                           while (!h.empty() && (h.back() == '\n' || h.back() == '\r' || h.back() == ' '))
-                               h.pop_back();
-                           if (h.empty() || h.size() > 32)
-                               return false;
-                           network::setHostname(h);
-                           return true;
-                       };
-                       return f;
-                   }());
+    fs::addVirtual(std::string(fs::PROC) + "/sys/kernel/hostname", hostnameFile());
+}
+
+// /etc/hostname і /etc/timezone, як у Linux, але віртуальні: значення живуть у NVS (prefs "wifi"/"host",
+// "clock"/"tz"), тож не залежать від того, на якому томі зараз /etc (SD чи flash). Писати — лише root (/etc).
+void addEtc() {
+    fs::addVirtual("/etc/hostname", hostnameFile());
+    fs::VirtualFile tz;
+    tz.read = [] {
+        namespace ts = nilka::timesync;
+        const std::string cur = ts::timezone();
+        size_t n;
+        const ts::Zone* z = ts::zones(n);
+        for (size_t i = 0; i < n; i++)
+            if (cur == z[i].tz)
+                return std::string(z[i].id) + "\n";
+        return cur + "\n"; // свій POSIX TZ
+    };
+    tz.write = [](const std::string& s) {
+        const std::string t = nilka::timesync::resolveZone(firstLine(s));
+        if (t.empty() || !nilka::os::requireRoot("timezone"))
+            return false;
+        nilka::timesync::setTimezone(t);
+        return true;
+    };
+    fs::addVirtual("/etc/timezone", tz);
 }
 
 void addDev() {
@@ -269,6 +302,7 @@ void addDev() {
 void begin() {
     addSys();
     addDev();
+    addEtc();
     fs::addProc("version", [] {
         return std::string("nilka ") + nilkaVersion() + " (" + nilkaCompiler() + ") " + sys::info().board + "\n";
     });

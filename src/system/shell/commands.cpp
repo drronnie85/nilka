@@ -149,6 +149,8 @@ void lsOne(Shell& sh, const Opts& o, const std::string& arg, bool header) {
             }
     } else if (!fs::list(p, list)) {
         fs::Entry e;
+        if (fs::stat(p, e) && e.dir)
+            return sh.fail("ls: %s: permission denied\n", p.c_str());
         if (fs::stat(p, e))
             list.push_back(e);
         else
@@ -940,6 +942,8 @@ extern const Command NET_COMMANDS[];
 extern const size_t NET_COMMANDS_COUNT;
 extern const Command MORE_COMMANDS[];
 extern const size_t MORE_COMMANDS_COUNT;
+extern const Command ZIP_COMMANDS[];
+extern const size_t ZIP_COMMANDS_COUNT;
 extern const Command SHELL_COMMANDS[];
 extern const size_t SHELL_COMMANDS_COUNT;
 
@@ -948,6 +952,8 @@ const Command* commands(size_t& count) {
         std::vector<Command> v(COMMANDS, COMMANDS + sizeof(COMMANDS) / sizeof(COMMANDS[0]));
         v.insert(v.begin() + 2, TEXT_COMMANDS, TEXT_COMMANDS + TEXT_COMMANDS_COUNT);
         v.insert(v.begin() + 2 + long(TEXT_COMMANDS_COUNT), MORE_COMMANDS, MORE_COMMANDS + MORE_COMMANDS_COUNT);
+        v.insert(v.begin() + 2 + long(TEXT_COMMANDS_COUNT + MORE_COMMANDS_COUNT), ZIP_COMMANDS,
+                 ZIP_COMMANDS + ZIP_COMMANDS_COUNT);
         v.insert(v.end() - 2, PROC_COMMANDS, PROC_COMMANDS + PROC_COMMANDS_COUNT); // перед exit/logout
         v.insert(v.end() - 2, NET_COMMANDS, NET_COMMANDS + NET_COMMANDS_COUNT);
         v.insert(v.end() - 2, SHELL_COMMANDS, SHELL_COMMANDS + SHELL_COMMANDS_COUNT);

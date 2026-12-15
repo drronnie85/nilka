@@ -193,8 +193,18 @@ private:
             return -1;
         const uint32_t start = millis();
         int d = -1;
-        while ((d = net::accept(pasv)) < 0 && millis() - start < DATA_ACCEPT_MS)
+        while (millis() - start < DATA_ACCEPT_MS) {
+            std::string from;
+            d = net::accept(pasv, &from);
+            if (d >= 0 && from == peer)
+                break;
+            if (d >= 0) { // чуже з'єднання на порт даних (крадіжка файлу / підміна завантаження) — відкинути
+                log("[ftp] data connection from %s rejected (control: %s)\n", from.c_str(), peer.c_str());
+                net::close(d);
+            }
+            d = -1;
             nilka::os::sleepMs(5);
+        }
         net::close(pasv); // один PASV — одна передача
         pasv = -1;
         return d;
@@ -386,7 +396,7 @@ private:
         }
         if (cmd == "PASS") {
             users::User u;
-            if (!user.empty() && users::check(user, arg) && users::find(user, u)) {
+            if (!user.empty() && users::checkRemote(user, arg, peer) && users::find(user, u)) {
                 loggedIn = true;
                 nilka::os::setUid(u.uid); // файли — з правами користувача
                 log("[ftp] %s logged in as %s\n", peer.c_str(), user.c_str());

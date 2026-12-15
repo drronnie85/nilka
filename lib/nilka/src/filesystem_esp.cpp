@@ -658,6 +658,8 @@ bool list(const std::string& dirPath, std::vector<Entry>& out) {
             return ok;
     }
     out.clear();
+    if (!writable(dirPath, "r")) // чужа домашня папка тощо — і список теж
+        return false;
     const std::string dir = real(dirPath);
     DIR* d = opendir(dir.c_str());
     if (!d)

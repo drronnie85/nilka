@@ -239,8 +239,8 @@ end
 local function edit_name(m, i)
   local v = ui.input(_("Device name"), wifi.hostname(), false)
   if not v then return end
-  local h = v:lower():gsub("[^a-z0-9%-]", ""):sub(1, 31)
-  wifi.set_hostname(h == wifi.default_hostname() and "" or h)
+  local h = v:lower():gsub("[^a-z0-9%-]", ""):gsub("^%-+", ""):gsub("%-+$", ""):sub(1, 32)
+  if not wifi.set_hostname(h == wifi.default_hostname() and "" or h) then ui.notify(_("Invalid name")) end
   m:set_value(i, wifi.hostname())
 end
 
@@ -284,6 +284,27 @@ local function reset_menu()
   m:show()
 end
 
+-- Резервна копія (команда backup): створити / відновити з вибраного архіву (скидання + архів + перезапуск)
+local function backup_menu()
+  local m = ui.Menu(_("Backup"))
+  local function quote(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
+  m:add("save", _("Create backup"), function()
+    ui.notify(_("Creating backup..."), 60000)
+    local ok = os.execute("backup create")
+    ui.notify(ok and _("Backup created") or _("Backup failed"))
+  end)
+  m:add("download", _("Restore"), function()
+    local dir = fs.isdir("/sd/backup") and "/sd/backup" or (fs.isdir("/flash/backup") and "/flash/backup" or nil)
+    local p = ui.pick_file(_("Restore"), dir, {"zip"})
+    if not p then return end
+    if ui.ask(_("Restore from backup?"), _("Apps, users and all files in /home will be replaced. The device will reboot"), false) then
+      ui.notify(_("Restoring..."), 600000)
+      if not os.execute("backup restore -y -r " .. quote(p)) then ui.notify(_("Restore failed")) end
+    end
+  end)
+  m:show()
+end
+
 local function storage_value()
   local inf = fs.info("/sd") or fs.info("/flash")
   return inf and size_text(inf.free) or ""
@@ -299,6 +320,7 @@ local function system_menu(open_language)
   m:add("sd", _("Storage"), storage_value(), admin(storage_menu))
   m:add("list", _("Log"), open_log)
   if fs.exists(CRASH_LOG) then m:add("warning", _("Crash report"), function() ui.open("text", CRASH_LOG) end) end
+  m:add("save", _("Backup"), admin(backup_menu))
   m:add("trash", _("Factory reset"), admin(reset_menu))
   if open_language then
     m.on_show = function(m)

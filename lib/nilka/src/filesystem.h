@@ -80,6 +80,8 @@ bool readOnly(const std::string& path); // шлях на монтуванні "r
 bool writable(const std::string& path, const char* mode = nullptr);
 using AccessHook = bool (*)(const std::string& path, bool write);
 void setAccessHook(AccessHook hook);
+// Шлях без крапок і пробілів у кінці частин (FAT їх відкидає: "/sd/etc./x." — те саме, що "/sd/etc/x"); так його бачить хук
+std::string canonical(const std::string& path);
 bool isMountPoint(const std::string& path);
 std::vector<std::string> roots(); // "/home", "/sd", "/flash", далі цілі bind у корені ("/etc", "/mnt"...)
 void addMountPoints(const std::string& dir, std::vector<Entry>& out); // для list(): цілі, що лежать у dir

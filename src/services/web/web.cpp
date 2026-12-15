@@ -157,7 +157,7 @@ void respondText(int sock, int code, const std::string& s) {
 }
 
 // HTTP Basic -> uid користувача (users); -1 — немає / неправильний пароль
-int authorized(const Request& r) {
+int authorized(const Request& r, const std::string& peer) {
     auto it = r.headers.find("authorization");
     if (it == r.headers.end() || it->second.compare(0, 6, "Basic ") != 0)
         return -1;
@@ -168,7 +168,7 @@ int authorized(const Request& r) {
     if (c == std::string::npos)
         return -1;
     users::User u;
-    if (!users::check(up.substr(0, c), up.substr(c + 1)) || !users::find(up.substr(0, c), u)) {
+    if (!users::checkRemote(up.substr(0, c), up.substr(c + 1), peer) || !users::find(up.substr(0, c), u)) {
         nilka::os::sleepMs(500);
         return -1;
     }
@@ -258,11 +258,11 @@ void update(int sock, Request& r) {
     nilka::sys::reboot();
 }
 
-void handle(int sock) {
+void handle(int sock, const std::string& peer) {
     Request r;
     if (!readRequest(sock, r))
         return;
-    const int uid = authorized(r);
+    const int uid = authorized(r, peer);
     if (uid < 0)
         return respond(sock, 401, "text/plain", "Login required", 14, "WWW-Authenticate: Basic realm=\"nilka\"\r\n");
     if (r.method == "GET" && (r.path == "/" || r.path == "/index.html"))
@@ -280,6 +280,13 @@ void handle(int sock) {
     if (r.method == "POST" && r.path == "/update") {
         if (uid != users::ROOT_UID)
             return respondText(sock, 403, "Firmware update: root only");
+        // Проти CSRF: чужа сторінка в браузері адміністратора (той самий Basic у кеші) не може надіслати прошивку —
+        // браузер додає Origin; наша сторінка — той самий хост. curl без Origin — можна.
+        auto o = r.headers.find("origin");
+        auto h = r.headers.find("host");
+        if (o != r.headers.end() &&
+            (h == r.headers.end() || (o->second != "http://" + h->second && o->second != "https://" + h->second)))
+            return respondText(sock, 403, "Firmware update: foreign origin");
         return update(sock, r);
     }
     respondText(sock, 404, "Not found");
@@ -330,9 +337,10 @@ void task(void*) {
             }
         }
         if (server >= 0) {
-            const int c = net::accept(server);
+            std::string peer;
+            const int c = net::accept(server, &peer);
             if (c >= 0) {
-                handle(c);
+                handle(c, peer);
                 nilka::os::sleepMs(20); // дати клієнту дочитати
                 net::close(c);
                 continue;

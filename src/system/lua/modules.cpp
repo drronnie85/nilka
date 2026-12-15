@@ -967,24 +967,13 @@ int sys_timezone(lua_State* L) {
     return 2;
 }
 
-// sys.set_timezone(назва | POSIX TZ) -> TZ | nil, помилка. Назва — з sys.timezones() (без регістру)
+// sys.set_timezone(назва | IANA | POSIX TZ) -> TZ | nil, помилка. Назва/IANA — з sys.timezones() (без регістру)
 int sys_set_timezone(lua_State* L) {
     const char* arg = luaL_checkstring(L, 1);
     char tz[96] = "";
     {
-        size_t n;
-        const nilka::timesync::Zone* z = nilka::timesync::zones(n);
-        for (size_t i = 0; i < n && !tz[0]; i++)
-            if ([&] { // без регістру (strcasecmp немає в MSVC)
-                    const char *a = arg, *b = z[i].name;
-                    while (*a && tolower(uint8_t(*a)) == tolower(uint8_t(*b)))
-                        a++, b++;
-                    return *a == 0 && *b == 0;
-                }())
-                snprintf(tz, sizeof(tz), "%s", z[i].tz);
-        // POSIX TZ: ім'я з 3+ літер або <...>, далі зсув (цифра чи знак): "EET-2EEST,...", "<+03>-3", "UTC0"
-        if (!tz[0] && strlen(arg) < sizeof(tz) && strpbrk(arg, "0123456789") && !strchr(arg, ' '))
-            snprintf(tz, sizeof(tz), "%s", arg);
+        const std::string r = nilka::timesync::resolveZone(arg);
+        snprintf(tz, sizeof(tz), "%s", r.c_str());
         if (tz[0])
             nilka::timesync::setTimezone(tz);
     }
@@ -997,7 +986,7 @@ int sys_set_timezone(lua_State* L) {
     return 1;
 }
 
-// sys.timezones() -> {{name = "Kyiv", tz = "EET-2EEST,..."}, ...}
+// sys.timezones() -> {{name = "Kyiv", tz = "EET-2EEST,...", id = "Europe/Kyiv"}, ...}
 int sys_timezones(lua_State* L) {
     size_t n;
     const nilka::timesync::Zone* z = nilka::timesync::zones(n);
@@ -1008,6 +997,8 @@ int sys_timezones(lua_State* L) {
         lua_setfield(L, -2, "name");
         lua_pushstring(L, z[i].tz);
         lua_setfield(L, -2, "tz");
+        lua_pushstring(L, z[i].id);
+        lua_setfield(L, -2, "id");
         lua_rawseti(L, -2, lua_Integer(i + 1));
     }
     return 1;
@@ -1222,12 +1213,20 @@ int wifi_hostname(lua_State* L) {
     return 1;
 }
 
+// -> true | nil, помилка (ім'я: літери, цифри, '-', до 32 символів)
 int wifi_set_hostname(lua_State* L) {
+    bool ok;
     {
         const std::string h = luaL_checkstring(L, 1);
-        network::setHostname(h);
+        ok = network::setHostname(h);
     }
-    return 0;
+    if (ok) {
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    lua_pushnil(L);
+    lua_pushstring(L, "invalid hostname (letters, digits and '-', up to 32)");
+    return 2;
 }
 
 // wifi.txpower() -> дБм | nil (типова ядра); wifi.set_txpower(дБм | nil) — 2..19.5, крок 0.25; nil/0 — типова

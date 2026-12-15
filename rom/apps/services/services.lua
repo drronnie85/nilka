@@ -114,7 +114,13 @@ local function main()
     m:add("plus", _("Add"), function()
       local p = ui.pick_file(_("Script"), nil, {"lua"})
       if not p then return end
+      -- Від root — лише скрипти з системних папок; інший (/flash/lua, /sd, домашня) — від імені того, хто на екрані
       local ok, n, err = ui.require_admin(service.add, p)
+      if ok and not n and err and err:find("not a system path", 1, true) then
+        local who = users.session() or "nilka"
+        if who == "root" then who = "nilka" end
+        ok, n, err = ui.require_admin(service.add, p, nil, {user = who})
+      end
       if ok then ui.notify(n and (_("Service added") .. ": " .. n) or err) end
       build(m)
     end)

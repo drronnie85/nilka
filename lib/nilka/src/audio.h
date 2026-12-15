@@ -61,9 +61,6 @@ public:
     virtual float duration() const { // с; 0 — невідомо
         return 0;
     }
-    virtual std::string title() const {
-        return "";
-    }
 };
 using StreamPtr = std::unique_ptr<Stream>;
 

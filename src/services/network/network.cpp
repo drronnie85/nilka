@@ -141,12 +141,22 @@ void setEnabled(bool on) {
     retryDelay = RETRY_MIN_MS;
 }
 
-void setHostname(const std::string& name) {
-    if (!nilka::os::requireRoot("hostname"))
-        return;
+bool validHostname(const std::string& name) {
+    if (name.size() > 32 || (!name.empty() && (name.front() == '-' || name.back() == '-')))
+        return false;
+    for (char c : name)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'))
+            return false;
+    return true;
+}
+
+bool setHostname(const std::string& name) {
+    if (!validHostname(name) || !nilka::os::requireRoot("hostname"))
+        return false;
     prefs::putString(NS, "host", name);
     wifi::setHostname(name);
     announce();
+    return true;
 }
 
 void setTxPower(int q) {
@@ -164,12 +174,19 @@ void announce() {
     if (wifi::state() != wifi::State::Connected)
         return;
     nilka::mdns::begin(wifi::hostname());
+    // Вимкнені — прибрати (mDNS більше не перезапускається, тож старі сервіси лишились би)
     if (telnet::enabled())
         nilka::mdns::addService("_telnet", "_tcp", telnet::PORT);
+    else
+        nilka::mdns::removeService("_telnet", "_tcp");
     if (ftp::enabled())
         nilka::mdns::addService("_ftp", "_tcp", ftp::PORT);
+    else
+        nilka::mdns::removeService("_ftp", "_tcp");
     if (web::enabled() && web::port())
         nilka::mdns::addService("_http", "_tcp", uint16_t(web::port()));
+    else
+        nilka::mdns::removeService("_http", "_tcp");
 }
 
 bool enabled() {

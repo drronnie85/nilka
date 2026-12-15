@@ -300,6 +300,12 @@ bool startUnit(Unit& u, std::string* err) {
             *err = u.exec + ": not found";
         return false;
     }
+    if (u.user == "root" && !users::rootOnlyPath(u.exec)) {
+        os::log("[svc] %s: %s is writable by non-root users, refusing to run it as root\n", u.name.c_str(), u.exec.c_str());
+        if (err)
+            *err = u.exec + ": not a system path — root services run only from /usr, /etc, /rom or root's home (or set user=)";
+        return false;
+    }
     auto r = std::make_shared<Run>();
     setState(*r, State::Running);
     u.run = r;
@@ -605,6 +611,9 @@ std::string add(const std::string& script, const std::string& name, std::string*
     fs::Entry e;
     if (!fs::stat(script, e) || e.dir)
         return fail(err, script + ": not found"), "";
+    if ((o.user.empty() || o.user == "root") && !users::rootOnlyPath(script))
+        return fail(err, script + ": not a system path — root services run only from /usr, /etc, /rom or root's home "
+                                  "(or pass user=)"), "";
     if (!name.empty() && o.replace && !builtin(name)) { // зупинити старий БЕЗ блокування (таск бере mtx)
         stop(name);
         waitStopped(name, 6000);

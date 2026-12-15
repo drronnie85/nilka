@@ -269,7 +269,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `readFile()`. PNG/JPEG — lodepng і TJpgDec зі складу LVGL (`LV_USE_LODEPNG/TJPGD` у lv_conf, викликаються напряму):
   lodepng LVGL повертає `lv_draw_buf_t*` (байти RGBA, stride), TJpgDec LVGL віддає BGR; progressive JPEG — ні; PNG до ~3 Мп.
   Lua `image.load` і `apps/imageviewer` (fullscreen, декодування в таску зі зменшенням під екран, гортання в папці, тап — інфо).
-- Звукові формати й потоки (`audio.h`): `Stream` (rate, read стерео, rewind, duration, title), `openStream(path)` за розширенням:
+- Звукові формати й потоки (`audio.h`): `Stream` (rate, read стерео, rewind, duration; назви з метаданих немає — MadPlayer показує ім'я файлу), `openStream(path)` за розширенням:
   WAV (`audio.cpp`), MP3 — ESP: Helix (`audio_mp3_esp.cpp`, бібліотека вже в Arduino-ядрі), sim: Media Foundation
   (`sim/sim_mp3.cpp`; лінк mfplat mfreadwrite mfuuid ole32); MOD — власний програвач (`audio_mod.cpp`, ProTracker 4..32 кан.,
   основні ефекти, кінець — повтор позиції); MIDI — власний SMF 0/1 + синтезатор (`audio_midi.cpp`, тембри за групами GM, ударні,
@@ -633,6 +633,30 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   батька (`runChild(..., tty)` — setInput поверх Context::readByte): lc F4 -> nano. nano — пакет `nano` у nilka_pkgs
   (bin/, бере termui з /rom/lua), у /rom його немає.
 
+- Архіви й резервні копії: `zip::Writer` (system/pkg/zip.*: deflate lodepng до 1 МБ, крім стиснених; більші — stored потоком з
+  дописуванням CRC; Reader розпаковує stored потоком), команди `zip`/`unzip` (`shell/cmd_zip.cpp`, ZIP_COMMANDS; unzip — safeName,
+  без -o не перезаписує). `rom/bin/backup.lua` (root): create/list/restore — /etc /home /usr /var/lib/pkg + prefs (nilka-backup/
+  prefs.lua, info.lua — читаються load з порожнім env); restore = `reset -y` + `unzip -d / ARCH etc home usr var` + prefs.set;
+  архів у стираних папках — спершу копія в корінь тому. `/sd/backup`, `/flash/backup` — читає й пише лише root (users.cpp
+  SECRET/PROTECTED_REAL). Settings -> Система -> Копія (Створити / Відновити). Перевірено в sim і на Knob (12.2026).
+- `/etc/hostname`, `/etc/timezone` — віртуальні (procfs addEtc): окремий віртуальний файл у звичайній папці — `fs::isVirtual`
+  дивиться таблицю, `addMountPoints` додає їх у лістинг замість справжніх; значення в NVS. hostname — `network::validHostname`
+  (RFC 1123, до 32), timezone — `timesync::resolveZone` (назва / IANA `Zone::id` / POSIX TZ).
+
+- Аудит безпеки (12.2026) — виправлено: Lua без `debug` (знімав обгортки getupvalue), HARDEN у runtime.cpp (після
+  protectSystem: io.input/io.output через обгорнутий io.open, load/loadfile/dofile лише "t", require — свій searcher з raw
+  loadfile у режимі "t", без C-модулів); `fs::allowed` дає хуку `canonical()` шлях (FAT відкидає крапки/пробіли в кінці
+  частин: `/sd/etc./shadow.`), `zip::safeName` теж; `ui.launch/ui.open` — лише Context::gui або root (`needScreen`),
+  "text" — перевірка читання з uid скрипта; `http` worker — uid подавача на кожну задачу; `users::checkRemote(name, pass,
+  IP)` — telnet/FTP/web, 5 невдач -> блок 30 с, подвоєння до 15 хв; check — сталий час, невідомий користувач теж хешує;
+  попередження про типовий пароль (Terminal); web OTA — Origin; FTP PASV — лише з IP керівного; zip — межі в uint64,
+  inflate max_output_size; backup — тимчасові файли в /sd/backup/.tmp-*. Також mDNS: без MDNS.end()+begin() на кожен
+  announce (паніка esp_timer при `service ftp start; service web start`) — ім'я/сервіси міняються на місці, під м'ютексом.
+  Далі (рішення користувача 12.2026): сервіс root — лише з `users::rootOnlyPath` (/usr /etc /rom /var, домашня root;
+  перевірка в svc::add і startUnit — інакше `user=`); домашні папки приватні (mayRead: у /home — список, своя, /home/public;
+  fs::list теж через хук). Свідомо лишено: telnet увімкнено за замовчуванням і типовий пароль `nilka` (лише попередження
+  при вході); telnet/FTP без шифрування; OTA без підпису.
+
 ## Статус
 - Knob: дисплей, тач, енкодер (1 клац = 1 крок) перевірені на залізі. Жести — не перевірені.
 - AppManager: перевірено в симуляторі на обох профілях (відкриття, Back, фокус, свайп лише від краю).
@@ -693,22 +717,15 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Лишились на C++: launcher/login/desktop (старт і відновлення), filemanager (пікери), luarunner, textviewer,
   переглядачі й програвачі (швидкодія), usbdrive.
 - Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SSH — sshd з ключами (~/.ssh/authorized_keys), scp/sftp
-  (mbedTLS є; разом з аудитом безпеки — telnet шле паролі відкрито); (5) tar, gzip/gunzip, zip/unzip (inflate і zip вже є) —
-  бекап /home одним файлом; (6) picocom /dev/ttyS2 115200 — термінал у UART; (7) netstat/ss (хто слухає/підключений),
+  (mbedTLS є; разом з аудитом безпеки — telnet шле паролі відкрито); (5) tar, gzip/gunzip (zip/unzip і backup — зроблено); (6) picocom /dev/ttyS2 115200 — термінал у UART; (7) netstat/ss (хто слухає/підключений),
   traceroute, httpd DIR (віддати папку); (8) man CMD з docs/*.md, Tab для опцій і підкоманд (service <Tab>, pkg <Tab>);
   (9) screen/tmux-подібне: від'єднатися від команди й підключитися з іншого сеансу; (10) cal, bc, sync, df -h, du -h, ls --color.
-- Часовий пояс і ім'я пристрою (запит 12.2026) — у /etc/timezone, /etc/hostname, як у Linux? Зараз NVS ("clock"/"tz",
-  "wifi"/"host"). Проблема: /etc — на SD або /flash, тож без картки ім'я й пояс мінялись би; вирішити, звідки брати
-  (напр. /flash/etc завжди для системних файлів) — тоді й інші системні налаштування.
 - GUI-застосунок без дисплея сесії (запит 12.2026): зараз захист — добровільний `nilka.need_gui()` у кожному скрипті (забули
   або сховали в `--[[` коментар — asteroids/tracker так і запускались з telnet). Зробити в ядрі: з CLI (Context::gui false)
   графічний застосунок не стартує взагалі — напр. перший display.*/controller.*/ui.Menu|menu|alert|input без gui -> помилка
   «graphical app, start it from the screen» (exit 1), а маніфест `-- @requires screen` / ознака пакета — відмова ще до запуску
   (runFile, `lua FILE`, PATH). Скрипти з обома режимами (termdemo: ui.alert без термінала) — явний виняток. Тоді need_gui
   можна прибрати зі скриптів.
-- Аудит безпеки (запит 12.2026): після користувачів — пройтись по всіх шляхах обходу прав (Lua native()/fopen повз fs,
-  C++-команди без needRoot, сервіси/cron/web/ftp, os.execute/io.popen, require/package.path з папок, куди пише nilka,
-  /etc/profile і PATH, bind-монтування, /sys, prefs), перебір паролів (паузи, ліміти), telnet/FTP без шифрування.
 - /rom (12.2026: ~32 КБ сирого Lua у прошивці 3.29 МБ, вільно ~3 МБ у слоті app): (а) стискати deflate у romfs.py,
   розпаковувати при читанні (lodepng_inflate уже є) — ~-20 КБ; (б) у /rom лишити лише потрібне для відновлення
   (pkg, reset, service), решту — пакетами; (в) збірка без вмісту /rom (прапорець, напр. `-DNILKA_NO_ROM` або

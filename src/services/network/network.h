@@ -26,7 +26,9 @@ void forget(const std::string& ssid);
 // Поки true — без автопідключення (напр., поки відкрито сканування в налаштуваннях)
 void holdAutoConnect(bool hold);
 // Ім'я пристрою в мережі (DHCP, mDNS "<ім'я>.local"); prefs "wifi"/"host", "" — nilka-xxxxxx за MAC
-void setHostname(const std::string& name);
+// Ім'я — RFC 1123: 1..32 символи [A-Za-z0-9-], не з '-' на краях ("" — типове); інше відхиляється (false)
+bool setHostname(const std::string& name);
+bool validHostname(const std::string& name);
 // Потужність передавача, дБм*4 (0 — за замовчуванням); prefs "wifi"/"txpower"
 void setTxPower(int quarterDbm);
 int txPower();

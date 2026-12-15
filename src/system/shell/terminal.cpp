@@ -684,9 +684,11 @@ void Terminal::submit() {
         return;
     }
     if (login == Login::Password) {
-        if (users::check(loginUser, l)) {
+        if (users::checkRemote(loginUser, l, name)) {
             login = Login::None;
             nilka::os::log("[%s] %s logged in\n", name.c_str(), loginUser.c_str());
+            if (users::defaultPassword(loginUser))
+                out.print("\x1b[33mWarning: the default password is in use — change it with passwd\x1b[0m\n");
             loggedIn(loginUser);
         } else if (++tries >= MAX_LOGIN_TRIES) {
             out.print("Login incorrect\n");

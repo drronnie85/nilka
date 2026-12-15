@@ -271,9 +271,32 @@ bool readOnly(const std::string& path) {
 
 namespace {
 AccessHook accessHook = nullptr;
+} // namespace
 
+// FAT (і Win32 у симуляторі) відкидає крапки й пробіли в кінці кожної частини шляху: "/sd/etc./shadow." — той самий
+// файл, що "/sd/etc/shadow". Хук порівнює рядки — тож показуємо йому шлях без них, інакше обхід заборон.
+std::string canonical(const std::string& path) {
+    std::string out;
+    size_t i = 0;
+    while (i <= path.size()) {
+        size_t e = path.find('/', i);
+        if (e == std::string::npos)
+            e = path.size();
+        std::string part = path.substr(i, e - i);
+        if (part != "." && part != "..")
+            while (!part.empty() && (part.back() == '.' || part.back() == ' '))
+                part.pop_back();
+        out += part;
+        if (e < path.size())
+            out += '/';
+        i = e + 1;
+    }
+    return out;
+}
+
+namespace {
 bool allowed(const std::string& path, bool write) {
-    if (!accessHook || accessHook(path, write))
+    if (!accessHook || accessHook(canonical(path), write))
         return true;
     errno = EACCES;
     return false;
@@ -452,7 +475,10 @@ bool close(FILE* f) {
 }
 
 bool isVirtual(const std::string& path) {
-    return under(path, PROC) || under(path, SYS) || under(path, DEV);
+    if (under(path, PROC) || under(path, SYS) || under(path, DEV))
+        return true;
+    VirtualFile f; // окремий віртуальний файл у звичайній папці (/etc/hostname)
+    return findVirtual(trimSlash(path), f);
 }
 
 void addVirtual(const std::string& path, VirtualFile f) {
@@ -586,6 +612,19 @@ std::vector<std::string> roots() {
 void addMountPoints(const std::string& dir, std::vector<Entry>& out) {
     ensureLoaded();
     const std::string d = trimSlash(dir);
+    // Окремі віртуальні файли цієї папки (/etc/hostname) — замість справжніх з тим самим ім'ям
+    std::vector<std::pair<std::string, VirtualFile>> vf;
+    {
+        std::lock_guard<std::mutex> l(vMutex());
+        const std::string pre = d + "/";
+        for (auto it = vTable().lower_bound(pre); it != vTable().end() && it->first.compare(0, pre.size(), pre) == 0; ++it)
+            if (it->first.find('/', pre.size()) == std::string::npos)
+                vf.push_back({it->first.substr(pre.size()), it->second});
+    }
+    for (auto& f : vf) {
+        out.erase(std::remove_if(out.begin(), out.end(), [&](const Entry& e) { return e.name == f.first; }), out.end());
+        out.push_back({f.first, false, f.second.read ? f.second.read().size() : 0});
+    }
     for (const Mount& m : table) {
         const size_t slash = m.target.rfind('/');
         if (slash == std::string::npos || (slash == 0 ? std::string("/") : m.target.substr(0, slash)) != d)
