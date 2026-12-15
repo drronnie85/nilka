@@ -16,9 +16,14 @@
 
 #include <cmath>
 #include <cstring>
+#include <string>
+#include <vector>
 #include <new>
 
 #include "runtime.h"
+#include "system/sounds.h"
+
+#include <rtttl.h>
 
 namespace luart {
 
@@ -295,6 +300,173 @@ int v_stop(lua_State*) {
     return 0;
 }
 
+// --- rtttl: мелодії-рингтони (lib/nilka/src/rtttl.h) ---
+
+#ifdef _MSC_VER
+#define NOINLINE __declspec(noinline)
+#else
+#define NOINLINE __attribute__((noinline))
+#endif
+
+// C++-рядки — лише тут: у кадрі з luaL_error longjmp їх не розкрутить (MSVC псує купу)
+NOINLINE bool rtttlPlay(const char* text, const nilka::rtttl::PlayOptions& o, char* err, size_t n) {
+    std::string e;
+    const bool ok = nilka::rtttl::play(text, o, &e);
+    snprintf(err, n, "%s", e.c_str());
+    return ok;
+}
+
+nilka::rtttl::Output outputOf(lua_State* L, int i, const char* def) {
+    static const char* const names[] = {"auto", "speaker", "buzzer", nullptr};
+    return nilka::rtttl::Output(luaL_checkoption(L, i, def, names));
+}
+
+// rtttl.play(text [, {wave = "sine", output = "auto", volume = 60}]) -> true | nil, err
+int r_play(lua_State* L) {
+    const char* text = luaL_checkstring(L, 1);
+    nilka::rtttl::PlayOptions o;
+    if (lua_istable(L, 2)) {
+        lua_getfield(L, 2, "wave");
+        if (!lua_isnil(L, -1))
+            o.wave = waveOf(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "output");
+        if (!lua_isnil(L, -1))
+            o.output = outputOf(L, -1, "auto");
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "volume");
+        if (!lua_isnil(L, -1))
+            o.volume = int(luaL_checkinteger(L, -1));
+        lua_pop(L, 1);
+    }
+    char err[96];
+    if (!rtttlPlay(text, o, err, sizeof(err))) {
+        lua_pushnil(L);
+        lua_pushstring(L, err);
+        return 2;
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+NOINLINE int rtttlParse(lua_State* L, const char* text) {
+    std::vector<nilka::rtttl::Tone> t;
+    std::string name, err;
+    if (!nilka::rtttl::parse(text, t, &name, &err)) {
+        lua_pushnil(L);
+        lua_pushstring(L, err.c_str());
+        return 2;
+    }
+    lua_createtable(L, int(t.size()), 0);
+    for (size_t i = 0; i < t.size(); i++) {
+        lua_createtable(L, 0, 2);
+        lua_pushinteger(L, t[i].freq);
+        lua_setfield(L, -2, "freq");
+        lua_pushinteger(L, t[i].ms);
+        lua_setfield(L, -2, "ms");
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+    lua_pushstring(L, name.c_str());
+    return 2;
+}
+
+// rtttl.parse(text) -> {{freq, ms}, ...}, name | nil, err
+int r_parse(lua_State* L) {
+    return rtttlParse(L, luaL_checkstring(L, 1));
+}
+
+int r_stop(lua_State*) {
+    nilka::rtttl::stop();
+    return 0;
+}
+
+int r_playing(lua_State* L) {
+    lua_pushboolean(L, nilka::rtttl::playing());
+    return 1;
+}
+
+// --- sounds: системні звуки (system/sounds.h), налаштування — особисті ---
+
+ui::sounds::Event eventOf(lua_State* L, int i) {
+    const char* s = luaL_checkstring(L, i);
+    for (int e = 0; e < int(ui::sounds::Event::COUNT); e++)
+        if (strcmp(s, ui::sounds::name(ui::sounds::Event(e))) == 0)
+            return ui::sounds::Event(e);
+    luaL_argerror(L, i, "unknown sound event");
+    return ui::sounds::Event::Notify;
+}
+
+int so_events(lua_State* L) {
+    lua_createtable(L, int(ui::sounds::Event::COUNT), 0);
+    for (int e = 0; e < int(ui::sounds::Event::COUNT); e++) {
+        lua_pushstring(L, ui::sounds::name(ui::sounds::Event(e)));
+        lua_rawseti(L, -2, e + 1);
+    }
+    return 1;
+}
+
+NOINLINE void pushSetting(lua_State* L, ui::sounds::Event e) {
+    const std::string v = ui::sounds::setting(e);
+    lua_pushlstring(L, v.data(), v.size());
+}
+
+int so_get(lua_State* L) {
+    pushSetting(L, eventOf(L, 1));
+    return 1;
+}
+
+NOINLINE void putSetting(ui::sounds::Event e, const char* v) {
+    ui::sounds::setSetting(e, v);
+}
+
+int so_set(lua_State* L) {
+    const ui::sounds::Event e = eventOf(L, 1);
+    putSetting(e, luaL_optstring(L, 2, ""));
+    return 0;
+}
+
+int so_builtin(lua_State* L) {
+    lua_pushstring(L, ui::sounds::builtin(eventOf(L, 1)));
+    return 1;
+}
+
+int so_output(lua_State* L) {
+    lua_pushstring(L, ui::sounds::outputName(ui::sounds::output()));
+    return 1;
+}
+
+int so_set_output(lua_State* L) {
+    static const char* const names[] = {"auto", "speaker", "buzzer", "off", nullptr};
+    ui::sounds::setOutput(ui::sounds::Output(luaL_checkoption(L, 1, nullptr, names)));
+    return 0;
+}
+
+int so_play(lua_State* L) {
+    ui::sounds::play(eventOf(L, 1));
+    return 0;
+}
+
+NOINLINE bool soPreview(ui::sounds::Event e, const char* v, char* err, size_t n) {
+    std::string er;
+    const bool ok = ui::sounds::preview(e, v ? v : "", &er);
+    snprintf(err, n, "%s", er.c_str());
+    return ok;
+}
+
+// sounds.preview(event [, value]) — прослухати (value як у sounds.set; немає — що звучить зараз)
+int so_preview(lua_State* L) {
+    const ui::sounds::Event e = eventOf(L, 1);
+    const char* v = luaL_optstring(L, 2, nullptr);
+    char err[96];
+    if (!soPreview(e, v, err, sizeof(err))) {
+        lua_pushnil(L);
+        lua_pushstring(L, err);
+        return 2;
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 void lib(lua_State* L, const char* name, const luaL_Reg* fns, bool available) {
     lua_newtable(L);
     luaL_setfuncs(L, fns, 0);
@@ -334,6 +506,17 @@ void openSound(lua_State* L) {
     };
     lib(L, "vibro", vl, vibro::available());
 
+    static const luaL_Reg rl[] = {
+        {"play", r_play}, {"parse", r_parse}, {"stop", r_stop}, {"playing", r_playing}, {nullptr, nullptr},
+    };
+    lib(L, "rtttl", rl, nilka::rtttl::available());
+
+    static const luaL_Reg sl[] = {
+        {"events", so_events}, {"get", so_get}, {"set", so_set}, {"builtin", so_builtin}, {"output", so_output},
+        {"set_output", so_set_output}, {"play", so_play}, {"preview", so_preview}, {nullptr, nullptr},
+    };
+    lib(L, "sounds", sl, nilka::rtttl::available());
+
     // notes.C4 = 262 ... (рівномірна темперація, як Arduino pitches.h: B0..DS8), notes.REST = 0
     static const char* const NAMES[] = {"C", "CS", "D", "DS", "E", "F", "FS", "G", "GS", "A", "AS", "B"};
     lua_newtable(L);
@@ -350,6 +533,7 @@ void openSound(lua_State* L) {
 
 void stopSound() {
     audio::stopAll();
+    nilka::rtttl::stop();
     buzzer::stop();
     vibro::stop();
 }

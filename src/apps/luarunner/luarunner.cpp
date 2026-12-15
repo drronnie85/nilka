@@ -87,7 +87,7 @@ struct LuaRun {
                 const size_t nl = m.find('\n');
                 if (nl != std::string::npos)
                     m.resize(nl);
-                ui::notify(m.empty() ? nilka::fs::basename(r->path) + ": error" : m, 5000);
+                ui::notify(m.empty() ? nilka::fs::basename(r->path) + ": error" : m, 5000, ui::NotifyKind::Error);
             }
             if (relaunch) // попросили запустити ще раз, поки працював (relaunch)
                 LuaRunnerApp::launch(r->path, std::move(again));

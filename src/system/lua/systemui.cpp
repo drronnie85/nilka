@@ -1,8 +1,10 @@
 // Lua: системні екрани ОС для Settings на Lua (rom/apps/settings) — лише плати з екраном.
-//   ui.brightness() -> % | nil (немає керованої підсвітки);  ui.set_brightness(p [, save = true])
+//   ui.brightness() -> % (без керованої підсвітки — програмна);  ui.set_brightness(p [, save = true])
 //   ui.rotation() -> 0..3;  ui.set_rotation(r)
 //   ui.language() -> "en" | "uk";  ui.languages() -> {{code, name, short}, ...}
 //   ui.set_language(code [, arg...]) — змінити мову: екрани перебудовуються (лаунчер), цей скрипт запускається знову з arg
+//   ui.theme() -> id активної теми;  ui.themes() -> {{id, name, light, preview, dir}, ...}
+//   ui.set_theme(id [, arg...]) — кольори й шпалери теми; перебудування — як у set_language
 //   ui.launch(path [, arg...]) — Lua-застосунок без консолі (як системні з /rom/apps)
 //   ui.open(what [, arg]) -> bool — відкрити екран ОС поверх (не чекає):
 //     "files" path, "folder_ro" path, "volume" path, "text" path, "usbdrive", "icon" user, "switch_user", "logout"
@@ -32,6 +34,8 @@
 #include "system/appmanager.h"
 #include "system/i18n.h"
 #include "system/screen.h"
+#include "system/notify.h"
+#include "system/theme.h"
 #include "system/ui.h"
 
 namespace luart {
@@ -120,6 +124,69 @@ int u_set_language(lua_State* L) {
     ui::setLanguage(l); // особисте налаштування сеансу
     // Усі екрани — новою мовою: лаунчер заново, цей скрипт (його меню закриються) — знову, коли завершиться
     ui::post([script, args] {
+        ui::AppManager::rebuild({new LauncherApp()});
+        if (!script->empty())
+            LuaRunnerApp::relaunch(*script, *args);
+        delete script;
+        delete args;
+    });
+    return 0;
+}
+
+int u_theme(lua_State* L) {
+    lua_pushstring(L, ui::theme::current().c_str());
+    return 1;
+}
+
+void pushThemes(lua_State* L, const std::vector<ui::theme::Info>& ts) {
+    lua_createtable(L, int(ts.size()), 0);
+    int n = 0;
+    for (const ui::theme::Info& t : ts) {
+        lua_createtable(L, 0, 5);
+        lua_pushstring(L, t.id.c_str());
+        lua_setfield(L, -2, "id");
+        lua_pushstring(L, t.name.c_str());
+        lua_setfield(L, -2, "name");
+        lua_pushboolean(L, t.light);
+        lua_setfield(L, -2, "light");
+        lua_pushstring(L, t.preview.c_str());
+        lua_setfield(L, -2, "preview");
+        lua_pushstring(L, t.dir.c_str());
+        lua_setfield(L, -2, "dir");
+        lua_rawseti(L, -2, ++n);
+    }
+}
+
+int u_themes(lua_State* L) {
+    pushThemes(L, ui::theme::list());
+    return 1;
+}
+
+// C++-об'єкти — лише тут (не в кадрі функції, що кидає luaL_error: longjmp у MSVC розкручує їх)
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+bool themeExists(const char* id) {
+    for (const ui::theme::Info& t : ui::theme::list())
+        if (t.id == id)
+            return true;
+    return false;
+}
+
+int u_set_theme(lua_State* L) {
+    const char* id = luaL_checkstring(L, 1);
+    if (!themeExists(id))
+        return luaL_error(L, "ui.set_theme: no theme '%s'", id);
+    std::vector<std::string>* args = argsFrom(L, 2);
+    std::string* script = new std::string(context(L)->script);
+    std::string* tid = new std::string(id);
+    ui::post([script, args, tid] {
+        std::string err;
+        if (!ui::theme::set(*tid, &err)) // у LVGL-таску: тема LVGL — спільні стилі
+            ui::notify(err, 2500, ui::NotifyKind::Error);
+        delete tid;
         ui::AppManager::rebuild({new LauncherApp()});
         if (!script->empty())
             LuaRunnerApp::relaunch(*script, *args);
@@ -274,7 +341,7 @@ void openSystemUi(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"brightness", u_brightness}, {"set_brightness", u_set_brightness}, {"rotation", u_rotation},
         {"set_rotation", u_set_rotation}, {"language", u_language}, {"languages", u_languages},
-        {"set_language", u_set_language}, {"launch", u_launch}, {"open", u_open},
+        {"set_language", u_set_language}, {"theme", u_theme}, {"themes", u_themes}, {"set_theme", u_set_theme}, {"launch", u_launch}, {"open", u_open},
         {"can_open", u_can_open}, {"user_icon", u_user_icon}, {"inject", u_inject},
         {"render_stats", u_render_stats}, {nullptr, nullptr},
     };

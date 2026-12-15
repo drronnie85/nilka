@@ -39,7 +39,7 @@ end
 
 local function devices_menu()
   local m = ui.Menu(_("Devices"))
-  if btaudio.available() then m:add("bluetooth", "Bluetooth", app("bluetooth")) end
+  if btaudio.available then m:add("bluetooth", "Bluetooth", app("bluetooth")) end
   m:add("shuffle", _("Extension"), app("extension"))
   if ui.can_open("usbdrive") then m:add("usb", _("USB drive"), function() ui.open("usbdrive") end) end
   m:show()
@@ -54,25 +54,62 @@ end
 
 -- ---------------------------------------------------------------- екран
 
+-- Тема: кольори інтерфейсу + її шпалери (system/theme.h). Вбудовані — Темна / Світла, решта — пакети (themes/).
+-- Вибір перебудовує екрани; налаштування відкриваються знову на сторінці «Екран»
+local function theme_name()
+  for _i, t in ipairs(ui.themes()) do
+    if t.id == ui.theme() then return t.name end
+  end
+  return ui.theme()
+end
+
+local function theme_menu()
+  local m = ui.Menu(_("Theme"))
+  local function build(m)
+    m:clear()
+    local cur = ui.theme()
+    for _i, t in ipairs(ui.themes()) do
+      m:add(t.preview ~= "" and t.preview or "tint", t.name, t.id == cur and "\u{F00C}" or nil, function()
+        if t.id ~= ui.theme() then ui.set_theme(t.id, "display") end
+        return true
+      end)
+    end
+    m:separator()
+    m:add("download", _("More themes"), function()
+      ui.launch("/rom/apps/packages/packages.lua", "themes")
+    end)
+  end
+  build(m)
+  m.on_show = build -- з «Ще теми» могли поставити нову
+  m:show()
+end
+
 local function display_menu()
   local m = ui.Menu(_("Display"))
   local function rot() return (ui.rotation() * 90) .. "\u{B0}" end
+  local unsaved -- яскравість змінюється наживо, а зберігається раз на секунду / при виході (не на кожен клац)
   if ui.brightness() then
-    m:add("eye", _("Brightness"), ui.brightness() .. "%", function(m, i)
-      local v = ui.pick_number(_("Brightness"), ui.brightness(),
-        {min = 5, max = 100, step = 5, unit = "%", preview = "brightness"})
-      ui.set_brightness(v or ui.brightness()) -- Back теж зберігає (як повзунок): видно вже нове
-      m:set_value(i, ui.brightness() .. "%")
-    end)
+    m:slider("eye", _("Brightness"), {min = 5, max = 100, step = 5, value = ui.brightness(), unit = "%"},
+      function(m, i, v)
+        ui.set_brightness(v, false)
+        unsaved = v
+      end)
+    m.interval = 1000
+    m.on_tick = function()
+      if unsaved then ui.set_brightness(unsaved) unsaved = nil end
+    end
   end
   m:add("refresh", _("Rotation"), rot(), function(m, i) -- тап — наступні 90°
     local r = (ui.rotation() + 1) % 4
     ui.set_rotation(r) -- застосується в LVGL-таску
     m:set_value(i, (r * 90) .. "\u{B0}")
   end)
+  local th = m:add("tint", _("Theme"), theme_name(), theme_menu)
+  m.on_show = function(m) m:set_value(th, theme_name()) end -- повернулись з «Ще теми» / вибору
   m:add("image", _("Wallpaper"), app("wallpaper"))
   m:add("list", _("Status bar"), app("statusbar"))
   m:show()
+  if unsaved then ui.set_brightness(unsaved) end
 end
 
 -- ---------------------------------------------------------------- користувачі
@@ -105,7 +142,7 @@ local function user_page(name)
     m:add("eye_close", _("Password"), function() change_password(name) end)
     m:add(ui.user_icon(name), _("Icon"), function() ui.open("icon", name) end)
     m:add("power", _("Active"), users.enabled(name) and _("on") or _("off"), function(m)
-      local ok, err = (users.enabled(name) and users.disable or users.enable)(name)
+      local ok, err = users.set_enabled(name, not users.enabled(name))
       if not ok then ui.notify(err) end
       build(m)
     end)
@@ -195,16 +232,16 @@ end
 local function time_known() return os.time() > 1700000000 end
 local function time_value(fmt) return time_known() and os.date(fmt) or _("unknown") end
 local function zone_name()
-  local tz, name = sys.timezone()
+  local tz, name = time.zone()
   return name and _(name) or tz
 end
 
 local function zone_menu()
   local m = ui.Menu(_("Time zone"))
-  local cur = sys.timezone()
-  for _i, z in ipairs(sys.timezones()) do
+  local cur = time.zone()
+  for _i, z in ipairs(time.zones()) do
     m:add(z.tz == cur and "ok" or nil, _(z.name), function()
-      sys.set_timezone(z.name)
+      time.set_zone(z.name)
       return true
     end)
   end
@@ -224,7 +261,7 @@ local function datetime_menu()
   m:add("refresh", _("Sync"), function(m) -- SNTP: до 5 с
     if wifi.state() ~= "connected" then return ui.notify(_("No network")) end
     ui.notify(_("Syncing…"), 1500)
-    local off = sys.ntp_sync("pool.ntp.org", 5)
+    local off = time.sync("pool.ntp.org", 5)
     ui.notify(off and _("Time synced (%+.1f s)", off) or _("Sync failed"), 2500)
     refresh(m)
   end)
@@ -281,6 +318,14 @@ local function reset_menu()
       end
     end)
   end
+  if fs.info("/sd") then -- лише форматування картки, без скидання (та сама mkfs, що й Files -> sd/ -> Format)
+    m:separator()
+    m:add("sd", _("Format SD"), function()
+      if ui.ask(_("Format the SD card?"), _("Everything on the SD card will be erased"), false) then
+        ui.notify(os.execute("mkfs /sd > /dev/null") and _("SD card formatted") or _("Format failed"))
+      end
+    end)
+  end
   m:show()
 end
 
@@ -294,7 +339,7 @@ local function backup_menu()
     ui.notify(ok and _("Backup created") or _("Backup failed"))
   end)
   m:add("download", _("Restore"), function()
-    local dir = fs.isdir("/sd/backup") and "/sd/backup" or (fs.isdir("/flash/backup") and "/flash/backup" or nil)
+    local dir = fs.is_dir("/sd/backup") and "/sd/backup" or (fs.is_dir("/flash/backup") and "/flash/backup" or nil)
     local p = ui.pick_file(_("Restore"), dir, {"zip"})
     if not p then return end
     if ui.ask(_("Restore from backup?"), _("Apps, users and all files in /home will be replaced. The device will reboot"), false) then
@@ -368,6 +413,7 @@ local function main(arg)
     if first then
       first = false
       if arg == "language" then system_menu(true) end
+      if arg == "display" then display_menu() end
     end
   end
   m:show()

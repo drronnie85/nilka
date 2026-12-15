@@ -242,13 +242,13 @@ void update(int sock, Request& r) {
     if (!ok) {
         nilka::ota::abort();
         log("[web] OTA failed at %u\n", unsigned(got));
-        ui::notify("Update failed", 3000);
+        ui::notify("Update failed", 3000, ui::NotifyKind::Error);
         return respondText(sock, 500, "Upload failed");
     }
     if (!nilka::ota::end()) {
         const std::string e = nilka::ota::error();
         log("[web] OTA end: %s\n", e.c_str());
-        ui::notify("Update failed: " + e, 4000);
+        ui::notify("Update failed: " + e, 4000, ui::NotifyKind::Error);
         return respondText(sock, 500, "Bad firmware: " + e);
     }
     respondText(sock, 200, "OK");

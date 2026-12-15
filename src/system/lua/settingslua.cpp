@@ -1,11 +1,10 @@
 // Особисті налаштування екрана для системних Lua-застосунків (rom/apps): статусбар, звук відгуку, шпалери.
 // Значення — у ~/.config/nilka/<base>.conf користувача сеансу: писати може root або сам користувач сеансу.
-//   statusbar.widgets() -> {{key, name, modes = {...}, mode}, ...}  (лише віджети цієї плати; "psram" — після "mem")
-//   statusbar.set_mode(key, mode)                                  ("off" | "on" | "value" | "icon")
+//   statusbar.widgets() / layout() / set_layout{left, center, right} / reload();  ui.frames()
 //   feedback.volume() / set_volume(0..100), feedback.vibro() / set_vibro(bool)
 //   wallpaper.get() -> {mode, fit, color, image, script}; wallpaper.set{...} — змінені поля й перемалювати;
 //   wallpaper.modes / fits / image_exts — списки значень
-// І BT-колонка (є й без екрана): btaudio.available(), status(), devices(), scan(), connect(addr [, name]),
+// І BT-колонка (є й без екрана): btaudio.available (поле), status(), devices(), scan(), connect(addr [, name]),
 //   connect_last(), disconnect(), forget() (останні чотири — root)
 #include "runtime.h"
 
@@ -21,7 +20,10 @@ namespace luart {
 namespace {
 namespace bt = nilka::btaudio;
 
-int bt_available(lua_State* L) {
+// btaudio.available — поле (через __index: міст може озватися вже після старту скрипта)
+int bt_index(lua_State* L) {
+    if (strcmp(luaL_checkstring(L, 2), "available") != 0)
+        return 0;
     lua_pushboolean(L, bt::available());
     return 1;
 }
@@ -101,11 +103,15 @@ int bt_forget(lua_State*) {
 
 void openBtaudio(lua_State* L) {
     static const luaL_Reg fns[] = {
-        {"available", bt_available}, {"status", bt_status},           {"devices", bt_devices},
+        {"status", bt_status},       {"devices", bt_devices},
         {"scan", bt_scan},           {"connect", bt_connect},         {"connect_last", bt_connect_last},
         {"disconnect", bt_disconnect}, {"forget", bt_forget},         {nullptr, nullptr},
     };
     luaL_newlib(L, fns);
+    lua_createtable(L, 0, 1);
+    lua_pushcfunction(L, bt_index);
+    lua_setfield(L, -2, "__index");
+    lua_setmetatable(L, -2);
     lua_setglobal(L, "btaudio");
 }
 } // namespace
@@ -113,6 +119,7 @@ void openBtaudio(lua_State* L) {
 
 #if NILKA_HAS_DISPLAY
 #include "system/feedback.h"
+#include "system/imagecodec.h"
 #include "system/statusbar.h"
 #include "system/ui.h"
 #include "system/wallpaper.h"
@@ -122,74 +129,97 @@ namespace {
 namespace sb = ui::statusbar;
 namespace wp = ui::wallpaper;
 
-const char* const SB_KEYS[sb::WidgetCount] = {"mem", "fps", "clock", "ext", "net", "bt", "bat"};
+#ifdef _MSC_VER
+#define NOINLINE __declspec(noinline)
+#else
+#define NOINLINE __attribute__((noinline))
+#endif
 
-void pushModes(lua_State* L, int count) {
-    static const char* const two[] = {"off", "on"};
-    static const char* const three[] = {"off", "value", "icon"}; // порядок перемикання в налаштуваннях
-    lua_createtable(L, count, 0);
-    for (int i = 0; i < count; i++) {
-        lua_pushstring(L, count == 2 ? two[i] : three[i]);
-        lua_rawseti(L, -2, i + 1);
+// statusbar.widgets() -> {{id, path, name, icon, desc}, ...} — доступні віджети (за назвою)
+NOINLINE void pushWidgets(lua_State* L) {
+    const std::vector<sb::Info> ws = sb::widgets();
+    lua_createtable(L, int(ws.size()), 0);
+    for (size_t i = 0; i < ws.size(); i++) {
+        lua_createtable(L, 0, 5);
+        const std::pair<const char*, const std::string*> f[] = {
+            {"id", &ws[i].id}, {"path", &ws[i].path}, {"name", &ws[i].name}, {"icon", &ws[i].icon}, {"desc", &ws[i].desc}};
+        for (const auto& kv : f) {
+            lua_pushlstring(L, kv.second->data(), kv.second->size());
+            lua_setfield(L, -2, kv.first);
+        }
+        lua_rawseti(L, -2, lua_Integer(i + 1));
     }
-}
-
-void pushWidget(lua_State* L, int n, const char* key, const char* name, int modes, const char* mode) {
-    lua_createtable(L, 0, 4);
-    lua_pushstring(L, key);
-    lua_setfield(L, -2, "key");
-    lua_pushstring(L, name);
-    lua_setfield(L, -2, "name");
-    pushModes(L, modes);
-    lua_setfield(L, -2, "modes");
-    lua_pushstring(L, mode);
-    lua_setfield(L, -2, "mode");
-    lua_rawseti(L, -2, n);
 }
 
 int sb_widgets(lua_State* L) {
-    sb::Config c;
-    {
-        ui::Lock lock;
-        c = sb::config();
-    }
-    lua_newtable(L);
-    int n = 0;
-    for (int w = 0; w < sb::WidgetCount; w++) {
-        if (!sb::supported(sb::Widget(w)))
-            continue;
-        pushWidget(L, ++n, SB_KEYS[w], sb::widgetName(sb::Widget(w)), sb::modeCount(sb::Widget(w)),
-                   sb::modeName(sb::Widget(w), c.modes[w]));
-        if (w == sb::Memory && nilka::sys::totalPsram() > 0)
-            pushWidget(L, ++n, "psram", "PSRAM", 2, c.psram ? "on" : "off");
-    }
+    pushWidgets(L);
     return 1;
 }
 
-int sb_set_mode(lua_State* L) {
-    const char* key = luaL_checkstring(L, 1);
-    const char* mode = luaL_checkstring(L, 2);
-    ui::Lock lock;
-    sb::Config c = sb::config();
-    if (!strcmp(key, "psram")) {
-        c.psram = !strcmp(mode, "on");
-    } else {
-        int w = 0;
-        while (w < sb::WidgetCount && strcmp(SB_KEYS[w], key))
-            w++;
-        if (w == sb::WidgetCount)
-            return luaL_error(L, "unknown widget: %s", key);
-        sb::Mode m = sb::Mode::Off;
-        if (!strcmp(mode, "value"))
-            m = sb::modeCount(sb::Widget(w)) == 3 ? sb::Mode::Value : sb::Mode::Icon;
-        else if (!strcmp(mode, "icon") || !strcmp(mode, "on"))
-            m = sb::Mode::Icon;
-        else if (strcmp(mode, "off"))
-            return luaL_error(L, "unknown mode: %s", mode);
-        c.modes[w] = m;
+// statusbar.layout() -> {left = {id...}, center = {...}, right = {...}} (особисте; чого немає — вимкнено)
+NOINLINE void pushLayout(lua_State* L) {
+    const sb::Layout l = sb::layout();
+    lua_createtable(L, 0, 3);
+    const std::pair<const char*, const std::vector<std::string>*> g[] = {{"left", &l.left}, {"center", &l.center}, {"right", &l.right}};
+    for (const auto& kv : g) {
+        lua_createtable(L, int(kv.second->size()), 0);
+        for (size_t i = 0; i < kv.second->size(); i++) {
+            lua_pushlstring(L, (*kv.second)[i].data(), (*kv.second)[i].size());
+            lua_rawseti(L, -2, lua_Integer(i + 1));
+        }
+        lua_setfield(L, -2, kv.first);
     }
-    sb::setConfig(c);
+}
+
+int sb_layout(lua_State* L) {
+    pushLayout(L);
+    return 1;
+}
+
+NOINLINE void addId(std::vector<std::string>* v, const char* s) {
+    v->push_back(s);
+}
+
+NOINLINE void saveLayout(sb::Layout* l) {
+    sb::setLayout(*l);
+}
+
+// statusbar.set_layout{left = {...}, center = {...}, right = {...}} — одразу наживо
+int sb_set_layout(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    sb::Layout* l = new sb::Layout();
+    const char* names[] = {"left", "center", "right"};
+    std::vector<std::string>* g[] = {&l->left, &l->center, &l->right};
+    for (int k = 0; k < 3; k++) {
+        if (lua_getfield(L, 1, names[k]) == LUA_TTABLE) {
+            const lua_Integer n = lua_rawlen(L, -1);
+            for (lua_Integer i = 1; i <= n; i++) {
+                lua_rawgeti(L, -1, i);
+                if (lua_type(L, -1) == LUA_TSTRING)
+                    addId(g[k], lua_tostring(L, -1));
+                lua_pop(L, 1);
+            }
+        }
+        lua_pop(L, 1);
+    }
+    saveLayout(l);
+    delete l;
     return 0;
+}
+
+// statusbar.reload() — перезапустити всі віджети
+int sb_reload(lua_State*) {
+    sb::reload();
+    return 0;
+}
+
+// ui.frames() -> кадрів LVGL, кадрів напряму (pushFrame) — лічильники з початку роботи (для FPS)
+int ui_frames(lua_State* L) {
+    uint32_t a = 0, b = 0;
+    ui::frameCounters(a, b);
+    lua_pushinteger(L, lua_Integer(a));
+    lua_pushinteger(L, lua_Integer(b));
+    return 2;
 }
 
 int fb_volume(lua_State* L) {
@@ -218,6 +248,61 @@ int fb_set_vibro(lua_State* L) {
 
 const char* const WP_MODES[] = {"none", "color", "image", "script", nullptr};
 const char* const WP_FITS[] = {"center", "tile", "stretch", "fit", "fill", nullptr};
+
+// Середня яскравість центральної зони картинки (0..255, BT.601) — там меню й текст: чи пасує до теми; -1 — не вдалося.
+// Зона — середні 60 % по ширині й висоті (на круглому екрані безпечна зона — ~70 % кола)
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+int imageLuma(const char* path) {
+    struct Acc : ui::image::Sink {
+        uint64_t sum = 0, n = 0;
+        int x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+        bool begin(int w, int h) override {
+            x0 = w / 5;
+            x1 = w - w / 5;
+            y0 = h / 5;
+            y1 = h - h / 5;
+            return w > 0 && h > 0;
+        }
+        void block(int bx, int by, int w, int h, const uint8_t* rgba) override {
+            for (int yy = 0; yy < h; yy++) {
+                const int y = by + yy;
+                if (y < y0 || y >= y1)
+                    continue;
+                for (int xx = (yy % 3); xx < w; xx += 3) { // кожен третій піксель — досить
+                    const int x = bx + xx;
+                    if (x < x0 || x >= x1)
+                        continue;
+                    const uint8_t* p = rgba + (yy * w + xx) * 4;
+                    const uint32_t a = p[3];
+                    // прозоре — на чорному тлі (колір шпалер під ним невідомий)
+                    sum += (uint32_t(p[0]) * 77 + uint32_t(p[1]) * 150 + uint32_t(p[2]) * 29) * a / 255 >> 8;
+                    n++;
+                }
+            }
+        }
+    } acc;
+    size_t n = 0;
+    uint8_t* data = ui::image::readFile(path, n);
+    if (!data)
+        return -1;
+    const std::string err = ui::image::decode(data, n, acc);
+    nilka::os::reallocLarge(data, 0);
+    return err.empty() && acc.n ? int(acc.sum / acc.n) : -1;
+}
+
+// wallpaper._luma(path) (службова: перевірка контрасту в застосунку шпалер) -> 0..255 | nil
+int wp_luma(lua_State* L) {
+    const int v = imageLuma(luaL_checkstring(L, 1));
+    if (v < 0)
+        lua_pushnil(L);
+    else
+        lua_pushinteger(L, v);
+    return 1;
+}
 
 int wp_get(lua_State* L) {
     lua_createtable(L, 0, 5);
@@ -296,10 +381,16 @@ void openSettings(lua_State* L) {
     openBtaudio(L);
     openSystemUi(L);
     if (lua_getglobal(L, "statusbar") == LUA_TTABLE) {
-        lua_pushcfunction(L, sb_widgets);
-        lua_setfield(L, -2, "widgets");
-        lua_pushcfunction(L, sb_set_mode);
-        lua_setfield(L, -2, "set_mode");
+        static const luaL_Reg sbl[] = {
+            {"widgets", sb_widgets}, {"layout", sb_layout}, {"set_layout", sb_set_layout}, {"reload", sb_reload},
+            {nullptr, nullptr},
+        };
+        luaL_setfuncs(L, sbl, 0);
+    }
+    lua_pop(L, 1);
+    if (lua_getglobal(L, "ui") == LUA_TTABLE) {
+        lua_pushcfunction(L, ui_frames);
+        lua_setfield(L, -2, "frames");
     }
     lua_pop(L, 1);
 
@@ -309,7 +400,7 @@ void openSettings(lua_State* L) {
     luaL_newlib(L, fb);
     lua_setglobal(L, "feedback");
 
-    static const luaL_Reg wpl[] = {{"get", wp_get}, {"set", wp_set}, {nullptr, nullptr}};
+    static const luaL_Reg wpl[] = {{"get", wp_get}, {"set", wp_set}, {"_luma", wp_luma}, {nullptr, nullptr}};
     luaL_newlib(L, wpl);
     pushList(L, WP_MODES);
     lua_setfield(L, -2, "modes");

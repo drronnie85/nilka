@@ -8,6 +8,8 @@
 //   http.request{...} -> job  — те саме у фоні (скрипт не чекає; запити йдуть по черзі, з'єднання тримається):
 //     job:done() -> bool;  job:result() -> таблиця як у execute | nil (ще не готово);  job:cancel()
 // Порт закривається наприкінці скрипта.
+#include <atomic>
+
 #include <lua.hpp>
 #include <nilka.h>
 
@@ -24,17 +26,33 @@ void requireOpen(lua_State* L) {
         luaL_error(L, "serial: call serial.begin() first");
 }
 
+// Порт один на всі скрипти. Хто відкрив останнім — той і власник: кінець ІНШОГО скрипта (напр. Settings,
+// відкритого поверх трекера) порт не закриває. owner — номер відкриття; у стані — свій номер (ключ OWNER_KEY).
+std::atomic<uint32_t> owner{0};
+const char* const OWNER_KEY = "nilka.serial.owner";
+
+uint32_t ownedBy(lua_State* L) {
+    lua_getfield(L, LUA_REGISTRYINDEX, OWNER_KEY);
+    const uint32_t v = uint32_t(lua_tointeger(L, -1));
+    lua_pop(L, 1);
+    return v;
+}
+
 int s_begin(lua_State* L) {
     const lua_Integer baud = luaL_optinteger(L, 1, 115200);
     const int rx = int(luaL_optinteger(L, 3, -1));
     const int tx = int(luaL_optinteger(L, 4, -1));
     if (!uart::begin(uint32_t(baud), rx, tx))
         return luaL_error(L, "serial: no UART pins on this board (pass rx, tx)");
+    lua_pushinteger(L, lua_Integer(++owner));
+    lua_setfield(L, LUA_REGISTRYINDEX, OWNER_KEY);
     return 0;
 }
 
-int s_end(lua_State*) {
-    uart::end();
+int s_end(lua_State* L) {
+    const uint32_t mine = ownedBy(L);
+    if (mine && mine == owner.load()) // чужий порт не закриваємо
+        uart::end();
     return 0;
 }
 
@@ -112,9 +130,8 @@ int s_noop(lua_State*) {
 }
 
 // Кінець скрипта (lua_close збирає сміття) — закрити порт
-int s_gc(lua_State*) {
-    uart::end();
-    return 0;
+int s_gc(lua_State* L) {
+    return s_end(L);
 }
 
 const char* optField(lua_State* L, const char* key) {

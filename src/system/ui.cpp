@@ -15,8 +15,10 @@
 #include "screen.h"
 #include "screenshot.h"
 #include "statusbar.h"
+#include "theme.h"
 #include "system/wallpaper.h"
 
+#include "src/core/lv_obj_draw_private.h"
 #include "src/core/lv_refr_private.h"
 #include "src/display/lv_display_private.h"
 
@@ -69,6 +71,24 @@ void flushDone(void* ctx) {
     lv_display_flush_ready(static_cast<lv_display_t*>(ctx));
 }
 
+// Програмна яскравість (плата без керованої підсвітки, NILKA_LCD_BL < 0): пікселі темнішають перед передачею.
+// 256 — без змін. Буфери, що йдуть у drawBitmap, — робочі (LVGL / шматки pushCopy), тож міняємо на місці.
+std::atomic<int> softDim{256};
+
+// px — RGB565 у порядку панелі (байти переставлені)
+void dimPixels(void* px, size_t n) {
+    const int k = softDim.load();
+    if (k >= 256)
+        return;
+    auto* p = static_cast<uint16_t*>(px);
+    for (size_t i = 0; i < n; i++) {
+        const uint16_t v = uint16_t((p[i] >> 8) | (p[i] << 8));
+        const uint32_t r = ((v >> 11) * k) >> 8, g = (((v >> 5) & 63) * k) >> 8, b = ((v & 31) * k) >> 8;
+        const uint16_t o = uint16_t((r << 11) | (g << 5) | b);
+        p[i] = uint16_t((o >> 8) | (o << 8));
+    }
+}
+
 void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
     if (captureBuf) {
         const int32_t w = lv_area_get_width(a), W = lv_display_get_horizontal_resolution(d);
@@ -77,6 +97,7 @@ void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
             memcpy(captureBuf + size_t(y) * W + a->x1, s, size_t(w) * 2);
     }
     lv_draw_sw_rgb565_swap(px, lv_area_get_size(a));
+    dimPixels(px, lv_area_get_size(a));
     while (direct) // pushFrame передає кадр — чекаємо (рідко: лише якщо LVGL щось перемалював під час гри)
         nilka::os::sleepMs(1);
     lvglFlushing = true;
@@ -132,6 +153,15 @@ void dispatchInput() {
             screenshotAsync(); // Select+Start, як у Keira
             continue;
         }
+        // Select+C / Select+D — «додому» / налаштування з будь-якого застосунку, і з Lua-полотна, де самі C і D
+        // належать грі (трекер — масштаб карти)
+        if (selectHeld && e.type == nilka::EventType::KeyDown && (e.key == nilka::Key::C || e.key == nilka::Key::D)) {
+            if (e.key == nilka::Key::C)
+                AppManager::home();
+            else
+                AppManager::openSettings();
+            continue;
+        }
         if (e.type == nilka::EventType::TouchDown) {
             touchHeld = true;
             touchLatched = true;
@@ -151,6 +181,10 @@ void dispatchInput() {
                 touchShot = true;
             }
         }
+        if (e.type == nilka::EventType::Gesture || e.type == nilka::EventType::TouchDown || e.type == nilka::EventType::TouchUp) // TEMP
+            nilka::os::log("[input] %s %s %d,%d action %d shot %d top %s\n", nilka::toString(e.type),
+                           e.type == nilka::EventType::Gesture ? nilka::toString(e.gesture) : "", e.pt.x, e.pt.y,
+                           int(e.action), int(touchShot), AppManager::top() ? AppManager::top()->name() : "-");
         if (touchShot && (e.type == nilka::EventType::Rotate || e.type == nilka::EventType::Gesture))
             continue;
         if (AppManager::dispatch(e))
@@ -571,6 +605,7 @@ void pushCopy(const void* px, lv_area_t a, int32_t oy) {
             blendRuns(ntRuns, ntPx, ntShown.x1, ntShown.y1, dst, a.x1, w, y + oy, rows);
         if (ovUse)
             blendOverlay(dst, a.x1, w, y + oy, rows);
+        dimPixels(dst, size_t(rows) * size_t(w));
         pending++;
         if (!nilka::display.drawBitmap(a.x1, y + oy, a.x2, y + oy + rows - 1, dst))
             pending--;
@@ -704,6 +739,10 @@ bool pushFrameImpl(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_are
             if (ntValid) {
                 lv_area_t pc;
                 lv_obj_get_coords(pill, &pc);
+                // Знімок (lv_snapshot) — з запасом ext_draw_size навколо: його кут лівіше й вище за кут пігулки.
+                // Без цього в прямих кадрах пігулка стояла на кілька px нижче/правіше, ніж її малює LVGL, — і
+                // «стрибала» на кожній анімації меню
+                lv_area_increase(&pc, lv_obj_get_ext_draw_size(pill), lv_obj_get_ext_draw_size(pill));
                 ntShown = pc;
                 ntUse = true;
                 joinArea(ntExtra, pc);
@@ -849,7 +888,13 @@ void begin() {
     bufs[1] = nilka::os::allocDma(BUF_BYTES);
     lv_display_set_buffers(disp, bufs[0], bufs[1], BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flushCb);
-    lv_display_set_theme(disp, lv_theme_default_init(disp, lv_color_hex(0x2E9BFF), lv_color_hex(0xFF9F2E), true, LV_FONT_DEFAULT));
+#if NILKA_LCD_BL < 0
+    {
+        const int b = brightness();
+        softDim = b >= 100 ? 256 : b * 256 / 100;
+    }
+#endif
+    theme::load(); // до входу — спільне налаштування; після входу login::applyPersonal перечитує сеансове
     pushDone = new nilka::os::Signal();
     nilka::display.setFlushDoneCallback(flushDone, disp);
 
@@ -919,11 +964,7 @@ int rotation() {
 }
 
 bool brightnessSupported() {
-#if NILKA_LCD_BL >= 0
-    return true;
-#else
-    return false;
-#endif
+    return true; // без керованої підсвітки — програмно (темніші пікселі; енергію не економить)
 }
 
 namespace {
@@ -940,8 +981,18 @@ void setBrightness(int percent, bool save) {
     percent = clampBrightness(percent);
     if (save)
         nilka::prefs::putInt("display", "bright", percent);
+#if NILKA_LCD_BL >= 0
     if (!firstFrame) // до першого кадру підсвітка вимкнена — увімкнеться з цим значенням
         nilka::backlight.set(uint8_t(percent));
+#else
+    const int k = percent >= 100 ? 256 : percent * 256 / 100;
+    if (softDim.exchange(k) != k && disp) { // перемалювати все з новою яскравістю (кадри Lua — з наступного)
+        Lock l;
+        lv_obj_invalidate(lv_screen_active());
+        lv_obj_invalidate(lv_layer_top());
+        lv_obj_invalidate(lv_layer_bottom());
+    }
+#endif
 }
 
 void setRotation(int r) {

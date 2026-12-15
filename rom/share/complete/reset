@@ -1,0 +1,1 @@
+: -k --keep-wifi -y -r --reboot -n --dry-run

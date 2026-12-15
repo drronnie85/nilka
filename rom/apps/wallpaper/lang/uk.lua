@@ -19,4 +19,7 @@ return {
   ["choose"] = "обрати",
   ["Image"] = "Картинка",
   ["Script"] = "Скрипт",
+  ["Are you sure?"] = "Ви впевнені?",
+  ["These wallpapers are dark: the light theme's dark text may be hard to read"] = "Шпалери темні: темний текст світлої теми може погано читатися",
+  ["These wallpapers are light: the dark theme's light text may be hard to read"] = "Шпалери світлі: світлий текст темної теми може погано читатися",
 }

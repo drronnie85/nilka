@@ -1,5 +1,7 @@
 #include "ask.h"
 
+#include "system/theme.h"
+
 #include <lvgl.h>
 
 #include "system/appmanager.h"
@@ -30,7 +32,7 @@ protected:
         lv_obj_remove_style_all(panel);
         lv_obj_set_width(panel, lv_pct(100));
         lv_obj_set_flex_grow(panel, 1);
-        lv_obj_set_style_bg_color(panel, lv_color_hex(0x1E2228), 0);
+        lv_obj_set_style_bg_color(panel, theme::surface(), 0);
         lv_obj_set_style_bg_opa(panel, 190, 0);
         lv_obj_set_style_radius(panel, 16, 0);
         lv_obj_set_style_pad_all(panel, 10, 0);
@@ -46,7 +48,7 @@ protected:
         lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_font(t, &lv_font_montserrat_28, 0);
-        lv_obj_set_style_text_color(t, lv_color_white(), 0);
+        lv_obj_set_style_text_color(t, theme::text(), 0);
         if (!text.empty()) {
             lv_obj_t* l = lv_label_create(panel);
             lv_label_set_text(l, text.c_str());
@@ -54,7 +56,7 @@ protected:
             lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
             lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
             lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
-            lv_obj_set_style_text_color(l, lv_color_hex(0xC8CDD4), 0);
+            lv_obj_set_style_text_color(l, theme::textDim(), 0);
         }
 
         lv_obj_t* row = lv_obj_create(root);
@@ -85,8 +87,8 @@ private:
         lv_obj_set_style_outline_width(b, 0, 0);
         lv_obj_set_style_outline_width(b, 3, LV_STATE_FOCUSED);
         lv_obj_set_style_outline_width(b, 3, LV_STATE_FOCUS_KEY);
-        lv_obj_set_style_outline_color(b, lv_color_white(), LV_STATE_FOCUSED);
-        lv_obj_set_style_outline_color(b, lv_color_white(), LV_STATE_FOCUS_KEY);
+        lv_obj_set_style_outline_color(b, theme::text(), LV_STATE_FOCUSED);
+        lv_obj_set_style_outline_color(b, theme::text(), LV_STATE_FOCUS_KEY);
         lv_obj_set_style_outline_pad(b, 2, LV_STATE_FOCUSED);
         lv_obj_set_style_outline_pad(b, 2, LV_STATE_FOCUS_KEY);
         lv_obj_t* l = lv_label_create(b);

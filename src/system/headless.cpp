@@ -7,6 +7,7 @@
 #include <lua.hpp>
 
 #include "system/notify.h"
+#include "system/sounds.h"
 #include "system/screenshot.h"
 #include "system/ui.h"
 #include "system/lua/runtime.h"
@@ -48,8 +49,10 @@ int brightness() {
 
 void setBrightness(int, bool) {}
 
-void notify(const std::string& text, uint32_t) {
+void notify(const std::string& text, uint32_t, NotifyKind kind) {
     nilka::os::log("[notify] %s\n", text.c_str());
+    if (kind != NotifyKind::Silent)
+        sounds::play(kind == NotifyKind::Error ? sounds::Event::Error : sounds::Event::Notify);
 }
 
 bool notifyActive() {

@@ -20,12 +20,17 @@ public:
     explicit MenuApp(std::string title, bool back = true);
 
     MenuApp& add(const char* icon, std::string text, Menu::Callback onActivate = nullptr);
-    MenuApp& separator(); // роздільник (займає індекс, як пункт; не вибирається)
+    MenuApp& separator(const std::string& text = ""); // роздільник / підпис групи (займає індекс, не вибирається)
+    // Повзунок (Menu::addSlider): значення змінюється прямо в меню, onChange — на кожну зміну
+    MenuApp& slider(const char* icon, std::string text, const SliderSpec& spec, Menu::ChangeCallback onChange);
+    void setSliderValue(int i, int value); // без onChange
     // Змінити текст пункту i (порядок add) — напр. значення налаштування після тапу
     void setText(int i, std::string text);
     void setIcon(int i, std::string icon);
     void remove(int i);
     void clear();
+    // Перенесення пункту i (Menu::startMove): енкодер / ↑↓ переставляють його; onMove(from, to) — уже переставлено
+    void startMove(int i, Menu::MoveCallback onMove, Menu::Callback onEnd = nullptr);
     void select(int i);
     int selected() const; // -1 — «назад» або ще не відкрито
     // Застосунок став верхнім (відкрили / повернулись з іншого) — оновити значення
@@ -68,7 +73,13 @@ private:
         std::string text;
         Menu::Callback cb;
         bool sep = false;
+        bool slider = false;
+        SliderSpec spec; // повзунок: поточне значення тримаємо тут (переживає перебудову меню)
+        Menu::ChangeCallback onChange;
+        int id = 0; // повзунок: за ним колбек знаходить свій пункт (індекси зсуваються після remove)
     };
+    void addToMenu(size_t i);
+    int nextId = 1;
     std::string title;
     bool back;
     std::vector<Entry> entries;

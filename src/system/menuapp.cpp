@@ -9,19 +9,60 @@ MenuApp::MenuApp(std::string title, bool back) : App("menu"), title(std::move(ti
 
 MenuApp& MenuApp::add(const char* icon, std::string text, Menu::Callback onActivate) {
     entries.push_back({icon ? icon : "", std::move(text), std::move(onActivate)});
-    if (menu) { // уже відкрито — одразу на екран
-        const Entry& e = entries.back();
-        menu->add(e.icon.c_str(), e.text.c_str(), e.cb);
-    }
+    if (menu) // уже відкрито — одразу на екран
+        addToMenu(entries.size() - 1);
     return *this;
 }
 
-MenuApp& MenuApp::separator() {
-    Entry e;
-    e.sep = true;
+MenuApp& MenuApp::slider(const char* icon, std::string text, const SliderSpec& spec, Menu::ChangeCallback onChange) {
+    Entry e{icon ? icon : "", std::move(text), nullptr};
+    e.slider = true;
+    e.spec = spec;
+    e.onChange = std::move(onChange);
+    e.id = nextId++;
     entries.push_back(std::move(e));
     if (menu)
-        menu->addSeparator();
+        addToMenu(entries.size() - 1);
+    return *this;
+}
+
+void MenuApp::setSliderValue(int i, int value) {
+    if (i < 0 || i >= int(entries.size()) || !entries[size_t(i)].slider)
+        return;
+    entries[size_t(i)].spec.value = value;
+    if (menu)
+        menu->setSliderValue(i, value);
+}
+
+void MenuApp::addToMenu(size_t i) {
+    Entry& e = entries[i];
+    if (e.sep) {
+        menu->addSeparator(e.text.c_str());
+    } else if (e.slider) {
+        // Значення пам'ятаємо в Entry (перебудова меню — з ним)
+        menu->addSlider(e.icon.c_str(), e.text.c_str(), e.spec, [this, id = e.id](int v) {
+            for (Entry& x : entries)
+                if (x.id == id) {
+                    x.spec.value = v;
+                    if (x.onChange) {
+                        Menu::ChangeCallback cb = x.onChange;
+                        cb(v);
+                    }
+                    return;
+                }
+        });
+    } else {
+        menu->add(e.icon.c_str(), e.text.c_str(), e.cb);
+    }
+}
+
+MenuApp& MenuApp::separator(const std::string& text) {
+    Entry e;
+    e.sep = true;
+    e.text = text;
+    entries.push_back(std::move(e));
+    if (menu)
+        addToMenu(entries.size() - 1);
     return *this;
 }
 
@@ -78,14 +119,23 @@ void MenuApp::onCreate() {
             close();
         });
     }
-    for (Entry& e : entries)
-        if (e.sep)
-            menu->addSeparator();
-        else
-            menu->add(e.icon.c_str(), e.text.c_str(), e.cb);
+    for (size_t i = 0; i < entries.size(); i++)
+        addToMenu(i);
+}
+
+void MenuApp::startMove(int i, Menu::MoveCallback onMove, Menu::Callback onEnd) {
+    if (!menu || i < 0 || i >= int(entries.size()))
+        return;
+    menu->startMove(i, [this, onMove](int from, int to) {
+        std::swap(entries[size_t(from)], entries[size_t(to)]);
+        if (onMove)
+            onMove(from, to);
+    }, std::move(onEnd));
 }
 
 bool MenuApp::onEvent(const nilka::Event& e) {
+    if (menu && menu->moving())
+        return menu->handle(e);
     if (e.action == nilka::Action::Menu && onMenuCb) {
         const int i = menu->selected();
         if (i >= 0)

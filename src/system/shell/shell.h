@@ -69,6 +69,9 @@ public:
     int status = 0; // код завершення останньої команди ($?)
     const std::string* in = nullptr; // stdin команди (конвеєр, < файл); nullptr — немає
     bool piped = false; // вивід не в термінал (конвеєр або файл)
+    bool outTty() { // stdout — термінал з людиною (кольори, керівні послідовності)
+        return interactive() && !piped && &o() == &term();
+    }
     std::string cmdName; // ім'я поточної команди (для повідомлень)
     // Виконати рядок як частину поточної команди (xargs, find -exec): вивід — у поточний
     void runLine(const std::string& line);

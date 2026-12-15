@@ -13,6 +13,21 @@ except NameError:  # запуск руками: python tools/romfs.py
 src = os.path.join(root, "rom")
 header = os.path.join(root, "src", "system", "romfs_data.h")
 
+# Документація для man (rom/share/doc — не в git): docs/*.md без службових (протокол модуля, подяки)
+doc_out = os.path.join(src, "share", "doc")
+os.makedirs(doc_out, exist_ok=True)
+for name in ("shell.md", "lua-api.md", "hardware.md"):
+    with open(os.path.join(root, "docs", name), "rb") as f:
+        data = f.read().replace(b"\r\n", b"\n")
+    dst = os.path.join(doc_out, name)
+    old_doc = None
+    if os.path.exists(dst):
+        with open(dst, "rb") as f:
+            old_doc = f.read()
+    if old_doc != data:
+        with open(dst, "wb") as f:
+            f.write(data)
+
 files = []
 for d, dirs, names in os.walk(src):
     dirs.sort()

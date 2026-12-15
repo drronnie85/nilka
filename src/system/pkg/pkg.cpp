@@ -539,6 +539,20 @@ int result(lua_State* L, bool ok, Installer* in) {
     return 2;
 }
 
+// pkg.dirs() -> {apps, bin, lib, themes, statusbar} — куди ставиться вміст архіву
+int l_dirs(lua_State* L) {
+    lua_createtable(L, 0, 5);
+    const char* k[] = {"apps", "bin", "lib", "themes", "statusbar"};
+    for (int i = 0; i < 5; i++) {
+        {
+            const std::string d = i == 0 ? appsRoot() : i == 1 ? binDir() : i == 2 ? libDir() : i == 3 ? themesDir() : statusbarDir();
+            lua_pushlstring(L, d.data(), d.size());
+        }
+        lua_setfield(L, -2, k[i]);
+    }
+    return 1;
+}
+
 int l_copy(lua_State* L) {
     const char* src = luaL_checkstring(L, 1);
     const char* dst = luaL_optstring(L, 2, "");
@@ -698,16 +712,8 @@ void pushPkgTable(lua_State* L, Installer* in) {
     lua_setfield(L, -2, "app_dir");
     lua_pushstring(L, luart::langCode());
     lua_setfield(L, -2, "lang");
-    {
-        const std::string b = binDir();
-        lua_pushlstring(L, b.data(), b.size());
-    }
-    lua_setfield(L, -2, "bin_dir");
-    {
-        const std::string b = libDir();
-        lua_pushlstring(L, b.data(), b.size());
-    }
-    lua_setfield(L, -2, "lib_dir");
+    lua_pushcfunction(L, l_dirs); // pkg.dirs() — як поза хуками
+    lua_setfield(L, -2, "dirs");
     if (!in->old.empty()) {
         lua_pushstring(L, in->old.c_str());
         lua_setfield(L, -2, "old_version");
@@ -879,6 +885,14 @@ std::string libDir() {
     return std::string(fs::USR) + "/lib";
 }
 
+std::string themesDir() {
+    return std::string(fs::USR) + "/share/themes";
+}
+
+std::string statusbarDir() {
+    return std::string(fs::USR) + "/share/statusbar";
+}
+
 int compareVersions(const std::string& a, const std::string& b) {
     size_t i = 0, j = 0;
     while (i < a.size() || j < b.size()) {
@@ -996,6 +1010,16 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
                 return e.name.rfind("lib/", 0) == 0;
             }))
             ok = in.copy("lib", libDir());
+        // themes/ -> теми інтерфейсу (Settings -> Екран -> Тема): /usr/share/themes/<тема>/theme.lua ...
+        if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
+                return e.name.rfind("themes/", 0) == 0;
+            }))
+            ok = in.copy("themes", themesDir());
+        // statusbar/ -> віджети статусбару (system/statusbar.h): /usr/share/statusbar/<віджет>.lua
+        if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
+                return e.name.rfind("statusbar/", 0) == 0;
+            }))
+            ok = in.copy("statusbar", statusbarDir());
         for (size_t i = 0; ok && i < m.desktop.size(); i++)
             ok = in.desktop(m.desktop[i], "");
         for (size_t i = 0; ok && i < m.services.size(); i++)

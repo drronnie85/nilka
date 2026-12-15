@@ -1,5 +1,7 @@
 #include "textinput.h"
 
+#include "system/theme.h"
+
 #include <math.h>
 #include <string.h>
 
@@ -10,7 +12,6 @@ namespace ui {
 
 namespace {
 
-const lv_color_t COLOR_FIELD_BG = lv_color_hex(0x1E2228);
 const lv_color_t COLOR_DIM = lv_color_hex(0x8A929C);
 
 // ---- круглий: сторінки кільця (символи по одному байту, ASCII)
@@ -24,7 +25,7 @@ const char* const RING_PAGE_NAMES[] = {"abc", "ABC", "123", "#+="};
 constexpr int RING_PAGE_COUNT = 4;
 
 // ---- прямокутний: мапи lv_buttonmatrix (мають жити весь час)
-#define KB_BOTTOM(a, b) a, b, " ", LV_SYMBOL_BACKSPACE, LV_SYMBOL_OK, ""
+#define KB_BOTTOM(a, b) LV_SYMBOL_CLOSE, a, b, " ", LV_SYMBOL_BACKSPACE, LV_SYMBOL_OK, ""
 const char* const MAP_LOWER[] = {
     "1", "2", "3",  "4", "5", "6", "7",  "8", "9", "0", "\n", "q", "w", "e",  "r",
     "t", "y", "u",  "i", "o", "p", "\n", "a", "s", "d", "f",  "g", "h", "j",  "k",
@@ -302,7 +303,7 @@ void TextInput::highlightRing(int index) {
     const lv_color_t accent = lv_theme_get_color_primary(screen());
     for (int i = 0; i < n; i++) {
         const bool on = i == ringSel;
-        lv_obj_set_style_text_color(ring[i], on ? accent : lv_color_white(), 0);
+        lv_obj_set_style_text_color(ring[i], on ? accent : theme::text(), 0);
         lv_obj_set_style_text_opa(ring[i], on ? LV_OPA_COVER : LV_OPA_70, 0);
         if (RING_PAGES[page][i] != ' ')
             lv_obj_set_style_text_font(ring[i], on ? &lv_font_montserrat_28 : &lv_font_montserrat_20, 0);
@@ -367,7 +368,7 @@ void TextInput::createRect() {
     lv_obj_set_width(field, lv_pct(100));
     lv_label_set_long_mode(field, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_bg_opa(field, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(field, COLOR_FIELD_BG, 0);
+    lv_obj_set_style_bg_color(field, theme::surface(), 0);
     lv_obj_set_style_radius(field, 6, 0);
     lv_obj_set_style_pad_hor(field, 8, 0);
     lv_obj_set_style_pad_ver(field, 4, 0);
@@ -403,10 +404,10 @@ void TextInput::buildRows() {
         }
         rows.back().push_back(idx++);
     }
-    // Нижній ряд ширший: сторінки, пробіл, стерти, OK
-    const uint32_t last = idx - 5;
-    const uint32_t widths[] = {3, 3, 4, 3, 3};
-    for (uint32_t i = 0; i < 5; i++)
+    // Нижній ряд ширший: скасувати, сторінки, пробіл, стерти, OK
+    const uint32_t last = idx - 6;
+    const uint32_t widths[] = {2, 3, 3, 4, 3, 3};
+    for (uint32_t i = 0; i < 6; i++)
         lv_buttonmatrix_set_button_width(matrix, last + i, widths[i]);
 }
 
@@ -430,6 +431,8 @@ void TextInput::pressKey(uint32_t index) {
         return;
     if (strcmp(t, LV_SYMBOL_BACKSPACE) == 0)
         backspace();
+    else if (strcmp(t, LV_SYMBOL_CLOSE) == 0)
+        close(); // скасувати — без колбека
     else if (strcmp(t, LV_SYMBOL_OK) == 0)
         finish();
     else if (strcmp(t, "abc") == 0)

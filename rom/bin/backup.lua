@@ -36,7 +36,7 @@ local function ours(ns)
 end
 
 local function backup_dir()
-    return (fs.isdir("/sd") and fs.info("/sd")) and "/sd/backup" or "/flash/backup"
+    return (fs.is_dir("/sd") and fs.info("/sd")) and "/sd/backup" or "/flash/backup"
 end
 
 local function quote(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end

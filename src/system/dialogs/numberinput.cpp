@@ -1,5 +1,7 @@
 #include "numberinput.h"
 
+#include "system/theme.h"
+
 #include <lvgl.h>
 
 #include <math.h>
@@ -39,7 +41,7 @@ protected:
         lv_obj_set_flex_align(root, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_row(root, 4, 0);
         // Підкладка: під шпалерами інакше не читається
-        lv_obj_set_style_bg_color(root, lv_color_hex(0x202428), 0);
+        lv_obj_set_style_bg_color(root, theme::surface(), 0);
         lv_obj_set_style_bg_opa(root, LV_OPA_80, 0);
         lv_obj_set_style_radius(root, 24, 0);
         lv_obj_set_style_pad_all(root, 10, 0);

@@ -54,6 +54,11 @@ struct Context {
     // wallpaper(lv_draw_buf_t* кадру, area) -> true, якщо шпалери зараз видно (інакше скрипт чекає); nullptr — полотно знищується
     // area — що змінилось у кадрі ({x1, y1, x2, y2} у координатах полотна; nullptr — усе)
     std::function<bool(void*, const int32_t* area)> wallpaper;
+    // Віджет статусбару: полотно display — widgetW x widgetH ARGB8888 (clear() без кольору — прозоре), без застосунку;
+    // render() під ui::Lock віддає кадр widget(const lv_draw_buf_t*); nullptr — полотно знищується. Цикл кадрів
+    // (nilka.update/draw) веде хост статусбару — runFile лише виконує основний код (див. frame()).
+    std::function<void(const void* drawBuf)> widget;
+    int widgetW = 0, widgetH = 0;
 };
 
 lua_State* open(Context* ctx);
@@ -69,7 +74,12 @@ void splitCommand(const std::string& line, std::string& path, std::vector<std::s
 std::string joinArgs(const std::vector<std::string>& args); // назад у рядок (лапки, де треба)
 // Глобальна таблиця config: значення @config з маніфесту скрипта (перечитати — після зміни налаштувань)
 void setConfig(lua_State* L, const std::string& script);
+// Значення @config скрипта (з типами й типовими) — у таблицю на вершині стеку
+void fillConfig(lua_State* L, const std::string& script);
 bool runString(lua_State* L, const std::string& code, const char* chunkName = "=(command line)");
+// Віджет (Context::widget): first — nilka.init(); далі nilka.update(dt) + nilka.draw() + display.render().
+// periodMs — до наступного кадру (з nilka.fps). false — помилка (надруковано) / переривання.
+bool frame(lua_State* L, bool first, uint32_t dtMs, uint32_t& periodMs);
 // REPL: спершу як вираз ("return ..."), результати друкуються
 void replLine(lua_State* L, const std::string& line);
 
@@ -84,7 +94,7 @@ void openModules(lua_State* L); // modules.cpp
 void openService(lua_State* L); // modules.cpp — функції таблиці service (після прелюдії)
 void openPkg(lua_State* L); // pkglua.cpp — pkg (пакети), desktop (ярлики)
 void openUsers(lua_State* L); // userslua.cpp — users (користувачі й групи)
-void openSettings(lua_State* L); // settingslua.cpp — statusbar.widgets/set_mode, feedback, wallpaper (особисті)
+void openSettings(lua_State* L); // settingslua.cpp — statusbar (хост віджетів, порядок), feedback, wallpaper (особисті)
 void openProcIo(lua_State* L); // procio.cpp — io.stdout/stderr, os.execute, io.popen
 void openDisplay(lua_State* L); // display.cpp
 void openSound(lua_State* L); // sound.cpp — audio, buzzer, vibro, notes

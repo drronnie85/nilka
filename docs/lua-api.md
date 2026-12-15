@@ -5,9 +5,15 @@ Lua 5.4. Скрипт запускається з файлового менед�
 `getopt`), `~/lib` і поточній папці — системні раніше за ті, куди пише звичайний користувач.
 Шляхи — «пристроєві»: `/flash/...`, `/sd/...`; відносні — від папки скрипта.
 
-Скрипт виконується НЕ в потоці інтерфейсу: можна крутити власний цикл. Home (свайп знизу догори / C) закриває полотно, як Back;
-Settings (свайп справа наліво / D) відкриває налаштування поверх (з `capture_back` — обидва йдуть у гру). Back (свайп від верху на Knob,
+Скрипт виконується НЕ в потоці інтерфейсу: можна крутити власний цикл. Home (свайп знизу догори) закриває полотно, як Back;
+Settings (свайп справа наліво) відкриває налаштування поверх (з `capture_back` — обидва йдуть у гру). Кнопки C і D на Лілці
+в полотні завжди належать скрипту (`controller`); Home / Settings з кнопок — Select+C / Select+D (працюють завжди). Back (свайп від верху на Knob,
 B на Лілці) закриває полотно і зупиняє скрипт.
+
+**Стиль API.** Модуль — за темою (`wifi`, `battery`, `time`, `fs`...), а не все в `sys`. Значення — функція `x()`,
+запис — `set_x(v)`; прапорець — `enabled()` / `set_enabled(v)`. Чи є залізо — поле `available` модуля (виняток — `serial`:
+там `available()` — кількість байтів, як в Arduino, а наявність — `serial.supported`). Окремі значення + `status()` — усе
+разом таблицею. Імена — snake_case. Службове (лише для системних застосунків) — з `_`. Сумісність з Keira — свої імена.
 
 **Сервіси** — фонові скрипти (див. розділ [service](#service--фонові-сервіси)). **Пакети** — zip з застосунком, перекладами, ярликами й сервісами (див. [pkg](#pkg--пакети)).
 
@@ -182,7 +188,35 @@ Settings -> Застосунки -> Пакети — те саме, що ком�
 репозиторіїв; ⚠ — бракує заліза, встановлення лише після підтвердження), «Оновити все», «Оновити списки».
 Застосунок ставиться в `/usr/apps/NAME`, команди з `bin/` архіву — у `/usr/bin` (це `PATH`), бібліотеки з `lib/` —
 у `/usr/lib` (ця папка є в `package.path` кожного скрипта, тож `require("NAME")` працює звідусіль). `/usr` — `/sd/usr`,
-без картки `/flash/usr`; пише лише root. `pkg.dirs()` -> `{apps, bin, lib}`.
+без картки `/flash/usr`; пише лише root. `pkg.dirs()` -> `{apps, bin, lib, themes, statusbar}` (і в хуках). Теми з `themes/` архіву — у
+`/usr/share/themes`; у `install.lua` такого пакета `kind = "theme"` — «Ще теми» в налаштуваннях
+показують лише їх. Віджети статусбару з `statusbar/` архіву — у `/usr/share/statusbar` (див.
+[statusbar](#statusbar)); після встановлення / видалення статусбар перечитує їх сам.
+
+### Теми
+
+Тема — папка з `theme.lua` і файлами (шпалери, мініатюра). `theme.lua` — лише дані: читається в порожньому оточенні
+(без функцій, з обмеженням кроків), тож тему з будь-якого репозиторію ставити безпечно; код може бути лише в
+Lua-шпалерах теми — вони виконуються як звичайні шпалери, від імені користувача.
+
+```lua
+return {
+  name = {en = "Dawn", uk = "Світанок"},     -- або рядок
+  base = "light",                             -- dark | light: основа і типові кольори
+  colors = {primary = 0xE0703A, secondary = 0x5B9A6A, text = 0x2A1E16, text_dim = 0x6E5A4C,
+            surface = 0xFFF6EE, surface2 = 0xF3DCC8},   -- чого немає — з base
+  wallpaper = {file = "wallpaper.jpg", fit = "fill"},  -- або {script = "stars.lua"}, {color = 0x102030}, нічого — без шпалер
+  preview = "preview.png",                    -- мініатюра (типово preview.png, якщо є)
+  sounds = {                                  -- системні звуки (див. sounds); чого немає — звук ОС
+    notify = "n:d=16,o=6,b=200:e,g,c7",       -- рядок — RTTTL
+    screenshot = {file = "sounds/shot.wav", rtttl = "s:d=32,o=7,b=240:c", wave = "triangle"}, -- файл; RTTTL — для баззера
+  },
+}
+```
+
+Де шукаються (перша з тим самим іменем папки перемагає): `~/.local/share/themes`, `/usr/share/themes` (пакети),
+`/rom/share/themes` (вбудовані `dark`, `light`). Вибір (Settings -> Екран -> Тема) — особистий, ставить кольори й шпалери
+теми; шпалери потім можна змінити окремо. Статусбар і повідомлення — темні пігулки в будь-якій темі.
 
 Бібліотека — пакет лише з `lib/`. Застосунок оголошує `depends = { "mylib>=1.0" }`: `pkg install` ставить/оновлює
 ланцюжок залежностей (напр. застосунок -> бібліотека -> її бібліотека), `pkg remove` відмовляє, поки від пакета хтось залежить (`-f` — все одно), `pkg autoremove`
@@ -241,7 +275,7 @@ return {
 }
 ```
 
-У хуках `pkg` — таблиця дії: `name`, `version`, `app_dir`, `bin_dir`, `old_version` (оновлення), `lang`, і функції
+У хуках `pkg` — таблиця дії: `name`, `version`, `app_dir`, `dirs()`, `old_version` (оновлення), `lang`, і функції
 (відносні шляхи призначення — від `app_dir`; повертають `true` або `nil, помилка`):
 
 | | |
@@ -304,6 +338,7 @@ Lua API менеджера:
 | `display.arc(x, y, r, start, end, color [, width [, opa [, rounded]]])` | градуси, 0° — праворуч, за годинниковою; `r` — зовнішній радіус; кути 0..360 |
 | `display.text(str, x, y, color [, size [, align]])` | `size` 14/20/28/48; `align` `"left"`/`"center"`/`"right"` відносно `x`; `y` — верх тексту |
 | `display.text_size(str [, size]) -> w, h` | |
+| `display.symbol(name) -> str \| nil` | значок LVGL за назвою (`"wifi"`, `"battery"`, `"charge"`... — як `@icon`) для `display.text` |
 | `display.text_arc(str, cx, cy, r, angle, color [, size])` | текст по дузі: середина на куті `angle` (-90 — угорі, 90 — унизу), літери по дотичній, читається зліва направо; `r` — радіус середини рядка |
 | `display.image(img, x, y [, t])` | спрайт (лівий верхній кут); `t` — `transforms` (поворот/масштаб/дзеркало навколо `(x, y)`) |
 | `display.render()` | показати кадр |
@@ -339,7 +374,7 @@ Lua API менеджера:
 `sys.tasks() -> {{name, core, priority, stack, stack_free, psram, runtime}...}, total_runtime` (таски FreeRTOS; CPU% —
   різниця `runtime` / різниця `total_runtime` між двома викликами; у симуляторі — порожньо),
 `sys.inputs()` (`"touch, encoder"`), `sys.audio()` (`"i2s, buzzer, vibro"`),
-`sys.caps() -> {keys, encoder, touch, round, audio, buzzer, vibro}`, `sys.reboot()`,
+`sys.reboot()`,
 `sys.syslog()` — текст системного журналу поточного запуску (як `dmesg`),
 `sys.screenshot([path]) -> path | nil, err` — PNG екрана (за замовчуванням `~/screenshots/ДАТА_ЧАС.png`),
 `sys.manifest([path]) -> {name, title, desc, author, version, icon, config, requires, runnable, fields} | nil` — маніфест
@@ -372,7 +407,7 @@ value) -> значення | nil, err` — записати одне (приво
 | `users.groups() -> {{name, gid, members}, ...}`, `users.groups_of(name)` | групи |
 | `users.can_sudo(name)`, `users.has_password(name)` | у групі sudo (або root) / пароль заданий |
 | `users.set_password(name, new [, old]) -> true \| nil, err` | root — будь-кому; сам собі — зі старим паролем |
-| `users.enabled(name)`, `users.enable/disable(name) -> true \| nil, err` | може входити / увімкнути, вимкнути (root; не останнього і не того, хто на екрані) |
+| `users.enabled(name)`, `users.set_enabled(name, bool) -> true \| nil, err` | може входити / увімкнути, вимкнути (root; не останнього і не того, хто на екрані) |
 | `users.session() -> name \| nil`, `users.auto_login()`, `users.set_auto_login(name \| "")` | хто на екрані / автовхід ("" — вибір при старті; зміна — root) |
 | `users.add(name)`, `users.remove(name)` | (root) новий — без пароля, вхід заблоковано до `set_password` |
 | `users.add_to_group(user, group)`, `users.remove_from_group(user, group)` | (root) |
@@ -391,7 +426,7 @@ value) -> значення | nil, err` — записати одне (приво
 
 ## fs
 
-`fs.list(dir) -> {{name, dir, size}, ...}`, `fs.exists(p)`, `fs.isdir(p)`, `fs.size(p)`, `fs.mkdir(p)`,
+`fs.list(dir) -> {{name, dir, size}, ...}`, `fs.exists(p)`, `fs.is_dir(p)`, `fs.size(p)`, `fs.mkdir(p)`,
 `fs.remove(p)`, `fs.remove_all(p)` (папка з усім вмістом), `fs.rename(a, b)`, `fs.path(p)` (абсолютний), `fs.cwd()`, `fs.data_dir([script])`, `fs.app_dir([script])`
 (див. «Папка застосунку»), `fs.info(path) -> {total, used, free} | nil` — місце на томі (байти, числа з рухомою комою),
 `fs.home()` — куди вказує `/home`, `fs.set_home(path) -> bool` — лише на /sd чи /flash (root).
@@ -411,7 +446,8 @@ value) -> значення | nil, err` — записати одне (приво
 
 ## wifi
 
-`wifi.state()` — `"off"`/`"disconnected"`/`"connecting"`/`"connected"`; `wifi.ip()`, `wifi.ssid()`, `wifi.rssi()`, `wifi.mac()`.
+`wifi.state()` — `"off"`/`"disconnected"`/`"connecting"`/`"connected"`; `wifi.ip()`, `wifi.ssid()`, `wifi.rssi()`, `wifi.mac()`,
+`wifi.status() -> {state, enabled, ssid, rssi, ip, netmask, gateway, dns, bssid, channel}` (поля мережі — лише коли підключено).
 
 Керування (через сервіс мережі — як Settings: стан і паролі запам'ятовуються):
 
@@ -425,10 +461,21 @@ value) -> значення | nil, err` — записати одне (приво
 - `wifi.disconnect()` (без автопідключення, доки не попросять), `wifi.forget(ssid)`;
 - `wifi.hostname()`, `wifi.set_hostname(name) -> true | nil, err` (літери, цифри, `-`, до 32; `""` — за замовчуванням `nilka-xxyyzz`, `wifi.default_hostname()`);
 - `wifi.txpower() -> дБм | nil` (типова), `wifi.set_txpower(дБм | nil)` — 2..19.5, nil/0 — типова (лише root);
-- `wifi.info() -> {ip, netmask, gateway, dns, bssid, channel} | nil` — не підключено — nil.
-- `sys.ntp_sync([server = "pool.ntp.org" [, timeout_s = 5]]) -> зсув у секундах | nil, err` — синхронізувати годинник зараз.
-- `sys.timezone() -> TZ, назва | nil`, `sys.timezones() -> {{name, tz, id}, ...}` (`id` — IANA, `Europe/Kyiv`), `sys.set_timezone(назва | IANA | POSIX TZ) -> TZ | nil, err`
-  (лише root; назва — без регістру, напр. "kyiv").
+
+## time
+
+- `time.now() -> {hour, min, sec, day, month, year, wday} | nil` — місцевий час (`nil` — ще не синхронізований), `time.synced()`;
+- `time.sync([server = "pool.ntp.org" [, timeout_s = 5]]) -> зсув у секундах | nil, err` — синхронізувати годинник зараз (root);
+- `time.zone() -> TZ, назва | nil`, `time.zones() -> {{name, tz, id}, ...}` (`id` — IANA, `Europe/Kyiv`),
+  `time.set_zone(назва | IANA | POSIX TZ) -> TZ | nil, err` (лише root; назва — без регістру, напр. "kyiv").
+
+## battery
+
+`battery.available`, `battery.level() -> 0..100 | -1` (батареї немає), `battery.usb()` — живлення від USB, `battery.mv()`,
+`battery.status() -> {level, usb, mv}`.
+
+## Залізо
+
 - `sys.has("screen" | "uart|ext") -> bool` — чи є залізо (`|` — будь-що з переліченого); `sys.capabilities() -> {...}` —
   що є: `screen round touch encoder keys audio buzzer vibro btaudio wifi sd psram uart` (= `serial`) `ext`.
 
@@ -526,7 +573,7 @@ UTF-8, `tu.col(s, i)` — видима ширина до байта `i` (таб�
 - `ui.view_text(title, text)` — прочитати довгий текст (тап / Back — закрити);
 - `ui.require_admin(fn, ...) -> true, результати fn | false` — як pkexec: `fn` виконується від root. Системні
   застосунки (`/rom`) пускає як екран (сеанс із sudo або пароль root за останні 5 хв), решту — лише з паролем root;
-- `ui.notify(text [, ms])` — не блокує.
+- `ui.notify(text [, ms [, kind]])` — не блокує; `kind`: `"info"` (звук `notify`), `"error"` (звук `error`), `"silent"`.
 
 Діалоги блокують скрипт до відповіді; Back — `nil`.
 
@@ -541,15 +588,15 @@ UTF-8, `tu.col(s, i)` — видима ширина до байта `i` (таб�
 
 ### ui.Menu — екрани застосунку
 
-Меню як об'єкт: пункти зі значенням праворуч, іконки, роздільники, оновлення при поверненні, довгий тап.
-`m:show()` блокує, поки меню не закриють (Back / `m:close()`); підменю — `show()` іншого меню з колбека.
+Меню як об'єкт: заголовок (на круглому — дугою вгорі, на прямокутному — смужка), пункти зі значенням праворуч,
+іконки, роздільники, повзунки, оновлення при поверненні, довгий тап. `m:show()` блокує, поки меню не закриють
+(Back / `m:close()`); підменю — `show()` іншого меню з колбека.
 
 ```lua
 local m = ui.Menu(_("Sound"))
-local vol = m:add("volume", _("Volume"), "70%", function(m, i)
-  local v = ui.pick_number(_("Volume"), 70, {min = 0, max = 100, unit = "%"})
-  if v then m:set_value(i, v .. "%") end
-end)
+local vol = m:slider("volume", _("Volume"), {min = 0, max = 100, step = 5, value = 70, unit = "%"},
+  function(m, i, v) audio.set_volume(v) end)  -- на кожну зміну
+m:add("bell", _("Mode"), "loud", function(m, i) m:set_value(i, "quiet") end)
 m:separator()
 m:add("home", _("Close"), function() return true end) -- true — закрити меню
 m.on_show = function(m) end      -- відкрили / повернулись з підменю — оновити значення
@@ -560,8 +607,16 @@ m:show()
 
 - `m:add(icon, text [, value] [, fn]) -> i` — `icon`: ім'я (як `@icon`: "wifi", "home", "settings"...), шлях картинки
   або `nil`; `value` — праворуч; `fn(m, i)`;
-- `m:separator() -> i`, `m:set(i, {text=, value=, icon=, fn=})`, `m:set_value(i, v)`, `m:get(i)`, `m:count()`,
+- `m:slider(icon, text, {min = 0, max = 100, step = 1, value, unit}, fn) -> i` — повзунок прямо в меню (цілі числа):
+  на круглому тап / енкодер-клік по пункту вмикає правку — енкодер змінює значення, по краю дуга-шкала (тягнеться
+  пальцем), решта пунктів блякне; тап / A / Back — готово. На прямокутному — повзунок у рядку: ←→ змінюють значення
+  вибраного пункту, A — правка (↑↓ теж), тач — тягнути. `fn(m, i, v)` — на кожну зміну (зберігати краще не щоразу —
+  напр. раз на секунду в `on_tick`); `m:set_value(i, v)` — поставити без виклику `fn`; `m:get(i).value` — поточне;
+- `m:separator([text]) -> i` (з текстом — підпис групи), `m:set(i, {text=, value=, icon=, fn=})`, `m:set_value(i, v)`, `m:get(i)`, `m:count()`,
   `m:remove(i)`, `m:clear()`, `m:select(i)`, `m:selected() -> i | nil`, `m:close()`, `m:is_open()`. Пункти можна міняти й до, й під час показу.
+- `m:move(i)` — перенесення пункту: він виділений кольором secondary теми; енкодер / ↑↓ міняють його місцями з сусідом
+  (роздільник — теж сусід), тап / A / Back — готово. `m.on_move(m, from, to)` — після кожного кроку (`m.items` уже
+  переставлено), `m.on_move_end(m)` — кінець. Зазвичай `m:move` кличуть з `on_menu` (довгий тап / Start).
 
 Системні екрани ОС на Lua лежать у `/rom/apps` (settings — корінь налаштувань, about, bluetooth, extension, packages,
 servers, services, sound, statusbar, wallpaper, wifi); запускаються без консолі і починаються з `nilka.need_gui()`
@@ -584,36 +639,76 @@ servers, services, sound, statusbar, wallpaper, wifi); запускаються 
 - `ui.render_stats() -> frames, avg_ms, max_ms` — кадри LVGL з попереднього виклику (час рендера разом із передачею)
   і скидає лічильники. Замір прокрутки меню: `ui.render_stats() for i=1,12 do ui.inject("rotate", i%2==0 and 1 or -1)
   sys.sleep(500) end print(ui.render_stats())`;
-- `ui.brightness() -> % | nil` (немає керованої підсвітки), `ui.set_brightness(p [, save = true])`;
+- `ui.brightness() -> %`, `ui.set_brightness(p [, save = true])` — без керованої підсвітки (Лілка) яскравість програмна: темніші пікселі (енергію не економить);
   `ui.rotation() -> 0..3`, `ui.set_rotation(r)`;
 - `ui.language() -> "en" | "uk"`, `ui.languages() -> {{code, name, short}, ...}`, `ui.set_language(code [, arg...])` —
   особиста мова сеансу; екрани перебудовуються (лаунчер), скрипт запускається знову з `arg`.
+- `ui.theme() -> id`, `ui.themes() -> {{id, name, light, preview, dir}, ...}`, `ui.set_theme(id [, arg...])` — особиста
+  тема сеансу (див. [Теми](#теми)): кольори й шпалери теми; перебудування — як у `set_language`.
 
 ### Особисті налаштування екрана
 
 Значення — свої в кожного користувача (простір prefs сеансу); змінювати може root або сам користувач сеансу.
 
-- `statusbar.widgets() -> {{key, name, modes, mode}, ...}` — віджети цієї плати (`key`: mem psram fps clock ext net bt
-  bat; `modes` — `{"off", "value", "icon"}` або `{"off", "on"}`); `statusbar.set_mode(key, mode)`;
+- `statusbar.order() -> "id,id,..."`, `statusbar.set_order(s)` — порядок віджетів (див. [statusbar](#statusbar));
 - `feedback.volume()`, `feedback.set_volume(0..100)`, `feedback.vibro()`, `feedback.set_vibro(bool)` — гучність ОС і
   віброклац на ввід;
 - `wallpaper.get() -> {mode, fit, color, image, script}`, `wallpaper.set{...}` — змінені поля й одразу перемалювати
   (`image`/`script` вмикають відповідний режим); `wallpaper.modes` (none color image script), `wallpaper.fits`
-  (center tile stretch fit fill), `wallpaper.image_exts`.
+  (center tile stretch fit fill), `wallpaper.image_exts`; `wallpaper._luma(path) -> 0..255 | nil` (службова) — середня яскравість
+  центральної зони картинки (середні 60 %, де меню): застосунок шпалер питає «Ви впевнені?», якщо світла тема на темних
+  шпалерах (< 100) чи темна на світлих (> 160).
 
 ### btaudio — Bluetooth-колонка
 
 Через міст на співпроцесорі (Knob з прошивкою `btbridge/`); без нього `available()` — false.
 
-- `btaudio.available()`, `btaudio.status() -> {state, state_name, peer, peer_name, scanning, revision}` (`state`: idle
+- `btaudio.available` (поле), `btaudio.status() -> {state, state_name, peer, peer_name, scanning, revision}` (`state`: idle
   connecting connected streaming; `revision` змінюється з кожною зміною стану чи списку);
 - `btaudio.scan()` (~10 с), `btaudio.devices() -> {{addr, name, rssi}, ...}`;
 - `btaudio.connect(addr [, name])`, `btaudio.connect_last()`, `btaudio.disconnect()`, `btaudio.forget()` — лише root.
 
 ## statusbar
 
-`statusbar.add(text [, "left"|"center"|"right"]) -> w`; `w:set(text)`, `w:remove()`.
-Віджет прибирається сам, коли скрипт завершився.
+`statusbar.add(text [, "left"|"center"|"right"]) -> w`; `w:set(text)`, `w:remove()` — мітка застосунку (після системних
+віджетів групи); прибирається сама, коли скрипт завершився.
+
+**Віджети статусбару** — звичайні Lua-застосунки `<id>.lua` (або папка `<id>/<id>.lua`) у `/rom/share/statusbar`
+(вбудовані: memory psram fps clock extension wifi bluetooth battery), `/usr/share/statusbar` (пакети) і
+`~/.local/share/statusbar` (свої); однаковий `id` у пізнішій папці замінює раніший. Віджет малює себе сам: `display.*`
+на прозорому полотні `display.width` x `display.height` (140 x 18; `display.clear()` без кольору — прозоре), у
+`nilka.draw()`; хост обрізає прозорі краї, кладе під кадр пігулку і розставляє (на круглому — згинає по дузі). Нічого
+не намалював — віджет схований. Кадр — `nilka.update(dt)` + `nilka.draw()` раз на `1 / nilka.fps` с (за замовчуванням
+`nilka.fps = 1`; можна дробове: `0.5` — раз на 2 с); `nilka.init()` — раз на старті. Кожен віджет — свій Lua-стан, усі —
+в одному таску "statusbar" від імені користувача сеансу, без екрана й вводу: не спати (`sys.sleep`), довга робота — у фоні
+(`http.request`); кадр довший за 1 с (перший — 3 с) або помилка зупиняє віджет на 30 с (журнал `[statusbar] id: ...`). `state` не
+зберігається.
+
+Маніфест і налаштування — як у будь-якого застосунку (`@name`, `@icon`, `@desc`, `@config` -> глобальна `config`);
+змінили налаштування — віджет перезапускається одразу. Де стоїть віджет — не його справа: це налаштування статусбару
+(Settings -> Екран -> Статусбар: підписи «Ліворуч / По центру / Праворуч / Вимкнено», тап — налаштування віджета,
+довгий тап — перенести). Новий віджет (з пакета) — у «Вимкнено». Що не влазить — ховається з краю групи, замість нього «...».
+
+```lua
+-- @name Uptime
+-- @icon refresh
+-- @config color color "Color" default=#B0B8C0
+nilka.fps = 1 / 60                       -- раз на хвилину
+
+function nilka.draw()
+  display.clear()                        -- прозоре
+  display.text((sys.millis() // 60000) .. "m", 0, 0, tonumber(config.color:sub(2), 16), 14)
+end
+```
+
+Значки — `display.symbol(name)` (`"wifi"`, `"battery"`, `"bluetooth"`, `"usb"`, `"charge"`, ... — як `@icon`); індикатори —
+`require "indicators"` (`/rom/lua/indicators.lua`): `gauge(x, y, w, h, percent, color)`, `battery(x, y, percent, color,
+charging)`, `bars(x, y, lit, color [, off])`. Шрифт — `14` (висота рядка 18 = висоті полотна).
+
+Керування (системні застосунки): `statusbar.widgets() -> {{id, path, name, icon, desc}, ...}`,
+`statusbar.layout() -> {left = {id...}, center = {...}, right = {...}}` (особисте; чого немає — вимкнено),
+`statusbar.set_layout(t)` — одразу наживо, `statusbar.reload()` — перезапустити всі віджети.
+`ui.frames() -> кадрів LVGL, прямих кадрів` — лічильники з початку роботи (віджет FPS).
 
 ## audio, buzzer, vibro
 
@@ -631,12 +726,24 @@ servers, services, sound, statusbar, wallpaper, wifi); запускаються 
   `buzzer.playing()`, `buzzer.hardware`; ноти `notes.C4`, `notes.AS5`, `notes.REST`…
 - `vibro.play(effect)` — 1..123 (DRV2605) або `"click"`, `"sharp"`, `"bump"`, `"double"`, `"triple"`, `"tick"`,
   `"buzz"`, `"alert"`; `vibro.pulse(ms [, strength])`, `vibro.stop()`.
+- `rtttl.play(text [, {wave = "sine", output = "auto", volume = 60}]) -> true | nil, err` — мелодія RTTTL
+  (рингтони Nokia: `"name:d=4,o=5,b=120:8e6,8p,c#.,2g"` — тривалість, нота a..g/h, `p` — пауза, `#`, октава, `.` — x1.5;
+  типово d=4, o=6, b=63). `output`: `"auto"` — динамік, якщо є, інакше баззер; `"speaker"` (тон `wave`) / `"buzzer"`.
+  Нова мелодія скасовує попередню. `rtttl.stop()`, `rtttl.playing()`,
+  `rtttl.parse(text) -> {{freq, ms}, ...}, name | nil, err`.
+- `sounds` — системні звуки (налаштування особисті, Settings -> Звук -> Системні звуки). Події: `notify`, `error`,
+  `charge`, `discharge` (USB під'єднали / від'єднали), `battery_low` (15 % і 5 %), `screenshot`, `connect`, `disconnect`
+  (BT-колонка, модуль розширення). Звук події: налаштування -> тема (`sounds` у theme.lua) -> вбудований RTTTL ОС.
+  Не частіше ніж раз на 2 с на подію; поки грає музика (`audio.stream`) — тиша.
+  `sounds.events()`, `sounds.get(ev) -> ""` (з теми) `| "off" | шлях | RTTTL`, `sounds.set(ev, v)`, `sounds.builtin(ev)`,
+  `sounds.output()` / `sounds.set_output("auto" | "speaker" | "buzzer" | "off")`, `sounds.play(ev)` (з обмеженнями),
+  `sounds.preview(ev [, v]) -> true | nil, err` (одразу; без `v` — що звучить зараз).
 
-Наприкінці скрипта звук і вібро зупиняються.
+Наприкінці скрипта звук і вібро зупиняються (системні звуки — ні).
 
 ## serial
 
-`serial.supported` — чи є на платі UART (Knob — ні).
+`serial.supported` — чи є на платі UART (Knob — ні; не `available` — ця назва зайнята Arduino-функцією).
 `serial.begin([baud [, config [, rx [, tx]]]])`, `serial.available()`, `serial.read([n])`, `serial.peek()`,
 `serial.write(s | byte)`, `serial.print(...)`, `serial.println(...)`, `serial.flush()`, `serial.end()`.
 

@@ -1,0 +1,23 @@
+return {
+  ["Memory"] = "Пам'ять",
+  ["Free internal RAM"] = "Вільна внутрішня RAM",
+  ["PSRAM"] = "PSRAM",
+  ["Free external memory (PSRAM)"] = "Вільна зовнішня пам'ять (PSRAM)",
+  ["FPS"] = "FPS",
+  ["Frames per second on the screen"] = "Кадрів за секунду на екрані",
+  ["Clock"] = "Годинник",
+  ["Time (after it is synchronized)"] = "Час (після синхронізації)",
+  ["Seconds"] = "Секунди",
+  ["Extension"] = "Розширення",
+  ["Extension module: green — connected, grey — searching, blue — pairing"] =
+    "Модуль розширення: зелений — на зв'язку, сірий — пошук, синій — сполучення",
+  ["Wi-Fi"] = "Wi-Fi",
+  ["Signal strength (bars run while connecting)"] = "Рівень сигналу (під час підключення смужки біжать)",
+  ["Bluetooth"] = "Bluetooth",
+  ["Bluetooth speaker: blue — connected, grey — connecting"] = "BT-колонка: синій — підключено, сірий — підключення",
+  ["Battery"] = "Батарея",
+  ["Charge level; from USB — lightning"] = "Рівень заряду; від USB — блискавка",
+  ["Style"] = "Вигляд",
+  ["value"] = "число",
+  ["icon"] = "значок",
+}

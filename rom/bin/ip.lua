@@ -18,7 +18,8 @@ local function prefix(mask)
 end
 
 local st = wifi.state()
-local info = wifi.info()
+local info = wifi.status()
+if not info.ip then info = nil end
 local up = st == "connected"
 local mac = wifi.mac()
 

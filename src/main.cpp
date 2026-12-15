@@ -5,6 +5,7 @@
 #include "apps/launcher/launcher.h"
 #include "apps/login/login.h"
 #include "apps/settings/settings.h"
+#include "system/sounds.h"
 #include "system/appmanager.h"
 #include "system/splash.h"
 #include "system/statusbar.h"
@@ -49,6 +50,7 @@ void startOs() {
     memStep("ui");
 #endif
     ui::feedback::begin();
+    ui::sounds::begin();
     memStep("feedback");
     network::begin();
     memStep("network");

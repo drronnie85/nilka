@@ -14,6 +14,7 @@
 #include "system/menuapp.h"
 #include "system/notify.h"
 #include "system/statusbar.h"
+#include "system/theme.h"
 #include "system/ui.h"
 #include "system/users.h"
 #include "system/wallpaper.h"
@@ -26,7 +27,8 @@ ui::App* makeLoginApp();
 // Особисте (users::prefInt): мова, статусбар, звук; шпалери — окремо (wallpaper)
 void applyPersonal() {
     ui::loadLanguage();
-    ui::statusbar::reloadConfig();
+    ui::theme::load();
+    ui::statusbar::reload();
     ui::feedback::reload();
 }
 
@@ -109,7 +111,7 @@ ui::App* makeIconPicker(const std::string& name, std::function<void()> done) {
     auto set = [app, name, done](const std::string& v) {
         std::string err;
         if (!users::setIcon(name, v, &err))
-            ui::notify(err);
+            ui::notify(err, 2500, ui::NotifyKind::Error);
         if (done)
             done();
         ui::post([app] { app->close(); });

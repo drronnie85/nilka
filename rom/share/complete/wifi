@@ -1,0 +1,2 @@
+: status on off scan connect disconnect forget txpower
+txpower: default

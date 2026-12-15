@@ -149,6 +149,7 @@ struct Slot {
     int gain = 256; // 0..256
     int env = 0;
     bool releasing = false;
+    bool system = false;
 };
 
 os::RecursiveMutex* mtx = nullptr;
@@ -656,10 +657,18 @@ void stopAll() {
         return;
     Guard g;
     for (Slot& s : slots)
-        if (s.id) {
+        if (s.id && !s.system) {
             s.releasing = true;
             s.paused = false;
         }
+}
+
+void markSystem(Voice v) {
+    if (!mtx)
+        return;
+    Guard g;
+    if (Slot* s = find(v))
+        s->system = true;
 }
 
 bool playing(Voice v) {
@@ -676,6 +685,16 @@ bool anyPlaying() {
     Guard g;
     for (Slot& s : slots)
         if (s.id && !s.releasing)
+            return true;
+    return false;
+}
+
+bool streaming() {
+    if (!mtx)
+        return false;
+    Guard g;
+    for (Slot& s : slots)
+        if (s.id && s.st && !s.paused && !s.releasing)
             return true;
     return false;
 }
@@ -728,10 +747,15 @@ void stop(Voice) {
 }
 void stopAll() {
 }
+void markSystem(Voice) {
+}
 bool playing(Voice) {
     return false;
 }
 bool anyPlaying() {
+    return false;
+}
+bool streaming() {
     return false;
 }
 void setRoute(bool) {

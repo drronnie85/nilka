@@ -13,7 +13,7 @@ if wifi.state() ~= "connected" then
     io.stderr:write("ntpdate: no network\n")
     os.exit(1)
 end
-local offset, err = sys.ntp_sync(server, 5)
+local offset, err = time.sync(server, 5)
 if not offset then
     io.stderr:write("ntpdate: " .. server .. ": " .. tostring(err) .. "\n")
     os.exit(1)

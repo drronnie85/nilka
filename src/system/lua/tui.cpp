@@ -164,9 +164,9 @@ local function pick(title, dir, exts, folder)
     if s:sub(1, 1) ~= "/" and dir then s = dir:gsub("/$", "") .. "/" .. s end
     local p = fs.path(s)
     if folder then
-      if fs.isdir(p) then return p end
+      if fs.is_dir(p) then return p end
       w(p, ": not a folder\n")
-    elseif fs.exists(p) and not fs.isdir(p) then
+    elseif fs.exists(p) and not fs.is_dir(p) then
       local ext = (p:match("%.([^./]+)$") or ""):lower()
       local ok = #list == 0
       for _i, e in ipairs(list) do ok = ok or e == ext end

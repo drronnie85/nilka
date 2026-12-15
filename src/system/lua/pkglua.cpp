@@ -13,6 +13,9 @@
 
 #include "runtime.h"
 #include "system/pkg/pkg.h"
+#if NILKA_HAS_DISPLAY
+#include "system/statusbar.h"
+#endif
 #include "system/users.h"
 #include "system/shell/shell.h"
 
@@ -129,6 +132,13 @@ int pkg_files(lua_State* L) {
 }
 
 // pkg.install(zip [, force | {force=, nodeps=, source=}])
+// Пакет міг принести / забрати віджети статусбару (statusbar/) — хост перечитає список
+void widgetsChanged() {
+#if NILKA_HAS_DISPLAY
+    ui::statusbar::reload();
+#endif
+}
+
 int pkg_install(lua_State* L) {
     const char* zip = argPath(L, 1);
     lua_settop(L, 2); // box() кладе userdata на стек — без другого аргументу вона стала б індексом 2 (force)
@@ -148,6 +158,7 @@ int pkg_install(lua_State* L) {
     auto* err = box<std::string>(L);
     if (!pkg::install(zip, context(L)->out, *o, err))
         return failRes(L, *err);
+    widgetsChanged();
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -158,6 +169,7 @@ int pkg_remove(lua_State* L) {
     auto* err = box<std::string>(L);
     if (!pkg::remove(name, purge, context(L)->out, err))
         return failRes(L, *err);
+    widgetsChanged();
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -230,12 +242,12 @@ int pkg_needed_by(lua_State* L) {
     return 1;
 }
 
-// pkg.dirs() -> {apps, bin, lib} — куди ставляться застосунки, команди, бібліотеки
+// pkg.dirs() -> {apps, bin, lib, themes, statusbar} — куди ставляться застосунки, команди, бібліотеки, теми, віджети
 int pkg_dirs(lua_State* L) {
     lua_newtable(L);
-    const std::string d[] = {pkg::appsRoot(), pkg::binDir(), pkg::libDir()};
-    const char* k[] = {"apps", "bin", "lib"};
-    for (int i = 0; i < 3; i++) {
+    const std::string d[] = {pkg::appsRoot(), pkg::binDir(), pkg::libDir(), pkg::themesDir(), pkg::statusbarDir()};
+    const char* k[] = {"apps", "bin", "lib", "themes", "statusbar"};
+    for (int i = 0; i < 5; i++) {
         lua_pushlstring(L, d[i].data(), d[i].size());
         lua_setfield(L, -2, k[i]);
     }

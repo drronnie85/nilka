@@ -1,14 +1,9 @@
 -- Українська для Status bar
 return {
   ["Status bar"] = "Статусбар",
-  ["What the status bar shows"] = "Що показує статусбар",
-  ["Memory"] = "Пам'ять",
-  ["Clock"] = "Годинник",
-  ["Extension"] = "Розширення",
-  ["Network"] = "Мережа",
-  ["Battery"] = "Батарея",
-  ["on"] = "увімк",
-  ["off"] = "вимк",
-  ["icon"] = "значок",
-  ["value"] = "число",
+  ["What the status bar shows and where"] = "Що показує статусбар і де",
+  ["Left"] = "Ліворуч",
+  ["Center"] = "По центру",
+  ["Right"] = "Праворуч",
+  ["Off"] = "Вимкнено",
 }

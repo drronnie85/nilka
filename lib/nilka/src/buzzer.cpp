@@ -129,7 +129,7 @@ void play(uint32_t freq, uint32_t ms) {
 }
 
 void playMelody(const std::vector<Note>& melody, uint32_t tempo) {
-    if (!melody.empty() && tempo)
+    if (!melody.empty())
         run(std::vector<Note>(melody), tempo);
 }
 

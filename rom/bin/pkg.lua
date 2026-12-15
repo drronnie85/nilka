@@ -330,6 +330,7 @@ elseif cmd == "search" then
 
 elseif cmd == "avail" then
     -- Для програм (Settings -> Застосунки -> Пакети): NAME \t VERSION \t TITLE \t DESC \t INSTALLED \t MISSING (через кому)
+    -- \t KIND (app | theme | lib ... з index.lua; немає — app)
     getopt(rest, {usage = "pkg avail", max = 0})
     local avail = available()
     local function clean(v) return (tostring(v or ""):gsub("[\t\r\n]", " ")) end
@@ -337,7 +338,7 @@ elseif cmd == "avail" then
         local p = avail[name]
         local cur = pkg.info(name)
         print(table.concat({clean(name), clean(p.version), clean(tr(p.title)), clean(tr(p.desc)),
-            cur and clean(cur.version) or "", table.concat(missingHw(p), ",")}, "\t"))
+            cur and clean(cur.version) or "", table.concat(missingHw(p), ","), clean(p.kind or "app")}, "\t"))
     end
 
 elseif cmd == "upgrade" then

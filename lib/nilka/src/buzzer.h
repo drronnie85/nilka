@@ -17,7 +17,7 @@ bool available();
 bool hardware(); // справжній баззер, а не емуляція
 void begin();
 void play(uint32_t freq, uint32_t ms = 0); // 0 — доки не зупинять
-void playMelody(const std::vector<Note>& melody, uint32_t tempo);
+void playMelody(const std::vector<Note>& melody, uint32_t tempo); // tempo 0 — size у мілісекундах
 void stop();
 bool playing();
 

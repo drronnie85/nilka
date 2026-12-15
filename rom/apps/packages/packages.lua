@@ -53,7 +53,7 @@ local function load_repo()
     local f = split(line, "\t")
     if #f >= 6 and f[1] ~= "" then
       repo[f[1]] = {name = f[1], version = f[2], title = f[3], desc = f[4],
-        missing = f[6] ~= "" and split(f[6], ",") or {}}
+        missing = f[6] ~= "" and split(f[6], ",") or {}, kind = (f[7] and f[7] ~= "") and f[7] or "app"}
     end
   end
   repo_loaded = true
@@ -188,13 +188,14 @@ local function page(name)
   m:show()
 end
 
-local function available()
-  local m = ui.Menu(_("Available"))
+-- kind — лише пакети цього типу ("theme" — з Settings -> Екран -> Тема -> Ще теми)
+local function available(kind)
+  local m = ui.Menu(kind == "theme" and _("More themes") or _("Available"))
   local function build(m)
     m:clear()
     local any = false
     for _k, a in ipairs(sorted_repo()) do
-      if not pkg.info(a.name) then
+      if not pkg.info(a.name) and (not kind or a.kind == kind) then
         any = true
         m:add(#a.missing == 0 and "download" or "warning", a.title ~= "" and a.title or a.name, a.version, function(m)
           local text = (a.title ~= "" and a.title or a.name) .. " " .. a.version
@@ -217,6 +218,10 @@ end
 
 local function main(cmd, arg)
   if cmd == "install" and arg then return install_zip(arg) end
+  if cmd == "themes" then
+    load_repo()
+    return available("theme")
+  end
   local m = ui.Menu(_("Packages"))
   local function build(m)
     local sel = m:selected()

@@ -1,0 +1,3 @@
+: create list restore @files
+create: @files
+restore ...: -y -r @files

@@ -116,7 +116,70 @@ void cmdHelp(Shell& sh, const Args&);
 void lsOne(Shell& sh, const Opts& o, const std::string& arg, bool header);
 
 // ls [-l] [-S] [-r] [PATH...] — кілька операндів (маски): спершу файли, потім папки із заголовком
-void cmdLs(Shell& sh, const Args& a) {
+// ls: --color[=auto|always|never] (за замовч. auto — лише в термінал), -h — розміри людською мовою (з -l)
+int lsColor = 0; // 1 — кольори (на час команди; задачі рідко кличуть ls паралельно, гірше — не той колір)
+
+const char* lsPaint(const fs::Entry& e) {
+    if (e.dir)
+        return "\x1b[1;34m";
+    const char* dot = strrchr(e.name.c_str(), '.');
+    if (!dot)
+        return nullptr;
+    std::string x = dot + 1;
+    for (char& c : x)
+        c = char(tolower(uint8_t(c)));
+    auto in = [&](std::initializer_list<const char*> l) {
+        for (const char* v : l)
+            if (x == v)
+                return true;
+        return false;
+    };
+    if (x == "link")
+        return "\x1b[1;36m";
+    if (in({"sh", "lua"}))
+        return "\x1b[1;32m";
+    if (in({"zip", "gz", "tar", "bin"}))
+        return "\x1b[1;31m";
+    if (in({"png", "jpg", "jpeg", "gif", "bmp", "mjpeg", "mjpg"}))
+        return "\x1b[1;35m";
+    if (in({"mp3", "wav", "mod", "mid", "midi"}))
+        return "\x1b[36m";
+    return nullptr;
+}
+
+std::string lsName(const fs::Entry& e, const std::string& name) {
+    const char* c = lsColor ? lsPaint(e) : nullptr;
+    std::string s = c ? std::string(c) + name + "\x1b[0m" : name;
+    return e.dir ? s + "/" : s;
+}
+
+std::string lsSize(const Opts& o, const fs::Entry& e) {
+    if (e.dir)
+        return "";
+    if (has(o, 'h'))
+        return fs::formatSize(e.size);
+    char b[24];
+    snprintf(b, sizeof b, "%llu", (unsigned long long)e.size);
+    return b;
+}
+
+void cmdLs(Shell& sh, const Args& args) {
+    Args a;
+    std::string color = "auto";
+    for (const std::string& s : args) {
+        const bool colour = s.rfind("--colour", 0) == 0;
+        if (s == "--color" || s == "--colour")
+            color = "always";
+        else if (s.rfind("--color=", 0) == 0 || colour)
+            color = s.substr(s.find('=') + 1);
+        else if (s.size() > 2 && s[0] == '-' && s[1] == '-')
+            return sh.fail("ls: unrecognized option '%s'\n", s.c_str());
+        else
+            a.push_back(s);
+    }
+    if (color != "auto" && color != "always" && color != "never")
+        return sh.fail("ls: --color: auto, always or never\n");
+    lsColor = color == "always" || (color == "auto" && sh.outTty());
     const Opts o = parse(a);
     if (o.rest.size() <= 1)
         return lsOne(sh, o, o.rest.empty() ? "." : o.rest[0], false);
@@ -129,9 +192,9 @@ void cmdLs(Shell& sh, const Args& a) {
         else if (!fs::stat(p, e))
             sh.fail("ls: %s: no such file or directory\n", r.c_str());
         else if (has(o, 'l'))
-            sh.o().printf("- %10s  %s\n", fs::formatSize(e.size).c_str(), r.c_str());
+            sh.o().printf("- %10s  %s\n", lsSize(o, e).c_str(), lsName(e, r).c_str());
         else
-            sh.o().printf("%s\n", r.c_str());
+            sh.o().printf("%s\n", lsName(e, r).c_str());
     }
     for (const std::string& d : dirs)
         lsOne(sh, o, d, true);
@@ -179,9 +242,9 @@ void lsOne(Shell& sh, const Opts& o, const std::string& arg, bool header) {
         std::reverse(list.begin(), list.end());
     for (auto& e : list) {
         if (has(o, 'l'))
-            sh.o().printf("%c %10s  %s%s\n", e.dir ? 'd' : '-', e.dir ? "" : fs::formatSize(e.size).c_str(), e.name.c_str(), e.dir ? "/" : "");
+            sh.o().printf("%c %10s  %s\n", e.dir ? 'd' : '-', lsSize(o, e).c_str(), lsName(e, e.name).c_str());
         else
-            sh.o().printf("%s%s\n", e.name.c_str(), e.dir ? "/" : "");
+            sh.o().printf("%s\n", lsName(e, e.name).c_str());
     }
 }
 
@@ -302,15 +365,23 @@ void cmdCp(Shell& sh, const Args& a) {
         sh.fail("cp: can't copy %s\n", a[1].c_str());
 }
 
-void cmdDf(Shell& sh, const Args&) {
-    sh.o().printf("%-8s %10s %10s %10s %4s\n", "Mount", "Size", "Used", "Free", "Use%");
+// df [-h] — як у Linux: без -h у блоках по 1 КБ
+void cmdDf(Shell& sh, const Args& a) {
+    const bool human = has(parse(a), 'h');
+    auto num = [&](uint64_t v) {
+        if (human)
+            return fs::formatSize(v);
+        char b[24];
+        snprintf(b, sizeof b, "%llu", (unsigned long long)(v / 1024));
+        return std::string(b);
+    };
+    sh.o().printf("%-8s %10s %10s %10s %4s\n", "Mount", human ? "Size" : "1K-blocks", "Used", human ? "Free" : "Available", "Use%");
     for (const char* r : {fs::FLASH, fs::SD}) {
         fs::Info i;
         if (!fs::info(r, i))
             continue;
-        sh.o().printf(
-            "%-8s %10s %10s %10s %3u%%\n", r, fs::formatSize(i.total).c_str(), fs::formatSize(i.used).c_str(), fs::formatSize(i.total - i.used).c_str(), unsigned(i.total ? i.used * 100 / i.total : 0)
-        );
+        sh.o().printf("%-8s %10s %10s %10s %3u%%\n", r, num(i.total).c_str(), num(i.used).c_str(), num(i.total - i.used).c_str(),
+                      unsigned(i.total ? i.used * 100 / i.total : 0));
     }
 }
 
@@ -547,7 +618,7 @@ void cmdLua(Shell& sh, const Args& args) {
             return s->readByte(timeoutMs);
         };
     }
-    vm->ctx.outTty = sh.interactive() && !sh.piped && &sh.o() == &sh.term();
+    vm->ctx.outTty = sh.outTty();
     vm->ctx.screen = onScreen;
     vm->L = luart::open(&vm->ctx);
     if (!vm->L)
@@ -831,7 +902,7 @@ void cmdDmesg(Shell& sh, const Args& a) {
 const Command COMMANDS[] = {
     {"help", "help", cmdHelp},
     {"busybox", "busybox", cmdHelp},
-    {"ls", "ls [-lSr] [path]", cmdLs},
+    {"ls", "ls [-lhSr] [--color[=WHEN]] [path]", cmdLs},
     {"cd", "cd [DIR | -]  (no DIR — $HOME)", cmdCd},
     {"pwd", "pwd", cmdPwd},
     {"echo", "echo [-n] [-e] TEXT... [> FILE]", cmdEcho},
@@ -841,7 +912,7 @@ const Command COMMANDS[] = {
     {"rmdir", "rmdir DIR...", cmdRmdir},
     {"mv", "mv FROM TO", cmdMv},
     {"cp", "cp FROM TO", cmdCp},
-    {"df", "df", cmdDf},
+    {"df", "df [-h]", cmdDf},
     {"mount", "mount [/sd | [--bind] [-r] SRC DST]", cmdMount},
     {"umount", "umount /sd | DST", cmdUmount},
     {"free", "free", cmdFree},

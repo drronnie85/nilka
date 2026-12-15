@@ -447,7 +447,8 @@ void rootOnly(lua_State* L, const char* table, std::initializer_list<const char*
 }
 
 void protectSystem(lua_State* L) {
-    rootOnly(L, "sys", {"reboot", "ntp_sync", "set_timezone", "factory_reset"});
+    rootOnly(L, "sys", {"reboot", "factory_reset"});
+    rootOnly(L, "time", {"sync", "set_zone"});
     rootOnly(L, "fs", {"set_home"});
     rootOnly(L, "ui", {"inject"});
     rootOnly(L, "wifi", {"set_enabled", "connect", "disconnect", "forget", "set_hostname", "set_txpower"});
@@ -456,7 +457,7 @@ void protectSystem(lua_State* L) {
     rootOnly(L, "ext", {"set_enabled", "set_source", "pair", "pair_stop", "forget"});
     rootOnly(L, "btaudio", {"connect", "connect_last", "disconnect", "forget"});
     rootOnly(L, "pkg", {"install", "remove"});
-    rootOnly(L, "users", {"add", "remove", "add_to_group", "remove_from_group", "enable", "disable", "set_auto_login"});
+    rootOnly(L, "users", {"add", "remove", "add_to_group", "remove_from_group", "set_enabled", "set_auto_login"});
 }
 
 int msgHandler(lua_State* L) {
@@ -582,11 +583,11 @@ local fs_ = fs
 -- Папка файлу стану створюється лише при записі (порожніх папок в appdata не лишати)
 local function mkdirs_for(path)
   local dir = path:match("^(.*)/[^/]*$")
-  if not dir or not fs_ or fs_.isdir(dir) then return end
+  if not dir or not fs_ or fs_.is_dir(dir) then return end
   local cur = ""
   for part in dir:gmatch("[^/]+") do
     cur = cur .. "/" .. part
-    if not fs_.isdir(cur) then fs_.mkdir(cur) end
+    if not fs_.is_dir(cur) then fs_.mkdir(cur) end
   end
 end
 
@@ -680,7 +681,18 @@ local function loop()
   if service.stopping() and service.on_stop then service.on_stop() end
 end
 
-return {load_state = load_state, save_state = save_state, loop = loop}
+-- Кадр віджета статусбару (цикл веде хост): -> мс до наступного кадру
+local function widget_frame(first, dt)
+  if first and nilka.init then nilka.init() end
+  if nilka.update then nilka.update(dt) end
+  if nilka.draw then
+    nilka.draw()
+    display.render()
+  end
+  return math.floor(1000 / math.max(0.01, tonumber(nilka.fps) or 1))
+end
+
+return {load_state = load_state, save_state = save_state, loop = loop, widget_frame = widget_frame}
 )lua";
 
 // Викликати службову функцію з PRELUDE (через call: помилки друкуються)
@@ -697,6 +709,20 @@ bool callPrelude(lua_State* L, const char* name, const std::string* arg = nullpt
 
 Context* context(lua_State* L) {
     return *static_cast<Context**>(lua_getextraspace(L));
+}
+
+bool frame(lua_State* L, bool first, uint32_t dtMs, uint32_t& periodMs) {
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
+    lua_getfield(L, -1, "widget_frame");
+    lua_remove(L, -2);
+    lua_pushboolean(L, first);
+    lua_pushnumber(L, dtMs / 1000.0);
+    if (!call(L, 2, 1))
+        return false;
+    const lua_Integer ms = lua_tointeger(L, -1);
+    periodMs = uint32_t(ms < 50 ? 50 : ms > 3600000 ? 3600000 : ms);
+    lua_pop(L, 1);
+    return !context(L)->exited && !context(L)->killed;
 }
 
 char RAW_LOADFILE_KEY; // реєстр: loadfile Lua до обгортки (для require)
@@ -886,15 +912,20 @@ void sleep(lua_State* L, uint32_t ms) {
 }
 
 void setConfig(lua_State* L, const std::string& script) {
-    Manifest m;
-    readManifest(script, m);
-    const ConfigValues v = loadConfig(m);
     if (lua_getglobal(L, "config") != LUA_TTABLE) {
         lua_pop(L, 1);
         lua_newtable(L);
         lua_pushvalue(L, -1);
         lua_setglobal(L, "config");
     }
+    fillConfig(L, script);
+    lua_pop(L, 1);
+}
+
+void fillConfig(lua_State* L, const std::string& script) {
+    Manifest m;
+    readManifest(script, m);
+    const ConfigValues v = loadConfig(m);
     for (const ConfigField& f : m.config) {
         const std::string& val = v.at(f.key);
         if (f.type == "bool") {
@@ -909,7 +940,6 @@ void setConfig(lua_State* L, const std::string& script) {
         }
         lua_setfield(L, -2, f.key.c_str());
     }
-    lua_pop(L, 1);
 }
 
 bool runFile(lua_State* L, const std::string& path, const std::vector<std::string>& args) {
@@ -974,6 +1004,8 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
         ok = call(L, int(args.size()), 0);
     }
     Context* c = context(L);
+    if (c->widget)
+        return ok && !c->exited && !c->killed; // віджет: кадри — frame() з хоста статусбару, state не зберігається
     if (ok && !c->exited && !c->killed)
         ok = callPrelude(L, "loop"); // nilka.init / update / draw, якщо скрипт їх визначив
 

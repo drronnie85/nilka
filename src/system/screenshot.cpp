@@ -8,6 +8,7 @@
 #include <atomic>
 
 #include "notify.h"
+#include "sounds.h"
 #include "users.h"
 #include "screen.h"
 #define LODEPNG_NO_COMPILE_CPP // інакше C++-перевантаження в extern "C"
@@ -99,9 +100,12 @@ void screenshotAsync() {
     os::startTask("screenshot", [](void*) {
         std::string err;
         const std::string p = screenshot("", &err);
-        notify(p.empty() ? "Screenshot: " + err : LV_SYMBOL_IMAGE " " + fs::basename(p), 2000);
+        if (!p.empty())
+            sounds::play(sounds::Event::Screenshot);
+        notify(p.empty() ? "Screenshot: " + err : LV_SYMBOL_IMAGE " " + fs::basename(p), 2000,
+               p.empty() ? NotifyKind::Error : NotifyKind::Silent);
         busy = false;
-    }, nullptr, 6 * 1024, 1, -1);
+    }, nullptr, 16 * 1024, 1, -1, true); // рендер LVGL (captureScreen) з -O2 — 6 КБ переповнювались (panic); flash — через runInternal
 }
 
 } // namespace ui

@@ -1,0 +1,10 @@
+: update search avail install upgrade remove purge autoremove list info files owner sources source help
+install ...: -f --nodeps @avail @files
+upgrade ...: @packages
+remove ...: -f @packages
+rm ...: -f @packages
+purge ...: -f @packages
+info: @packages @avail @files
+files: @packages
+owner: @files
+source: add rm

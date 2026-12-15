@@ -10,18 +10,18 @@ local USAGE = "usage: timedatectl [status | list-timezones | set-timezone ZONE]\
 local sub = arg[1] or "status"
 
 if sub == "status" then
-    local tz, name = sys.timezone()
+    local tz, name = time.zone()
     local synced = os.time() > 1600000000 -- до першої синхронізації годинник ESP іде від 1970
     print("               Local time: " .. (synced and os.date("%a %Y-%m-%d %H:%M:%S") or "n/a"))
     print("           Universal time: " .. (synced and os.date("!%a %Y-%m-%d %H:%M:%S UTC") or "n/a"))
     print("                Time zone: " .. (name and (name .. " (" .. tz .. ")") or tz))
     print("System clock synchronized: " .. (synced and "yes" or "no"))
 elseif sub == "list-timezones" then
-    for _i, z in ipairs(sys.timezones()) do
+    for _i, z in ipairs(time.zones()) do
         print(string.format("%-10s %s", z.name, z.tz))
     end
 elseif sub == "set-timezone" and arg[2] then
-    local ok, tz, err = pcall(sys.set_timezone, arg[2])
+    local ok, tz, err = pcall(time.set_zone, arg[2])
     if not ok then
         io.stderr:write("timedatectl: ", tostring(tz), "\n")
         os.exit(1)

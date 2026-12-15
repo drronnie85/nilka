@@ -18,7 +18,7 @@ local function build(m)
   shown = st.revision
   local sel = m:selected()
   m:clear()
-  if not btaudio.available() then
+  if not btaudio.available then
     m:add("warning", _("No BT bridge"))
     return
   end
@@ -54,7 +54,7 @@ m.on_tick = function(m)
   if btaudio.status().revision ~= shown then build(m) end
 end
 local st = btaudio.status()
-if btaudio.available() and st.state == "idle" and not st.scanning then
+if btaudio.available and st.state == "idle" and not st.scanning then
   btaudio.scan() -- одразу шукаємо: найчастіше сюди заходять підключити нову колонку
 end
 m:show()

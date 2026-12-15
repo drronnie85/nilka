@@ -1,0 +1,10 @@
+# Tab для service: КОНТЕКСТ: СЛОВА (див. shell::Terminal::complete)
+: list reload add remove help @services
+add ...: -u -s @files
+add -u: @users
+remove: @services
+rm: @services
+*: status start stop restart enable disable log restart-policy
+* enable: --now
+* disable: --now
+* restart-policy: no on-failure always

@@ -33,7 +33,7 @@ while i <= #arg do
     i = i + 1
 end
 if (mode == "-L" or mode == "-U") and name then
-    local ok, err = (mode == "-L" and users.disable or users.enable)(name)
+    local ok, err = users.set_enabled(name, mode == "-U")
     if not ok then
         io.stderr:write("usermod: " .. err .. "\n")
         os.exit(1)

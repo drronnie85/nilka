@@ -87,9 +87,11 @@ float duration(Voice v); // с; 0 — невідомо
 // Останні n семплів виходу (моно, після гучності) — для осцилографа; повертає скільки скопійовано
 int scope(int16_t* out, int n);
 void stop(Voice v);
-void stopAll();
+void stopAll(); // крім системних голосів (markSystem)
+void markSystem(Voice v); // системний звук ОС: stopAll (кінець скрипта) його не обриває
 bool playing(Voice v);
 bool anyPlaying();
+bool streaming(); // грає потік не на паузі (музика) — системні звуки тоді мовчать
 
 // Лише для налагодження плат із перемикачем джерела звуку (Knob: CH445P, GPIO0)
 void setRoute(bool level);

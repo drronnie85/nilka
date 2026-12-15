@@ -7,6 +7,9 @@
 #include <nilka.h>
 
 #include <ctype.h>
+#include <stdint.h>
+
+#include <atomic>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -392,6 +395,8 @@ ConfigValues loadConfig(const Manifest& m) {
     return v;
 }
 
+std::atomic<uint32_t> configSaves{0};
+
 bool saveConfig(const Manifest& m, const ConfigValues& v) {
     const std::string path = dataPath(m.script, ".config");
     mkdirs(fs::parent(path));
@@ -404,7 +409,12 @@ bool saveConfig(const Manifest& m, const ConfigValues& v) {
         fprintf(f, "%s=%s\n", fd.key.c_str(), normalize(fd, it != v.end() ? it->second : fd.def).c_str());
     }
     fclose(f);
+    configSaves++;
     return true;
+}
+
+uint32_t configSerial() {
+    return configSaves.load();
 }
 
 const char* symbolByName(const std::string& name) {

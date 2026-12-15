@@ -17,6 +17,8 @@
 // Читається лише суцільний блок коментарів/порожніх рядків на початку файлу (#! першим рядком — можна).
 // Значення налаштувань — ~/appdata/<шлях скрипта>/config (рядки key=value), у Lua — глобальна таблиця config.
 // Без Lua (LVGL — лише символи): цим користуються й Files / робочий стіл.
+#include <stdint.h>
+
 #include <map>
 #include <string>
 #include <vector>
@@ -69,6 +71,8 @@ using ConfigValues = std::map<std::string, std::string>;
 // Збережені значення поверх значень за замовчуванням (ключі лише з маніфесту)
 ConfigValues loadConfig(const Manifest& m);
 bool saveConfig(const Manifest& m, const ConfigValues& v);
+// Лічильник збережень налаштувань (будь-якого скрипта): хост статусбару так помічає, що віджет треба перезапустити
+uint32_t configSerial();
 // Привести значення до типу поля (число в межах, select — з options, bool — true/false, color — #RRGGBB)
 std::string normalize(const ConfigField& f, const std::string& value);
 // Текст значення для меню (password — зірочки, bool — on/off)

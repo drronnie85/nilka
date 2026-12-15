@@ -11,28 +11,44 @@
 //   menu->add(LV_SYMBOL_SETTINGS, "Settings", [] { ... });
 //
 // Значення пункту — після '\t' у тексті ("FPS\ton"): у списку — окремо, вирівняне праворуч; на круглому — "FPS: on".
+// Пункт-повзунок (addSlider) — значення змінюється прямо в меню, без діалогу:
+//   круглий      — тап / A по пункту вмикає правку: енкодер змінює значення, по краю — дуга-шкала (тягнеться пальцем),
+//                  решта пунктів блякне; тап / A / Back — готово
+//   прямокутний  — повзунок у рядку: ←→ змінюють значення вибраного пункту, A — правка (↑↓ теж змінюють, B/A — готово),
+//                  тач — тягнути
+// Перенесення (startMove): пункт підсвічений, решта блякне; енкодер / ↑↓ міняють його місцями з сусідом (роздільник —
+// теж сусід: так пункт переходить в іншу групу), тап / A / Back — готово. Порядок даних застосунок міняє сам (onMove).
 // Індекси (add/select/selected/count/set*) — лише власні пункти; «назад» у них не входить (selected() == -1).
 //   bool onEvent(const nilka::Event& e) override { return menu->handle(e); }
 #include <lvgl.h>
 #include <nilka.h>
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace ui {
 
+class Title;
+
+struct SliderSpec {
+    int min = 0, max = 100, step = 1;
+    int value = 0;
+    std::string unit; // після числа ("%" — впритул, інше — через пробіл)
+};
+
 class Menu {
 public:
     using Callback = std::function<void()>;
+    using ChangeCallback = std::function<void(int value)>;
+    using MoveCallback = std::function<void(int from, int to)>; // власні індекси; пункт уже переставлено
 
     explicit Menu(lv_obj_t* parent); // заповнює parent повністю (зазвичай App::screen())
     ~Menu();
     Menu(const Menu&) = delete;
     Menu& operator=(const Menu&) = delete;
 
-    // Підкладки під пунктами круглого меню (є шпалери — світла картинка інакше «з'їдає» білий текст); усім меню
-    static void setBackdrops(bool on);
     // Анімації (прокрутка каруселі/списку, бігучий текст); вимкнені — під Lua-шпалерами: кожна зміна екрана там дорога
     static void setAnimations(bool on);
     static bool animating(); // крутиться анімація каруселі (будь-якого меню)
@@ -42,11 +58,25 @@ public:
     // icon — символ LVGL (LV_SYMBOL_*) або шлях картинки ("/flash/lua/x/icon.png" — PNG/BMP/JPEG, зменшується під
     // висоту рядка, кеш); nullptr / "" — без іконки
     int add(const char* icon, const char* text, Callback onActivate = nullptr);
-    // Роздільник (тонка риска): займає індекс, як пункт, але не вибирається — вибір його перескакує
-    int addSeparator();
+    // Роздільник: займає індекс, як пункт, але не вибирається — вибір його перескакує. Без тексту — тонка риска,
+    // з текстом — підпис групи (сірий, менший шрифт)
+    int addSeparator(const char* text = nullptr);
     void setText(int index, const char* text);
     void setIcon(int index, const char* icon); // nullptr — без іконки
     void setCallback(int index, Callback onActivate);
+    // Повзунок (див. угорі); onChange — на кожну зміну (перегляд наживо: яскравість, гучність)
+    int addSlider(const char* icon, const char* text, const SliderSpec& spec, ChangeCallback onChange);
+    void setSliderValue(int index, int value); // без onChange
+    int sliderValue(int index) const;
+    bool editing() const {
+        return editIdx >= 0;
+    }
+    // Перенесення пункту index (див. угорі); onEnd — режим скінчився (тап / A / Back / clear)
+    void startMove(int index, MoveCallback onMove, Callback onEnd = nullptr);
+    void stopMove();
+    bool moving() const {
+        return moveIdx >= 0;
+    }
     void remove(int index);
     void clear(); // прибрати всі пункти
     void select(int index, bool animate = true);
@@ -76,6 +106,12 @@ private:
         // непрозорий (прокрутка під шпалерами була вдвічі повільнішою)
         lv_obj_t* pill = nullptr;
         int16_t pillH = 0, pillV = 0; // відступи підкладки навколо пункту
+        // Повзунок
+        bool slider = false;
+        std::string name; // текст без значення
+        SliderSpec spec;
+        ChangeCallback onChange;
+        lv_obj_t* bar = nullptr; // прямокутний: lv_slider у рядку
     };
 
     // Внутрішні індекси (з урахуванням пункту «назад»)
@@ -88,13 +124,17 @@ private:
     void createItemRound(Item& it);
     void createItemRect(Item& it);
     void refreshItem(Item& it);
-    void styleBackdrop(Item& it); // круглий: пігулка під пунктом (або без неї)
     void setPill(Item& it, bool on, int16_t padH, int16_t padV);
     static void deleteItemObjs(Item& it);
     void updateMarquee(); // довгий текст прокручується лише на вибраному пункті // тексти, ширина міток (і точка масштабу на круглому)
     void layoutRound(); // розставити пункти каруселі за поточною позицією pos
     void highlightRect();
     void animateTo(int index);
+    std::string sliderText(const Item& it) const;
+    void setValueAt(int index, int value, bool notify); // повзунок: значення (з кроком і межами)
+    void startEdit();
+    void stopEdit();
+    void updateGauge(); // круглий: дуга-шкала під значення пункту, що правиться
 
     static void animExec(void* var, int32_t v);
     static void onRootEvent(lv_event_t* e);
@@ -107,9 +147,19 @@ private:
     bool hasBack = false;
 
     lv_obj_t* root = nullptr;
-    lv_obj_t* title = nullptr;
+    std::unique_ptr<Title> title;
     lv_obj_t* list = nullptr; // прямокутний: контейнер пунктів
     lv_obj_t* indicator = nullptr; // круглий: дуга позиції
+    lv_obj_t* gauge = nullptr; // круглий: дуга-шкала повзунка (поки правка)
+    int editIdx = -1; // пункт-повзунок, що зараз правиться (внутрішній індекс)
+    int moveIdx = -1; // пункт, що переноситься (внутрішній індекс)
+    MoveCallback moveCb;
+    Callback moveEndCb;
+    void stepMove(int d);
+    bool dimmed(int i) const { // правка повзунка: решта пунктів блякне
+        return editIdx >= 0 && i != editIdx;
+    }
+    void markMove(); // круглий: пункт, що переноситься, — кольором secondary теми (прямокутний — фон, highlightRect)
 
     // Карусель: позиція у тисячних пункту (0 = перший у центрі)
     int32_t pos = 0;

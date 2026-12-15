@@ -257,6 +257,15 @@ int u_change(lua_State* L) {
     return n;
 }
 
+// users.set_enabled(name, bool) -> true | nil, помилка (root)
+int u_set_enabled(lua_State* L) {
+    const char* a = luaL_checkstring(L, 1);
+    luaL_checkany(L, 2);
+    int n = 0;
+    pushResult(L, change(lua_toboolean(L, 2) ? Op::Enable : Op::Disable, a, ""), n);
+    return n;
+}
+
 } // namespace
 
 void openUsers(lua_State* L) {
@@ -276,8 +285,7 @@ void openUsers(lua_State* L) {
         {"add_to_group", u_change<Op::AddToGroup>},
         {"remove_from_group", u_change<Op::RemoveFromGroup>},
         {"enabled", u_enabled},
-        {"enable", u_change<Op::Enable>},
-        {"disable", u_change<Op::Disable>},
+        {"set_enabled", u_set_enabled},
         {"session", u_session},
         {"auto_login", u_auto_login},
         {"set_auto_login", u_set_auto_login},

@@ -1,32 +1,71 @@
 -- @name    Status bar
--- @desc    What the status bar shows
+-- @desc    What the status bar shows and where
 -- @author  nilka
 -- @icon    list
--- Системний застосунок (Settings -> Display -> Status bar). Тап — наступний режим віджета по колу
--- (off -> value -> icon або off -> on); віджети, яких на платі немає, statusbar.widgets() не дає.
+-- Системний застосунок (Settings -> Екран -> Статусбар). Підписи груп «Ліворуч / По центру / Праворуч / Вимкнено», під
+-- кожним — віджети в порядку показу. Тап — налаштування віджета (його @config; діють одразу). Довгий тап — перенести:
+-- енкодер / ↑↓ пересувають віджет, крізь підпис — в іншу групу («Вимкнено» — не показувати); тап / A — готово.
+-- Розстановка — налаштування статусбару (statusbar.layout), не віджета; застосовується одразу, ще під час перенесення.
 
 nilka.need_gui() -- графічний: з оболонки — помилка
 
-local ICONS = {mem = "sd", psram = "drive", fps = "refresh", clock = "bell", ext = "usb", net = "wifi",
-               bt = "bluetooth", bat = "battery"}
+local cfg = require "appconfig"
+
+local GROUPS = {{"left", _("Left")}, {"center", _("Center")}, {"right", _("Right")}, {"off", _("Off")}}
 
 local m = ui.Menu(_("Status bar"))
-local ws = statusbar.widgets()
+local rows = {} -- паралельно пунктам меню: {group = "left"} — підпис, {w = віджет} — віджет
 
-local function refresh(m)
-  ws = statusbar.widgets()
-  for i, w in ipairs(ws) do m:set_value(i, _(w.mode)) end
-end
-
-for _i, w in ipairs(ws) do
-  m:add(ICONS[w.key], _(w.name), _(w.mode), function(m, i)
-    local cur = ws[i]
-    local k = 1
-    for j, md in ipairs(cur.modes) do
-      if md == cur.mode then k = j end
+local function fill()
+  m:clear()
+  rows = {}
+  local ws, byId, used = statusbar.widgets(), {}, {}
+  for _i, w in ipairs(ws) do byId[w.id] = w end
+  local lay = statusbar.layout()
+  lay.off = {}
+  for _g, g in ipairs(GROUPS) do
+    if g[1] == "off" then -- що не в жодній групі (і нове з пакетів)
+      for _i, w in ipairs(ws) do
+        if not used[w.id] then lay.off[#lay.off + 1] = w.id end
+      end
     end
-    statusbar.set_mode(cur.key, cur.modes[k % #cur.modes + 1])
-    refresh(m)
-  end)
+    m:separator(g[2])
+    rows[#rows + 1] = {group = g[1]}
+    for _i, id in ipairs(lay[g[1]] or {}) do
+      local w = byId[id]
+      if w and not used[id] then
+        used[id] = true
+        m:add(cfg.icon(w), w.name, function() cfg.edit(w.path) end)
+        rows[#rows + 1] = {w = w}
+      end
+    end
+  end
 end
+
+-- Розстановка зі списку: група — за найближчим підписом вище
+local function save()
+  local lay, group = {left = {}, center = {}, right = {}, off = {}}, "left"
+  for _i, r in ipairs(rows) do
+    if r.group then
+      group = r.group
+    else
+      table.insert(lay[group], r.w.id)
+    end
+  end
+  lay.off = nil
+  statusbar.set_layout(lay)
+end
+
+m.on_menu = function(m, i)
+  if rows[i] and rows[i].w then m:move(i) end
+end
+
+m.on_move = function(_m, a, b)
+  rows[a], rows[b] = rows[b], rows[a]
+  save() -- наживо: віджет одразу переїжджає на статусбарі
+end
+
+m.on_move_end = save
+
+fill()
 m:show()

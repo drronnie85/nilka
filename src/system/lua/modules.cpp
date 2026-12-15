@@ -1,9 +1,10 @@
 // Модулі nilka для Lua:
 //   sys:  millis(), sleep(ms), version(), board(), info() -> {chip, cores, mhz, flash, psram, heap_free, heap_total, psram_free, mac},
-//         reboot(), caps() -> {keys, encoder, touch, round, audio, buzzer, vibro} — що є на пристрої
-//   fs:   list(dir) -> {{name, dir, size}, ...}, exists(p), isdir(p), size(p), mkdir(p), remove(p), rename(a, b),
+//         reboot(), has(cap), capabilities() — що є на пристрої
+//   fs:   list(dir) -> {{name, dir, size}, ...}, exists(p), is_dir(p), size(p), mkdir(p), remove(p), rename(a, b),
 //         path(p) -> абсолютний шлях, cwd()
-//   wifi: state() -> "off"|"disconnected"|"connecting"|"connected", ip(), ssid(), rssi()
+//   wifi: state() -> "off"|"disconnected"|"connecting"|"connected", ip(), ssid(), rssi(), status() -> таблиця
+//   battery: level(), usb(), mv(), status(), available;  time: now(), synced(), sync(), zone(), set_zone(), zones()
 //   ui:   alert(title, text), ask(title, text [, default_yes = true]) -> true | false | nil (Back), menu(title, {items} [, fn]) -> index | nil (з fn — не закривається, fn(i) на вибір), input(title [, default [, masked]]) -> text | nil
 //         (блокують скрипт до відповіді користувача; Back — nil); notify(text [, ms]) — не блокує
 //   statusbar: add(text [, "left"|"center"|"right"]) -> w; w:set(text); w:remove() (і сам — коли скрипт завершився)
@@ -100,28 +101,6 @@ int sys_version(lua_State* L) {
 
 int sys_board(lua_State* L) {
     lua_pushstring(L, NILKA_BOARD_NAME);
-    return 1;
-}
-
-int sys_caps(lua_State* L) {
-    const uint8_t c = nilka::input.caps();
-    const struct {
-        const char* name;
-        bool v;
-    } caps[] = {
-        {"keys", (c & nilka::CapKeys) != 0},
-        {"encoder", (c & nilka::CapEncoder) != 0},
-        {"touch", (c & nilka::CapTouch) != 0},
-        {"round", (c & nilka::CapRoundDisplay) != 0},
-        {"audio", nilka::audio::available()},
-        {"buzzer", nilka::buzzer::available()},
-        {"vibro", nilka::vibro::available()},
-    };
-    lua_createtable(L, 0, int(sizeof(caps) / sizeof(caps[0])));
-    for (const auto& k : caps) {
-        lua_pushboolean(L, k.v);
-        lua_setfield(L, -2, k.name);
-    }
     return 1;
 }
 
@@ -762,14 +741,19 @@ int wifi_ip(lua_State* L) {
     return 1;
 }
 
-// wifi.info() -> {ip, netmask, gateway, dns, bssid, channel} | nil (не підключено)
-int wifi_info(lua_State* L) {
-    bool ok;
+// wifi.status() -> {state, enabled, ssid, rssi, ip, netmask, gateway, dns, bssid, channel}; поля мережі — лише підключено
+int wifi_status(lua_State* L) {
+    static const char* names[] = {"off", "disconnected", "connecting", "connected"};
+    lua_createtable(L, 0, 10);
+    setField(L, "state", names[int(wifi::state())]);
+    lua_pushboolean(L, network::enabled());
+    lua_setfield(L, -2, "enabled");
     {
         wifi::IpInfo i;
-        ok = wifi::ipInfo(i);
-        if (ok) {
-            lua_createtable(L, 0, 6);
+        if (wifi::state() == wifi::State::Connected && wifi::ipInfo(i)) {
+            const std::string ssid = wifi::ssid();
+            setField(L, "ssid", ssid.c_str());
+            setField(L, "rssi", lua_Integer(wifi::rssi()));
             setField(L, "ip", i.ip.c_str());
             setField(L, "netmask", i.netmask.c_str());
             setField(L, "gateway", i.gateway.c_str());
@@ -778,8 +762,6 @@ int wifi_info(lua_State* L) {
             setField(L, "channel", lua_Integer(i.channel));
         }
     }
-    if (!ok)
-        lua_pushnil(L);
     return 1;
 }
 
@@ -862,6 +844,57 @@ int sys_manifest(lua_State* L) {
 }
 
 // sys.app_config([script]) -> {key = "значення", ...} — збережені налаштування @config (рядками, як у файлі)
+// time.now() -> {hour, min, sec, day, month, year, wday} | nil — місцевий час; nil — ще невідомий (немає SNTP)
+int time_now(lua_State* L) {
+    struct tm t;
+    if (!nilka::timesync::local(t))
+        return 0;
+    lua_createtable(L, 0, 7);
+    const struct {
+        const char* k;
+        int v;
+    } f[] = {{"hour", t.tm_hour}, {"min", t.tm_min}, {"sec", t.tm_sec}, {"day", t.tm_mday},
+             {"month", t.tm_mon + 1}, {"year", t.tm_year + 1900}, {"wday", t.tm_wday == 0 ? 7 : t.tm_wday}};
+    for (const auto& x : f) {
+        lua_pushinteger(L, x.v);
+        lua_setfield(L, -2, x.k);
+    }
+    return 1;
+}
+
+// battery.level() -> 0..100 | -1 (немає);  usb() -> живлення ззовні;  mv() -> напруга;  status() -> {level, usb, mv}
+int bat_level(lua_State* L) {
+    lua_pushinteger(L, nilka::battery::level());
+    return 1;
+}
+
+int bat_usb(lua_State* L) {
+    lua_pushboolean(L, nilka::battery::external());
+    return 1;
+}
+
+int bat_mv(lua_State* L) {
+    lua_pushinteger(L, nilka::battery::millivolts());
+    return 1;
+}
+
+int bat_status(lua_State* L) {
+    lua_createtable(L, 0, 3);
+    lua_pushinteger(L, nilka::battery::level());
+    lua_setfield(L, -2, "level");
+    lua_pushboolean(L, nilka::battery::external());
+    lua_setfield(L, -2, "usb");
+    lua_pushinteger(L, nilka::battery::millivolts());
+    lua_setfield(L, -2, "mv");
+    return 1;
+}
+
+// time.synced() -> bool — час уже відомий (SNTP)
+int time_synced(lua_State* L) {
+    lua_pushboolean(L, nilka::timesync::valid());
+    return 1;
+}
+
 int sys_app_config(lua_State* L) {
     const char* path = scriptArg(L, 1);
     {
@@ -941,8 +974,8 @@ int sys_capabilities(lua_State* L) {
     return 1;
 }
 
-// sys.ntp_sync([server = "pool.ntp.org" [, timeout_s = 5]]) -> зсув у секундах | nil, помилка
-int sys_ntp_sync(lua_State* L) {
+// time.sync([server = "pool.ntp.org" [, timeout_s = 5]]) -> зсув у секундах | nil, помилка (root)
+int time_sync(lua_State* L) {
     double offset = 0;
     bool ok;
     {
@@ -959,8 +992,8 @@ int sys_ntp_sync(lua_State* L) {
     return 1;
 }
 
-// sys.timezone() -> TZ, назва | nil (свій TZ)
-int sys_timezone(lua_State* L) {
+// time.zone() -> TZ, назва | nil (свій TZ)
+int time_zone(lua_State* L) {
     {
         const std::string tz = nilka::timesync::timezone();
         lua_pushstring(L, tz.c_str());
@@ -973,8 +1006,8 @@ int sys_timezone(lua_State* L) {
     return 2;
 }
 
-// sys.set_timezone(назва | IANA | POSIX TZ) -> TZ | nil, помилка. Назва/IANA — з sys.timezones() (без регістру)
-int sys_set_timezone(lua_State* L) {
+// time.set_zone(назва | IANA | POSIX TZ) -> TZ | nil, помилка (root). Назва/IANA — з time.zones() (без регістру)
+int time_set_zone(lua_State* L) {
     const char* arg = luaL_checkstring(L, 1);
     char tz[96] = "";
     {
@@ -992,8 +1025,8 @@ int sys_set_timezone(lua_State* L) {
     return 1;
 }
 
-// sys.timezones() -> {{name = "Kyiv", tz = "EET-2EEST,...", id = "Europe/Kyiv"}, ...}
-int sys_timezones(lua_State* L) {
+// time.zones() -> {{name = "Kyiv", tz = "EET-2EEST,...", id = "Europe/Kyiv"}, ...}
+int time_zones(lua_State* L) {
     size_t n;
     const nilka::timesync::Zone* z = nilka::timesync::zones(n);
     lua_createtable(L, int(n), 0);
@@ -1319,7 +1352,9 @@ int ui_notify(lua_State* L) {
     needScreen(L, "ui.notify");
     const char* t = luaL_checkstring(L, 1);
     const lua_Integer ms = luaL_optinteger(L, 2, 2500);
-    ui::notify(t, uint32_t(ms < 300 ? 300 : ms));
+    static const char* const KINDS[] = {"info", "error", "silent", nullptr}; // звук: notify / error / без звуку
+    const int kind = luaL_checkoption(L, 3, "info", KINDS);
+    ui::notify(t, uint32_t(ms < 300 ? 300 : ms), ui::NotifyKind(kind));
     return 0;
 }
 
@@ -1569,17 +1604,26 @@ struct LMenu {
     struct Item {
         std::string icon, text;
         bool sep = false;
+        bool slider = false;
+        ui::SliderSpec spec;
     };
     std::string title;
     std::vector<Item> items;
     bool settings = false; // корінь налаштувань (AppManager::openSettings знаходить його в стеку)
     ui::MenuApp* app = nullptr; // під ui::Lock; nullptr — закрито
     nilka::os::RecursiveMutex mtx; // events
-    std::vector<std::pair<int, int>> events; // (вид, індекс з 1)
-    enum { EV_ACTIVATE = 1, EV_MENU, EV_SHOW, EV_CLOSED };
-    void push(int kind, int i) {
+    struct Ev {
+        int kind, index, value; // індекс з 1; value — повзунок
+    };
+    std::vector<Ev> events;
+    enum { EV_ACTIVATE = 1, EV_MENU, EV_SHOW, EV_CLOSED, EV_CHANGE, EV_MOVE, EV_MOVE_END }; // MOVE: index -> value
+    void push(int kind, int i, int v = 0) {
         mtx.lock();
-        events.push_back({kind, i});
+        // Повзунок шле значення на кожен клац — у черзі досить останнього (скрипт не відстає)
+        if (kind == EV_CHANGE && !events.empty() && events.back().kind == EV_CHANGE && events.back().index == i)
+            events.back().value = v;
+        else
+            events.push_back({kind, i, v});
         mtx.unlock();
     }
 };
@@ -1614,7 +1658,18 @@ void menuAddTo(const std::shared_ptr<LMenu>& m, size_t i) {
     const LMenu::Item& it = m->items[i];
     std::weak_ptr<LMenu> wm = m;
     if (it.sep) {
-        m->app->separator();
+        m->app->separator(it.text);
+        return;
+    }
+    if (it.slider) {
+        m->app->slider(it.icon.empty() ? nullptr : it.icon.c_str(), it.text, it.spec, [wm, i](int v) {
+            if (auto m = wm.lock()) {
+                const int idx = m->app ? m->app->selected() : int(i);
+                if (idx >= 0 && idx < int(m->items.size()))
+                    m->items[size_t(idx)].spec.value = v; // переживає закриття / відкриття
+                m->push(LMenu::EV_CHANGE, idx + 1, v);
+            }
+        });
         return;
     }
     m->app->add(it.icon.empty() ? nullptr : it.icon.c_str(), it.text, [wm, i] {
@@ -1623,7 +1678,7 @@ void menuAddTo(const std::shared_ptr<LMenu>& m, size_t i) {
     });
 }
 
-// h:add(icon, text) / h:add_sep() -> індекс (з 1)
+// h:add(icon, text) / h:add_sep([text]) -> індекс (з 1)
 int menuAdd(lua_State* L, bool sep) {
     auto& m = lmenu(L);
     LMenu::Item it;
@@ -1631,6 +1686,8 @@ int menuAdd(lua_State* L, bool sep) {
     if (!sep) {
         it.icon = iconArg(luaL_optstring(L, 2, ""));
         it.text = luaL_checkstring(L, 3);
+    } else {
+        it.text = luaL_optstring(L, 2, ""); // підпис групи
     }
     {
         ui::Lock lock;
@@ -1648,6 +1705,42 @@ int menu_add(lua_State* L) {
 
 int menu_add_sep(lua_State* L) {
     return menuAdd(L, true);
+}
+
+// h:add_slider(icon, text, min, max, step, value, unit) -> індекс (з 1)
+int menu_add_slider(lua_State* L) {
+    auto& m = lmenu(L);
+    LMenu::Item it;
+    it.slider = true;
+    it.icon = iconArg(luaL_optstring(L, 2, ""));
+    it.text = luaL_checkstring(L, 3);
+    it.spec.min = int(luaL_checkinteger(L, 4));
+    it.spec.max = int(luaL_checkinteger(L, 5));
+    it.spec.step = int(luaL_optinteger(L, 6, 1));
+    it.spec.value = int(luaL_optinteger(L, 7, it.spec.min));
+    it.spec.unit = luaL_optstring(L, 8, "");
+    {
+        ui::Lock lock;
+        m->items.push_back(std::move(it));
+        if (m->app)
+            menuAddTo(m, m->items.size() - 1);
+    }
+    lua_pushinteger(L, lua_Integer(m->items.size()));
+    return 1;
+}
+
+// h:set_slider(i, value) — без події "change"
+int menu_set_slider(lua_State* L) {
+    auto& m = lmenu(L);
+    const lua_Integer i = luaL_checkinteger(L, 2);
+    const int v = int(luaL_checkinteger(L, 3));
+    if (i < 1 || i > lua_Integer(m->items.size()) || !m->items[size_t(i - 1)].slider)
+        return luaL_argerror(L, 2, "not a slider");
+    ui::Lock lock;
+    m->items[size_t(i - 1)].spec.value = v;
+    if (m->app)
+        m->app->setSliderValue(int(i - 1), v);
+    return 0;
 }
 
 // h:set(i, icon, text)
@@ -1717,6 +1810,26 @@ int menu_selected(lua_State* L) {
     return 1;
 }
 
+// h:move(i) — перенесення пункту i (Menu::startMove): події "move", from, to і "move_end"
+int menu_move(lua_State* L) {
+    auto& m = lmenu(L);
+    const lua_Integer i = luaL_checkinteger(L, 2);
+    ui::Lock lock;
+    if (!m->app || i < 1 || i > lua_Integer(m->items.size()))
+        return 0;
+    std::weak_ptr<LMenu> wm = m;
+    m->app->startMove(int(i - 1), [wm](int from, int to) {
+        if (auto m = wm.lock()) {
+            std::swap(m->items[size_t(from)], m->items[size_t(to)]);
+            m->push(LMenu::EV_MOVE, from + 1, to + 1);
+        }
+    }, [wm] {
+        if (auto m = wm.lock())
+            m->push(LMenu::EV_MOVE_END, 0);
+    });
+    return 0;
+}
+
 // h:open() — показати (події, що лишились з минулого разу, відкидаються)
 int menu_open(lua_State* L) {
     auto& m = lmenu(L);
@@ -1784,18 +1897,19 @@ int menu_is_open(lua_State* L) {
     return 1;
 }
 
-// h:wait() -> "activate"|"menu", i | "show" | "closed" — чекає подію; перервали скрипт — закриває й помилка
+// h:wait() -> "activate"|"menu", i | "change", i, value | "show" | "closed" — чекає подію; перервали скрипт — закриває й помилка
 int menu_wait(lua_State* L) {
     auto& m = lmenu(L);
     std::shared_ptr<LMenu> keep = m;
     const lua_Integer timeout = luaL_optinteger(L, 2, -1); // мс; минув — "tick"
     const uint32_t start = nilka::os::millis();
-    int kind = 0, index = 0;
+    int kind = 0, index = 0, value = 0;
     for (;;) {
         keep->mtx.lock();
         if (!keep->events.empty()) {
-            kind = keep->events.front().first;
-            index = keep->events.front().second;
+            kind = keep->events.front().kind;
+            index = keep->events.front().index;
+            value = keep->events.front().value;
             keep->events.erase(keep->events.begin());
         }
         keep->mtx.unlock();
@@ -1814,8 +1928,13 @@ int menu_wait(lua_State* L) {
         nilka::os::sleepMs(20);
     }
     context(L)->lastYield = nilka::os::millis();
-    static const char* const names[] = {"", "activate", "menu", "show", "closed"};
+    static const char* const names[] = {"", "activate", "menu", "show", "closed", "change", "move", "move_end"};
     lua_pushstring(L, names[kind]);
+    if (kind == LMenu::EV_CHANGE || kind == LMenu::EV_MOVE) {
+        lua_pushinteger(L, index);
+        lua_pushinteger(L, value);
+        return 3;
+    }
     if (kind == LMenu::EV_ACTIVATE || kind == LMenu::EV_MENU) {
         lua_pushinteger(L, index);
         return 2;
@@ -1834,6 +1953,9 @@ void openMenuMeta(lua_State* L) {
     static const luaL_Reg methods[] = {
         {"add", menu_add},
         {"add_sep", menu_add_sep},
+        {"move", menu_move},
+        {"add_slider", menu_add_slider},
+        {"set_slider", menu_set_slider},
         {"set", menu_set},
         {"remove", menu_remove},
         {"clear", menu_clear},
@@ -1987,8 +2109,11 @@ int ui_require_admin(lua_State* L) {
 }
 
 // Обгортка меню на Lua: ui.Menu(title) -> m; m:add(icon, text [, value] [, fn]), m:separator(), m:set(i, {...}),
+// m:slider(icon, text, {min, max, step, value, unit}, fn) — fn(m, i, v) на кожну зміну,
 // m:set_value(i, v), m:remove(i), m:clear(), m:select(i), m:show() — блокує до закриття; m:close();
 // m.on_show(m) — відкрили / повернулись; m.on_menu(m, i) — довгий тап. fn(m, i) повертає true — закрити меню.
+// m:move(i) — перенесення пункту енкодером / ↑↓ (Menu::startMove): m.on_move(m, from, to) після кожного кроку
+// (пункти вже переставлено), m.on_move_end(m) — готово.
 const char UIMENU[] = R"lua(
 -- ui.config([script]) -> changed — екран налаштувань @config (rom/lua/appconfig.lua); свої — config перечитано
 function ui.config(script)
@@ -2012,9 +2137,18 @@ function Menu:add(icon, text, value, fn)
   self.items[i] = it
   return i
 end
-function Menu:separator()
-  local i = self.h:add_sep()
-  self.items[i] = {sep = true}
+function Menu:slider(icon, text, o, fn)
+  o = o or {}
+  local min, max = math.tointeger(o.min or 0), math.tointeger(o.max or 100)
+  local v = math.tointeger(o.value or min) or min
+  local it = {icon = icon, text = text, value = v, fn = fn, slider = true}
+  local i = self.h:add_slider(icon or "", text, min, max, math.tointeger(o.step or 1) or 1, v, o.unit or "")
+  self.items[i] = it
+  return i
+end
+function Menu:separator(text)
+  local i = self.h:add_sep(text)
+  self.items[i] = {sep = true, text = text}
   return i
 end
 function Menu:set(i, t)
@@ -2027,6 +2161,7 @@ function Menu:set_value(i, v)
   local it = self.items[i]
   if not it or it.sep then error("no such item: " .. tostring(i), 2) end
   it.value = v
+  if it.slider then self.h:set_slider(i, math.tointeger(v) or 0) return end
   self.h:set(i, it.icon or "", label(it))
 end
 function Menu:get(i) return self.items[i] end
@@ -2034,6 +2169,7 @@ function Menu:count() return #self.items end
 function Menu:remove(i) self.h:remove(i); table.remove(self.items, i) end
 function Menu:clear() self.h:clear(); self.items = {} end
 function Menu:select(i) self.h:select(i) end
+function Menu:move(i) self.h:move(i) end
 function Menu:selected() return self.h:selected() end
 function Menu:close() self.h:close() end
 function Menu:is_open() return self.h:is_open() end
@@ -2045,18 +2181,29 @@ function Menu:show()
     while true do
       if not self.on_tick then next_tick = nil
       elseif not next_tick then next_tick = sys.millis() + (self.interval or 1000) end
-      local ev, i = self.h:wait(next_tick and math.max(0, next_tick - sys.millis()))
+      local ev, i, v = self.h:wait(next_tick and math.max(0, next_tick - sys.millis()))
       if ev == "closed" then return end
       if ev == "tick" then
         next_tick = nil
         if self.on_tick then self.on_tick(self) end
       elseif ev == "show" then
         if self.on_show then self.on_show(self) end
+      elseif ev == "change" then
+        local it = self.items[i]
+        if it then
+          it.value = v
+          if it.fn and it.fn(self, i, v) == true then self.h:close() end
+        end
       elseif ev == "activate" then
         local it = self.items[i]
         if it and it.fn and it.fn(self, i) == true then self.h:close() end
       elseif ev == "menu" then
         if self.on_menu then self.on_menu(self, i) end
+      elseif ev == "move" then
+        self.items[i], self.items[v] = self.items[v], self.items[i]
+        if self.on_move then self.on_move(self, i, v) end
+      elseif ev == "move_end" then
+        if self.on_move_end then self.on_move_end(self) end
       end
     end
   end)
@@ -2307,7 +2454,6 @@ void openModules(lua_State* L) {
         {"version", sys_version},
         {"board", sys_board},
         {"info", sys_info},
-        {"caps", sys_caps},
         {"reboot", sys_reboot},
         {"env", sys_env},
         {"screenshot", sys_screenshot},
@@ -2316,10 +2462,6 @@ void openModules(lua_State* L) {
         {"inputs", sys_inputs},
         {"audio", sys_audio},
         {"syslog", sys_syslog},
-        {"ntp_sync", sys_ntp_sync},
-        {"timezone", sys_timezone},
-        {"set_timezone", sys_set_timezone},
-        {"timezones", sys_timezones},
         {"has", sys_has},
         {"capabilities", sys_capabilities},
         {"manifest", sys_manifest},
@@ -2331,7 +2473,7 @@ void openModules(lua_State* L) {
     static const luaL_Reg fsl[] = {
         {"list", fs_list},
         {"exists", fs_exists},
-        {"isdir", fs_isdir},
+        {"is_dir", fs_isdir},
         {"size", fs_size},
         {"mkdir", fs_mkdir},
         {"remove", fs_remove},
@@ -2366,7 +2508,7 @@ void openModules(lua_State* L) {
         {"txpower", wifi_txpower},
         {"set_txpower", wifi_set_txpower},
         {"mac", wifi_mac},
-        {"info", wifi_info},
+        {"status", wifi_status},
         {"scan_start", wifi_scan_start},
         {"scan_result", wifi_scan_result},
         {"saved", wifi_saved},
@@ -2397,6 +2539,19 @@ void openModules(lua_State* L) {
     lib(L, "sys", sys);
     lib(L, "fs", fsl);
     lib(L, "wifi", wifil);
+    static const luaL_Reg batl[] = {
+        {"level", bat_level}, {"usb", bat_usb}, {"mv", bat_mv}, {"status", bat_status}, {nullptr, nullptr},
+    };
+    lib(L, "battery", batl);
+    lua_getglobal(L, "battery");
+    lua_pushboolean(L, nilka::battery::level() >= 0 || nilka::battery::external());
+    lua_setfield(L, -2, "available");
+    lua_pop(L, 1);
+    static const luaL_Reg timel[] = {
+        {"now", time_now}, {"synced", time_synced}, {"sync", time_sync}, {"zone", time_zone},
+        {"set_zone", time_set_zone}, {"zones", time_zones}, {nullptr, nullptr},
+    };
+    lib(L, "time", timel);
     lib(L, "ui", uil);
 #if NILKA_HAS_DISPLAY
     openMenuMeta(L);

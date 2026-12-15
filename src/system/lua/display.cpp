@@ -44,6 +44,7 @@
 //
 // Малювання — через LVGL (lv_canvas_init_layer на прихованому canvas заднього буфера) під ui::Lock;
 // pixel/clear — напряму в буфер (LVGL пише в нього лише всередині наших викликів).
+#include "manifest.h"
 #include "system/imagecodec.h"
 #include <math.h>
 
@@ -178,7 +179,7 @@ struct Canvas {
     std::atomic<bool> quit{false}; // зупинити таск-відправник
     std::atomic<uint32_t> pushMs{0}; // скільки тривала остання передача (для nilka.show_fps)
     // Дельта (поля — лише з потоку скрипта; pushArea читає відправник після pushing = true)
-    int32_t backBg = 0, frontBg = 0, shownBg = -1; // фон буфера (значення пікселя), -1 — невідомо
+    int64_t backBg = 0, frontBg = 0, shownBg = -1; // фон буфера (значення пікселя), -1 — невідомо
     lv_area_t backInk = NONE, frontInk = NONE, shownInk = NONE; // рамки чорнила; shown — кадр на екрані
     lv_area_t pushArea{}; // що передати
     std::atomic<bool> forceFull{true}; // наступна передача — повний кадр (перша, або після невдалої)
@@ -195,13 +196,19 @@ struct Canvas {
     bool fullscreen = false;
     bool wallpaper = false; // полотно — шпалери (Context::wallpaper): кадр показує модуль шпалер
     std::function<bool(void*, const int32_t*)> wallpaperHook;
+    // Віджет статусбару (Context::widget): один буфер ARGB8888, кадр віддається хуку в render()
+    bool argb = false;
+    std::function<void(const void*)> widgetHook;
 
     ~Canvas() {
         nilka::os::freeFrame(backMem);
         nilka::os::freeFrame(frontMem);
     }
     size_t bytes() const {
-        return size_t(w) * size_t(h) * 2;
+        return size_t(w) * size_t(h) * (argb ? 4 : 2);
+    }
+    uint32_t* back32() const {
+        return reinterpret_cast<uint32_t*>(backMem);
     }
 };
 
@@ -238,7 +245,12 @@ protected:
     }
 
     bool onEvent(const nilka::Event& e) override {
-        if ((e.action == nilka::Action::Back || e.action == nilka::Action::Home || e.action == nilka::Action::Settings) &&
+        // Кнопки C і D (Home / Settings на Лілці) — грі: багато ігор і застосунків Keira ними керують. Вихід з
+        // полотна — B (без capture_back) або Select+C / Select+D (ui.cpp); жести Home/Settings лишаються ОС.
+        const bool osKey = (e.type == nilka::EventType::KeyDown || e.type == nilka::EventType::KeyRepeat) &&
+                           (e.key == nilka::Key::C || e.key == nilka::Key::D);
+        if (!osKey &&
+            (e.action == nilka::Action::Back || e.action == nilka::Action::Home || e.action == nilka::Action::Settings) &&
             !c->captureBack)
             return false; // AppManager закриє полотно (Back / Home) -> скрипт зупиниться; Settings — поверх
         c->input.record(e); // ми в LVGL-таску під Lock
@@ -293,7 +305,9 @@ int canvasGc(lua_State* L) {
         c->quit = true;
         if (c->wallpaper && c->wallpaperHook)
             c->wallpaperHook(nullptr, nullptr); // буфери зараз звільняться — прибрати їх з екранів
-        if (c->wallpaper && c->back) {
+        if (c->widgetHook)
+            c->widgetHook(nullptr);
+        if ((c->wallpaper || c->widgetHook) && c->back) {
             lv_obj_delete(c->back);
             c->back = nullptr;
             c->closed = true;
@@ -307,7 +321,7 @@ int canvasGc(lua_State* L) {
 
 // nilka.fullscreen — полотно на весь екран (без статусбару); за замовчуванням — звичайний застосунок
 bool wantFullscreen(lua_State* L) {
-    if (context(L)->wallpaper)
+    if (context(L)->wallpaper || context(L)->widget)
         return false; // шпалери — у межах вмісту екрана
     bool v = false;
     if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
@@ -339,7 +353,7 @@ Canvas* canvas(lua_State* L) {
         return c;
     }
     lua_pop(L, 1);
-    if (!context(L)->wallpaper)
+    if (!context(L)->wallpaper && !context(L)->widget)
         needScreen(L, "display");
 
     void* mem = lua_newuserdatauv(L, sizeof(Handle), 0);
@@ -354,9 +368,16 @@ Canvas* canvas(lua_State* L) {
         c->fullscreen = wantFullscreen(L);
         c->w = canvasWidth();
         c->h = canvasHeight(c->fullscreen);
+        if (context(L)->widget) {
+            c->widgetHook = context(L)->widget;
+            c->argb = true;
+            c->w = context(L)->widgetW;
+            c->h = context(L)->widgetH;
+        }
         c->backMem = static_cast<uint16_t*>(nilka::os::allocFrame(c->bytes()));
-        c->frontMem = static_cast<uint16_t*>(nilka::os::allocFrame(c->bytes()));
-        ok = c->backMem && c->frontMem;
+        if (!c->argb)
+            c->frontMem = static_cast<uint16_t*>(nilka::os::allocFrame(c->bytes()));
+        ok = c->backMem && (c->argb || c->frontMem);
     }
     // __gc — одразу, щоб навіть при помилці нижче shared_ptr звільнився
     lua_createtable(L, 0, 1);
@@ -368,6 +389,18 @@ Canvas* canvas(lua_State* L) {
     lua_rawsetp(L, LUA_REGISTRYINDEX, &KEY);
 
     memset(c->backMem, 0, c->bytes());
+    if (c->argb) {
+        // Віджет: прозоре полотно, малювання — прихованим canvas; кадр забирає статусбар (render)
+        lv_draw_buf_init(&c->backBuf, c->w, c->h, LV_COLOR_FORMAT_ARGB8888, c->w * 4, c->backMem, c->bytes());
+        {
+            ui::Lock lock;
+            c->back = lv_canvas_create(lv_layer_bottom());
+            lv_canvas_set_draw_buf(c->back, &c->backBuf);
+            lv_obj_add_flag(c->back, LV_OBJ_FLAG_HIDDEN);
+        }
+        c->owner = context(L);
+        return c;
+    }
     memset(c->frontMem, 0, c->bytes());
     lv_draw_buf_init(&c->backBuf, c->w, c->h, LV_COLOR_FORMAT_RGB565_SWAPPED, c->w * 2, c->backMem, c->bytes());
     lv_draw_buf_init(&c->frontBuf, c->w, c->h, LV_COLOR_FORMAT_RGB565_SWAPPED, c->w * 2, c->frontMem, c->bytes());
@@ -404,7 +437,7 @@ Canvas* canvas(lua_State* L) {
 
 // Скопіювати прямокутник a з src у dst (обидва — повний кадр w x h)
 void copyArea(Canvas* c, uint16_t* dst, const uint16_t* src, const lv_area_t& a) {
-    const size_t n = size_t(a.x2 - a.x1 + 1) * 2;
+    const size_t n = size_t(a.x2 - a.x1 + 1) * 2; // лише RGB565 (ARGB-полотно віджета буфери не міняє)
     for (int32_t y = a.y1; y <= a.y2; y++)
         memcpy(dst + size_t(y) * c->w + a.x1, src + size_t(y) * c->w + a.x1, n);
 }
@@ -443,6 +476,25 @@ void ink(Canvas* c, lv_area_t a, int32_t margin = 2) {
 uint16_t px565(lv_color_t c) {
     const uint16_t v = lv_color_to_u16(c);
     return uint16_t((v >> 8) | (v << 8));
+}
+
+// Значення пікселя полотна: RGB565_SWAPPED або ARGB8888 (віджет; непрозорий)
+uint32_t pxv(const Canvas* c, lv_color_t col) {
+    return c->argb ? (0xFF000000u | (uint32_t(col.red) << 16) | (uint32_t(col.green) << 8) | col.blue) : px565(col);
+}
+
+// ARGB8888 з пікселя RGB565_SWAPPED (спрайти на полотні віджета)
+uint32_t argbOf565(uint16_t p) {
+    const uint16_t v = uint16_t((p >> 8) | (p << 8));
+    const uint32_t r = (v >> 11) & 0x1F, g = (v >> 5) & 0x3F, b = v & 0x1F;
+    return 0xFF000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+}
+
+inline void put(Canvas* c, size_t i, uint32_t v) {
+    if (c->argb)
+        c->back32()[i] = v;
+    else
+        c->backMem[i] = uint16_t(v);
 }
 
 // Координати й розміри: цілі або дробові (відкидаємо дробову частину — Keira-ігри рахують у float)
@@ -501,10 +553,19 @@ int d_rgb(lua_State* L) {
 }
 
 int d_clear(lua_State* L) {
-    const uint16_t v = px565(lua_isnoneornil(L, 1) ? lv_color_black() : color(L, 1));
     Canvas* c = canvas(L);
+    if (c->argb) { // віджет: без кольору — прозоре
+        const uint32_t v = lua_isnoneornil(L, 1) ? 0 : pxv(c, color(L, 1));
+        uint32_t* p = c->back32();
+        for (size_t i = 0, n = size_t(c->w) * size_t(c->h); i < n; i++)
+            p[i] = v;
+        c->backBg = v;
+        c->backInk = NONE;
+        return 0;
+    }
+    const uint16_t v = px565(lua_isnoneornil(L, 1) ? lv_color_black() : color(L, 1));
     c->stale = false; // задній усе одно заливаємо — копія не потрібна
-    if (c->backBg == int32_t(v)) {
+    if (c->backBg == int64_t(v)) {
         // Той самий фон — стерти лише чорнило
         const lv_area_t& a = c->backInk;
         if (!isEmpty(a)) {
@@ -531,10 +592,10 @@ int d_clear(lua_State* L) {
 
 int d_pixel(lua_State* L) {
     const lua_Integer x = checkInt(L, 1), y = checkInt(L, 2);
-    const uint16_t v = px565(color(L, 3));
     Canvas* c = target(L);
+    const uint32_t v = pxv(c, color(L, 3));
     if (x >= 0 && y >= 0 && x < c->w && y < c->h) {
-        c->backMem[y * c->w + x] = v;
+        put(c, size_t(y) * c->w + x, v);
         ink(c, {int32_t(x), int32_t(y), int32_t(x), int32_t(y)}, 0);
     }
     return 0;
@@ -544,11 +605,19 @@ int d_pixel(lua_State* L) {
 // диспетчер малювання; сотні ліній / точок за кадр давали ~6 к/с.
 
 // Заповнити прямокутник (уже обрізаний) значенням пікселя
-void fillDirect(Canvas* c, const lv_area_t& a, uint16_t v) {
+void fillDirect(Canvas* c, const lv_area_t& a, uint32_t v) {
+    if (c->argb) {
+        for (int32_t y = a.y1; y <= a.y2; y++) {
+            uint32_t* p = c->back32() + size_t(y) * c->w;
+            for (int32_t x = a.x1; x <= a.x2; x++)
+                p[x] = v;
+        }
+        return;
+    }
     for (int32_t y = a.y1; y <= a.y2; y++) {
         uint16_t* p = c->backMem + size_t(y) * c->w;
         for (int32_t x = a.x1; x <= a.x2; x++)
-            p[x] = v;
+            p[x] = uint16_t(v);
     }
 }
 
@@ -586,7 +655,7 @@ bool clipLine(double& x0, double& y0, double& x1, double& y1, int32_t w, int32_t
 }
 
 // Лінія в 1 піксель (Брезенгем)
-void lineDirect(Canvas* c, double fx0, double fy0, double fx1, double fy1, uint16_t v) {
+void lineDirect(Canvas* c, double fx0, double fy0, double fx1, double fy1, uint32_t v) {
     if (!clipLine(fx0, fy0, fx1, fy1, c->w, c->h))
         return;
     int32_t x0 = int32_t(floor(fx0)), y0 = int32_t(floor(fy0)), x1 = int32_t(floor(fx1)), y1 = int32_t(floor(fy1));
@@ -599,7 +668,7 @@ void lineDirect(Canvas* c, double fx0, double fy0, double fx1, double fy1, uint1
     const int32_t dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
     int32_t err = dx + dy;
     for (;;) {
-        c->backMem[size_t(y0) * c->w + x0] = v;
+        put(c, size_t(y0) * c->w + x0, v);
         if (x0 == x1 && y0 == y1)
             break;
         const int32_t e2 = 2 * err;
@@ -617,8 +686,8 @@ void lineDirect(Canvas* c, double fx0, double fy0, double fx1, double fy1, uint1
 int d_line(lua_State* L) {
     if (optInt(L, 6, 1) <= 1) {
         const double x0 = luaL_checknumber(L, 1), y0 = luaL_checknumber(L, 2), x1 = luaL_checknumber(L, 3), y1 = luaL_checknumber(L, 4);
-        const uint16_t v = px565(color(L, 5));
-        lineDirect(target(L), x0, y0, x1, y1, v);
+        Canvas* c = target(L);
+        lineDirect(c, x0, y0, x1, y1, pxv(c, color(L, 5)));
         return 0;
     }
     lv_draw_line_dsc_t d;
@@ -653,7 +722,7 @@ int rectImpl(lua_State* L, bool fill) {
         if (isEmpty(ca))
             return 0;
         ink(c, ca, 0);
-        const uint16_t v = px565(col);
+        const uint32_t v = pxv(c, col);
         if (fill) {
             fillDirect(c, ca, v);
         } else {
@@ -858,6 +927,15 @@ int d_text_arc(lua_State* L) {
     return 0;
 }
 
+// display.symbol(name) -> рядок значка ("wifi", "battery", "bluetooth", "usb", "bell"...; як @icon) | nil
+int d_symbol(lua_State* L) {
+    const char* s = symbolByName(luaL_checkstring(L, 1));
+    if (!s)
+        return 0;
+    lua_pushstring(L, s);
+    return 1;
+}
+
 int d_text_size(lua_State* L) {
     const char* s = luaL_checkstring(L, 1);
     const lv_point_t sz = textSize(s, font(int(optInt(L, 2, 20))));
@@ -890,15 +968,22 @@ int d_index(lua_State* L) {
     if (lua_rawgetp(L, LUA_REGISTRYINDEX, &KEY) == LUA_TUSERDATA)
         c = static_cast<Handle*>(lua_touserdata(L, -1))->get();
     lua_pop(L, 1);
+    const Context* ctx = context(L);
     if (w)
-        lua_pushinteger(L, c ? c->w : canvasWidth());
+        lua_pushinteger(L, c ? c->w : ctx->widget ? ctx->widgetW : canvasWidth());
     else
-        lua_pushinteger(L, c ? c->h : canvasHeight(wantFullscreen(L)));
+        lua_pushinteger(L, c ? c->h : ctx->widget ? ctx->widgetH : canvasHeight(wantFullscreen(L)));
     return 1;
 }
 
 int d_render(lua_State* L) {
     Canvas* c = canvas(L);
+    if (c->argb) { // віджет: кадр забирає статусбар (копіює, обрізаючи прозорі краї)
+        ui::Lock lock;
+        if (!c->closed)
+            c->widgetHook(&c->backBuf);
+        return 0;
+    }
     syncCapture(L, c);
     // Попередній кадр ще передається — чекаємо (зазвичай передача встигає, поки скрипт малює)
     while (c->pushing) {
@@ -1240,7 +1325,7 @@ int imageTransformed(lua_State* L, Image* img, int32_t x0, int32_t y0, Canvas* c
     const uint16_t key = uint16_t(img->key);
     for (int32_t y = box.y1; y <= box.y2; y++) {
         const double dy = y - y0 + 0.5;
-        uint16_t* row = c->backMem + size_t(y) * c->w;
+        const size_t row = size_t(y) * c->w;
         for (int32_t x = box.x1; x <= box.x2; x++) {
             const double dx = x - x0 + 0.5;
             const int32_t sx = int32_t(floor(ia * dx + ib * dy)), sy = int32_t(floor(ic * dx + id * dy));
@@ -1248,7 +1333,7 @@ int imageTransformed(lua_State* L, Image* img, int32_t x0, int32_t y0, Canvas* c
                 continue;
             const uint16_t p = img->px[size_t(sy) * img->w + sx];
             if (!keyed || p != key)
-                row[x] = p;
+                put(c, row + x, c->argb ? argbOf565(p) : p);
         }
     }
     return 0;
@@ -1268,8 +1353,15 @@ int d_image(lua_State* L) {
     const uint16_t key = uint16_t(img->key);
     for (int32_t y = a.y1; y <= a.y2; y++) {
         const uint16_t* s = img->px + size_t(y - y0) * img->w + (a.x1 - x0);
-        uint16_t* d = c->backMem + size_t(y) * c->w + a.x1;
         const int32_t n = a.x2 - a.x1 + 1;
+        if (c->argb) {
+            uint32_t* d = c->back32() + size_t(y) * c->w + a.x1;
+            for (int32_t i = 0; i < n; i++)
+                if (!keyed || s[i] != key)
+                    d[i] = argbOf565(s[i]);
+            continue;
+        }
+        uint16_t* d = c->backMem + size_t(y) * c->w + a.x1;
         if (!keyed) {
             memcpy(d, s, size_t(n) * 2);
         } else {
@@ -1311,6 +1403,7 @@ void openDisplay(lua_State* L) {
         {"arc", d_arc},
         {"text", d_text},
         {"text_size", d_text_size},
+        {"symbol", d_symbol},
         {"text_arc", d_text_arc},
         {"image", d_image},
         {"render", d_render},

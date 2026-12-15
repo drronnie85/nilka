@@ -5,11 +5,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
+#include <atomic>
+#include <map>
+#include <memory>
 #include <vector>
 
 #include <nilka.h>
 
 #include "screen.h"
+#include "shell/shell.h"
+#include "system/lua/manifest.h"
+#include "system/lua/runtime.h"
+#include "system/pkg/pkg.h"
 #include "ui.h"
 #include "users.h"
 
@@ -18,80 +26,55 @@ namespace statusbar {
 
 namespace {
 
-constexpr uint32_t TICK_MS = 1000;
-constexpr uint32_t BATTERY_EVERY = 1; // тіків між вимірами батареї (щосекунди — щоб швидко помітити USB)
 constexpr int32_t GAP = 4; // між віджетами, px
 constexpr float GROUP_GAP = 0.07f; // круглий: між групами, рад
+constexpr float LIMIT = 1.40f; // круглий: бічна група — не далі за ~80° від верху
 constexpr const char* NS = "statusbar";
-const char* const KEYS[WidgetCount] = {"mem", "fps", "clock", "ext", "net", "bt", "bat"}; // ключі prefs
-const char* const NAMES[WidgetCount] = {"Memory", "FPS", "Clock", "Extension", "Network", "Bluetooth", "Battery"};
-const Align ALIGN[WidgetCount] = {Align::Left,  Align::Left,  Align::Center, Align::Right,
-                                  Align::Right, Align::Right, Align::Right};
-const Config DEFAULTS = {{Mode::Value, Mode::Off, Mode::Icon, Mode::Icon, Mode::Icon, Mode::Icon, Mode::Icon}, false};
+constexpr const char* ROM_DIR = "/rom/share/statusbar";
+constexpr const char* DEF_LEFT = "memory";
+constexpr const char* DEF_CENTER = "clock";
+constexpr const char* DEF_RIGHT = "extension,wifi,bluetooth,battery";
+constexpr uint32_t INIT_LIMIT_MS = 3000; // основний код віджета (читання файлів)
+// Кадр: довше — віджет зупиняється (хук Lua перевіряє раз на 100 мс). З запасом: render() чекає ui::Lock, а LVGL
+// тримає його на весь рендер (на старті — сотні мс); перший кадр — з лімітом ініціалізації.
+constexpr uint32_t FRAME_LIMIT_MS = 1000;
+constexpr uint32_t RETRY_MS = 30000; // зупинений (помилка / ліміт) — ще раз через стільки
+constexpr int APP_ORDER = 100000; // віджети застосунків — після всіх у групі
 
-const lv_color_t OFF = lv_color_hex(0x46505A);
-const lv_color_t GOOD = lv_color_hex(0x40D060);
-const lv_color_t WARN = lv_color_hex(0xFFC040);
-const lv_color_t BAD = lv_color_hex(0xFF5050);
-const lv_color_t BLUE = lv_color_hex(0x3C8CFF);
-
-// Індикатор-смужка: рамка + заливка (ширина за часткою); у батарейки — ще «носик» справа
-struct Gauge {
-    lv_obj_t* body = nullptr;
-    lv_obj_t* fill = nullptr;
-    lv_obj_t* nub = nullptr;
-    int32_t inner = 0; // ширина заливки при 100%
-};
-
-Config cfg = DEFAULTS;
 lv_obj_t* root = nullptr;
-// Круглий: самі віджети — на невидимому екрані srcScr (без повороту); на root — готові повернуті картинки.
-// Повернуті живі віджети LVGL перемальовував щоразу (~30-60 мс на кадр під статусбаром), картинка — дешева.
+// Круглий: пігулки — на невидимому екрані srcScr (рівні); на root — готові зігнуті картинки.
+// Живі повернуті об'єкти LVGL перемальовував щоразу (~30-60 мс на кадр під статусбаром), картинка — дешева.
 lv_obj_t* srcScr = nullptr;
 struct Shown {
     lv_obj_t* src;
     lv_obj_t* img;
     lv_draw_buf_t* buf;
-    int32_t angle; // 0.1°
+    int32_t angle; // 0.1°, на якому зігнуто
+    int32_t ox, oy; // де в картинці точка дуги посередині пігулки
 };
 std::vector<Shown> shown;
-lv_obj_t* widgets[WidgetCount] = {}; // контейнер кожного системного віджета
-Gauge memGauge;
-lv_obj_t* memText = nullptr;
-// PSRAM — окремий контейнер (на круглому кожен повертається по дузі сам, інакше довгий віджет іде по хорді),
-// але режим — спільний з Memory. Прямокутний: «/» на початку контейнера PSRAM.
-lv_obj_t* psramBox = nullptr;
-Gauge psramGauge;
-lv_obj_t* psramText = nullptr;
-lv_obj_t* memSep = nullptr;
-lv_obj_t* fpsText = nullptr;
-lv_obj_t* clockText = nullptr;
-lv_obj_t* bars[4] = {};
-lv_obj_t* btIcon = nullptr;
-lv_obj_t* extIcon = nullptr;
-Gauge batGauge;
-lv_obj_t* batCharge = nullptr; // блискавка поверх батарейки (живлення від USB)
-lv_obj_t* batText = nullptr;
 
-struct Custom {
-    int id;
-    Align align;
-    lv_obj_t* label;
+struct WidgetView {
+    std::string id;
+    Align align = Align::Right;
+    int order = APP_ORDER;
+    lv_obj_t* box = nullptr; // пігулка
+    lv_obj_t* image = nullptr; // кадр Lua-віджета
+    lv_obj_t* text = nullptr; // мітка віджета застосунку
+    lv_draw_buf_t* content = nullptr; // обрізаний кадр (джерело image)
+    bool visible() const {
+        return content || (text && lv_label_get_text(text)[0]);
+    }
 };
-std::vector<Custom> customs;
-int nextId = 1;
+std::vector<std::unique_ptr<WidgetView>> views;
+lv_obj_t* ellipsis[2] = {}; // «...» — ліва, права групи (не влізли)
+int nextApp = 1;
 
-uint32_t ticks = 0;
-int batteryLevel = -1;
-bool batteryExternal = false;
-int connectingPhase = 0;
-uint32_t fpsAt = 0, fpsLvgl = 0, fpsPushed = 0; // попередній замір
-// version(): ++ лише коли вигляд справді змінився (текст, видимість, колір, смужка) — знімок для pushFrame дорогий
-// (повернуті віджети, ~60 мс на Knob), а tick оновлює все щосекунди
+// version(): ++ лише коли вигляд справді змінився — знімок для pushFrame дорогий
 uint32_t ver = 0;
-std::vector<lv_obj_t*> dirty; // віджети (діти srcScr), чий вигляд змінився — перезняти лише їх
+std::vector<lv_obj_t*> dirty; // пігулки (діти srcScr), чий вигляд змінився — перезняти лише їх
 
-// Вигляд o змінився: pushFrame перебудує накладку, а круглий — перезніме картинку лише віджета з o
+// Вигляд o змінився: pushFrame перебудує накладку, а круглий — перезніме картинку лише пігулки з o
 void changed(lv_obj_t* o) {
     ver++;
     if (!srcScr) // прямокутний: картинок немає
@@ -101,7 +84,7 @@ void changed(lv_obj_t* o) {
         if (parent == srcScr) {
             for (lv_obj_t* x : dirty)
                 if (x == o)
-                    return; // прихований віджет оновлюється щосекунди — без повторів
+                    return;
             dirty.push_back(o);
             return;
         }
@@ -116,20 +99,6 @@ bool takeDirty(lv_obj_t* o) {
             return true;
         }
     return false;
-}
-
-void setTextColor(lv_obj_t* o, lv_color_t c) {
-    if (!lv_color_eq(lv_obj_get_style_text_color(o, 0), c)) {
-        lv_obj_set_style_text_color(o, c, 0);
-        changed(o);
-    }
-}
-
-void setBgColor(lv_obj_t* o, lv_color_t c) {
-    if (!lv_color_eq(lv_obj_get_style_bg_color(o, 0), c)) {
-        lv_obj_set_style_bg_color(o, c, 0);
-        changed(o);
-    }
 }
 
 lv_obj_t* host() {
@@ -162,7 +131,6 @@ lv_obj_t* box(lv_obj_t* parent) {
     lv_obj_set_size(o, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(o, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(o, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(o, 3, 0);
     return o;
 }
 
@@ -175,46 +143,6 @@ lv_obj_t* label(lv_obj_t* parent, lv_color_t color) {
     return l;
 }
 
-// Смужка w x h (рамка 1 px, зазор 1 px); nub — батарейка
-Gauge gauge(lv_obj_t* parent, int32_t w, int32_t h, bool nub) {
-    Gauge g;
-    lv_obj_t* holder = plain(parent);
-    lv_obj_set_size(holder, w + (nub ? 2 : 0), h);
-    g.body = plain(holder);
-    lv_obj_set_size(g.body, w, h);
-    lv_obj_set_style_border_width(g.body, 1, 0);
-    lv_obj_set_style_border_opa(g.body, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(g.body, 2, 0);
-    g.fill = plain(g.body);
-    lv_obj_set_style_bg_opa(g.fill, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(g.fill, 1, 0);
-    g.inner = w - 4;
-    lv_obj_set_size(g.fill, g.inner, h - 4);
-    lv_obj_set_pos(g.fill, 1, 1); // від краю вмісту, тобто вже всередині рамки: рамка 1 + зазор 1
-    if (nub) {
-        g.nub = plain(holder);
-        lv_obj_set_style_bg_opa(g.nub, LV_OPA_COVER, 0);
-        lv_obj_set_size(g.nub, 2, h / 2);
-        lv_obj_set_pos(g.nub, w, h / 4);
-    }
-    return g;
-}
-
-void setGauge(Gauge& g, int percent, lv_color_t c) {
-    const int32_t w = LV_MAX(1, g.inner * LV_CLAMP(0, percent, 100) / 100);
-    if (lv_obj_get_style_width(g.fill, 0) != w) {
-        lv_obj_set_width(g.fill, w);
-        changed(g.fill);
-    }
-    if (!lv_color_eq(lv_obj_get_style_border_color(g.body, 0), c)) {
-        lv_obj_set_style_border_color(g.body, c, 0);
-        changed(g.body);
-    }
-    setBgColor(g.fill, c);
-    if (g.nub)
-        setBgColor(g.nub, c);
-}
-
 void setShown(lv_obj_t* o, bool on) {
     if (on == lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_set_flag(o, LV_OBJ_FLAG_HIDDEN, !on);
@@ -222,159 +150,73 @@ void setShown(lv_obj_t* o, bool on) {
     }
 }
 
-void setLabel(lv_obj_t* l, const char* t) {
-    if (strcmp(lv_label_get_text(l), t) != 0) {
-        lv_label_set_text(l, t);
-        changed(l);
+void dropBuf(lv_draw_buf_t* b) {
+    if (b) {
+        lv_image_cache_drop(b);
+        lv_draw_buf_destroy(b);
     }
 }
 
-// Частина віджета пам'яті: смужка (заливка — зайнята частина) або число вільної; колір — за запасом (good/warn у КБ)
-void updateMemoryPart(Mode m, Gauge& g, lv_obj_t* text, uint32_t free, uint32_t total, uint32_t goodKb, uint32_t warnKb) {
-    setShown(lv_obj_get_parent(g.body), m == Mode::Icon && total > 0);
-    setShown(text, m == Mode::Value && total > 0);
-    if (total == 0)
-        return;
-    const uint32_t kb = free / 1024;
-    const lv_color_t c = kb > goodKb ? GOOD : kb > warnKb ? WARN : BAD;
-    if (m == Mode::Icon) {
-        setGauge(g, total > free ? int((total - free) * 100ull / total) : 0, c);
-    } else {
-        char buf[16];
-        if (kb >= 10 * 1024)
-            snprintf(buf, sizeof(buf), "%uM", unsigned(kb / 1024));
-        else if (kb >= 1024)
-            snprintf(buf, sizeof(buf), "%u.%uM", unsigned(kb / 1024), unsigned(kb % 1024 * 10 / 1024));
-        else
-            snprintf(buf, sizeof(buf), "%uK", unsigned(kb));
-        setLabel(text, buf);
-        setTextColor(text, c);
+void forget(lv_obj_t* src) { // пігулку видаляють — її картинку теж
+    for (auto sh = shown.begin(); sh != shown.end(); ++sh)
+        if (sh->src == src) {
+            lv_obj_delete(sh->img);
+            dropBuf(sh->buf);
+            shown.erase(sh);
+            break;
+        }
+    takeDirty(src);
+    ver++;
+}
+
+void deleteView(WidgetView& w) {
+    if (w.box) {
+        forget(w.box);
+        lv_obj_delete(w.box);
     }
+    dropBuf(w.content);
+    w.box = w.image = w.text = nullptr;
+    w.content = nullptr;
 }
 
-// Внутрішня RAM / PSRAM
-void updateMemory() {
-    const Mode m = cfg.modes[Memory];
-    const uint32_t ram = nilka::sys::totalHeap(), psram = nilka::sys::totalPsram();
-    setShown(widgets[Memory], m != Mode::Off && ram > 0);
-    setShown(psramBox, m != Mode::Off && psram > 0 && cfg.psram);
-    if (m == Mode::Off || ram == 0)
-        return;
-    updateMemoryPart(m, memGauge, memText, nilka::sys::freeHeap(), ram, 64, 24);
-    updateMemoryPart(m, psramGauge, psramText, nilka::sys::freePsram(), psram, 1024, 256);
+WidgetView* find(const std::string& id) {
+    for (auto& v : views)
+        if (v->id == id)
+            return v.get();
+    return nullptr;
 }
 
-// Кадрів за секунду на екрані: LVGL або pushFrame (Lua) — що більше (під статусбаром полотно складає ще й LVGL)
-void updateFps() {
-    uint32_t l, p;
-    frameCounters(l, p);
-    const uint32_t now = nilka::os::millis();
-    const uint32_t dt = now - fpsAt;
-    const uint32_t n = LV_MAX(l - fpsLvgl, p - fpsPushed);
-    fpsAt = now;
-    fpsLvgl = l;
-    fpsPushed = p;
-    setShown(widgets[Fps], cfg.modes[Fps] != Mode::Off);
-    if (dt == 0)
-        return;
-    char buf[12];
-    snprintf(buf, sizeof(buf), "%uf", unsigned((n * 1000 + dt / 2) / dt));
-    setLabel(fpsText, buf);
+WidgetView& viewOf(const std::string& id) {
+    if (WidgetView* v = find(id))
+        return *v;
+    views.push_back(std::make_unique<WidgetView>());
+    views.back()->id = id;
+    return *views.back();
 }
 
-void updateClock() {
-    struct tm t;
-    const bool known = nilka::timesync::local(t);
-    setShown(widgets[Clock], cfg.modes[Clock] != Mode::Off && known);
-    if (known) {
-        char buf[8];
-        snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
-        setLabel(clockText, buf);
-    }
+void removeView(const std::string& id) {
+    for (auto it = views.begin(); it != views.end(); ++it)
+        if ((*it)->id == id) {
+            deleteView(**it);
+            views.erase(it);
+            return;
+        }
 }
 
-void updateNetwork() {
-    const nilka::wifi::State st = nilka::wifi::state();
-    setShown(widgets[Network], cfg.modes[Network] != Mode::Off && st != nilka::wifi::State::Off);
-    int lit = 0;
-    if (st == nilka::wifi::State::Connected)
-        lit = nilka::wifi::bars(nilka::wifi::rssi()) + 1; // 1..4
-    else if (st == nilka::wifi::State::Connecting)
-        lit = connectingPhase = (connectingPhase % 4) + 1; // біжить — шукаємо
-    for (int i = 0; i < 4; i++)
-        setBgColor(bars[i], i < lit ? lv_color_white() : OFF);
-}
-
-// BT-колонка: синя — підключена, сіра — підключається, інакше схована
-void updateBluetooth() {
-    const nilka::btaudio::State st = nilka::btaudio::state();
-    const bool on = nilka::btaudio::available() && st != nilka::btaudio::State::Idle;
-    setShown(widgets[Bluetooth], cfg.modes[Bluetooth] != Mode::Off && on);
-    if (on)
-        setTextColor(btIcon, st == nilka::btaudio::State::Connecting ? OFF : BLUE);
-}
-
-// Модуль розширення: зелений — на зв'язку, сірий — шукаємо, синій — сполучення; вимкнено / не сполучено — сховано
-void updateExtension() {
-#if NILKA_STATUSBAR_EXT
-    const nilka::ext::State st = nilka::ext::state();
-    const bool on = nilka::ext::source() == nilka::ext::Source::Module && st != nilka::ext::State::Off;
-    setShown(widgets[Extension], cfg.modes[Extension] != Mode::Off && on);
-    if (on)
-        setTextColor(extIcon, st == nilka::ext::State::Connected ? GOOD
-                              : st == nilka::ext::State::Pairing ? BLUE
-                                                                  : OFF);
-#else
-    setShown(widgets[Extension], false);
-#endif
-}
-
-void updateBattery(bool measure) {
-    if (measure) {
-        batteryLevel = nilka::battery::level();
-        batteryExternal = nilka::battery::external();
-    }
-    const Mode m = cfg.modes[Battery];
-    setShown(widgets[Battery], m != Mode::Off && batteryLevel >= 0);
-    if (m == Mode::Off || batteryLevel < 0)
-        return;
-    // Від USB заряд невідомий — повна зелена батарейка з блискавкою
-    const int l = batteryExternal ? 100 : batteryLevel;
-    const lv_color_t c = l > 40 ? GOOD : l > 15 ? WARN : BAD;
-    setShown(lv_obj_get_parent(batGauge.body), m == Mode::Icon);
-    setShown(batText, m == Mode::Value);
-    if (m == Mode::Icon) {
-        setGauge(batGauge, l, c);
-        setShown(batCharge, batteryExternal);
-    } else {
-        char buf[16];
-        if (batteryExternal)
-            snprintf(buf, sizeof(buf), LV_SYMBOL_CHARGE);
-        else
-            snprintf(buf, sizeof(buf), "%d%%", batteryLevel);
-        setLabel(batText, buf);
-        setTextColor(batText, c);
-    }
-}
-
-// Видимі віджети групи зліва направо: системні (у порядку Widget), потім застосунків
+// Видимі пігулки групи зліва направо (за порядком)
 std::vector<lv_obj_t*> group(Align a) {
-    std::vector<lv_obj_t*> v;
-    for (int w = 0; w < WidgetCount; w++) {
-        if (ALIGN[w] != a)
-            continue;
-        if (!lv_obj_has_flag(widgets[w], LV_OBJ_FLAG_HIDDEN))
-            v.push_back(widgets[w]);
-        if (w == Memory && !lv_obj_has_flag(psramBox, LV_OBJ_FLAG_HIDDEN))
-            v.push_back(psramBox); // одразу за RAM
-    }
-    for (const Custom& c : customs)
-        if (c.align == a && !lv_obj_has_flag(c.label, LV_OBJ_FLAG_HIDDEN))
-            v.push_back(c.label);
-    return v;
+    std::vector<const WidgetView*> ws;
+    for (const auto& v : views)
+        if (v->align == a && v->box && v->visible())
+            ws.push_back(v.get());
+    std::stable_sort(ws.begin(), ws.end(), [](const WidgetView* x, const WidgetView* y) { return x->order < y->order; });
+    std::vector<lv_obj_t*> g;
+    for (const WidgetView* w : ws)
+        g.push_back(w->box);
+    return g;
 }
 
-// Круглий: група — дуга з кутовою шириною span; start — кут її лівого краю (рад, 0 — вгору, + — за годинниковою)
+// Круглий: група — дуга з кутовою шириною span (рад)
 float span(const std::vector<lv_obj_t*>& g, float r) {
     float s = 0;
     for (lv_obj_t* o : g)
@@ -382,11 +224,25 @@ float span(const std::vector<lv_obj_t*>& g, float r) {
     return s;
 }
 
-// Повернути ARGB8888 на angle (0.1°, за годинниковою) білінійно; прозоре — поза джерелом
-lv_draw_buf_t* rotated(const lv_draw_buf_t* s, int32_t angle) {
-    const float a = angle * 3.14159265f / 1800.0f, c = cosf(a), sn = sinf(a);
+// Зігнути ARGB8888 s по дузі радіуса r: середній рядок картинки лягає на коло, середина — на кут mid (рад, 0 — вгору,
+// + — за годинниковою), верх картинки — назовні. ox, oy — де в результаті точка кола на куті mid.
+lv_draw_buf_t* bent(const lv_draw_buf_t* s, float r, float mid, int32_t& ox, int32_t& oy) {
     const int32_t w = s->header.w, h = s->header.h;
-    const int32_t W = int32_t(ceilf(fabsf(w * c) + fabsf(h * sn))) + 2, H = int32_t(ceilf(fabsf(w * sn) + fabsf(h * c))) + 2;
+    const float half = (w / 2.0f + 1) / r;
+    const float rIn = r - h / 2.0f - 1, rOut = r + h / 2.0f + 1;
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (int i = 0; i <= 8; i++) { // рамка сектора: краї й проміжні точки обох дуг
+        const float a = mid - half + 2 * half * i / 8;
+        for (float rr : {rIn, rOut}) {
+            const float x = rr * sinf(a), y = -rr * cosf(a);
+            x0 = LV_MIN(x0, x);
+            y0 = LV_MIN(y0, y);
+            x1 = LV_MAX(x1, x);
+            y1 = LV_MAX(y1, y);
+        }
+    }
+    const int32_t X0 = int32_t(floorf(x0)) - 1, Y0 = int32_t(floorf(y0)) - 1;
+    const int32_t W = int32_t(ceilf(x1)) - X0 + 2, H = int32_t(ceilf(y1)) - Y0 + 2;
     lv_draw_buf_t* d = lv_draw_buf_create(W, H, LV_COLOR_FORMAT_ARGB8888, LV_STRIDE_AUTO);
     if (!d)
         return nullptr;
@@ -395,40 +251,47 @@ lv_draw_buf_t* rotated(const lv_draw_buf_t* s, int32_t angle) {
             return lv_color32_t{0, 0, 0, 0};
         return reinterpret_cast<const lv_color32_t*>(s->data + size_t(y) * s->header.stride)[x];
     };
-    // Афінне відображення в 16.16: уздовж рядка джерело зсувається на (c, -sn) за піксель
-    const int32_t C = int32_t(lroundf(c * 65536)), SN = int32_t(lroundf(sn * 65536));
-    const float scx = w / 2.0f, scy = h / 2.0f, dcx = W / 2.0f, dcy = H / 2.0f;
     for (int32_t y = 0; y < H; y++) {
         auto* row = reinterpret_cast<lv_color32_t*>(d->data + size_t(y) * d->header.stride);
-        const float dx = 0.5f - dcx, dy = y + 0.5f - dcy;
-        // +32768 зсуву: floor для від'ємних через зміщення на 1 піксель (x+1, потім -1)
-        int32_t sx = int32_t(lroundf((dx * c + dy * sn + scx - 0.5f + 1) * 65536));
-        int32_t sy = int32_t(lroundf((-dx * sn + dy * c + scy - 0.5f + 1) * 65536));
-        for (int32_t x = 0; x < W; x++, sx += C, sy -= SN) {
-            const int32_t x0 = (sx >> 16) - 1, y0 = (sy >> 16) - 1;
-            const uint32_t fx = (uint32_t(sx) >> 8) & 0xFF, fy = (uint32_t(sy) >> 8) & 0xFF;
-            const lv_color32_t p[4] = {px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1)};
+        const float py = Y0 + y + 0.5f;
+        for (int32_t x = 0; x < W; x++) {
+            const float pxf = X0 + x + 0.5f;
+            const float rho = sqrtf(pxf * pxf + py * py);
+            const float u = (atan2f(pxf, -py) - mid) * r + w / 2.0f - 0.5f; // координати в джерелі (центри пікселів)
+            const float v = (r - rho) + h / 2.0f - 0.5f;
+            if (u < -1 || v < -1 || u > w || v > h) {
+                row[x] = lv_color32_t{0, 0, 0, 0};
+                continue;
+            }
+            const int32_t sx = int32_t(floorf(u)), sy = int32_t(floorf(v));
+            const uint32_t fx = uint32_t((u - sx) * 256), fy = uint32_t((v - sy) * 256);
+            const lv_color32_t p[4] = {px(sx, sy), px(sx + 1, sy), px(sx, sy + 1), px(sx + 1, sy + 1)};
             const uint32_t k[4] = {(256 - fx) * (256 - fy), fx * (256 - fy), (256 - fx) * fy, fx * fy}; // сума 65536
             uint32_t A = 0, R = 0, G = 0, B = 0; // альфа-зважено (інакше прозорі краї темнять)
             for (int i = 0; i < 4; i++) {
-                const uint32_t wa = (k[i] >> 8) * p[i].alpha; // до 256*255
+                const uint32_t wa = (k[i] >> 8) * p[i].alpha;
                 A += wa;
                 R += wa * p[i].red;
                 G += wa * p[i].green;
                 B += wa * p[i].blue;
             }
-            if (A < 128) { // альфа < 0.5
+            if (A < 128) {
                 row[x] = lv_color32_t{0, 0, 0, 0};
                 continue;
             }
-            row[x] = lv_color32_t{uint8_t((B + A / 2) / A), uint8_t((G + A / 2) / A), uint8_t((R + A / 2) / A), uint8_t((A + 128) >> 8)};
+            row[x] = lv_color32_t{uint8_t((B + A / 2) / A), uint8_t((G + A / 2) / A), uint8_t((R + A / 2) / A),
+                                  uint8_t((A + 128) >> 8)};
         }
     }
+    ox = int32_t(lroundf(r * sinf(mid))) - X0;
+    oy = int32_t(lroundf(-r * cosf(mid))) - Y0;
     return d;
 }
 
-// Показати віджет src картинкою з центром (cx, cy), повернутою на angle; перезняти, якщо вигляд змінився
-void show(lv_obj_t* src, float cx, float cy, int32_t angle) {
+// Показати пігулку src зігнутою по колу r з серединою на куті mid; перезняти, якщо вигляд змінився
+void show(lv_obj_t* src, float mid, float r) {
+    const Screen& s = screen();
+    const int32_t angle = int32_t(lroundf(mid * 1800.0f / 3.14159265f));
     Shown* e = nullptr;
     for (Shown& x : shown)
         if (x.src == src)
@@ -436,54 +299,89 @@ void show(lv_obj_t* src, float cx, float cy, int32_t angle) {
     if (!e) {
         lv_obj_t* img = lv_image_create(root);
         lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
-        shown.push_back({src, img, nullptr, INT32_MIN});
+        shown.push_back({src, img, nullptr, INT32_MIN, 0, 0});
         e = &shown.back();
     }
-    // Сусід змінив ширину — віджет лише зсунувся по дузі: до 1.5° повороту картинку не перезнімаємо, тільки переносимо
+    // Сусід змінив ширину — пігулка лише зсунулась по дузі: до 1.5° не перегинаємо, тільки переносимо
     if (takeDirty(src) || abs(e->angle - angle) > 15 || !e->buf) {
-        e->angle = angle;
         lv_draw_buf_t* snap = lv_snapshot_take(src, LV_COLOR_FORMAT_ARGB8888);
-        lv_draw_buf_t* b = snap ? rotated(snap, angle) : nullptr;
+        int32_t ox = 0, oy = 0;
+        lv_draw_buf_t* b = snap ? bent(snap, r, mid, ox, oy) : nullptr;
         if (snap)
             lv_draw_buf_destroy(snap);
         if (b) {
             lv_image_set_src(e->img, b); // спершу нове джерело, потім звільнити старе
-            if (e->buf) {
-                lv_image_cache_drop(e->buf);
-                lv_draw_buf_destroy(e->buf);
-            }
+            dropBuf(e->buf);
             e->buf = b;
+            e->angle = angle;
+            e->ox = ox;
+            e->oy = oy;
         }
     }
     if (e->buf) {
-        lv_obj_set_pos(e->img, int32_t(lroundf(cx - e->buf->header.w / 2.0f)), int32_t(lroundf(cy - e->buf->header.h / 2.0f)));
+        const float px = s.w / 2.0f + r * sinf(mid), py = s.h / 2.0f - r * cosf(mid);
+        lv_obj_set_pos(e->img, int32_t(lroundf(px)) - e->ox, int32_t(lroundf(py)) - e->oy);
         lv_obj_remove_flag(e->img, LV_OBJ_FLAG_HIDDEN);
     }
 }
 
 void placeArc(const std::vector<lv_obj_t*>& g, float start, float r) {
-    const Screen& s = screen();
-    const float cx = s.w / 2.0f, cy = s.h / 2.0f;
     float a = start;
     for (lv_obj_t* o : g) {
-        const int32_t w = lv_obj_get_width(o), h = lv_obj_get_height(o);
-        const float sp = (w + GAP) / r;
-        const float mid = a + sp / 2;
+        const float sp = (lv_obj_get_width(o) + GAP) / r;
+        show(o, a + sp / 2, r);
         a += sp;
-        show(o, cx + r * sinf(mid), cy - r * cosf(mid), int32_t(lroundf(mid * 1800.0f / 3.14159265f)));
+    }
+}
+
+// Обрізати групу з дальнього краю (ліва — з початку, права — з кінця), поки fits(); тоді — «...» з того краю
+template <typename Fits>
+void cut(std::vector<lv_obj_t*>& g, int side, Fits fits) {
+    if (fits(g)) {
+        setShown(ellipsis[side], false);
+        return;
+    }
+    setShown(ellipsis[side], true);
+    lv_obj_update_layout(ellipsis[side]);
+    while (!g.empty()) {
+        if (side == 0)
+            g.erase(g.begin());
+        else
+            g.pop_back();
+        std::vector<lv_obj_t*> t = g;
+        if (side == 0)
+            t.insert(t.begin(), ellipsis[side]);
+        else
+            t.push_back(ellipsis[side]);
+        if (fits(t) || g.empty()) {
+            g = t;
+            return;
+        }
+    }
+}
+
+void hideUnplaced(const std::vector<lv_obj_t*>& placed) {
+    for (Shown& e : shown) {
+        const bool on = std::find(placed.begin(), placed.end(), e.src) != placed.end() &&
+                        !lv_obj_has_flag(e.src, LV_OBJ_FLAG_HIDDEN);
+        if (!on && !lv_obj_has_flag(e.img, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_add_flag(e.img, LV_OBJ_FLAG_HIDDEN);
     }
 }
 
 void layoutRound() {
     const Screen& s = screen();
-    const float r = LV_MIN(s.w, s.h) / 2.0f - 17; // центр рядка — трохи всередині краю
-    const auto left = group(Align::Left), center = group(Align::Center), right = group(Align::Right);
-    for (Shown& e : shown)
-        if (lv_obj_has_flag(e.src, LV_OBJ_FLAG_HIDDEN))
-            lv_obj_add_flag(e.img, LV_OBJ_FLAG_HIDDEN);
+    const float r = LV_MIN(s.w, s.h) / 2.0f - 17; // середина рядка — трохи всередині краю
+    auto left = group(Align::Left), center = group(Align::Center), right = group(Align::Right);
     const float half = span(center, r) / 2;
-    placeArc(center, -half, r);
     const float gap = center.empty() ? GROUP_GAP / 2 : GROUP_GAP;
+    cut(left, 0, [&](const std::vector<lv_obj_t*>& g) { return half + gap + span(g, r) <= LIMIT; });
+    cut(right, 1, [&](const std::vector<lv_obj_t*>& g) { return half + gap + span(g, r) <= LIMIT; });
+    std::vector<lv_obj_t*> placed;
+    for (const auto* g : {&left, &center, &right})
+        placed.insert(placed.end(), g->begin(), g->end());
+    hideUnplaced(placed);
+    placeArc(center, -half, r);
     placeArc(left, -half - gap - span(left, r), r);
     placeArc(right, half + gap, r);
     // Корінь — лише до нижнього краю віджетів: знімок для pushFrame (snapshot) пропорційний площі кореня
@@ -496,22 +394,18 @@ void layoutRound() {
         lv_obj_set_height(root, h);
 }
 
-// Прямокутний: RAM і «/ PSRAM» — щільно, як один віджет
-int32_t gapAfter(const std::vector<lv_obj_t*>& g, size_t i) {
-    return g[i] == widgets[Memory] && i + 1 < g.size() && g[i + 1] == psramBox ? 3 : GAP;
-}
-
 void placeRow(const std::vector<lv_obj_t*>& g, int32_t x) {
-    for (size_t i = 0; i < g.size(); i++) {
-        lv_obj_align(g[i], LV_ALIGN_LEFT_MID, x, 0);
-        x += lv_obj_get_width(g[i]) + gapAfter(g, i);
+    for (lv_obj_t* o : g) {
+        lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_align(o, LV_ALIGN_LEFT_MID, x, 0);
+        x += lv_obj_get_width(o) + GAP;
     }
 }
 
 int32_t rowWidth(const std::vector<lv_obj_t*>& g) {
     int32_t w = 0;
     for (size_t i = 0; i < g.size(); i++)
-        w += lv_obj_get_width(g[i]) + (i + 1 < g.size() ? gapAfter(g, i) : 0);
+        w += lv_obj_get_width(g[i]) + (i + 1 < g.size() ? GAP : 0);
     return w;
 }
 
@@ -529,14 +423,30 @@ int32_t sideInset() {
 
 void layoutRect() {
     const Screen& s = screen();
-    const auto left = group(Align::Left), center = group(Align::Center), right = group(Align::Right);
+    for (const auto& v : views) // схований віджет (порожній кадр) і той, що не вліз, — не на смужці
+        if (v->box)
+            lv_obj_set_flag(v->box, LV_OBJ_FLAG_HIDDEN, true);
+    auto left = group(Align::Left), center = group(Align::Center), right = group(Align::Right);
     const int32_t inset = sideInset();
+    const int32_t cw = rowWidth(center);
+    int32_t leftAvail, rightAvail;
+    if (center.empty()) {
+        leftAvail = rightAvail = (s.w - 2 * inset - GAP) / 2;
+    } else {
+        const int32_t cx = (s.w - cw) / 2;
+        leftAvail = cx - GAP - inset;
+        rightAvail = s.w - inset - (cx + cw) - GAP;
+    }
+    cut(left, 0, [&](const std::vector<lv_obj_t*>& g) { return rowWidth(g) <= leftAvail; });
+    cut(right, 1, [&](const std::vector<lv_obj_t*>& g) { return rowWidth(g) <= rightAvail; });
     placeRow(left, inset);
-    placeRow(center, (s.w - rowWidth(center)) / 2);
+    placeRow(center, (s.w - cw) / 2);
     placeRow(right, s.w - inset - rowWidth(right));
 }
 
 void relayout() {
+    if (!root)
+        return;
     if (!screen().round)
         lv_obj_set_width(root, screen().w); // поворот міняє ширину
     lv_obj_update_layout(host());
@@ -558,46 +468,372 @@ void relayout() {
     }
 }
 
-void tick(lv_timer_t* t) {
-    updateMemory();
-    updateFps();
-    updateClock();
-    updateExtension();
-    updateNetwork();
-    updateBluetooth();
-    updateBattery(t == nullptr || ticks % BATTERY_EVERY == 0);
-    ticks++;
-    relayout();
+// Розкладку — не на кожен кадр віджета, а раз наприкінці циклу LVGL
+bool relayoutPosted = false;
+void relayoutSoon() {
+    if (relayoutPosted)
+        return;
+    relayoutPosted = true;
+    lv_timer_t* t = lv_timer_create(
+        [](lv_timer_t*) {
+            relayoutPosted = false;
+            relayout();
+        },
+        0, nullptr);
+    lv_timer_set_repeat_count(t, 1);
 }
 
-void loadConfig() {
-    for (int w = 0; w < WidgetCount; w++) {
-        const int m = users::prefInt(NS, KEYS[w], int(DEFAULTS.modes[w]));
-        cfg.modes[w] = Mode(m < 0 ? 0 : LV_MIN(m, modeCount(Widget(w)) - 1)); // зник режим — найближчий
+// Пігулка віджета (створюється при першому кадрі / тексті)
+void ensureBox(WidgetView& w, bool text) {
+    if (w.box)
+        return;
+    w.box = box(host());
+    if (text)
+        w.text = label(w.box, lv_color_white());
+    else
+        w.image = lv_image_create(w.box);
+    lv_obj_add_flag(w.box, LV_OBJ_FLAG_HIDDEN); // показує розкладка
+    if (srcScr)
+        lv_obj_remove_flag(w.box, LV_OBJ_FLAG_HIDDEN); // круглий: на невидимому екрані — для знімка
+}
+
+// Кадр Lua-віджета (під Lock): обрізати прозорі краї (по ширині; висота — повна, щоб рядки збігались) і показати;
+// nullptr / порожній кадр — сховати
+void setFrame(const std::string& id, const lv_draw_buf_t* f) {
+    WidgetView* w = find(id);
+    if (!w)
+        return;
+    int32_t x0 = 0, x1 = -1;
+    if (f && f->header.cf == LV_COLOR_FORMAT_ARGB8888) {
+        const int32_t fw = f->header.w, fh = f->header.h;
+        x0 = fw;
+        x1 = -1;
+        for (int32_t y = 0; y < fh; y++) {
+            const auto* row = reinterpret_cast<const lv_color32_t*>(f->data + size_t(y) * f->header.stride);
+            for (int32_t x = 0; x < x0; x++)
+                if (row[x].alpha) {
+                    x0 = x;
+                    break;
+                }
+            for (int32_t x = fw - 1; x > x1; x--)
+                if (row[x].alpha) {
+                    x1 = x;
+                    break;
+                }
+        }
     }
-    cfg.psram = users::prefInt(NS, "psram", DEFAULTS.psram ? 1 : 0) != 0;
+    if (x1 < x0) { // нічого не намальовано
+        if (w->content) {
+            if (w->image)
+                lv_image_set_src(w->image, nullptr);
+            dropBuf(w->content);
+            w->content = nullptr;
+            if (w->box)
+                changed(w->box);
+            ver++;
+            relayoutSoon();
+        }
+        return;
+    }
+    const int32_t cw = x1 - x0 + 1, ch = f->header.h;
+    lv_draw_buf_t* old = w->content;
+    if (old && int32_t(old->header.w) == cw && int32_t(old->header.h) == ch) {
+        bool same = true;
+        for (int32_t y = 0; y < ch && same; y++)
+            same = memcmp(old->data + size_t(y) * old->header.stride, f->data + size_t(y) * f->header.stride + size_t(x0) * 4,
+                          size_t(cw) * 4) == 0;
+        if (same)
+            return; // кадр той самий — нічого не перезнімати
+    }
+    lv_draw_buf_t* b = lv_draw_buf_create(cw, ch, LV_COLOR_FORMAT_ARGB8888, LV_STRIDE_AUTO);
+    if (!b)
+        return;
+    for (int32_t y = 0; y < ch; y++)
+        memcpy(b->data + size_t(y) * b->header.stride, f->data + size_t(y) * f->header.stride + size_t(x0) * 4, size_t(cw) * 4);
+    ensureBox(*w, false);
+    lv_image_set_src(w->image, b);
+    dropBuf(old);
+    w->content = b;
+    changed(w->box);
+    relayoutSoon(); // ширина могла змінитись — сусіди зсуваються
+}
+
+// ---------------------------------------------------------------- хост (Lua-віджети)
+
+std::atomic<uint32_t> hostGen{0};
+std::atomic<uint32_t> layoutSerial{0};
+
+// Вивід віджета — у журнал; застарілого хоста (після reload) — ні: «interrupted» там нормальне завершення
+class LogOutput : public shell::Output {
+public:
+    LogOutput(uint32_t g, std::string id) : gen(g), prefix("[statusbar] " + id + ": ") {}
+    void write(const char* s, size_t n) override {
+        if (hostGen.load() != gen)
+            return;
+        for (size_t i = 0; i < n; i++) {
+            if (s[i] == '\n') {
+                nilka::os::log("%s%s\n", prefix.c_str(), line.c_str());
+                line.clear();
+            } else {
+                line += s[i];
+            }
+        }
+    }
+
+private:
+    uint32_t gen;
+    std::string prefix;
+    std::string line;
+};
+
+struct Running {
+    std::string id, path;
+    uint32_t gen = 0;
+    std::unique_ptr<LogOutput> out;
+    luart::Context ctx;
+    lua_State* L = nullptr;
+    std::atomic<uint32_t> busy{0}; // millis() початку виклику (0 — не виконується)
+    std::atomic<uint32_t> limit{0};
+    uint32_t due = 0, last = 0;
+    bool first = true;
+    bool failed = false;
+    uint32_t retryAt = 0; // failed: коли пробувати знову
+    luart::ConfigValues cfg;
+};
+
+luart::ConfigValues configOf(const std::string& path) {
+    luart::Manifest m;
+    luart::readManifest(path, m);
+    return luart::loadConfig(m);
+}
+
+void stopWidget(Running& r) {
+    if (r.L) {
+        luart::close(r.L); // полотно (__gc) ховає кадр
+        r.L = nullptr;
+    }
+}
+
+bool startWidget(Running& r) {
+    r.failed = false;
+    r.out = std::make_unique<LogOutput>(r.gen, r.id);
+    r.ctx.out = r.out.get();
+    r.ctx.cwd = nilka::fs::parent(r.path);
+    Running* rp = &r;
+    r.ctx.aborted = [rp] {
+        const uint32_t b = rp->busy.load();
+        return hostGen.load() != rp->gen || (b && nilka::os::millis() - b > rp->limit.load());
+    };
+    const std::string id = r.id;
+    const uint32_t gen = r.gen;
+    r.ctx.widget = [id, gen](const void* buf) { // під ui::Lock (render / __gc полотна)
+        if (hostGen.load() == gen)
+            setFrame(id, static_cast<const lv_draw_buf_t*>(buf));
+    };
+    r.ctx.widgetW = WIDGET_W;
+    r.ctx.widgetH = WIDGET_H;
+    r.cfg = configOf(r.path);
+    r.L = luart::open(&r.ctx);
+    if (!r.L)
+        return false;
+    luart::runString(r.L, "nilka.fps = 1", "=statusbar");
+    r.limit = INIT_LIMIT_MS;
+    r.busy = nilka::os::millis() | 1;
+    const bool ok = luart::runFile(r.L, r.path);
+    r.busy = 0;
+    if (!ok) {
+        stopWidget(r);
+        r.failed = true;
+        r.retryAt = nilka::os::millis() + RETRY_MS;
+        return false;
+    }
+    r.first = true;
+    r.due = 0;
+    return true;
+}
+
+void stepWidget(Running& r, uint32_t now) {
+    uint32_t period = 1000;
+    const uint32_t limit = r.first ? INIT_LIMIT_MS : FRAME_LIMIT_MS;
+    r.limit = limit;
+    r.busy = now | 1;
+    const bool ok = luart::frame(r.L, r.first, r.first ? 0 : now - r.last, period);
+    const uint32_t spent = nilka::os::millis() - now;
+    r.busy = 0;
+    r.first = false;
+    r.last = now;
+    r.due = now + period;
+    if (!ok) {
+        if (spent >= limit && hostGen.load() == r.gen)
+            nilka::os::log("[statusbar] %s: frame took longer than %u ms, stopped\n", r.id.c_str(), unsigned(limit));
+        stopWidget(r);
+        r.failed = true;
+        r.retryAt = nilka::os::millis() + RETRY_MS;
+    }
+}
+
+std::vector<std::string> splitIds(const std::string& s) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i <= s.size()) {
+        size_t j = s.find(',', i);
+        if (j == std::string::npos)
+            j = s.size();
+        std::string id = s.substr(i, j - i);
+        while (!id.empty() && id.back() == ' ')
+            id.pop_back();
+        while (!id.empty() && id.front() == ' ')
+            id.erase(id.begin());
+        if (!id.empty() && std::find(out.begin(), out.end(), id) == out.end())
+            out.push_back(id);
+        i = j + 1;
+    }
+    return out;
+}
+
+std::string joinIds(const std::vector<std::string>& v) {
+    std::string s;
+    for (const std::string& id : v)
+        s += (s.empty() ? "" : ",") + id;
+    return s;
+}
+
+// Що має працювати: id -> шлях, група, порядок
+struct Wanted {
+    std::string id, path;
+    Align align;
+    int order;
+};
+
+std::vector<Wanted> wanted() {
+    std::map<std::string, std::string> paths;
+    for (const Info& i : widgets())
+        paths[i.id] = i.path;
+    const Layout l = layout();
+    std::vector<Wanted> out;
+    const std::vector<std::string>* groups[] = {&l.left, &l.center, &l.right};
+    for (int g = 0; g < 3; g++) {
+        int order = 0;
+        for (const std::string& id : *groups[g]) {
+            const auto it = paths.find(id);
+            if (it == paths.end())
+                continue;
+            bool dup = false;
+            for (const Wanted& w : out)
+                dup = dup || w.id == id;
+            if (!dup)
+                out.push_back({id, it->second, Align(g), order++});
+        }
+    }
+    return out;
+}
+
+// Привести набір віджетів до розстановки: зайві — зупинити, нові — запустити, усім — місце
+void reconcile(std::vector<std::unique_ptr<Running>>& run, uint32_t gen) {
+    const std::vector<Wanted> want = wanted();
+    for (auto it = run.begin(); it != run.end();) {
+        bool keep = false;
+        for (const Wanted& w : want)
+            keep = keep || (w.id == (*it)->id && w.path == (*it)->path);
+        if (!keep || (*it)->failed) { // невдалі — ще раз (розстановку змінили)
+            stopWidget(**it);
+            it = run.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    {
+        ui::Lock lock;
+        for (auto it = views.begin(); it != views.end();) {
+            const std::string& id = (*it)->id;
+            bool keep = id.rfind("app:", 0) == 0;
+            for (const Wanted& w : want)
+                keep = keep || w.id == id;
+            if (!keep) {
+                deleteView(**it);
+                it = views.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const Wanted& w : want) {
+            WidgetView& v = viewOf(w.id);
+            v.align = w.align;
+            v.order = w.order;
+        }
+        ver++;
+        relayoutSoon();
+    }
+    for (const Wanted& w : want) {
+        bool have = false;
+        for (const auto& r : run)
+            have = have || r->id == w.id;
+        if (have)
+            continue;
+        if (hostGen.load() != gen)
+            return;
+        run.push_back(std::make_unique<Running>());
+        Running& r = *run.back();
+        r.id = w.id;
+        r.path = w.path;
+        r.gen = gen;
+        startWidget(r);
+    }
+}
+
+void hostTask(void* arg) {
+    const uint32_t gen = uint32_t(uintptr_t(arg));
+    // Від імені того, хто на екрані: віджети читають його налаштування (~/appdata, ~/.config)
+    users::become(users::session().empty() ? users::DEFAULT_USER : users::session());
+    std::vector<std::unique_ptr<Running>> run;
+    uint32_t seenLayout = layoutSerial.load() - 1, seenConfig = luart::configSerial();
+    while (hostGen.load() == gen) {
+        if (layoutSerial.load() != seenLayout) {
+            seenLayout = layoutSerial.load();
+            reconcile(run, gen);
+        }
+        if (luart::configSerial() != seenConfig) { // змінились налаштування — перезапустити ті віджети, чиї змінились
+            seenConfig = luart::configSerial();
+            for (auto& r : run)
+                if (configOf(r->path) != r->cfg) {
+                    stopWidget(*r);
+                    startWidget(*r);
+                }
+        }
+        uint32_t now = nilka::os::millis();
+        uint32_t wait = 100;
+        for (auto& r : run) {
+            if (hostGen.load() != gen)
+                break;
+            if (!r->L) {
+                if (r->failed && int32_t(now - r->retryAt) >= 0) { // зупинений — ще одна спроба
+                    startWidget(*r);
+                    now = nilka::os::millis();
+                }
+                if (!r->L)
+                    continue;
+            }
+            if (int32_t(now - r->due) >= 0) {
+                stepWidget(*r, now);
+                now = nilka::os::millis();
+            }
+            if (r->L && int32_t(r->due - now) < int32_t(wait))
+                wait = uint32_t(LV_MAX(0, int32_t(r->due - now)));
+        }
+        nilka::os::sleepMs(LV_MAX(10u, wait));
+    }
+    for (auto& r : run) // новий хост уже веде свої; кадри застарілого не діють (gen)
+        stopWidget(*r);
+}
+
+std::string sessionHome() {
+    users::User u;
+    return users::find(users::session(), u) ? u.home : std::string();
 }
 
 } // namespace
 
-const char* widgetName(Widget w) {
-    return w < WidgetCount ? NAMES[w] : "";
-}
-
-int modeCount(Widget w) {
-    return w == Memory || w == Battery ? 3 : 2;
-}
-
-const char* modeName(Widget w, Mode m) {
-    if (m == Mode::Off)
-        return "off";
-    if (modeCount(w) == 2)
-        return "on";
-    return m == Mode::Icon ? "icon" : "value";
-}
-
 void begin() {
-    loadConfig();
     const Screen& s = screen();
     root = plain(lv_layer_top());
     if (s.round) {
@@ -608,75 +844,19 @@ void begin() {
         lv_obj_set_style_bg_color(root, lv_color_hex(0x0C1014), 0);
         lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
     }
-
-    widgets[Memory] = box(host());
-    memGauge = gauge(widgets[Memory], 18, 9, false);
-    memText = label(widgets[Memory], GOOD);
-    psramBox = box(host());
-    memSep = label(psramBox, lv_color_hex(0x8C96A0));
-    lv_label_set_text(memSep, "/");
-    setShown(memSep, !s.round);
-    psramGauge = gauge(psramBox, 18, 9, false);
-    psramText = label(psramBox, GOOD);
-
-    widgets[Fps] = box(host());
-    fpsText = label(widgets[Fps], lv_color_hex(0x60E060));
-
-    widgets[Clock] = box(host());
-    clockText = label(widgets[Clock], lv_color_white());
-
-    widgets[Extension] = box(host());
-    extIcon = label(widgets[Extension], OFF);
-    lv_label_set_text(extIcon, LV_SYMBOL_USB);
-
-    widgets[Network] = box(host());
-    lv_obj_t* w = plain(widgets[Network]);
-    lv_obj_set_size(w, 14, 12);
-    for (int i = 0; i < 4; i++) {
-        bars[i] = plain(w);
-        lv_obj_set_style_bg_opa(bars[i], LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(bars[i], 1, 0);
-        const int32_t h = 3 + i * 3;
-        lv_obj_set_size(bars[i], 2, h);
-        lv_obj_set_pos(bars[i], i * 4, 12 - h);
+    for (lv_obj_t*& e : ellipsis) {
+        e = box(host());
+        lv_obj_t* l = label(e, lv_color_hex(0xB0B8C0));
+        lv_label_set_text(l, "...");
+        lv_obj_add_flag(e, LV_OBJ_FLAG_HIDDEN);
     }
-
-    widgets[Bluetooth] = box(host());
-    btIcon = label(widgets[Bluetooth], BLUE);
-    lv_label_set_text(btIcon, LV_SYMBOL_BLUETOOTH);
-
-    widgets[Battery] = box(host());
-    batGauge = gauge(widgets[Battery], 20, 11, true);
-    // Блискавка поверх заливки — темна, по центру корпусу
-    batCharge = label(batGauge.body, lv_color_hex(0x101418));
-    lv_obj_set_style_text_font(batCharge, &lv_font_montserrat_14, 0);
-    lv_label_set_text(batCharge, LV_SYMBOL_CHARGE);
-    lv_obj_set_style_transform_scale(batCharge, 160, 0);
-    lv_obj_set_style_transform_pivot_x(batCharge, lv_pct(50), 0);
-    lv_obj_set_style_transform_pivot_y(batCharge, lv_pct(50), 0);
-    lv_obj_align(batCharge, LV_ALIGN_CENTER, 0, 0);
-    batText = label(widgets[Battery], GOOD);
-
-    tick(nullptr);
-    lv_timer_create(tick, TICK_MS, nullptr);
+    relayout(); // хост запускає вхід (login::applyPersonal -> reload)
 }
 
 void resize() {
     if (root)
         relayout();
     ver++;
-}
-
-bool supported(Widget w) {
-#if !NILKA_HAS_BTAUDIO
-    if (w == Bluetooth)
-        return false;
-#endif
-#if !NILKA_STATUSBAR_EXT
-    if (w == Extension)
-        return false;
-#endif
-    return w < WidgetCount;
 }
 
 void setVisible(bool on) {
@@ -728,70 +908,94 @@ void covered(std::vector<lv_area_t>& out) {
     }
 }
 
-Config config() {
-    Lock l;
-    return cfg;
+std::vector<Info> widgets() {
+    std::map<std::string, Info> byId; // пізніша папка перекриває: свій > пакет > вбудований
+    const std::string home = sessionHome();
+    const std::string dirs[] = {ROM_DIR, ::pkg::statusbarDir(), home.empty() ? "" : home + "/.local/share/statusbar"};
+    for (const std::string& dir : dirs) {
+        if (dir.empty())
+            continue;
+        std::vector<nilka::fs::Entry> list;
+        if (!nilka::fs::list(dir, list))
+            continue;
+        for (const nilka::fs::Entry& e : list) {
+            std::string path, id;
+            if (e.dir) { // віджет-папка: NAME/NAME.lua
+                id = e.name;
+                path = dir + "/" + e.name + "/" + e.name + ".lua";
+                nilka::fs::Entry st;
+                if (!nilka::fs::stat(path, st))
+                    continue;
+            } else if (e.name.size() > 4 && e.name.compare(e.name.size() - 4, 4, ".lua") == 0) {
+                id = e.name.substr(0, e.name.size() - 4);
+                path = dir + "/" + e.name;
+            } else {
+                continue;
+            }
+            luart::Manifest m;
+            luart::readManifest(path, m);
+            Info i;
+            i.id = id;
+            i.path = path;
+            i.name = m.title();
+            i.icon = m.icon;
+            i.desc = m.desc;
+            byId[id] = i;
+        }
+    }
+    std::vector<Info> out;
+    for (auto& kv : byId)
+        out.push_back(kv.second);
+    std::sort(out.begin(), out.end(), [](const Info& a, const Info& b) { return a.name < b.name; });
+    return out;
 }
 
-void reloadConfig() {
-    loadConfig();
-    if (root)
-        tick(nullptr);
+Layout layout() {
+    Layout l;
+    l.left = splitIds(users::prefString(NS, "left", DEF_LEFT));
+    l.center = splitIds(users::prefString(NS, "center", DEF_CENTER));
+    l.right = splitIds(users::prefString(NS, "right", DEF_RIGHT));
+    return l;
 }
 
-void setConfig(const Config& c) {
-    Lock l;
-    cfg = c;
-    for (int w = 0; w < WidgetCount; w++)
-        users::putPrefInt(NS, KEYS[w], int(c.modes[w]));
-    users::putPrefInt(NS, "psram", c.psram ? 1 : 0);
-    if (root)
-        tick(nullptr);
+void setLayout(const Layout& l) {
+    users::putPrefString(NS, "left", joinIds(l.left));
+    users::putPrefString(NS, "center", joinIds(l.center));
+    users::putPrefString(NS, "right", joinIds(l.right));
+    layoutSerial++;
+}
+
+void reload() {
+    const uint32_t gen = ++hostGen; // попередній хост бачить aborted і завершується; його кадри вже не діють
+    nilka::os::startTask("statusbar", hostTask, reinterpret_cast<void*>(uintptr_t(gen)), 24 * 1024, 1, -1, true);
 }
 
 int add(const std::string& text, Align align) {
     if (!root)
         return 0;
-    Custom c{nextId++, align, label(host(), lv_color_white())};
-    backdrop(c.label);
-    lv_label_set_text(c.label, text.c_str());
-    customs.push_back(c);
-    ver++;
-    relayout();
-    return c.id;
+    const int id = nextApp++;
+    WidgetView& w = viewOf("app:" + std::to_string(id));
+    w.align = align;
+    w.order = APP_ORDER + id;
+    ensureBox(w, true);
+    lv_label_set_text(w.text, text.c_str());
+    changed(w.box);
+    relayoutSoon();
+    return id;
 }
 
 void setText(int id, const std::string& text) {
-    for (Custom& c : customs) {
-        if (c.id == id) {
-            setLabel(c.label, text.c_str());
-            relayout();
-            return;
-        }
-    }
+    WidgetView* w = find("app:" + std::to_string(id));
+    if (!w || !w->text || strcmp(lv_label_get_text(w->text), text.c_str()) == 0)
+        return;
+    lv_label_set_text(w->text, text.c_str());
+    changed(w->box);
+    relayoutSoon();
 }
 
 void remove(int id) {
-    for (auto it = customs.begin(); it != customs.end(); ++it) {
-        if (it->id == id) {
-            for (auto sh = shown.begin(); sh != shown.end(); ++sh)
-                if (sh->src == it->label) {
-                    lv_obj_delete(sh->img);
-                    if (sh->buf) {
-                        lv_image_cache_drop(sh->buf);
-                        lv_draw_buf_destroy(sh->buf);
-                    }
-                    shown.erase(sh);
-                    break;
-                }
-            takeDirty(it->label);
-            lv_obj_delete(it->label);
-            customs.erase(it);
-            ver++;
-            relayout();
-            return;
-        }
-    }
+    removeView("app:" + std::to_string(id));
+    relayoutSoon();
 }
 
 } // namespace statusbar

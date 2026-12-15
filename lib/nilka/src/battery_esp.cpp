@@ -1,5 +1,6 @@
 #include "battery.h"
 #include "config.h"
+#include "os.h"
 
 #if !defined(NILKA_SIM)
 
@@ -25,10 +26,15 @@ void begin() {
 
 int millivolts() {
 #if NILKA_BATTERY_PIN >= 0
+    // АЦП Arduino не любить одночасних читань з різних тасків (статусбар і системні звуки):
+    // "adc_oneshot_get_calibrated_result failed"
+    static os::RecursiveMutex* mtx = new os::RecursiveMutex();
     constexpr int N = 15;
     uint32_t v[N];
+    mtx->lock();
     for (int i = 0; i < N; i++)
         v[i] = analogReadMilliVolts(NILKA_BATTERY_PIN);
+    mtx->unlock();
     std::nth_element(v, v + N / 2, v + N); // медіана — проти шуму АЦП
     const uint32_t adc = v[N / 2];
     if (adc < 500)

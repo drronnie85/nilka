@@ -63,9 +63,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   центр = activate, сусід = select; анімація ease_out 180 мс); прямокутний — вертикальний список з підсвіткою
   (колір primary теми), scroll_to_view, тап = activate. `handle(e)` — Next/Prev/Activate з енкодера/кнопок
   (жести ігнорує: тач обробляє саме меню). Мітки — `fitLabel()`: ширина за текстом, а якщо не влазить — на вибраному пункті SCROLL (туди-назад, паузи 2 с — шаблон style anim), на інших
-  фіксована ширина + висота в 1 рядок + LONG_DOT. Підкладки (кружечок «назад», пігулки під шпалерами) — окремі об'єкти `Item::pill` під пунктом, розмір = пункт × масштаб +
+  фіксована ширина + висота в 1 рядок + LONG_DOT. Кружечок «назад» — окремий об'єкти `Item::pill` під пунктом, розмір = пункт × масштаб +
   відступи (layoutRound), а не фон самого пункту: масштабований пункт LVGL малює в ARGB-шар і перетворює попіксельно, з фоном
-  шар більший і непрозорий (прокрутка під шпалерами 80 -> 57 мс/кадр). Прозорість сусідів — text_opa (+bg_opa підкладки), НЕ opa: LVGL 9.3.0 не малює opa<255 разом із transform_scale. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; «< Back» на обох; круглий — у пігулці-підкладці);
+  шар більший і непрозорий (прокрутка під шпалерами 80 -> 57 мс/кадр). Прозорість сусідів — text_opa (+bg_opa підкладки), НЕ opa: LVGL 9.3.0 не малює opa<255 разом із transform_scale. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; «< Back» на обох; круглий — у пігулці-кружечку кольору theme::surface);
   публічні індекси його не враховують (selected() == -1 на «назад»), вибір за замовчуванням — перший власний пункт.
   Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
   видаляє анімацію (LVGL-об'єкти видаляє екран).
@@ -86,15 +86,25 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `native()` для fopen/LVGL. ESP — POSIX/VFS; sim — std::filesystem у `nilka_fs/{flash,sd}`.
 - `src/services/network` — сервіс: пам'ятає enabled і паролі (prefs "wifi": `p<FNV-хеш SSID>`, `last`), зберігає пароль
   після успішного підключення, автопідключення до last з backoff 5..60 с; `holdAutoConnect()` — поки відкриті налаштування.
-- Оверлеї на `lv_layer_top()` (над усіма екранами, переживають анімації): `system/statusbar.*` — круглий: віджети
-  по дузі вгорі кола (зліва направо mem, годинник, WiFi, батарея; кожен повернутий по дотичній, r = R-17, сховані не
-  займають місця); прямокутний — смужка `statusbar::HEIGHT` = 20 зверху (AppManager ставить екрану pad_top і зменшує
-  content()). Оновлення lv_timer 1 с (батарея — раз на 10 с). WiFi — 4 смужки (Connecting — біжать), Off — сховано.
+- Оверлеї на `lv_layer_top()` (над усіма екранами, переживають анімації): `system/statusbar.*`. Віджет — Lua-застосунок,
+  що малює себе сам (`rom/share/statusbar/*.lua`: memory psram fps clock extension wifi bluetooth battery; пакети —
+  `statusbar/` архіву -> /usr/share/statusbar; свої — ~/.local/share/statusbar): `Context::widget` — display.* на прозорому
+  ARGB8888 полотні WIDGET_W x WIDGET_H (140 x 18, без застосунку; render() під Lock віддає кадр `setFrame`: обрізати прозорі
+  краї по ширині, порівняти зі старим, lv_image у пігулці). Хост — C++ таск "statusbar" (24 КБ PSRAM, від імені сеансу):
+  кожен віджет — свій lua_State (`luart::open` + runFile без циклу), кадри веде хост (`luart::frame`: nilka.init/update/draw,
+  період з nilka.fps, за замовч. 1); ліміт кадру 1 с, перший 3 с (aborted за `busy`; render чекає ui::Lock — LVGL тримає його весь рендер) — віджет зупиняється, повтор через 30 с. Де стоїть — налаштування
+  хоста: особисте "statusbar" left/center/right (id через кому; чого немає — вимкнено, нове з пакета теж), `setLayout` —
+  наживо (`layoutSerial`); зміна @config (`luart::configSerial()` у saveConfig) — перезапуск лише того віджета.
+  `statusbar::reload()` — новий таск (поколінням `hostGen`; кадри старого ігноруються): вхід (applyPersonal), pkg install/remove.
+  Круглий: пігулки на невидимому `srcScr`, знімок -> `bent()` — полярне відображення по дузі r = R-17 (середина на куті,
+  верх назовні), ox/oy — точка дуги в картинці; зсув до 1.5° — лише перенос. Бічна група — до LIMIT 1.40 рад, що не
+  влізло — з дальнього краю ховається, замість нього «...»; прямокутний — смужка `statusbar::HEIGHT` = 20 зверху
+  (AppManager ставить екрану pad_top і зменшує content()), так само «...». Розкладка — раз за цикл LVGL (`relayoutSoon`).
+  Settings -> Екран -> Статусбар (`rom/apps/statusbar`): підписи груп (`m:separator(text)`) «Ліворуч / По центру /
+  Праворуч / Вимкнено», тап — appconfig віджета, довгий тап — `m:move` (наживо). Індикатори — `rom/lua/indicators.lua`.
   `App::setWallpaper(false)` у конструкторі — без шпалер під екраном (Lua-полотно: інакше Lua-шпалери рендерились би й під грою).
-  `App::setFullscreen(true)` у конструкторі — без статусбару (dial; Lua — `nilka.fullscreen = true`). Місця фіксовані: ліворуч пам'ять, FPS («30f»); центр годинник;
-  праворуч WiFi, батарея (круглий: центр на вертикалі, бічні — далі по дузі). Режими (prefs "statusbar", Settings → Status bar):
-  пам'ять/батарея off/icon (смужка-індикатор, колір зелений/жовтий/червоний)/value (число того ж кольору), годинник,
-  FPS і WiFi on/off. Батарея міряється щосекунди. Поки pushFrame передає кадр (`direct`), LVGL-таск не викликає
+  `App::setFullscreen(true)` у конструкторі — без статусбару (dial; Lua — `nilka.fullscreen = true`). За замовчуванням: ліворуч пам'ять
+  (число), PSRAM і FPS вимкнено; центр годинник; праворуч розширення, WiFi, BT, батарея (значок). Поки pushFrame передає кадр (`direct`), LVGL-таск не викликає
   lv_timer_handler — інакше рендерив би в ті самі буфери (артефакти, коли статусбар видно). Віджети застосунків `statusbar::add/setText/remove`,
   Lua `statusbar.add(text, align)` -> w:set/w:remove (__gc). USB — батарейка з блискавкою. FPS (за замовч. off) — max(кадри LVGL, кадри pushFrame) за секунду (`ui::frameCounters`). pushFrame передає напряму область кадру мінус
   `statusbar::covered()` (круглий — рамки повернутих віджетів, прямокутний — смужка), під віджетами — лише якщо пікселі там змінились
@@ -125,7 +135,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   одноразовий: таск "lua watch" (2 КБ PSRAM, prio 5) раз на 100 мс взводить його всім станам (yield 1 мс + переривання;
   постійний хук LUA_MASKCOUNT робив Lua 5.4 вдвічі повільнішою), print/io.write -> `shell::Output`, os.exit, шляхи пристрою
   в io.open/io.lines/dofile/loadfile/os.remove/os.rename (io.open/io.lines — і віртуальні /proc, /dev/null: fs::virtualOpen -> luaL_Stream), package.path — див. нижче.
-  `modules.cpp`: sys (millis sleep log version board info reboot; `sys.log(...)` — у Serial), fs (list exists isdir size mkdir remove rename path cwd),
+  `modules.cpp`: sys (millis sleep log version board info reboot; `sys.log(...)` — у Serial), fs (list exists is_dir size mkdir remove rename path cwd),
   wifi (state ip ssid rssi), ui (alert/menu/input — блокують скрипт; відкривають App, чекають `App::setOnClose`).
   `display.cpp`: полотно — перший виклик display.* відкриває CanvasApp; два буфери кадру в PSRAM (`os::allocFrame`,
   вирівняно на 64) у форматі LV_COLOR_FORMAT_RGB565_SWAPPED (порядок байт панелі; потрібен LVGL >= 9.3): задній —
@@ -190,7 +200,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   play(effect), pulse(ms, сила) через RTP + esp_timer; автокалібрування на Knob не проходить ні як LRA, ні як ERM
   (0xe8/0xec) -> LRA open loop на `NILKA_VIBRO_LRA_HZ` = 205 (підібрано на дотик скриптом `data/lua/vibro.lua`, `vibro._reg`));
   sim — лог. Lua (`lua/sound.cpp`): audio/buzzer/vibro з `.available`,
-  `notes.*`, `sys.caps()`; кінець скрипта — `stopSound()`. Keira: resources.load_audio -> WAV, audio.set_volume/... .
+  `notes.*`, `sys.has()`; кінець скрипта — `stopSound()`. Keira: resources.load_audio -> WAV, audio.set_volume/... .
   `ui.menu(title, items, fn)` — меню не закривається, fn(i) на вибір (true — закрити). 
   `system/feedback.*` — prefs "sound" (vol, vibro) і віброклац на Rotate/Tap/A; Settings -> Sound. Тест — `data/lua/sound.lua`.
   BT-колонка (`nilka::btaudio`, `NILKA_HAS_BTAUDIO`): S3 має лише BLE, тож через співпроцесор ESP32 з прошивкою
@@ -248,6 +258,12 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Меню: значення пункту — після '\t' ("FPS\ton"): окрема мітка праворуч (без двокрапки, як у Keira); на круглому такий пункт — рядок на 78% ширини, шрифт 20 (без значення — 28).
   `Menu::remove(i)`. Режими статусбару по колу off -> value -> icon.
   `Menu::addSeparator()` / `MenuApp::separator()` — риска, займає індекс як пункт, але вибір її перескакує (selectAt з dir).
+  Заголовок — `ui::Title` (`widgets/title.*`): круглий — літери `lv_draw_letter` з rotation по дузі R-46 угорі (у DRAW_MAIN
+  невидимого об'єкта на весь екран; задовгий — "..." за MAX_SPAN 110°), прямокутний — смужка (font 20, риска primary знизу).
+  Повзунки — `Menu::addSlider(icon, text, SliderSpec{min,max,step,value,unit}, onChange)` / `MenuApp::slider` / Lua `m:slider`:
+  круглий — activate вмикає правку (`editIdx`): Rotate/стрілки — значення, lv_arc `gauge` 135..45 (ADV_HITTEST — інакше тап
+  усередині кола крутив шкалу), решта пунктів text_opa/4, тап/A/Back — кінець; прямокутний — lv_slider у рядку (←→ на
+  вибраному — значення, A — правка з ↑↓). Lua: подія "change" (у черзі лише остання на пункт), `set_slider`.
 - Меню застосунку (сторінка пакета, довгий тап на робочому столі, Files -> .lua): дії — Налаштування, Скинути стан, Стерти дані, (Оновити),
   Видалити/Прибрати; --- ; «Деталі» (appconfig.details; пакет — свої: версія, Needs, Depends, Needed by): Опис —
   `TextViewerApp::fromText`, версія, автор, вимоги, папки застосунку й даних (тап -> Files).
@@ -310,7 +326,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   осцилограф), буфер OTA у web, CRC32: .bss 122 -> 94 КБ. Разом (12.2026, Knob): у спокої з консоллю 112 КБ вільно, блок 68 КБ;
   telnet-сеанс -9 КБ (з'єднання ~3, вхід ~6.5 — дрібні рядки історії/оболонки; після закриття повертається) -> ~103 КБ.
   Перевірка статичних: nm -S --size-sort firmware.elf, адреси 0x3FC88000..0x3FD00000. Таск lvgl з -O2: використано ~8.4 з 16 КБ. Так само всі таски, що рендерять LVGL
-  поза таском lvgl (знімки, накладка шпалер): GIF-шпалери 6 -> 16 КБ (переповнювався), "lua push" 10 -> 16, video 10 -> 14.
+  поза таском lvgl (знімки, накладка шпалер): GIF-шпалери 6 -> 16 КБ (переповнювався), "lua push" 10 -> 16, video 10 -> 14, screenshot 6 -> 16 (PSRAM; Select+Start на Лілці падав).
 - Заміри UI на залізі без рук: Lua `ui.inject` (події в чергу `nilka::input.inject`) + `ui.render_stats` (RENDER_START..READY
   дисплея LVGL). Прокрутка каруселі лаунчера, мс/кадр (Knob, 12.2026): без шпалер 53 (-Os) -> 43 (-O2); колір/картинка 96 -> 80
   (-O2) -> 57 колір / 69 JPEG (окремі підкладки, див. Menu); без масштабу пунктів було б ~24 — решта — transform_scale (ARGB-шар
@@ -368,10 +384,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Lua `ext.*` (lua/extlua.cpp; приклад data/lua/c3led.lua). Світлодіод C3 (GPIO8) — пін "LED": поки є хост — його, інакше стан.
   Тест UART — data/lua/extuart.lua; консоль модуля `spy` (за замовч. on) друкує UART_WRITE/UART_DATA. Модуль бере канал
   з маяка B хоста (сидів на сусідньому каналі — чув із втратами ~30%).
-  Статусбар: віджет Extension (значок USB праворуч перед WiFi; зелений/сірий/синій) лише з `NILKA_STATUSBAR_EXT` (Knob).
+  Статусбар: віджет extension (значок USB праворуч перед WiFi; зелений/сірий/синій) — лише коли джерело — модуль.
 - Яскравість: `ui::brightness/setBrightness(p, save)` (prefs "display"/"bright", 5..100, застосовується з першим кадром замість 100),
-  `brightnessSupported()` = `NILKA_LCD_BL >= 0` (Лілка — ні); Settings -> Display -> Brightness — pickNumber з
-  `NumberSpec::onChange` (перегляд наживо; Back теж зберігає, як повзунок; тап по підкладці — через Activate-жест).
+  `brightnessSupported()` = `NILKA_LCD_BL >= 0` (Лілка — ні); Settings -> Display -> Brightness і Sound -> Volume — повзунки
+  меню (`m:slider`; яскравість — set_brightness(v, false) наживо, зберігається раз на секунду в on_tick і при виході).
 - Headless — плата без `NILKA_HAS_DISPLAY` (і лише це; інші NILKA_HAS_* — як у будь-якої плати; config.h: чого плата
   не задала — 0). Env `headless` (`boards/headless.h`, голий ESP32-S3 N16R8): build_src_filter виключає apps/, widgets/, dialogs/,
   ui/appmanager/menuapp/statusbar/notify/wallpaper/splash/icons/screenshot/jpegframe/fonts, lua/display.cpp; заглушки —
@@ -389,7 +405,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   sig задачі (Shell::waitStopped у interrupted/readByte — Lua стоїть у хуку) + термінал бере `cloneShell()` (cwd, env, functions).
   fg/bg — Terminal::jobControl (лише цілим рядком; команди fg/bg у таблиці — заглушки для скриптів), `cmd &` у кінці
   рядка — задача з виводом у термінал; номер задачі — найменший вільний, передній план отримує його лише на ^Z.
-  `jobs` — гачок `Shell::listJobs` (Table під м'ютексом, бо кличе таск задачі). Вивід — `TermOut` (shared, detach при
+  `jobs` — гачок `Shell::listJobs` (Table під м'ютексом, бо кличе таск задачі). Вивід — `TermOut` (shared — Job::out тримає його, поки задача жива; detach при
   закритті сеансу); ~Terminal: задачам SIG_INT + io->gone (як SIGHUP). Транспорт кличе `poll()` кожні 20 мс (кінець
   задачі, «[1] Done», redraw після wall); тайм-аут бездіяльності не рахується, поки `busy()`. Набране наперед і не прочитане командою
   (`Shell::takeInput` + JobInput::buf) після її кінця подається в key() знову (як буфер tty; з ^C — відкидається). MAX_LINE 1024. `nohup` — jobs::start (dmesg).
@@ -404,7 +420,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `services/serialconsole` — таск "console watch" (2 КБ PSRAM) чекає байт у Serial (`os::consoleAvailable/Read/Write`) і запускає
   "console" (24 КБ) з Terminal без пароля; 15 хв — закривається. Команди: uname -a/-s/-n/-r/-v/-m, lscpu, lshw, neofetch,
   usbdrive (відкриває UsbDriveApp через ui::post).
-- Статусбар: під кожним віджетом на круглому — напівпрозора пігулка (`backdrop()`, pad 7/3); пункт PSRAM (on/off, prefs "psram").
+- Статусбар: під кожним віджетом на круглому — напівпрозора пігулка (`backdrop()`); PSRAM — окремий віджет psram.
+- Menu: перенесення `startMove(i, onMove, onEnd)` (Lua `m:move`, події "move"/"move_end"): пункт кольором secondary теми
+  (круглий — текст, `markMove`; прямокутний — фон), Next/Prev міняють місцями з сусідом, тап / A / Back — кінець; тап-жест лише
+  ковтається — кінець робить LVGL-клік (інакше той самий тап відкривав пункт).
 - Lua display: `fill_rect/rect(..., radius, opa)`, `arc(..., width, opa, rounded)`, `text_arc(str, cx, cy, r, angle, color, size)` —
   літери через `lv_draw_letter` з rotation (піввисоти великої літери — зсув базової лінії, щоб рядок був по центру r).
 
@@ -447,7 +466,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Дії ОС: `Action::Home` (BottomToTop / C) — `AppManager::home()` (проміжні мовчки, верхній з анімацією), `Action::Settings`
   (RightToLeft / D) — `openSettings()` (`setSettings(launchSettings)` у main — Lua-застосунок, корінь позначає себе
   `AppManager::markSettings` (Lua `m.settings = true`); уже є в стеку — закрити все над ним).
-  Спершу подію бачить застосунок (програвачі гортають RightToLeft); полотно Lua пропускає Home/Settings без capture_back.
+  Спершу подію бачить застосунок (програвачі гортають RightToLeft); полотно Lua пропускає Home/Settings без capture_back,
+  але кнопки C/D завжди лишає собі (ігри/трекер ними керують); Select+C / Select+D — Home/Settings звідусіль (ui.cpp, до dispatch).
+  Lua serial: порт один, закриває лише скрипт, що відкрив його останнім (номер у реєстрі) — інакше Settings поверх трекера,
+  завершившись, закривав його UART.
   Menu: тап не рахується, якщо палець від PRESSED відʼїхав > 30 px (`movedTooFar`) — інакше свайп ще й відкривав пункт.
 - Інтерактивні консольні Lua-програми: `Shell::setInput(raw)` (транспорт дає неблокуючий читач; telnet — без IAC) —
   підглянуте `interrupted` не губиться, а чекає в буфері; `readByte(timeout)` (Enter -> '\r'), `resetInput()` до/після
@@ -496,7 +518,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   сторож "svc stop" через 5 с ставить kill (aborted). Лог — "[NAME] ...".
   Shell `service` (Lua `rom/bin/service.lua`): list, NAME status|start|stop|restart|enable|disable [--now]|log|restart-policy, add, remove, reload
   (enable/disable — як systemctl: лише автозапуск, `--now` — ще й старт/стоп; Lua `service.enable(name, now)`; у GUI «Автозапуск», «Рестарт»).
-  Пояси — `nilka::timesync::zones()` (спільні для Settings і `timedatectl`, Lua sys.timezone/set_timezone/timezones); `wifi txpower`.
+  Пояси — `nilka::timesync::zones()` (спільні для Settings і `timedatectl`, Lua time.zone/set_zone/zones); `wifi txpower`.
   Lua `service.*` — openService у modules.cpp. UI: `rom/apps/services` (Settings -> Застосунки -> Сервіси; сторінка сервісу).
   Демо — `data/lua/heartbeat.lua`.
 - `ui::pickFile/pickFolder` (`system/dialogs/filepicker.*`): одне вікно, корінь /home /sd /flash, папки з "/", фільтр розширень;
@@ -537,8 +559,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Files змінює файли під `AsFilesUser` (без sudo — uid сеансу, з sudo — root).
   Особисті налаштування — `users::prefInt/prefString/putPref*(base, key)`: файл `~/.config/nilka/<base>.conf` користувача
   сеансу (key=value, кеш 2 с, запис через fs — права як у файлів), немає / до входу — спільний prefs "<base>"; так wallpaper, statusbar, sound (feedback), "ui"/"lang". login::switchTo -> applyPersonal (loadLanguage,
-  statusbar::reloadConfig, feedback::reload) + rebuild + wallpaper::apply. Автовхід «Off» = "". Вимкнений — "!" перед хешем
-  (`users::enabled/setEnabled`: не останнього ввімкненого, не сеанс; вимкнули автовхідного — автовхід ""), Lua users.enable/disable,
+  statusbar::reload, feedback::reload) + rebuild + wallpaper::apply. Автовхід «Off» = "". Вимкнений — "!" перед хешем
+  (`users::enabled/setEnabled`: не останнього ввімкненого, не сеанс; вимкнули автовхідного — автовхід ""), Lua users.set_enabled(name, bool) /disable,
   `usermod -L/-U`. Третій типовий — mira (1001, без sudo, вимкнена, пароль nilka; лише без /etc/passwd).
 - Залізо: `sys::has/satisfies/missing/capabilities` (`system/caps.*`; screen round touch encoder keys audio buzzer vibro btaudio
   wifi sd psram uart|serial ext, "a|b" — будь-що), Lua `sys.has/capabilities`. Пакети: `requires = {...}` в install.lua
@@ -570,8 +592,22 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   sim — TJpgDec), два буфери + `ui::pushFrame`, ~30 к/с, по колу; тап — пауза.
 - `system/wallpaper.*` — шпалери під УСІМА звичайними екранами: ОДИН lv_image на lv_layer_bottom (+ колір шару), звичайні
   екрани (AppManager::create -> `wallpaper::attach`) прозорі; поки шпалери є, AppManager міняє OVER/OUT-анімації на MOVE
-  (меню не накладаються, шпалери малюються раз на кадр — раніше по картинці на кожен екран лагало). Поки шпалери є —
-  `Menu::setBackdrops(true)` (усі круглі меню: пігулки під пунктами, бо на світлій картинці білий текст не читався).
+  (меню не накладаються, шпалери малюються раз на кадр — раніше по картинці на кожен екран лагало). Пігулок під пунктами
+  меню більше немає (setBackdrops прибрано) — читабельність дає тема (`system/theme.*`). Тема — папка з theme.lua (лише
+  дані: load у порожньому _ENV, хук кроків; name, base dark|light, colors{primary secondary text text_dim surface surface2},
+  wallpaper{file fit | script | color}, preview) + файли; пошук ~/.local/share/themes > /usr/share/themes (пакети: themes/
+  архіву, `pkg::themesDir`, `kind = "theme"` в install.lua -> index.lua -> 7-ма колонка `pkg avail`) > /rom/share/themes
+  (dark, light). Особисте "ui"/"theme" = id; `theme::load` при вході — лише кольори (lv_theme_default + `theme::text/textDim/
+  surface/surface2` у Menu, Title, ask, textinput, numberinput); `theme::set` — ще й шпалери теми (тема замінює шпалери).
+  Lua `ui.theme/themes/set_theme` (rebuild + relaunch, як мова); Settings -> Екран -> Тема (мініатюри, «Ще теми» ->
+  packages.lua themes). Статусбар і notify — темні пігулки в будь-якій темі. Пакети тем — theme-dawn, theme-ocean (nilka_pkgs).
+- Системні звуки (`system/sounds.*`): події notify error charge discharge battery_low screenshot connect disconnect; звук —
+  особисте "sounds"/<подія> ("" тема, off, шлях, RTTTL) -> theme.lua `sounds` (`theme::sound`) -> вбудований RTTTL; вихід
+  "sounds"/output auto|speaker|buzzer|off; раз на 2 с на подію, тиша під час `audio::streaming()`. Таск "sounds" (6 КБ PSRAM; play() лише ставить біт події — network-таск має 4 КБ, переповнювався)
+  раз на секунду стежить за USB/рівнем батареї/BT/модулем. `ui::notify(text, ms, NotifyKind::Info|Error|Silent)`; знімок —
+  свій звук + Silent. `nilka::rtttl` (lib): parse + `Player` (динамік — тони мікшера, баззер — playMelody з tempo 0 = мс);
+  системний Player позначає голоси `audio::markSystem` — `stopAll` (кінець скрипта) їх не обриває. Lua `rtttl.*`, `sounds.*`
+  (lua/sound.cpp), UI — Settings -> Звук -> Системні звуки (rom/apps/sound).
   Тач: `touchLatched` у ui.cpp — TouchDown віддається LVGL хоч раз (LVGL під Lua-шпалерами рендерить ~170 мс, тап губився). Джерело `src`: декодоване
   зображення (lv_draw_buf, mapX/mapY під режим), кадр прихованого lv_gif на lv_layer_bottom (таймер 20 мс дивиться
   `lv_gif_t::last_call` — private header), кадр Lua (`luart::Context::wallpaper` — std::function(void* buf): display.cpp
@@ -620,7 +656,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `Shell::runChild`), zip/remove — ядро pkg::install/remove. Залежності — лише в ядрі: `pkg::parseDep/versionOk/neededBy`
   (Lua `pkg.dep/satisfies/needed_by`), pkg.lua і GUI їх кличуть. RepoApp — «Доступні».
   Збирання — `tools/mkpkg.py DIR` (NAME-VERSION.zip), приклад `packages/hello`.
-  bin/ архіву -> `pkg::binDir()` (/usr/bin; у хуках pkg.bin_dir). 
+  bin/ архіву -> `pkg::binDir()` (/usr/bin; pkg.dirs() — і в хуках). 
   Репозиторії (rom/bin/pkg.lua): /etc/pkg/sources.list (немає — https://raw.githubusercontent.com/drronnie85/nilka_pkgs/main),
   BASE/index.lua (лише дані, load з порожнім env; {packages = {{name, version, title, desc, author, depends, file, size, sha256}}}),
   кеш /var/lib/pkg/lists; update/search/install NAME (залежності, sha256 через crypto.sha256, /tmp)/upgrade/sources, source add|rm.
@@ -692,14 +728,12 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - УВАГА: pio може перезаписати `.gitignore` (бачили після додавання lib_deps) — перевіряти `git status`.
 
 ## Далі
-Адаптивні компоненти для екранів, що не є меню (діалоги ask/pickNumber/pickColor/TextInput і Lua-графіка вже є):
-- заголовок — окремий віджет (круглий — дугою вгорі, прямокутний — смужка), зараз назву показує лише Menu::setTitle;
-- вбудована дуга-повзунок / слайдер для значення прямо на екрані (енкодер, тач, ←→) — напр. яскравість, гучність
-  замість діалогу числа.
+Адаптивні компоненти: заголовок (`ui::Title`) і повзунки в меню зроблено (12.2026); Title поки лише в Menu — діалоги
+(ask/pickNumber/pickColor) і Lua-полотно мають свої заголовки.
 
 Лінуксове в оболонці (план, 12.2026) зроблено: мова — `shell/script.cpp`, утиліти — `shell/cmd_more.cpp`, /sys /dev, задачі
 (^Z fg bg nohup), кілька telnet-сеансів, who/wall; Lua-команди mosquitto_pub/sub, ntpdate (`timesync::syncNow`, Lua
-`sys.ntp_sync`), iwlist, ip (`wifi::ipInfo`, Lua `wifi.info`).
+`time.sync`), iwlist, ip (`wifi::ipInfo`, Lua `wifi.status`).
 На потом (запит користувача, 12.2026):
 - Шпалери-картинка: прокрутка меню 96 -> 69 мс/кадр (12.2026: -O2 LVGL + окремі підкладки). Решта: transform_scale пунктів
   каруселі (~20 мс; варіант — масштабувати лише мітку, без шару на весь пункт, або кешувати відмасштабовані мітки) і сама
@@ -727,9 +761,13 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Лишились на C++: launcher/login/desktop (старт і відновлення), filemanager (пікери), luarunner, textviewer,
   переглядачі й програвачі (швидкодія), usbdrive.
 - Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SSH — sshd з ключами (~/.ssh/authorized_keys), scp/sftp
-  (mbedTLS є; разом з аудитом безпеки — telnet шле паролі відкрито); (5) tar, gzip/gunzip (zip/unzip і backup — зроблено); (6) picocom /dev/ttyS2 115200 — термінал у UART; (7) netstat/ss (хто слухає/підключений),
-  traceroute, httpd DIR (віддати папку); (8) man CMD з docs/*.md, Tab для опцій і підкоманд (service <Tab>, pkg <Tab>);
-  (9) screen/tmux-подібне: від'єднатися від команди й підключитися з іншого сеансу; (10) cal, bc, sync, df -h, du -h, ls --color.
+  (mbedTLS є; разом з аудитом безпеки — telnet шле паролі відкрито); (5) tar, gzip/gunzip (zip/unzip і backup — зроблено); (7) netstat/ss (хто слухає/підключений),
+  traceroute, httpd DIR (віддати папку); (9) screen/tmux-подібне: від'єднатися від команди й підключитися з іншого сеансу;
+  (10) cal, bc, sync. Зроблено (12.2026): picocom (rom/bin, Ctrl-A Ctrl-X), man (rom/bin/man.lua; romfs.py і sim/run.ps1
+  копіюють docs/{shell,lua-api,hardware}.md у rom/share/doc — не в git; /rom ~296 КБ), Tab для підкоманд
+  (Terminal::complete: правила rom/share/complete/CMD, /usr/share/complete, ~/.config/complete; "КОНТЕКСТ: СЛОВА",
+  * ... @commands @services @packages @avail @users @files @dirs; найточніше правило перемагає; sudo/nohup/time — пропуск),
+  df -h (без -h — 1К-блоки), ls -h/--color (`Shell::outTty()`).
 - /rom (12.2026: ~32 КБ сирого Lua у прошивці 3.29 МБ, вільно ~3 МБ у слоті app): (а) стискати deflate у romfs.py,
   розпаковувати при читанні (lodepng_inflate уже є) — ~-20 КБ; (б) у /rom лишити лише потрібне для відновлення
   (pkg, reset, service), решту — пакетами; (в) збірка без вмісту /rom (прапорець, напр. `-DNILKA_NO_ROM` або

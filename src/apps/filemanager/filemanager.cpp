@@ -291,7 +291,8 @@ void FileManagerApp::openVolume(const std::string& path) {
                 ui::notify(ui::tr("Formatting…"), 1500);
                 nilka::os::startTask("format", [](void*) { // довго (секунди): не в LVGL-таску
                     const bool ok = fs::formatSd();
-                    ui::notify(ui::tr(ok ? "SD card formatted" : "Format failed"), 2500);
+                    ui::notify(ui::tr(ok ? "SD card formatted" : "Format failed"), 2500,
+                               ok ? ui::NotifyKind::Info : ui::NotifyKind::Error);
                 }, nullptr, 6 * 1024, 1, -1);
             }, false);
         }));

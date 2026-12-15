@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "screen.h"
+#include "sounds.h"
 #include "ui.h"
 
 namespace ui {
@@ -99,10 +100,14 @@ void showNext() {
 
 } // namespace
 
-void notify(const std::string& text, uint32_t ms) {
-    Lock l;
-    queue.push_back({text, ms});
-    showNext();
+void notify(const std::string& text, uint32_t ms, NotifyKind kind) {
+    {
+        Lock l;
+        queue.push_back({text, ms});
+        showNext();
+    }
+    if (kind != NotifyKind::Silent)
+        sounds::play(kind == NotifyKind::Error ? sounds::Event::Error : sounds::Event::Notify);
 }
 
 bool notifyActive() {

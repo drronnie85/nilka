@@ -1,6 +1,8 @@
 #include "terminal.h"
 
+#include "system/pkg/pkg.h"
 #include "system/procs.h"
+#include "system/svc.h"
 #include "system/users.h"
 
 #include <stdio.h>
@@ -23,6 +25,154 @@ constexpr size_t HISTORY = 64; // у пам'яті (↑↓)
 constexpr size_t HISTFILE_KEEP = 300; // у файлі після обрізання
 constexpr size_t HISTFILE_MAX = 600; // довший — обрізати при вході
 constexpr int MAX_LOGIN_TRIES = 3;
+
+// Доповнення аргументів (Tab): файл правил на команду — /rom/share/complete/CMD, пакети — /usr/share/complete/CMD,
+// свої — ~/.config/complete/CMD (перший знайдений з кінця списку). Рядок: "КОНТЕКСТ: СЛОВА", КОНТЕКСТ — попередні
+// аргументи (* — будь-яке слово, ... у кінці — ще скільки завгодно; порожній — перший аргумент), СЛОВА — варіанти і джерела @commands @services @packages
+// @avail @users @files @dirs. Нема правила для контексту — шляхи, як раніше.
+const char* const COMPLETE_DIRS[] = {"~/.config/complete", "/usr/share/complete", "/rom/share/complete"};
+
+std::vector<std::string> splitWords(const std::string& s) {
+    std::vector<std::string> w;
+    std::string cur;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '\\' && i + 1 < s.size()) {
+            cur += s[++i];
+        } else if (s[i] == ' ' || s[i] == '\t') {
+            if (!cur.empty())
+                w.push_back(cur);
+            cur.clear();
+        } else {
+            cur += s[i];
+        }
+    }
+    if (!cur.empty())
+        w.push_back(cur);
+    return w;
+}
+
+// Слова правила для аргументів args (без імені команди); false — правила немає
+bool completionRule(Shell& sh, const std::string& cmd, const std::vector<std::string>& args, std::vector<std::string>& out) {
+    if (cmd.find('/') != std::string::npos || cmd.empty())
+        return false;
+    std::string text;
+    for (const char* d : COMPLETE_DIRS) {
+        std::string dir = d;
+        if (dir[0] == '~')
+            dir = sh.getenv("HOME") + dir.substr(1);
+        if (FILE* f = nilka::fs::open(dir + "/" + cmd, "rb")) {
+            char buf[512];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof buf, f)) > 0 && text.size() < 8192)
+                text.append(buf, n);
+            fclose(f);
+            break;
+        }
+    }
+    if (text.empty())
+        return false;
+    bool found = false;
+    int best = -1;
+    size_t from = 0;
+    while (from < text.size()) {
+        size_t e = text.find('\n', from);
+        if (e == std::string::npos)
+            e = text.size();
+        std::string l = text.substr(from, e - from);
+        from = e + 1;
+        if (!l.empty() && l.back() == '\r')
+            l.pop_back();
+        const size_t colon = l.find(':');
+        if (l.empty() || l[0] == '#' || colon == std::string::npos)
+            continue;
+        std::vector<std::string> ctx = splitWords(l.substr(0, colon));
+        const bool rest = !ctx.empty() && ctx.back() == "..."; // далі — будь-скільки слів
+        if (rest)
+            ctx.pop_back();
+        if (rest ? args.size() < ctx.size() : ctx.size() != args.size())
+            continue;
+        bool match = true;
+        int score = 0; // збіглося буквально (точніші правила перекривають * і ...)
+        for (size_t i = 0; i < ctx.size() && match; i++) {
+            match = ctx[i] == "*" || ctx[i] == args[i];
+            score += ctx[i] != "*";
+        }
+        score = score * 2 + !rest;
+        if (!match || score < best)
+            continue;
+        if (score > best)
+            out.clear();
+        best = score;
+        found = true;
+        for (const std::string& w : splitWords(l.substr(colon + 1)))
+            out.push_back(w);
+    }
+    return found;
+}
+
+// Джерело @NAME -> слова
+void completionSource(Shell& sh, const std::string& src, std::vector<std::string>& out) {
+    if (src == "@commands") {
+        size_t n = 0;
+        const Command* cmds = commands(n);
+        for (size_t i = 0; i < n; i++)
+            out.push_back(cmds[i].name);
+        const std::string path = sh.getenv("PATH");
+        size_t from = 0;
+        while (from <= path.size()) {
+            size_t c = path.find(':', from);
+            if (c == std::string::npos)
+                c = path.size();
+            const std::string dir = path.substr(from, c - from);
+            from = c + 1;
+            std::vector<nilka::fs::Entry> es;
+            if (dir.empty() || !nilka::fs::list(sh.resolve(dir), es))
+                continue;
+            for (const auto& e : es) {
+                if (e.dir)
+                    continue;
+                std::string nm = e.name;
+                for (const char* ext : {".sh", ".lua"}) {
+                    const size_t k = strlen(ext);
+                    if (nm.size() > k && nm.compare(nm.size() - k, k, ext) == 0)
+                        nm.resize(nm.size() - k);
+                }
+                out.push_back(nm);
+            }
+        }
+    } else if (src == "@services") {
+        for (const ::svc::Info& i : ::svc::list())
+            out.push_back(i.name);
+    } else if (src == "@packages") {
+        for (const ::pkg::Info& i : ::pkg::installed())
+            out.push_back(i.name);
+    } else if (src == "@avail") { // кеш індексів pkg.lua: name = "X" у списку packages
+        std::vector<nilka::fs::Entry> es;
+        nilka::fs::list("/var/lib/pkg/lists", es);
+        for (const auto& e : es) {
+            FILE* f = nilka::fs::open(std::string("/var/lib/pkg/lists/") + e.name, "rb");
+            if (!f)
+                continue;
+            char l[256];
+            bool inPackages = false;
+            while (fgets(l, sizeof l, f)) {
+                if (strstr(l, "packages"))
+                    inPackages = true;
+                const char* p = strstr(l, "name = \"");
+                if (!inPackages || !p)
+                    continue;
+                p += 8;
+                const char* q = strchr(p, '"');
+                if (q)
+                    out.emplace_back(p, q);
+            }
+            fclose(f);
+        }
+    } else if (src == "@users") {
+        for (const ::users::User& u : ::users::list())
+            out.push_back(u.name);
+    }
+}
 } // namespace
 
 // Вивід сеансу, спільний із задачами: задача може пережити сеанс — тоді пише в нікуди
@@ -57,6 +207,7 @@ struct Terminal::Job {
     int pid = 0;
     std::string line;
     std::shared_ptr<Shell> sh;
+    std::shared_ptr<Output> out; // вивід Shell (TermOut): задача може пережити сеанс — тримати, поки працює
     std::shared_ptr<JobInput> io;
     std::atomic<bool> done{false};
     std::atomic<bool> foreground{false}; // зараз на передньому плані (jobs його не показує)
@@ -560,9 +711,26 @@ void Terminal::complete() {
             i++;
         word += line[i];
     }
-    bool first = true;
+    // Попередні слова поточної команди (після останнього ; | &)
+    size_t segStart = 0;
     for (size_t i = 0; i < ws; i++)
-        first = first && line[i] == ' ';
+        if ((line[i] == ';' || line[i] == '|' || line[i] == '&') && (i == 0 || line[i - 1] != '\\'))
+            segStart = i + 1;
+    std::vector<std::string> prev = splitWords(line.substr(segStart, ws - segStart));
+    // Обгортки: sudo/nohup/time/... CMD — доповнюємо CMD як команду
+    static const char* const WRAPPERS[] = {"sudo", "nohup", "time", "watch", "command", "exec", "xargs", "env"};
+    for (bool again = true; again && !prev.empty();) {
+        again = false;
+        for (const char* w : WRAPPERS)
+            if (prev[0] == w) {
+                prev.erase(prev.begin());
+                while (!prev.empty() && prev[0][0] == '-') // sudo -u X — грубо: пропускаємо прапорці
+                    prev.erase(prev.begin());
+                again = true;
+                break;
+            }
+    }
+    const bool first = prev.empty();
 
     struct Cand {
         std::string name;
@@ -570,41 +738,15 @@ void Terminal::complete() {
     };
     std::vector<Cand> cands;
     std::string prefix = word; // що замінюється (частина після останнього /)
-    if (first && word.find('/') == std::string::npos) {
-        size_t n = 0;
-        const Command* cmds = commands(n);
-        for (size_t i = 0; i < n; i++)
-            if (startsNoCase(cmds[i].name, word))
-                cands.push_back({cmds[i].name, false});
-        // Команди-файли з PATH (без .sh / .lua)
-        const std::string path = sh->getenv("PATH");
-        size_t from = 0;
-        while (from <= path.size()) {
-            size_t c = path.find(':', from);
-            if (c == std::string::npos)
-                c = path.size();
-            const std::string dir = path.substr(from, c - from);
-            from = c + 1;
-            std::vector<nilka::fs::Entry> es;
-            if (dir.empty() || !nilka::fs::list(sh->resolve(dir), es))
-                continue;
-            for (const auto& e : es) {
-                if (e.dir)
-                    continue;
-                std::string nm = e.name;
-                for (const char* ext : {".sh", ".lua"}) {
-                    const size_t k = strlen(ext);
-                    if (nm.size() > k && nm.compare(nm.size() - k, k, ext) == 0)
-                        nm.resize(nm.size() - k);
-                }
-                bool dup = false;
-                for (const Cand& x : cands)
-                    dup = dup || x.name == nm;
-                if (!dup && startsNoCase(nm, word))
-                    cands.push_back({nm, false});
-            }
-        }
-    } else {
+    auto addWord = [&](const std::string& nm) {
+        if (!startsNoCase(nm, word))
+            return;
+        for (const Cand& x : cands)
+            if (x.name == nm)
+                return;
+        cands.push_back({nm, false});
+    };
+    auto addPaths = [&](bool dirsOnly) {
         const size_t slash = word.rfind('/');
         const std::string dirPart = slash == std::string::npos ? std::string() : word.substr(0, slash + 1);
         prefix = slash == std::string::npos ? word : word.substr(slash + 1);
@@ -620,8 +762,35 @@ void Terminal::complete() {
             nilka::fs::list(dir, entries);
         }
         for (const auto& e : entries)
-            if (startsNoCase(e.name, prefix) && (e.name[0] != '.' || (!prefix.empty() && prefix[0] == '.')))
+            if ((e.dir || !dirsOnly) && startsNoCase(e.name, prefix) && (e.name[0] != '.' || (!prefix.empty() && prefix[0] == '.')))
                 cands.push_back({e.name, e.dir});
+    };
+    std::vector<std::string> rule;
+    if (first && word.find('/') == std::string::npos) {
+        std::vector<std::string> all;
+        completionSource(*sh, "@commands", all);
+        for (const std::string& nm : all)
+            addWord(nm);
+    } else if (!first && completionRule(*sh, prev[0], std::vector<std::string>(prev.begin() + 1, prev.end()), rule)) {
+        bool files = false, dirs = false;
+        for (const std::string& w : rule) {
+            if (w == "@files" || w == "@dirs") {
+                (w == "@files" ? files : dirs) = true;
+            } else if (w[0] == '@') {
+                std::vector<std::string> src;
+                completionSource(*sh, w, src);
+                for (const std::string& nm : src)
+                    addWord(nm);
+            } else if ((w[0] == '-') == (!word.empty() && word[0] == '-')) { // прапорці — лише коли почали з '-'
+                addWord(w);
+            }
+        }
+        if ((files || dirs) && (cands.empty() || word.find('/') != std::string::npos)) {
+            cands.clear();
+            addPaths(!files);
+        }
+    } else {
+        addPaths(false);
     }
     if (cands.empty())
         return;
@@ -750,6 +919,7 @@ void Terminal::startJob(const std::string& l, bool background) {
     auto j = std::make_shared<Job>();
     j->line = l;
     j->sh = background ? cloneShell() : sh;
+    j->out = tout;
     j->io = std::make_shared<JobInput>();
     j->sh->sig->store(0);
     j->sh->resetInput();
