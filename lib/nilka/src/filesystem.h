@@ -25,7 +25,8 @@ struct Entry {
 // Bind-монтування (як у Linux): будь-яка папка чи файл з /flash або /sd -> будь-який шлях (крім /, /flash, /sd),
 // опційно лише читання. Таблиця — /etc/fstab ("SRC DST none bind[,ro]"), зберігається одразу.
 // Ціль може бути вкладеною в іншу (/home/slua) чи нова в корені (/mnt) — її видно в списках батьківської папки.
-// /home є завжди: домашні папки користувачів (/home/nilka, /home/root), за замовчуванням /sd/home — переживає перезапис flash.
+// /home є завжди: домашні папки користувачів (/home/nilka, /home/root), за замовчуванням /sd/home — переживає перезапис flash
+// (без картки — /flash/home).
 constexpr const char* HOME = "/home";
 constexpr const char* ETC = "/etc"; // вбудований: /sd/etc (без картки /flash/etc); тут fstab
 // Тимчасові файли: вбудований /sd/tmp (без картки /flash/tmp), очищується при першому використанні після старту
@@ -73,7 +74,7 @@ bool virtualOpen(const std::string& path, const char* mode, FILE*& f);
 std::vector<Mount> mounts();
 // false + err — причина (ціль уже змонтована — переписується)
 bool bind(const std::string& source, const std::string& target, bool readOnly, std::string* err);
-bool unbind(const std::string& target); // /home повертається на /sd/home
+bool unbind(const std::string& target); // /home повертається на типову
 bool readOnly(const std::string& path); // шлях на монтуванні "ro"
 // Чи можна: mode nullptr чи з w/a/+ — писати (ro-монтування, /rom, права), інакше — читати (лише права).
 // Права — хук (src/system/users): false — Permission denied (errno EACCES)

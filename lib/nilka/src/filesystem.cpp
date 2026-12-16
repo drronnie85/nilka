@@ -33,7 +33,6 @@ bool under(const std::string& path, const char* root) {
 }
 
 constexpr const char* FSTAB = "/etc/fstab";
-constexpr const char* DEFAULT_HOME = "/sd/home";
 
 // Поля рядка fstab (пробіли/таби); коментар чи порожній — нуль полів
 std::vector<std::string> fields(const std::string& line) {
@@ -86,6 +85,10 @@ const char* varSource() {
 const char* usrSource() {
     return mounted(SD) ? "/sd/usr" : "/flash/usr";
 }
+// /home без рядка у fstab
+const char* homeSource() {
+    return mounted(SD) ? "/sd/home" : "/flash/home";
+}
 bool tmpCleared[2] = {false, false}; // flash, sd — кожен том чистимо раз за запуск
 
 // /tmp цього запуску: стерти залишки минулого й створити папку (таблиця вже готова — рекурсії немає)
@@ -114,7 +117,7 @@ void ensureLoaded() {
     table.push_back({varSource(), VAR, false});
     table.push_back({usrSource(), USR, false});
     if (!mounted(FLASH) && !mounted(SD)) { // fs::begin ще попереду — лише вбудовані, не кешуємо
-        table.push_back({DEFAULT_HOME, HOME, false});
+        table.push_back({homeSource(), HOME, false});
         loaded = false;
         return;
     }
@@ -135,7 +138,7 @@ void ensureLoaded() {
     for (const Mount& m : table)
         home = home || m.target == HOME;
     if (!home)
-        table.push_back({DEFAULT_HOME, HOME, false});
+        table.push_back({homeSource(), HOME, false});
     prepareTmp();
 }
 
@@ -158,10 +161,11 @@ std::string trimSlash(std::string p) {
 bool saveTable() {
     std::vector<std::string> lines;
     lines.push_back("# <source> <mountpoint> <type> <options> — bind: будь-яка папка/файл з /flash чи /sd у будь-який шлях");
-    lines.push_back("# options: bind | bind,ro. Без рядка для /home — /sd/home; /etc — завжди /sd/etc (без картки /flash/etc).");
+    lines.push_back("# options: bind | bind,ro. Без рядка для /home — /sd/home (без картки /flash/home); /etc — завжди /sd/etc (без картки /flash/etc).");
     lines.push_back("# Змінюють mount/umount; можна правити руками (діє після перезапуску).");
     for (const Mount& m : table)
-        if (!builtin(m.target))
+        // типова /home — без рядка: інакше прибило б до картки
+        if (!builtin(m.target) && !(m.target == HOME && m.source == homeSource() && !m.readOnly))
             lines.push_back(m.source + " " + m.target + " none " + (m.readOnly ? "bind,ro" : "bind"));
     mkdir(ETC);
     FILE* f = open(FSTAB, "w");
@@ -188,7 +192,7 @@ const char* volumeOf(const std::string& path) {
 
 std::string home() {
     const Mount* m = mountFor(HOME);
-    return m && m->target == HOME ? m->source : std::string(DEFAULT_HOME);
+    return m && m->target == HOME ? m->source : std::string(homeSource());
 }
 
 bool setHome(const std::string& target) {
@@ -260,7 +264,7 @@ bool unbind(const std::string& target) {
     if (table.size() == n)
         return false;
     if (dst == HOME) // /home є завжди
-        table.push_back({DEFAULT_HOME, HOME, false});
+        table.push_back({homeSource(), HOME, false});
     return saveTable();
 }
 

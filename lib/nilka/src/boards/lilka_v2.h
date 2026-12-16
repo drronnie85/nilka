@@ -28,6 +28,7 @@
 #define NILKA_LCD_MADCTL_ROT {0xA0, 0x00, 0x60, 0xC0}
 #define NILKA_LCD_XOFF_ROT   {20, 0, 20, 0}
 #define NILKA_LCD_YOFF_ROT   {0, 20, 0, 20}
+#define NILKA_LCD_INVERT 1 // IPS: кольори правильні з INVON
 
 // Ввід: тільки кнопки (натиснута = LOW)
 #define NILKA_HAS_KEYS    1

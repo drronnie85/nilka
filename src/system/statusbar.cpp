@@ -38,7 +38,7 @@ constexpr const char* DEF_RIGHT = "extension,wifi,bluetooth,battery";
 constexpr uint32_t INIT_LIMIT_MS = 3000; // основний код віджета (читання файлів)
 // Кадр: довше — віджет зупиняється (хук Lua перевіряє раз на 100 мс). З запасом: render() чекає ui::Lock, а LVGL
 // тримає його на весь рендер (на старті — сотні мс); перший кадр — з лімітом ініціалізації.
-constexpr uint32_t FRAME_LIMIT_MS = 1000;
+constexpr uint32_t FRAME_LIMIT_MS = 3000; // чекання ui::Lock (LVGL тримає його весь рендер) теж рахується
 constexpr uint32_t RETRY_MS = 30000; // зупинений (помилка / ліміт) — ще раз через стільки
 constexpr int APP_ORDER = 100000; // віджети застосунків — після всіх у групі
 

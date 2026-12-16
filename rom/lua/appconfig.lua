@@ -78,10 +78,11 @@ function M.edit(script)
     local f = fields[i]
     local s = ui.Menu(f.label)
     for k, o in ipairs(f.options) do
-      s:add(o == values[f.key] and "ok" or "", f.option_labels[k], function()
+      local n = s:add(o == values[f.key] and "ok" or "", f.option_labels[k], function()
         set(i, o)
         return true -- закрити
       end)
+      if o == values[f.key] then s:select(n) end
     end
     s:show()
   end

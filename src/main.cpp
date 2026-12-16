@@ -97,6 +97,7 @@ int main(int argc, char** argv) {
 #else
 #include <Arduino.h>
 #include <esp_heap_caps.h>
+#include <esp_task_wdt.h>
 
 // startOs (лаунчер, статусбар зі знімками LVGL) іде в loopTask: 8 КБ за замовчуванням не вистачало — з LVGL на -O2
 // переповнення тихо псувало купу (interrupt wdt на замку купи). Таск видаляється в loop(), тож стек — лише на старті.
@@ -106,6 +107,10 @@ void setup() {
     // malloc від 512 Б — спершу в PSRAM (ядро: від 4 КБ, CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL). Внутрішня RAM — для стеків,
     // DMA і дрібного; кому потрібна саме внутрішня (ISR, DMA, стеки FreeRTOS) — просять її явно через heap_caps.
     heap_caps_malloc_extmem_enable(512);
+    // Idle-таск ядра 0 під наглядом watchdog (5 с у ядрі Arduino): кілька зайнятих тасків одразу (шпалери, сервіси,
+    // встановлення пакета) забирали весь час ядра — і це вважалось зависанням. Справжнє зависання ловимо за 30 с.
+    const esp_task_wdt_config_t wdt = {30000, 1, true}; // мс, маска idle-тасків (ядро 0), panic
+    esp_task_wdt_reconfigure(&wdt);
     Serial.begin(115200);
     delay(200);
     Serial.println("\n[nilka] boot");

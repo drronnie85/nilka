@@ -68,12 +68,13 @@ local function theme_menu()
   local more = false
   local function build(m)
     m:clear()
-    local cur = ui.theme()
+    local cur, at = ui.theme(), nil
     for _i, t in ipairs(ui.themes()) do
-      m:add(t.preview ~= "" and t.preview or "tint", t.name, t.id == cur and "\u{F00C}" or nil, function()
+      local i = m:add(t.preview ~= "" and t.preview or "tint", t.name, t.id == cur and "\u{F00C}" or nil, function()
         if t.id ~= ui.theme() then ui.set_theme(t.id, "display") end
         return true
       end)
+      if t.id == cur then at = i end
     end
     if more then
       m:separator()
@@ -81,6 +82,7 @@ local function theme_menu()
         ui.launch("/rom/apps/packages/packages.lua", "themes")
       end)
     end
+    return at
   end
   -- «Ще теми» — лише коли в репозиторіях є невстановлені (або списків ще немає: невідомо). Перевірка — після показу
   local function check(m)
@@ -103,7 +105,8 @@ local function theme_menu()
       if sel and sel <= m:count() then m:select(sel) end
     end
   end
-  build(m)
+  local at = build(m)
+  if at then m:select(at) end
   m.interval = 100
   m.on_tick = check
   m.on_show = function(m) -- з «Ще теми» могли поставити нову
@@ -204,10 +207,11 @@ local function auto_login_menu()
   end)
   for _i, u in ipairs(users.list()) do
     if users.enabled(u.name) then
-      m:add(u.name == cur and "ok" or ui.user_icon(u.name), u.name, function()
+      local i = m:add(u.name == cur and "ok" or ui.user_icon(u.name), u.name, function()
         users.set_auto_login(u.name)
         return true
       end)
+      if u.name == cur then m:select(i) end
     end
   end
   m:show()
@@ -250,10 +254,11 @@ local function language_menu()
   local m = ui.Menu(_("Language"))
   local cur = ui.language()
   for _i, l in ipairs(ui.languages()) do
-    m:add(l.code == cur and "ok" or nil, l.name, function()
+    local i = m:add(l.code == cur and "ok" or nil, l.name, function()
       if l.code ~= cur then ui.set_language(l.code, "language") end -- екрани перебудуються, скрипт — заново
       return true
     end)
+    if l.code == cur then m:select(i) end
   end
   m:show()
 end
@@ -269,10 +274,11 @@ local function zone_menu()
   local m = ui.Menu(_("Time zone"))
   local cur = time.zone()
   for _i, z in ipairs(time.zones()) do
-    m:add(z.tz == cur and "ok" or nil, _(z.name), function()
+    local i = m:add(z.tz == cur and "ok" or nil, _(z.name), function()
       time.set_zone(z.name)
       return true
     end)
+    if z.tz == cur then m:select(i) end
   end
   m:show()
 end

@@ -94,7 +94,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   ARGB8888 полотні WIDGET_W x WIDGET_H (140 x 18, без застосунку; render() під Lock віддає кадр `setFrame`: обрізати прозорі
   краї по ширині, порівняти зі старим, lv_image у пігулці). Хост — C++ таск "statusbar" (24 КБ PSRAM, від імені сеансу):
   кожен віджет — свій lua_State (`luart::open` + runFile без циклу), кадри веде хост (`luart::frame`: nilka.init/update/draw,
-  період з nilka.fps, за замовч. 1); ліміт кадру 1 с, перший 3 с (aborted за `busy`, різниця часу — знакова; render чекає ui::Lock — LVGL тримає його весь рендер) — віджет зупиняється, повтор через 30 с. Де стоїть — налаштування
+  період з nilka.fps, за замовч. 1); ліміт кадру 3 с (aborted за `busy`, різниця часу — знакова; render чекає ui::Lock — LVGL тримає його весь рендер) — віджет зупиняється, повтор через 30 с. Де стоїть — налаштування
   хоста: особисте "statusbar" left/center/right (id через кому; чого немає — вимкнено, нове з пакета теж), `setLayout` —
   наживо (`layoutSerial`); зміна @config (`luart::configSerial()` у saveConfig) — перезапуск лише того віджета.
   `statusbar::reload()` — новий таск (поколінням `hostGen`; кадри старого ігноруються): вхід (applyPersonal), pkg install/remove.
@@ -234,7 +234,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   мертве — повтор на новому; `http::closeIdle` наприкінці скрипта){url, method, body, file} як у Keira; console.print -> sys.log.
   Сумісність з Keira: абсолютні шляхи поза /flash і /sd — від кореня SD ("/gps" -> "/sd/gps"); `state` = nil, якщо файлу стану
   немає (скрипти пишуть `state = state or {...}`); шрифт print за замовч. 20 (10x20). GPS-трекер користувача (автор — він сам) —
-  пакет tracker (-> /usr/apps/tracker; маніфест, @config baud/tiles), state і кеш тайлів OSM — ~/appdata/usr/apps/tracker
+  пакет tracker (-> /usr/apps/tracker; маніфест, @config tiles; приймач — пакет `gps`), state і кеш тайлів OSM — ~/appdata/usr/apps/tracker
   (TILES_DIR = fs.data_dir()/tiles у modules/tracker.lua; без fs.data_dir — як у Keira). require — імена файлів у нижньому регістрі (LittleFS).
   package.path: папка скрипта (runFile), /usr/lib, /rom/lua, ~/lib, cwd (системні — раніше за ті, куди пише не-root).
 - Поворот екрана: `display.setRotation(0..3)` — апаратно (MADCTL; таблиці `NILKA_LCD_MADCTL_ROT`/`XOFF`/`YOFF` у boards/*.h),
@@ -373,6 +373,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (~90-100 мс/кадр; раніше анімації під ними вимикали зовсім). Повідомлення (notify) над прямими кадрами (pushFrame і pushWallpaper): знімок пігулки (`notifyPill(serial)`)
   змішується в pushCopy там, де вона зараз; рух/поява/зникнення — у `ui::QuietOverlayChange` (поки йдуть прямі кадри — без
   інвалідації, смугу «було/стало» передає наступний кадр; припинились — `stopStreaming` інвалідує, де пігулку малювали ми).
+- Watchdog idle-таску ядра 0 — 30 с (main.cpp): 5 с спрацьовували, коли кілька тасків разом (шпалери + сервіс + встановлення пакета) забирали
+  ядро. Віджети статусбару: fill_rect без заокруглення (і напівпрозорий) — напряму в буфер, решта — через ui::Lock (кожен виклик чекає рендер).
 - `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
   на Xtensa він не потрібен, а асемблер падає на typedef із C-заголовків.
 
@@ -447,7 +449,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `/etc/fstab` ("SRC DST none bind[,ro]"); `/etc` — вбудований bind на `/sd/etc` (без картки `/flash/etc`, таблиця перечитується
   при зміні стану SD). `real()` — найглибша ціль; `list()` додає цілі, що лежать у
   папці (`addMountPoints`); корені (`fs::roots()`: home, sd, flash, потім цілі в корені — etc, mnt...) — у shell ls, Files, pickFile,
-  FTP. `/home` (`fs::HOME`) є завжди (за замовч. `/sd/home`), `setHome` = bind. Shell `mount [-r|-o bind,ro] SRC DST`, `umount DST`.
+  FTP. `/home` (`fs::HOME`) є завжди (за замовч. `/sd/home`, без картки `/flash/home`), `setHome` = bind. Shell `mount [-r|-o bind,ro] SRC DST`, `umount DST`.
 - `/tmp` (`fs::TMP`) — вбудований bind, як /etc: `/sd/tmp` (без картки `/flash/tmp`); кожен том очищується при першому
   зверненні після старту (`prepareTmp` у ensureLoaded). Lua `os.tmpname()`; Lua resolve лишає як є шляхи під `fs::roots()`.
 - Маніфест Lua (`system/lua/manifest.*`, без Lua): коментарі `-- @name/@desc/@author/@version/@icon/@config` на початку
@@ -681,8 +683,11 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Репозиторій — ../nilka_pkgs (github drronnie85/nilka_pkgs): packages/NAME/{install.lua, app/|bin/}, `python tools/build.py`
   -> відтворювані pkgs/*.zip + index.lua (фіксовані дати; LF через .gitattributes). Там: asteroids cat climate craters lc tracker
   (прибрані з data/ і /rom). Бібліотеки: `lib/` архіву -> `pkg::libDir()` (/usr/lib; у package.path
-  після cwd, Lua `pkg.dirs()`). Користувач навів tracker -> gps -> uart лише як ПРИКЛАД ієрархії — такі пакети
-  не створювати (створив і прибрав; tracker 1.4 знову з власним libs/gps.lua). pkg.lua: залежності з версіями (ставить/оновлює ланцюжок), remove без -f
+  після cwd, Lua `pkg.dirs()`). Пакет `gps` (12.2026): порт читає один сервіс
+  `gps` (app/serve.lua; розбір NMEA+UBX — app/parser.lua), стан роздає рядком service.set_status; lib/gps.lua — лише читання (read/position/
+  text, API — README nilka_pkgs), скільки завгодно програм одразу. Налаштування — @config застосунку. Віджет ставить праворуч перед extension
+  хук install (remove прибирає). У /usr/apps/gps і віджеті бібліотека — dofile("/usr/lib/gps.lua"): require("gps") знайшов би їх самих.
+  Перевірено на Knob: u-blox на модулі C3 (TX -> GPIO4), NMEA; UBX — лише на тестових даних. tracker 2.0 залежить від нього. pkg.lua: залежності з версіями (ставить/оновлює ланцюжок), remove без -f
   відмовляє, якщо потрібен іншим, autoremove, info «Needed by»; sources.list створюється з типовим URL при першому запуску.
   Історія термінала — `Shell::historyFile()` ($HISTFILE / $HOME/.sh_history), Terminal::loadHistory після profile,
   appendHistory на кожну команду; shell `history`. os.execute без захоплення/stdin віддає дочірній Shell термінал
@@ -721,7 +726,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   у заголовках. ui.config без екрана — appconfig.edit_text. ui.launch/open — screen або root (`needScreenOrRoot`).
   `nilka.need_gui()` лишився як рання перевірка (за nilka.screen).
 
-- `lilka_enc` (`boards/lilka_encoder.h` поверх lilka_v2.h; LILKA_ENCODER у Keira, ../keira) — Лілка з екраном 320x240 (без зсувів) і
+- `lilka_enc` (`boards/lilka_encoder.h` поверх lilka_v2.h; без звуку/баззера/вібро, панель без інверсії — `NILKA_LCD_INVERT` 0; LILKA_ENCODER у Keira, ../keira) — Лілка з екраном 320x240 (без зсувів) і
   енкодером замість кнопок: `NILKA_ENC_QUADRATURE` (A 6, B 5, табличний декодер, крок — повний період), `NILKA_ENC_BTN` 4 ->
   події кнопок у input.cpp: клік — A (на відпусканні), утримання 500 мс — B, натиснути й крутити — ← →; KeyUp через 40 мс.
   HAS_KEYS = 0. Sim: `nilka_sim_lilka_enc`, Z/Enter — кнопка, сценарій `btn 1|0`. Menu/Home/Settings з неї поки недосяжні. TextInput:

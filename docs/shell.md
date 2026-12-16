@@ -28,7 +28,7 @@ Busybox-подібна оболонка. Однакова через:
 add -u: @users
 ```
 Корінь `/` віртуальний: `/flash` (внутрішня флеш), `/sd` (картка), `/home` — домашні папки користувачів
-(`/home/nilka`, `/home/root`...; сама `/home` за замовчуванням — `/sd/home`), `/usr` — пакети (`/usr/apps`, `/usr/bin`,
+(`/home/nilka`, `/home/root`...; сама `/home` за замовчуванням — `/sd/home`, без картки — `/flash/home`), `/usr` — пакети (`/usr/apps`, `/usr/bin`,
 `/usr/lib`; `/sd/usr`, без картки `/flash/usr`), `/etc`, `/var`, `/tmp`, `/rom`. Лапки `"..."` і `'...'`, `\` екранує.
 
 ## Конвеєри, списки, перенаправлення
@@ -153,7 +153,7 @@ add -u: @users
 | `prefs reset [--keep-wifi]` | те саме, що `reset -y`; далі `reboot` |
 | `backup [create] [FILE]`, `backup list`, `backup restore [-y] [-r] FILE` | (Lua, лише root) резервна копія в один .zip (Settings -> Система -> Копія): `/etc`, `/home`, `/usr`, `/var/lib/pkg`, налаштування prefs (з паролями WiFi) — `nilka-backup/prefs.lua`, опис — `nilka-backup/info.lua`. За замовч. `/sd/backup/nilka-ІМ'Я-ДАТА.zip` (без картки — `/flash/backup`); ці папки читає й пише лише root — в архіві хеші паролів і паролі WiFi. `restore` — скидання (`reset -y`), потім із архіву лише `etc/ home/ usr/ var/` і prefs; `-r` — перезапуск. Архів усередині папок, які стирає скидання, спершу копіюється в корінь тому |
 | `mount [--bind] [-r \| -o bind,ro] SRC DST` | bind: папка чи файл з /flash або /sd -> будь-який шлях (крім `/`, `/flash`, `/sd`, `/etc`, `/tmp`; папка, де лежить DST, має існувати — у корені можна будь-яке ім'я, напр. `/mnt`). `-r` — лише читання (запис, видалення, mkdir відхиляються; Lua `io.open` це не перевіряє). Зберігається в `/etc/fstab` (`SRC DST none bind[,ro]`, можна правити руками). `mount SRC /home` — перенести домашню папку (вміст не копіюється) |
-| `umount DST` | прибрати bind (`umount /home` — назад на `/sd/home`) |
+| `umount DST` | прибрати bind (`umount /home` — назад на типову: `/sd/home`, без картки `/flash/home`) |
 | `/tmp` | вбудований bind: `/sd/tmp` (без картки — `/flash/tmp`), очищується після кожного старту; Lua `os.tmpname()` дає ім'я тут |
 | `/etc` | вбудований bind: `/sd/etc` (переживає `uploadfs`), без картки — `/flash/etc`; тут `fstab` |
 

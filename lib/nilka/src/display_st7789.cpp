@@ -80,7 +80,7 @@ void Display::begin(size_t maxTransferBytes) {
     delay(120);
     writeCmd(0x3A, &colmod, 1); // COLMOD
     writeCmd(0x36, &madctl, 1); // MADCTL
-    writeCmd(0x21, nullptr, 0); // INVON (IPS-панель)
+    writeCmd(NILKA_LCD_INVERT ? 0x21 : 0x20, nullptr, 0); // INVON (IPS-панель) / INVOFF
     writeCmd(0x13, nullptr, 0); // NORON
     writeCmd(0x29, nullptr, 0); // DISPON
     delay(20);

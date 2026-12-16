@@ -624,6 +624,21 @@ void fillDirect(Canvas* c, const lv_area_t& a, uint32_t v) {
     }
 }
 
+// Напівпрозора заливка ARGB-полотна віджета (src-over)
+void blendDirect(Canvas* c, const lv_area_t& a, lv_color_t col, uint32_t opa) {
+    const uint32_t s[3] = {col.blue, col.green, col.red};
+    for (int32_t y = a.y1; y <= a.y2; y++) {
+        uint32_t* p = c->back32() + size_t(y) * c->w;
+        for (int32_t x = a.x1; x <= a.x2; x++) {
+            const uint32_t d = p[x], da = (d >> 24) * (255 - opa) / 255, oa = opa + da;
+            uint32_t v = oa << 24;
+            for (int k = 0; k < 3; k++)
+                v |= ((s[k] * opa + ((d >> (8 * k)) & 0xFF) * da) / oa) << (8 * k);
+            p[x] = v;
+        }
+    }
+}
+
 // Обрізати відрізок до [0, w) x [0, h) (Liang–Barsky); false — повністю поза
 bool clipLine(double& x0, double& y0, double& x1, double& y1, int32_t w, int32_t h) {
     double t0 = 0, t1 = 1;
@@ -737,6 +752,15 @@ int rectImpl(lua_State* L, bool fill) {
                 fillDirect(c, {a.x1, ca.y1, a.x1, ca.y2}, v);
             if (a.x2 < c->w && a.x2 != a.x1)
                 fillDirect(c, {a.x2, ca.y1, a.x2, ca.y2}, v);
+        }
+        return 0;
+    }
+    if (fill && d.radius == 0 && context(L)->widget) { // віджет: згладжені маски з дрібних прямокутників — без Lock і шару LVGL
+        Canvas* c = target(L);
+        const lv_area_t ca = clip(a, c->w, c->h);
+        if (!isEmpty(ca)) {
+            ink(c, ca, 0);
+            blendDirect(c, ca, col, opa);
         }
         return 0;
     }
