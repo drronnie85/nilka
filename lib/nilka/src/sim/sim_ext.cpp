@@ -3,18 +3,25 @@
 // Модуль відповідає на сполучення одразу (наче натиснули BOOT), приймає будь-який сеанс.
 // «Залізо»: піни 0..9; 9 — кнопка (перемикається раз на 3 с); 8 читає те, що записано в 7 (перемичка);
 // АЦП 0..3 — синусоїди; I2C шина 0: 0x76 (BME280: регістр 0xD0 = 0x60, інші — номер регістра) і 0x3C (приймає все);
-// UART 0/1 — відлуння великими літерами.
+// UART 0/1 — відлуння великими літерами; RX на піні 5 — вигаданий GPS (NMEA раз на секунду).
+// Власні піни (профіль lilka, NILKA_EXT_PINS) — той самий вигаданий виконавець без ефіру; GPS — на P4 (GPIO47).
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <deque>
 #include <random>
 #include <string>
+#include <vector>
 
+#include "../config.h"
 #include "../ext_backend.h"
 #include "extlink.h"
 
 namespace nilka {
+namespace uart {
+std::string gga(uint32_t ms);
+}
 namespace ext {
 namespace backend {
 
@@ -35,6 +42,11 @@ uint32_t ms() {
 // ------------------------------------------------------------------ вигаданий модуль
 struct FakeModule {
     Link link{MAX_MTU, 40, sendCb, deliverCb, this};
+    ReplyFn own = nullptr; // власні піни плати: відповіді — напряму
+    std::vector<uint8_t> gpios{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    uint8_t gpsPin = 5;
+    bool gps[2] = {};
+    uint32_t gpsNext = 0;
     bool session = false;
     bool dataSeen = false;
     uint8_t sess = 0;
@@ -47,7 +59,7 @@ struct FakeModule {
         uint32_t freq = 0;
         uint16_t duty = 0, adcPeriod = 0;
         uint32_t adcNext = 0;
-    } pins[10];
+    } pins[64];
     bool i2cOn = false;
     bool uartOn[2] = {};
     std::string uartOut[2];
@@ -89,15 +101,21 @@ struct FakeModule {
     uint16_t adc(uint8_t g) const {
         return uint16_t(1650 + 1000 * std::sin(nowUs() / 1e6 * 3.14159 * (g + 1) * 0.5));
     }
+    void send(uint8_t id, const uint8_t* p, size_t n) {
+        if (own)
+            own(id, p, n);
+        else
+            link.send(id, p, n);
+    }
     void reply(uint8_t id, const Writer& w) {
-        link.send(id, w.p, w.n);
+        send(id, w.p, w.n);
     }
     void error(uint8_t msg, uint8_t code, uint8_t arg) {
         const uint8_t b[3] = {msg, code, arg};
-        link.send(M_ERROR, b, 3);
+        send(M_ERROR, b, 3);
     }
     bool okPin(uint8_t msg, uint8_t g, bool adcNeeded = false) {
-        if (g > 9 || (adcNeeded && g > 3)) {
+        if (std::find(gpios.begin(), gpios.end(), g) == gpios.end() || (adcNeeded && !own && g > 3)) {
             error(msg, E_BAD_PIN, g);
             return false;
         }
@@ -244,8 +262,7 @@ struct FakeModule {
             break;
         }
         case M_UART_SETUP: {
-            const uint8_t u = r.u8();
-            r.u8();
+            const uint8_t u = r.u8(), rx = r.u8();
             r.u8();
             const uint32_t baud = r.u32();
             if (u > 1) {
@@ -253,6 +270,7 @@ struct FakeModule {
                 break;
             }
             uartOn[u] = baud != 0;
+            gps[u] = uartOn[u] && rx == gpsPin;
             break;
         }
         case M_UART_WRITE: {
@@ -263,7 +281,7 @@ struct FakeModule {
                 error(id, E_NOT_SETUP, u);
                 break;
             }
-            for (size_t i = 0; i < n; i++)
+            for (size_t i = 0; i < n && !gps[u]; i++)
                 uartOut[u] += char(toupper(d[i]));
             break;
         }
@@ -276,7 +294,7 @@ struct FakeModule {
         for (auto& p : pins)
             p = P{};
         i2cOn = false;
-        uartOn[0] = uartOn[1] = false;
+        uartOn[0] = uartOn[1] = gps[0] = gps[1] = false;
         timed.clear();
     }
 
@@ -326,7 +344,7 @@ struct FakeModule {
                 ++it;
             }
         }
-        for (uint8_t g = 0; g < 10; g++) {
+        for (uint8_t g : gpios) {
             P& p = pins[g];
             if (p.watching) {
                 const uint8_t v = read(g);
@@ -350,13 +368,19 @@ struct FakeModule {
                 reply(M_ADC_REPORT, w);
             }
         }
+        if (int32_t(now - gpsNext) >= 0) {
+            gpsNext = now + 1000;
+            for (int u = 0; u < 2; u++)
+                if (gps[u])
+                    uartOut[u] += uart::gga(now);
+        }
         for (int u = 0; u < 2; u++)
             if (!uartOut[u].empty()) {
                 const size_t n = std::min<size_t>(uartOut[u].size(), 200);
                 uint8_t b[201];
                 b[0] = uint8_t(u);
                 memcpy(b + 1, uartOut[u].data(), n);
-                link.send(M_UART_DATA, b, n + 1);
+                send(M_UART_DATA, b, n + 1);
                 uartOut[u].erase(0, n);
             }
         if (session)
@@ -433,13 +457,45 @@ bool deriveLmk(const KeyPair& mine, const uint8_t peerPub[32], const uint8_t hos
     return true;
 }
 
-// Власних пінів у симуляторі немає (лише вигаданий модуль).
+// Власні піни: NILKA_EXT_PINS, вигаданий виконавець
+#ifdef NILKA_EXT_PINS
+namespace {
+FakeModule* board = nullptr;
+}
+bool localSupported() {
+    return true;
+}
+void localStart(ReplyFn reply) {
+    static const extp::PinInfo PINS[] = NILKA_EXT_PINS;
+    if (board)
+        return;
+    board = new FakeModule;
+    board->own = reply;
+    board->gpios.clear();
+    board->gpsPin = 47;
+    std::string pins = "pins=", names = "names=";
+    for (const extp::PinInfo& p : PINS) {
+        board->gpios.push_back(p.gpio);
+        const std::string g = std::to_string(p.gpio);
+        pins += g + (p.caps & CAP_ADC ? ":ioap " : ":iop ");
+        names += g + ":" + p.name + " ";
+    }
+    board->dict = "nilka-ext 1\nfw=sim\nchip=" NILKA_BOARD_NAME "\nmac=-\ni2c=1\nuart=1\n" + pins + "\n" + names + "\n";
+}
+void localHandle(uint8_t id, const uint8_t* body, size_t len) {
+    board->handle(id, body, len);
+}
+void localPoll() {
+    board->poll();
+}
+#else
 bool localSupported() {
     return false;
 }
 void localStart(ReplyFn) {}
 void localHandle(uint8_t, const uint8_t*, size_t) {}
 void localPoll() {}
+#endif
 int64_t localUntilTimerUs() {
     return -1;
 }

@@ -40,6 +40,10 @@ void setRotation(int r);
 // Яскравість підсвітки 5..100 % (prefs "display"/"bright"); save=false — лише показати (перегляд у діалозі).
 // Плата без керованої підсвітки (Лілка) — brightnessSupported() false, set нічого не робить.
 bool brightnessSupported();
+// Екран зовсім (панель і підсвітка): вимкнено — кадри LVGL і прямі відкидаються, Lua-шпалери чекають. Керує
+// screensaver (бездіяльність, пробудження). Під Lock
+void setScreenPower(bool on);
+bool screenPowered(); // з будь-якого таску
 int brightness();
 void setBrightness(int percent, bool save = true);
 

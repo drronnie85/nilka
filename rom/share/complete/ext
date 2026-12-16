@@ -1,3 +1,2 @@
-: status on off pair forget source info mode write read pwm adc watch stream events blink i2c scan xfer uart send recv shutdown
-source: local module
+: status on off pair forget info mode write read pwm adc watch stream events blink i2c i2c-end scan xfer uart uart-end send recv shutdown
 mode *: in out pullup pulldown od

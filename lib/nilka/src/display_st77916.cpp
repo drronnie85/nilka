@@ -97,6 +97,10 @@ void Display::begin(size_t maxTransferBytes) {
     applyRotation();
 }
 
+void Display::setPower(bool on) {
+    writeCmd(on ? 0x29 : 0x28, nullptr, 0); // DISPON / DISPOFF: пам'ять панелі лишається, вмикається одразу
+}
+
 void Display::applyRotation() {
     static const uint8_t MADCTL[4] = NILKA_LCD_MADCTL_ROT;
     writeCmd(0x36, &MADCTL[rot], 1);

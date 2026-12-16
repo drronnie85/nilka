@@ -389,7 +389,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
   на Xtensa він не потрібен, а асемблер падає на typedef із C-заголовків.
 
-- Модуль розширення (`extbridge/`, окремий PlatformIO-проєкт, envs c3/s3/s3zero (Waveshare S3-Zero; плата й корпус — hardware/s3-cap-module); протокол — docs/ext-protocol.md): GPIO/ШІМ/АЦП/I2C/UART
+- Модуль розширення (`extbridge/`, окремий PlatformIO-проєкт, envs `c3_generic` (SuperMini, усі піни) і `s3_m5` (S3-Zero: лише Cap + Grove, GPIO 1-13; hardware/s3-cap-module), плати — `extbridge/src/boards/`; протокол — docs/ext-protocol.md): GPIO/ШІМ/АЦП/I2C/UART
   для Knob (пінів назовні немає) і будь-якого хоста, як у Klipper — модуль виконавець з годинником мкс, `M_AT` — команда в момент,
   стеження за пінами/АЦП-потік — на модулі. Спільний код без залежностей — `lib/nilkaext` (extproto.h — повідомлення, Writer/Reader,
   Deframer A5 5A+CRC16; extlink — go-back-N, вікно 8, RTO 40..640 мс; extcrypto — X25519+SHA256 через PSA, бо IDF 6/mbedtls 4
@@ -411,6 +411,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   replay після W+словника. `wifi::holdRadio` — лічильник: STA без сну навіть із вимкненим WiFi. Сполучення автоматичне (перший O).
   Shell `ext` (cmd_ext.cpp, EXT_COMMANDS), Settings -> Пристрої -> Розширення (`rom/apps/extension`). Перевірено в sim (telnet): pair, info, GPIO,
   перемичка, АЦП, I2C scan/xfer, UART, watch/stream/events, blink (крок 100 мс), off/on -> replay.
+  Плата й модуль — одночасно (12.2026, перемикача source немає): пін — GPIO модуля або GPIO | `ext::LOCAL`, для людей — назви `P3` / `EXT 4`
+  (`pinByName/pinName`); `ext::pins(need)` — дозволені піни (модуль надсилає свої — extbridge/src/board.h; останній словник — prefs "ext"/"dict"),
+  з позначкою, чим зайняті. Шину/порт обирає ОС: `i2cOpen(sda, scl)`, `uartOpen(rx, tx, baud)` -> номер; Lua закриває їх з кінцем скрипта
+  (власник — останній, `ext.keep_open()`). @config тип `pin` (`need=in,out,adc,pwm`) — вибір в appconfig.lua. Лілка: ext — UART1, Lua serial — UART2.
   Lua `ext.*` (lua/extlua.cpp; приклад data/lua/c3led.lua). Світлодіод C3 (GPIO8) — пін "LED": поки є хост — його, інакше стан.
   Тест UART — data/lua/extuart.lua; консоль модуля `spy` (за замовч. on) друкує UART_WRITE/UART_DATA. Модуль бере канал
   з маяка B хоста (сидів на сусідньому каналі — чув із втратами ~30%).
@@ -467,7 +471,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   зверненні після старту (`prepareTmp` у ensureLoaded). Lua `os.tmpname()`; Lua resolve лишає як є шляхи під `fs::roots()`.
 - Маніфест Lua (`system/lua/manifest.*`, без Lua): коментарі `-- @name/@desc/@author/@version/@icon/@config` на початку
   скрипта; `@config KEY TYPE "Назва" default= help= options= min= max= step= unit= maxlen=` (text password bool select
-  number color; `select from=файл.lua` — варіанти з файлу даних, до двох рівнів, читає appconfig.lua). Значення — `luart::dataPath(script, ".config")` = ~/appdata/<шлях без розширення>/config (key=value; state —
+  number color pin; `select from=файл.lua` — варіанти з файлу даних, до двох рівнів, читає appconfig.lua). Значення — `luart::dataPath(script, ".config")` = ~/appdata/<шлях без розширення>/config (key=value; state —
   `.../state`; `luart::appDir` — застосунок-папка "x/x.lua" -> ".../x"; ~ — `users::dataHome()` (root -> nilka; `appDir(script, create, homeDir)` — чужа, для purge); без /home — /flash/appdata/<ім'я>; `data/` — `fs.data_dir()`),
   у Lua — глобальна `config` (`setConfig` у runFile), `ui.config()` -> `rom/lua/appconfig.lua` (поля через sys.manifest().fields,
   sys.app_config/set_app_config; довгий тап — help, «Скинути все»; потім `ui._reload_config` перечитує config). C++ (Files, робочий
@@ -609,7 +613,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   jobs free df uptime reboot mount mkfs usbdrive dmesg date uname lua sh.
   API для них: sys.heap/tasks/inputs/audio, sys.info (+os version compiler lvgl reset_reason width height round sd),
   wifi.enabled/set_enabled/scan/connect/disconnect/forget/hostname/set_hostname/mac, net.resolve/ping, ext.status/set_enabled/
-  set_source/pair/pair_stop/forget, term.isatty/stdin; `Context::pipeIn` — stdin конвеєра як є (`io.read("a")` без
+  pins/pin/pair/pair_stop/forget, term.isatty/stdin; `Context::pipeIn` — stdin конвеєра як є (`io.read("a")` без
   перекодування \n -> \r), `Context::outTty` — stdout на термінал. Команда з PATH — `lua --shell-cwd FILE` (вставляє runSimple): cwd = папка оболонки, не скрипта.
   Lua-команди: `io.stdout/io.stderr` (Context::err = sh.err()), `os.execute`/`io.popen` (`lua/procio.cpp`, `Shell::runChild` —
   нова Shell з копією cwd/env; popen "r" виконує одразу, "w" — при close), `$?` — exitCode / помилка 1 / інакше 0.
@@ -652,6 +656,11 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   "screensaver" file/minutes; `theme::set` ставить `screensaver = {file, minutes}` теми або прибирає. `onInput` у dispatchInput ковтає ввід, що розбудив.
   Не вмикається поверх `AppManager::ownsScreen` (fullscreen / без шпалер) і USB-накопичувача. Накрили застосунком — закривається через
   600 мс (видалити екран під час анімації переходу — зависання LVGL). Settings -> Екран -> Заставка (`rom/apps/screensaver`), Lua `screensaver.*`.
+
+- Вимкнення екрана (12.2026): особисте "screensaver"/"off" (хв, 0 — ніколи, типово 5; заставка — 2) -> `ui::setScreenPower` (screensaver.cpp `tickOff`):
+  flushCb/pushFrame відкидають кадри, luaFrame чекає; будить ввід (ковтається), новий застосунок (`AppManager::open`), повідомлення — ні.
+  `Display::setPower`: Knob — підсвітка 0 + DISPOFF; Лілка — GPIO46 = 0 (екран, підсвітка і звук), після ввімкнення — `panelInit()`
+  заново; `NILKA_POWER_AUDIO` — поки щось звучить, не вимикати. Lua `screensaver.get().off/screen`, `.screen_off()`; Settings -> Екран -> Гасити екран.
 
 - mDNS (`nilka::mdns`, `mdns_svc.h`: ESPmDNS / sim — лог): network при Connected -> `network::announce()` (ім'я + _telnet/_ftp/_http
   для увімкнених; сервіси викликають announce у setEnabled), при втраті — end. Ім'я — prefs "wifi"/"host" ("" — `nilka-xxyyzz` з MAC,

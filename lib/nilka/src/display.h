@@ -22,6 +22,10 @@ public:
 
     bool isRound() const;
 
+    // Вимкнути панель (Лілка — разом із живленням: екран, підсвітка і підсилювач звуку) / увімкнути. Після ввімкнення
+    // вміст панелі невизначений — перемалювати все. Поки вимкнено, drawBitmap не кликати (ui::setScreenPower стежить)
+    void setPower(bool on);
+
     // Поворот екрана 0..3 (x90° за годинниковою), апаратно (MADCTL панелі). До begin() або наживо — тоді
     // width/height не мають змінюватись (квадратний екран): LVGL створено з тими розмірами.
     void setRotation(uint8_t r);
@@ -36,6 +40,7 @@ private:
     void writeCmd(uint8_t cmd, const uint8_t* data, size_t len);
     void writeCmdNow(uint8_t cmd, const uint8_t* data, size_t len);
     bool drawBitmapNow(int x1, int y1, int x2, int y2, const void* pixels);
+    void panelInit(); // ST7789: налаштувати панель після подачі живлення
     void applyRotation(); // драйвер: записати поворот у панель
     uint8_t rot = 0;
     bool begun = false;

@@ -3,6 +3,8 @@
 // меню й статусбару. Будь-який ввід закриває її і далі не йде. Показують шпалери (wallpaper::setOverride) під порожнім
 // прозорим екраном. Не вмикається поверх повноекранних застосунків (ігри, відео, карта, клавіатура) і USB-накопичувача.
 // Налаштування — особисті (users::prefString "screensaver"): "file" — шлях або "" (немає), "minutes" — 1..120.
+// Вимкнення екрана: "off" — хвилини без вводу (0 — ніколи), відлік від останнього дотику, як і в заставки. Вмикає його
+// ввід (теж далі не йде) або новий застосунок на екрані (тривога, діалог — AppManager::open); повідомлення — ні.
 // Вибір теми (theme::set) ставить її заставку (screensaver у theme.lua) або прибирає, як і шпалери.
 #include <string>
 
@@ -13,18 +15,23 @@ struct Event;
 namespace ui {
 namespace screensaver {
 
-constexpr int DEFAULT_MINUTES = 5;
+constexpr int DEFAULT_MINUTES = 2;
+constexpr int DEFAULT_OFF = 5;
 constexpr int MAX_MINUTES = 120;
 
 std::string file(); // "" — немає
 int minutes();
 void setFile(const std::string& f);
 void setMinutes(int m);
+int offMinutes(); // 0 — не вимикати
+void setOffMinutes(int m);
 
 void begin();                           // стежити за бездіяльністю (під ui::Lock)
 bool onInput(const nilka::Event& e);    // з розбору вводу: true — подію з'їла заставка. Під ui::Lock
 bool show();                            // зараз (перегляд у налаштуваннях); false — немає що. Під ui::Lock
 bool active();
+void screenOff();                       // вимкнути екран зараз. Під ui::Lock
+void wake();                            // увімкнути, якщо вимкнено; відлік — спочатку. Під ui::Lock
 
 } // namespace screensaver
 } // namespace ui

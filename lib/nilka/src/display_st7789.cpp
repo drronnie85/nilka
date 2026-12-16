@@ -72,6 +72,11 @@ void Display::begin(size_t maxTransferBytes) {
     delay(120);
 #endif
 
+    panelInit();
+    begun = true;
+}
+
+void Display::panelInit() {
     const uint8_t colmod = 0x55; // RGB565
     const uint8_t madctl = MADCTL[rot];
     writeCmd(0x01, nullptr, 0); // SWRESET
@@ -84,7 +89,23 @@ void Display::begin(size_t maxTransferBytes) {
     writeCmd(0x13, nullptr, 0); // NORON
     writeCmd(0x29, nullptr, 0); // DISPON
     delay(20);
-    begun = true;
+}
+
+void Display::setPower(bool on) {
+#ifdef NILKA_POWER_EN
+    if (on) {
+        digitalWrite(NILKA_POWER_EN, HIGH);
+        delay(20);
+        panelInit(); // панель була без живлення — усе заново
+    } else {
+        writeCmd(0x28, nullptr, 0); // DISPOFF
+        writeCmd(0x10, nullptr, 0); // SLPIN
+        delay(5);
+        digitalWrite(NILKA_POWER_EN, LOW);
+    }
+#else
+    writeCmd(on ? 0x29 : 0x28, nullptr, 0);
+#endif
 }
 
 void Display::applyRotation() {

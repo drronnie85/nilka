@@ -11,6 +11,7 @@ namespace uart {
 namespace {
 HardwareSerial port(2);
 bool open = false;
+int pinRx = -1, pinTx = -1;
 } // namespace
 
 bool begin(uint32_t baud, int rx, int tx) {
@@ -27,7 +28,13 @@ bool begin(uint32_t baud, int rx, int tx) {
     port.setRxBufferSize(1024);
     port.begin(baud, SERIAL_8N1, rx, tx);
     open = true;
+    pinRx = rx;
+    pinTx = tx;
     return true;
+}
+
+bool usesPin(int gpio) {
+    return open && gpio >= 0 && (gpio == pinRx || gpio == pinTx);
 }
 
 void end() {

@@ -38,10 +38,24 @@ uint32_t ownedBy(lua_State* L) {
     return v;
 }
 
+#ifdef NILKA_EXT_UART_RX
+// Пін плати вже в шині чи порту ext (той самий роз'єм)
+bool extHolds(int gpio) {
+    for (const nilka::ext::PinInfo& p : nilka::ext::pins())
+        if (p.id == (gpio | nilka::ext::LOCAL) && (p.used == "uart" || p.used == "i2c") && !uart::usesPin(gpio))
+            return true;
+    return false;
+}
+#endif
+
 int s_begin(lua_State* L) {
     const lua_Integer baud = luaL_optinteger(L, 1, 115200);
     const int rx = int(luaL_optinteger(L, 3, -1));
     const int tx = int(luaL_optinteger(L, 4, -1));
+#ifdef NILKA_EXT_UART_RX
+    if (extHolds(rx < 0 ? NILKA_EXT_UART_RX : rx) || extHolds(tx < 0 ? NILKA_EXT_UART_TX : tx))
+        return luaL_error(L, "serial: pins are in use by ext");
+#endif
     if (!uart::begin(uint32_t(baud), rx, tx))
         return luaL_error(L, "serial: no UART pins on this board (pass rx, tx)");
     lua_pushinteger(L, lua_Integer(++owner));

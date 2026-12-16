@@ -5,12 +5,18 @@
 
 -- Команда оболонки (вбудована /rom/bin) поверх Lua ext.*. Коди: 0, 1 — помилка, 2 — неправильні аргументи.
 local USAGE = [[
-usage: ext [status|on|off|pair|forget|source local|module|info]
+usage: ext [status|on|off|pair|forget|info]   PIN: P3 (board), ext4 (module), LED
   ext mode PIN in|out|pullup|pulldown|od [V] | write PIN V | read PIN | pwm PIN HZ [DUTY%]
   ext adc PIN | watch PIN [MS] | stream PIN [MS] | events [SEC] | blink PIN [N] [MS]
-  ext i2c BUS SDA SCL [HZ] | scan [BUS] | xfer BUS ADDR NREAD [HEX]
-  ext uart PORT RX TX BAUD | send PORT TEXT | recv PORT [SEC] | shutdown
+  ext i2c SDA SCL [HZ] (prints BUS) | scan BUS | xfer BUS ADDR NREAD [HEX] | i2c-end BUS
+  ext uart RX TX BAUD (prints PORT; - : no pin) | send PORT TEXT | recv PORT [SEC] | uart-end PORT | shutdown
 ]]
+
+-- "EXT 4" двома словами — теж назва піна
+for i = #arg - 1, 1, -1 do
+  if arg[i]:upper() == "EXT" and arg[i + 1]:match("^%d+$") then arg[i] = "EXT " .. table.remove(arg, i + 1) end
+end
+ext.keep_open() -- шини й порти живуть між командами: закривають i2c-end, uart-end, shutdown
 
 local function usage()
     io.stderr:write(USAGE)
@@ -36,9 +42,13 @@ local function num(i, def)
     return math.tointeger(tonumber(s)) or usage()
 end
 
+local function pin(i)
+    local s = arg[i] or usage()
+    return ext.pin(tonumber(s) or s) or fail("unknown pin " .. s)
+end
+
 local function status()
     local s = ext.status()
-    if s.has_local then print("source:  " .. (s.source == "local" and "local pins" or "module")) end
     print("module:  " .. (s.enabled and "on" or "off") .. ", " .. s.state .. (s.paired and (", paired " .. s.mac) or ""))
     if s.state ~= "off" then
         print(string.format("link:    channel %d, rtt %s, frames sent %d resent %d received %d dropped %d", s.channel,
@@ -46,8 +56,8 @@ local function status()
     end
     local i = ext.info()
     if i then
-        print(string.format("device:  %s, firmware %s, %s; pins %d, i2c %d, uart %d", i.chip, i.firmware, i.mac,
-            #i.pins, i.i2c, i.uart))
+        print(string.format("device:  %s, firmware %s, %s; i2c %d, uart %d", i.chip, i.firmware, i.mac, i.i2c,
+            i.uart))
     end
     local e = ext.error()
     if e ~= "" then print("error:   " .. e) end
@@ -85,30 +95,29 @@ elseif c == "pair" then
     status()
 elseif c == "forget" then
     ext.forget()
-elseif c == "source" then
-    if arg[2] ~= "local" and arg[2] ~= "module" then usage() end
-    if not ext.set_source(arg[2]) then fail("this board has no extension pins") end
 elseif c == "info" or c == "pins" then
     local i = ext.info()
-    if not i then fail(ext.error() ~= "" and ext.error() or "not connected") end
-    print(string.format("%s, firmware %s, %s; i2c %d, uart %d", i.chip, i.firmware, i.mac, i.i2c, i.uart))
-    for _i, p in ipairs(i.pins) do print(string.format("  %-3d %-7s %s", p.gpio, p.name, caps(p))) end
+    if i then print(string.format("%s, firmware %s, %s; i2c %d, uart %d", i.chip, i.firmware, i.mac, i.i2c, i.uart)) end
+    for _i, p in ipairs(ext.pins()) do
+        print(string.format("  %-10s GPIO%-3d %s%s%s", p.label, p.gpio, caps(p), p.used and " [" .. p.used .. "]" or "",
+            p.online and "" or " offline"))
+    end
 elseif c == "mode" then
     local m = arg[3]
     if not (m == "in" or m == "out" or m == "pullup" or m == "pulldown" or m == "od") then usage() end
-    ok(ext.mode(num(2), m, num(4, 0)))
+    ok(ext.mode(pin(2), m, num(4, 0)))
 elseif c == "write" then
-    ok(ext.write(num(2), num(3)))
+    ok(ext.write(pin(2), num(3)))
 elseif c == "read" then
-    print(ok(ext.read(num(2))))
+    print(ok(ext.read(pin(2))))
 elseif c == "pwm" then
-    ok(ext.pwm(num(2), num(3), (tonumber(arg[4] or 50) or 50) / 100))
+    ok(ext.pwm(pin(2), num(3), (tonumber(arg[4] or 50) or 50) / 100))
 elseif c == "adc" then
-    print(ok(ext.adc(num(2))) .. " mV")
+    print(ok(ext.adc(pin(2))) .. " mV")
 elseif c == "watch" then
-    ok(ext.watch(num(2), num(3, 10)))
+    ok(ext.watch(pin(2), num(3, 10)))
 elseif c == "stream" then
-    ok(ext.stream(num(2), num(3, 100)))
+    ok(ext.stream(pin(2), num(3, 100)))
 elseif c == "events" then
     local ms = num(2, 10) * 1000
     local t0 = sys.millis()
@@ -116,9 +125,9 @@ elseif c == "events" then
         local e = ext.event()
         if e then
             if e.type == "pin" then
-                print(string.format("%10.3f  pin %d = %d", e.time / 1e6, e.pin, e.value))
+                print(string.format("%10.3f  %s = %d", e.time / 1e6, e.pin, e.value))
             else
-                print(string.format("%10.3f  adc %d = %d mV", e.time / 1e6, e.pin, e.value))
+                print(string.format("%10.3f  %s = %d mV", e.time / 1e6, e.pin, e.value))
             end
         else
             sys.sleep(10)
@@ -126,17 +135,15 @@ elseif c == "events" then
     end
 elseif c == "blink" then
     -- перемикання за розкладом модуля: рівні проміжки, хоч би як ішли кадри
-    local pin, n, ms = num(2), num(3, 10), num(4, 100)
+    local p, n, ms = pin(2), num(3, 10), num(4, 100)
     local start = ext.micros() + 100000
-    for i = 0, n - 1 do ok(ext.write(pin, (i + 1) % 2, start + i * ms * 1000)) end
+    for i = 0, n - 1 do ok(ext.write(p, (i + 1) % 2, start + i * ms * 1000)) end
 elseif c == "i2c" then
-    if arg[6] and num(6) == 0 then
-        ext.i2c_end(num(2))
-    else
-        ok(ext.i2c_begin(num(2), num(3), num(4), num(6, 100000)))
-    end
+    print(ok(ext.i2c_begin(pin(2), pin(3), num(4, 100000))))
+elseif c == "i2c-end" then
+    ext.i2c_end(num(2))
 elseif c == "scan" then
-    local found = ext.i2c_scan(num(2, 0))
+    local found = ext.i2c_scan(num(2))
     if #found == 0 and ext.error() ~= "" then fail(ext.error()) end
     local t = {}
     for _i, x in ipairs(found) do t[#t + 1] = string.format("0x%02X", x) end
@@ -150,17 +157,15 @@ elseif c == "xfer" then
     if st ~= 0 then fail("i2c status " .. st) end
     print((data:gsub(".", function(ch) return string.format("%02X ", ch:byte()) end)))
 elseif c == "uart" then
-    if num(5) == 0 then
-        ext.uart_end(num(2))
-    else
-        ok(ext.uart_begin(num(2), num(3), num(4), num(5)))
-    end
+    print(ok(ext.uart_begin(arg[2] ~= "-" and pin(2) or nil, arg[3] ~= "-" and pin(3) or nil, num(4))))
+elseif c == "uart-end" then
+    ext.uart_end(num(2))
 elseif c == "send" then
     if not arg[3] then usage() end
     local s = table.concat(arg, " ", 3) .. "\r\n"
     if ext.uart_write(num(2), s) ~= #s then fail(ext.error()) end
 elseif c == "recv" then
-    local port, ms = num(2, 0), num(3, 2) * 1000
+    local port, ms = num(2), num(3, 2) * 1000
     local t0 = sys.millis()
     while sys.millis() - t0 < ms do
         local d = ext.uart_read(port, 128)

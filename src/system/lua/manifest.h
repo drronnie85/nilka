@@ -12,6 +12,7 @@
 //   -- @config  mode select "Режим"  default=a options=a,b,c
 //   -- @config  pass password "Пароль"
 //   -- @config  tint color  "Колір"  default=#2E9BFF
+//   -- @config  rx   pin    "RX"     need=in              (пін плати чи модуля розширення: need=in,out,adc,pwm)
 //   -- @requires screen wifi uart|ext  (залізо, system/caps.h; "|" — будь-що; робочий стіл ховає непридатне)
 //
 // Читається лише суцільний блок коментарів/порожніх рядків на початку файлу (#! першим рядком — можна).
@@ -27,12 +28,13 @@ namespace luart {
 
 struct ConfigField {
     std::string key;
-    std::string type; // text password bool select number color
+    std::string type; // text password bool select number color pin
     std::string label;
     std::string def; // значення за замовчуванням (рядком; color — "#RRGGBB")
     std::string help;
     std::string unit;
     std::vector<std::string> options; // select: значення
+    std::string need; // pin: що він має вміти ("in", "out", "adc", "pwm"; через кому)
     std::string from; // select: файл з варіантами (абсолютний шлях) замість options
     std::vector<std::string> optionLabels; // те саме, перекладене (для показу)
     double min = 0, max = 0, step = 1;

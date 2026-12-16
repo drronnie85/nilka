@@ -94,7 +94,9 @@ f:write(os.date() .. " " .. score .. "\n"); f:close()
   символу: `home`, `settings`, `bell`, `wifi`, `gps`, `audio`, `video`, `image`, `play`, `tint`, `envelope`,
   `bluetooth`, `charge`, `game`... Без `@icon` — ▶. Назва й іконка — на робочому столі (у Files — ім'я файлу).
 - `@config KEY TYPE "Назва" [default=...] [help="..."]` — поле налаштувань. Типи: `text` (`maxlen=`), `password`,
-  `bool` (`default=true`), `select` (`options=a,b,c`), `number` (`min= max= step= unit=`), `color` (`default=#2E9BFF`).
+  `bool` (`default=true`), `select` (`options=a,b,c`), `number` (`min= max= step= unit=`), `color` (`default=#2E9BFF`),
+  `pin` (`need=in,out,adc,pwm`) — пін плати чи модуля розширення з переліку дозволених; значення — назва для `ext.*`
+  (`"P3"`, `"EXT 4"`) або `""`.
   Довгий список — `select from=regions.lua`: файл поруч зі скриптом, лише дані:
   `return {{"31", "м. Київ"}, {"14", "Київська обл.", {{"73", "Білоцерківський р-н"}, ...}}}` — значення, назва і, якщо треба,
   підсписок (відкривається другим кроком; перший пункт у ньому — сама група). Типово — порожнє значення.
@@ -210,7 +212,7 @@ return {
             surface = 0xFFF6EE, surface2 = 0xF3DCC8,    -- чого немає — з base
             move = 0x5B9A6A, move_text = 0xFFFFFF},     -- пункт під час перенесення: підкладка (типово secondary) і текст (типово чорний / білий)
   highlight = true,                           -- вибраний пункт меню: підкладка кольору primary (типово); false — лише текст primary
-  screensaver = {file = "stars.lua", minutes = 5},     -- заставка: .lua, картинка або GIF; нічого — без заставки
+  screensaver = {file = "stars.lua", minutes = 2},     -- заставка: .lua, картинка або GIF; нічого — без заставки
   wallpaper = {file = "wallpaper.jpg", fit = "fill"},  -- або {script = "stars.lua"}, {color = 0x102030}, нічого — без шпалер
   fonts = {[14] = "font14.fnt", [20] = "font20.fnt", [28] = "font28.fnt", [48] = "font48.fnt"}, -- шрифти інтерфейсу
   preview = "preview.png",                    -- мініатюра (типово preview.png, якщо є)
@@ -693,7 +695,8 @@ servers, services, sound, statusbar, wallpaper, wifi); запускаються 
 - `statusbar.order() -> "id,id,..."`, `statusbar.set_order(s)` — порядок віджетів (див. [statusbar](#statusbar));
 - `feedback.volume()`, `feedback.set_volume(0..100)`, `feedback.vibro()`, `feedback.set_vibro(bool)` — гучність ОС і
   віброклац на ввід;
-- `screensaver.get() -> {file, minutes}` (`file` "" — немає), `screensaver.set{file, minutes}` (файл — `.lua`, як шпалери,
+- `screensaver.get() -> {file, minutes, off, screen}` (`file` "" — немає; `off` — за скільки хвилин вимкнути екран, 0 — ніколи;
+  `screen` — чи він зараз увімкнений), `screensaver.screen_off()` — вимкнути зараз, `screensaver.set{file, minutes, off}` (файл — `.lua`, як шпалери,
   або bmp/png/jpg/gif; 1..120 хв), `screensaver.show() -> bool` — показати зараз. Будь-який ввід її закриває; поверх
   повноекранних застосунків (ігри, відео) не вмикається.
 - `wallpaper.get() -> {mode, fit, color, image, script}`, `wallpaper.set{...}` — змінені поля й одразу перемалювати
@@ -794,27 +797,33 @@ charging)`, `bars(x, y, lit, color [, off])`. Шрифт — `14` (висота 
 ## ext — піни розширення
 
 GPIO, ШІМ, АЦП, I2C, UART — однаково, звідки б не були піни: модуль extbridge по ESP-NOW (Knob) чи роз'єм
-розширення Лілки ([протокол](ext-protocol.md), Settings -> Пристрої -> Розширення). Номер піна — GPIO пристрою (`ext.info().pins`).
+розширення Лілки ([протокол](ext-protocol.md), Settings -> Пристрої -> Розширення); обидва — одночасно.
+
+`pin` — назва: `"EXT 4"` (модуль; годиться й `"ext4"`), `"P3"` (плата), `"LED"` (підпис на модулі) або число — GPIO модуля.
+Перелік дозволених пінів задає сам пристрій: `ext.pins()`.
 
 | Функція | Опис |
 |---|---|
 | `ext.available` | є джерело пінів |
-| `ext.ready()`, `ext.state()`, `ext.wait([сек])` | на зв'язку; `"off"`/`"searching"`/`"connected"`/`"pairing"`; дочекатися (5 с) |
-| `ext.info()` | `{chip, firmware, mac, i2c, uart, pins = {{gpio, name, input, output, adc, pwm, strapping}}}` або nil |
-| `ext.find(name)` | GPIO за підписом (`"LED"` на C3, `"P3"` на Лілці) |
+| `ext.ready([pin])`, `ext.state()`, `ext.wait([сек [, pin]])` | модуль на зв'язку (пін плати — завжди); `"off"`/`"searching"`/`"connected"`/`"pairing"`; дочекатися (5 с) |
+| `ext.info()` | модуль: `{chip, firmware, mac, i2c, uart}` або nil |
+| `ext.pins(["in"\|"out"\|"adc"\|"pwm" ...])` | дозволені піни, що це вміють: `{{name, label, module, gpio, input, output, adc, pwm, strapping, used, online}}`; `used` — чим зайнятий (`"uart"`, `"i2c"`, `"pwm"`, `"gpio"`) або nil; модуль не на зв'язку — останній відомий перелік |
+| `ext.pin(x)` | повна назва піна (`"ext4"` -> `"EXT 4"`) або nil — такого немає |
 | `ext.mode(pin, "in"\|"out"\|"pullup"\|"pulldown"\|"od" [, рівень])` | режим піна |
 | `ext.write(pin, 0\|1\|bool [, at])`, `ext.read(pin)` | рівень; `at` — `ext.micros()`, коли перемкнути (точно, за годинником модуля) |
 | `ext.pwm(pin, hz, duty)` | ШІМ, duty 0..1 (hz 0 — вимкнути) |
 | `ext.adc(pin)` | мВ |
 | `ext.watch(pin [, ms])`, `ext.stream(pin, ms)`, `ext.event()` | події зміни піна (антидребезг) / потік АЦП; `{type = "pin"\|"adc", pin, value, time}` або nil |
-| `ext.i2c_begin(bus, sda, scl [, hz])`, `ext.i2c_scan(bus)`, `ext.i2c(bus, addr, wr, n)` | I2C: транзакція -> статус (0 — ок), прочитане |
-| `ext.uart_begin(port, rx, tx, baud)`, `ext.uart_write`, `ext.uart_available`, `ext.uart_read(port [, n])` | UART |
+| `ext.i2c_begin(sda, scl [, hz]) -> bus`, `ext.i2c_end(bus)`, `ext.i2c_scan(bus)`, `ext.i2c(bus, addr, wr, n)` | I2C: транзакція -> статус (0 — ок), прочитане |
+| `ext.uart_begin(rx, tx, baud) -> port`, `ext.uart_end(port)`, `ext.uart_write(port, s)`, `ext.uart_available(port)`, `ext.uart_read(port [, n])` | UART; непотрібний пін — `nil` або `""` |
+| `ext.keep_open()` | не закривати шини й порти з кінцем скрипта |
 | `ext.error()`, `ext.shutdown()` | остання помилка; усі піни — входи |
-| `ext.status()` | `{enabled, source = "local"\|"module", has_local, state, paired, mac, channel, rtt_ms, sent, resent, received, dropped, pairings}` |
-| `ext.set_enabled(bool)`, `ext.set_source("local"\|"module")` | модуль увімк./вимк.; Лілка: свої піни чи модуль (false — у плати нема пінів) |
+| `ext.status()` | `{enabled, has_local, state, paired, mac, channel, rtt_ms, sent, resent, received, dropped, pairings}` |
+| `ext.set_enabled(bool)` | модуль увімк./вимк. |
 | `ext.pair()`, `ext.pair_stop()`, `ext.forget()` | сполучення 60 с (успіх — зріс `status().pairings`) / зупинити / забути модуль |
 
-Помилка — `false`/`nil` і текст у `ext.error()`. Налаштування пінів живуть і після скрипта; після обриву зв'язку модуль
+Помилка — `false`/`nil` і текст у `ext.error()`. Шину чи порт обирає ОС за пінами; закриваються вони з кінцем
+скрипта, що відкрив їх останнім. Режими пінів і ШІМ живуть і після скрипта; після обриву зв'язку модуль
 повторює їх сам. Приклад — `data/lua/c3led.lua` (світлодіод на C3: тап — увімк./вимк.).
 
 ## http

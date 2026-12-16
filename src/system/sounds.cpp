@@ -168,8 +168,7 @@ void watchTask(void*) {
             lastBt = on;
         }
         {
-            const int on = nilka::ext::source() == nilka::ext::Source::Module &&
-                           nilka::ext::state() == nilka::ext::State::Connected;
+            const int on = nilka::ext::state() == nilka::ext::State::Connected;
             if (lastMod >= 0 && on != lastMod)
                 play(on ? Event::Connect : Event::Disconnect);
             lastMod = on;

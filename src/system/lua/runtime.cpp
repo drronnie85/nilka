@@ -460,7 +460,7 @@ void protectSystem(lua_State* L) {
                        "set_fallback", "set_setup_password"});
     rootOnly(L, "prefs", {"set", "remove", "clear"});
     rootOnly(L, "service", {"start", "stop", "restart", "enable", "disable", "add", "remove", "set_restart", "reload"});
-    rootOnly(L, "ext", {"set_enabled", "set_source", "pair", "pair_stop", "forget"});
+    rootOnly(L, "ext", {"set_enabled", "pair", "pair_stop", "forget"});
     rootOnly(L, "btaudio", {"connect", "connect_last", "disconnect", "forget"});
     rootOnly(L, "pkg", {"install", "remove"});
     rootOnly(L, "users", {"add", "remove", "add_to_group", "remove_from_group", "set_enabled", "set_auto_login"});

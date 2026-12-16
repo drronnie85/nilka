@@ -135,6 +135,8 @@ void parseConfig(const std::string& rest, Manifest& m) {
             f.def = v;
         else if (k == "help")
             f.help = v;
+        else if (k == "need")
+            f.need = v;
         else if (k == "unit")
             f.unit = v;
         else if (k == "options") {
@@ -158,7 +160,7 @@ void parseConfig(const std::string& rest, Manifest& m) {
     if (!(f.step > 0))
         f.step = 1;
     if (f.type != "text" && f.type != "password" && f.type != "bool" && f.type != "select" && f.type != "number" &&
-        f.type != "color")
+        f.type != "color" && f.type != "pin")
         f.type = "text";
     if (f.type == "select" && f.options.empty() && f.from.empty())
         f.type = "text";
@@ -339,6 +341,10 @@ std::string normalize(const ConfigField& f, const std::string& value) {
             if (o == v)
                 return v;
         return f.options.empty() ? v : f.options[0];
+    }
+    if (f.type == "pin") { // "ext4" -> "EXT 4"; невідомий (модуль ще не бачили) — як є
+        const int p = nilka::ext::pinByName(v);
+        return p < 0 ? v : nilka::ext::pinName(p);
     }
     if (f.type == "color") {
         uint32_t rgb = 0;

@@ -1,7 +1,10 @@
 // Піни розширення: сеанс із модулем extbridge (ESP-NOW), годинник, запити/відповіді, журнал налаштувань; власні піни плати.
 // Протокол — docs/ext-protocol.md. Радіо й власні піни — ext_esp.cpp / sim/sim_ext.cpp (ext_backend.h).
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <new>
@@ -10,6 +13,7 @@
 #include "ext_backend.h"
 #include "extlink.h"
 #include "prefs.h"
+#include "uart.h"
 
 namespace nilka {
 namespace ext {
@@ -43,7 +47,6 @@ struct Guard {
 bool started = false;
 uint32_t pairOk = 0;
 bool en = false;
-Source src = Source::Module;
 std::atomic<State> st{State::Off};
 bool radioOn = false;
 
@@ -58,14 +61,25 @@ uint32_t lastHeard = 0, lastHello = 0, lastBeacon = 0, lastClock = 0, lastSeek =
 KeyPair pairKey;
 std::string err;
 
-Info inf;
+Info inf; // модуль: поточний або (haveInfo == false) останній відомий (prefs "dict")
 bool haveInfo = false;
 std::string dictBuf;
+Info localInf; // власні піни плати
+std::string localDict;
+
+// Відкриті шини й порти (0 — модуль, 1 — плата): піни з LOCAL або -1
+struct Port {
+    bool used = false;
+    int a = -1, b = -1;
+};
+constexpr int BUSES = 2, UARTS = 3;
+Port i2cs[2][BUSES], uarts[2][UARTS];
 
 struct Waiter {
     bool used = false;
     bool done = false;
     bool failed = false;
+    bool local = false;
     uint8_t id = 0; // якої відповіді чекаємо
     uint8_t tag = 0;
     uint8_t key = 0; // pin/bus — для ERROR
@@ -95,9 +109,14 @@ struct Ring {
     uint8_t b[RING];
     size_t h = 0, t = 0, n = 0;
 };
-Ring* rings[3] = {};
+Ring* rings[2][UARTS] = {};
 
-std::map<uint16_t, std::vector<uint8_t>> journal; // ключ: id << 8 | pin/bus/port — повторюється після перепідключення
+// ключ: LOCAL-ознака << 8 | id << 8 | pin/bus/port; модуль — повторюється після перепідключення
+std::map<uint32_t, std::vector<uint8_t>> journal;
+
+uint32_t jkey(uint8_t id, int n) {
+    return uint32_t(n & LOCAL) << 8 | uint32_t(id) << 8 | uint8_t(n);
+}
 
 os::Signal* wake = nullptr;
 
@@ -112,29 +131,30 @@ void linkSend(void*, const uint8_t* f, size_t n) {
     b::radioSend(modMac, f, n);
 }
 
-void onMessage(uint8_t id, const uint8_t* body, size_t len);
+void onMessage(bool local, uint8_t id, const uint8_t* body, size_t len);
 
 void linkDeliver(void*, uint8_t id, const uint8_t* body, size_t len) {
-    onMessage(id, body, len);
+    onMessage(false, id, body, len);
 }
 
 bool localReply(uint8_t id, const uint8_t* body, size_t len) {
-    onMessage(id, body, len);
+    onMessage(true, id, body, len);
     return true;
 }
 
-bool local() {
-    return src == Source::Local && b::localSupported();
-}
-
-// Надіслати повідомлення (під Guard). false — немає зв'язку.
-bool post(uint8_t id, const void* body, size_t n) {
+// Надіслати повідомлення (під Guard); target — пін/шина/порт: LOCAL — власні піни. false — немає зв'язку.
+bool post(int target, uint8_t id, const void* body, size_t n) {
     if (!started) {
         err = "ext::begin() not called";
         return false;
     }
-    if (local()) {
+    if (target & LOCAL) {
+        if (!b::localSupported()) {
+            err = "no such pins on this board";
+            return false;
+        }
         b::localHandle(id, static_cast<const uint8_t*>(body), n);
+        poke();
         return true;
     }
     if (st != State::Connected || !link) {
@@ -150,12 +170,12 @@ bool post(uint8_t id, const void* body, size_t n) {
 }
 
 // Надіслати, чекаючи місця в черзі (великі записи UART). Не під Guard.
-bool postWait(uint8_t id, const void* body, size_t n) {
+bool postWait(int target, uint8_t id, const void* body, size_t n) {
     for (int i = 0; i < 150; i++) {
         {
             Guard g;
-            if (local() || (st == State::Connected && link && link->room() >= n))
-                return post(id, body, n);
+            if ((target & LOCAL) || (st == State::Connected && link && link->room() >= n))
+                return post(target, id, body, n);
             if (st != State::Connected) {
                 err = "module not connected";
                 return false;
@@ -168,18 +188,18 @@ bool postWait(uint8_t id, const void* body, size_t n) {
     return false;
 }
 
-void journalPut(uint8_t id, uint8_t key, const void* body, size_t n) {
+void journalPut(uint8_t id, int key, const void* body, size_t n) {
     const uint8_t* p = static_cast<const uint8_t*>(body);
-    journal[uint16_t(id << 8 | key)] = std::vector<uint8_t>(p, p + n);
+    journal[jkey(id, key)] = std::vector<uint8_t>(p, p + n);
 }
 
-void journalErase(uint8_t id, uint8_t key) {
-    journal.erase(uint16_t(id << 8 | key));
+void journalErase(uint8_t id, int key) {
+    journal.erase(jkey(id, key));
 }
 
 // Запит з відповіддю: тіло = pre + tag + post. Повертає довжину відповіді (без тегу) або -1.
 int request(uint8_t id, const uint8_t* pre, size_t preN, const uint8_t* post_, size_t postN, uint8_t replyId,
-            uint8_t key, uint8_t* out, size_t outCap) {
+            int key, uint8_t* out, size_t outCap) {
     int slot = -1;
     {
         Guard g;
@@ -201,7 +221,8 @@ int request(uint8_t id, const uint8_t* pre, size_t preN, const uint8_t* post_, s
         w.used = true;
         w.id = replyId;
         w.tag = ++tagSeq;
-        w.key = key;
+        w.key = uint8_t(key);
+        w.local = (key & LOCAL) != 0;
         w.req = id;
         uint8_t body[MAX_MTU];
         size_t n = 0;
@@ -212,7 +233,7 @@ int request(uint8_t id, const uint8_t* pre, size_t preN, const uint8_t* post_, s
         n += postN;
         while (waitSig[slot]->wait(0)) {
         }
-        if (!post(id, body, n)) {
+        if (!post(key, id, body, n)) {
             w.used = false;
             return -1;
         }
@@ -252,20 +273,20 @@ const char* errorText(uint8_t code) {
     }
 }
 
-uint64_t hostTime(uint32_t m32) {
-    const int64_t guess = int64_t(b::nowUs()) + offset; // мкс модуля зараз
+uint64_t hostTime(bool local, uint32_t m32) {
+    const int64_t off = local ? 0 : offset;
+    const int64_t guess = int64_t(b::nowUs()) + off; // мкс модуля зараз
     const int64_t full = guess + int32_t(m32 - uint32_t(guess));
-    return uint64_t(full - offset);
+    return uint64_t(full - off);
 }
 
-void pushEvent(Event::Type t, uint8_t pin, uint16_t v, uint32_t m32) {
-    Event e{t, pin, v, hostTime(m32)};
+void pushEvent(Event::Type t, bool local, uint8_t pin, uint16_t v, uint32_t m32) {
+    Event e{t, int16_t(local ? pin | LOCAL : pin), v, hostTime(local, m32)};
     events->send(&e);
 }
 
-void parseDictionary() {
+Info parseDictionary(const std::string& dictBuf) {
     Info i;
-    i.source = Source::Module;
     size_t p = 0;
     while (p < dictBuf.size()) {
         size_t e = dictBuf.find('\n', p);
@@ -305,7 +326,7 @@ void parseDictionary() {
                     for (char ch : rest)
                         caps |= ch == 'i' ? CAP_IN : ch == 'o' ? CAP_OUT : ch == 'a' ? CAP_ADC : ch == 'p' ? CAP_PWM
                                                                                          : ch == '!' ? CAP_STRAP : 0;
-                    i.pins.push_back({g, caps, "GPIO" + std::to_string(g)});
+                    i.pins.push_back({g, caps, ""});
                 } else {
                     for (auto& pin : i.pins)
                         if (pin.gpio == g)
@@ -314,32 +335,37 @@ void parseDictionary() {
             }
         }
     }
-    inf = i;
-    haveInfo = true;
+    return i;
 }
 
 void replayJournal() {
     for (auto& kv : journal)
-        post(uint8_t(kv.first >> 8), kv.second.data(), kv.second.size());
+        if (!(kv.first & uint32_t(LOCAL) << 8))
+            post(0, uint8_t(kv.first >> 8), kv.second.data(), kv.second.size());
 }
 
 // Повідомлення від модуля / власних пінів (під Guard).
-void onMessage(uint8_t id, const uint8_t* body, size_t len) {
+void onMessage(bool local, uint8_t id, const uint8_t* body, size_t len) {
     Reader r(body, len);
-    lastHeard = os::millis();
+    if (!local)
+        lastHeard = os::millis();
     switch (id) {
     case M_IDENTIFY_R: {
         const uint16_t off = r.u16(), total = r.u16();
-        if (!r.ok || off != dictBuf.size())
+        std::string& dict = local ? localDict : dictBuf;
+        if (!r.ok || off != dict.size())
             break;
-        dictBuf.append(reinterpret_cast<const char*>(body + 4), len - 4);
-        if (local())
-            break; // info() дочитує сам і розбирає
+        dict.append(reinterpret_cast<const char*>(body + 4), len - 4);
+        if (local)
+            break; // begin() дочитує сам і розбирає
         if (dictBuf.size() < total && len > 4) {
             uint8_t q[2] = {uint8_t(dictBuf.size()), uint8_t(dictBuf.size() >> 8)};
             link->send(M_IDENTIFY, q, 2);
         } else {
-            parseDictionary();
+            inf = parseDictionary(dictBuf);
+            haveInfo = true;
+            if (dictBuf != prefs::getString(NS, "dict"))
+                prefs::putString(NS, "dict", dictBuf); // перелік пінів — і коли модуль не на зв'язку
             st = State::Connected;
             os::log("[ext] connected: %s %s\n", inf.chip.c_str(), inf.mac.c_str());
             replayJournal();
@@ -372,7 +398,7 @@ void onMessage(uint8_t id, const uint8_t* body, size_t len) {
         const uint8_t tag = r.u8();
         for (int i = 0; i < WAITERS; i++) {
             Waiter& w = waiters[i];
-            if (w.used && !w.done && w.id == id && w.tag == tag) {
+            if (w.used && !w.done && w.local == local && w.id == id && w.tag == tag) {
                 w.n = len - 1;
                 memcpy(w.data, body + 1, w.n);
                 w.done = true;
@@ -386,7 +412,7 @@ void onMessage(uint8_t id, const uint8_t* body, size_t len) {
         const uint8_t pin = r.u8(), v = r.u8();
         const uint32_t clk = r.u32();
         if (r.ok)
-            pushEvent(Event::PinChange, pin, v, clk);
+            pushEvent(Event::PinChange, local, pin, v, clk);
         break;
     }
     case M_ADC_REPORT: {
@@ -394,16 +420,17 @@ void onMessage(uint8_t id, const uint8_t* body, size_t len) {
         const uint32_t clk = r.u32();
         const uint16_t mv = r.u16();
         if (r.ok)
-            pushEvent(Event::Adc, pin, mv, clk);
+            pushEvent(Event::Adc, local, pin, mv, clk);
         break;
     }
     case M_UART_DATA: {
         const uint8_t port = r.u8();
-        if (!r.ok || port >= 3)
+        if (!r.ok || port >= UARTS)
             break;
-        if (!rings[port])
-            rings[port] = new Ring;
-        Ring& g = *rings[port];
+        Ring*& ring = rings[local][port];
+        if (!ring)
+            ring = new Ring;
+        Ring& g = *ring;
         for (size_t i = 1; i < len; i++) {
             if (g.n == RING) { // переповнення — старе відкидаємо
                 g.t = (g.t + 1) % RING;
@@ -424,7 +451,7 @@ void onMessage(uint8_t id, const uint8_t* body, size_t len) {
             os::log("[ext] module error: %s\n", buf);
         for (int i = 0; i < WAITERS; i++) {
             Waiter& w = waiters[i];
-            if (w.used && !w.done && w.req == msg && w.key == arg) {
+            if (w.used && !w.done && w.local == local && w.req == msg && w.key == arg) {
                 w.done = w.failed = true;
                 waitSig[i]->give();
                 break;
@@ -439,7 +466,7 @@ void onMessage(uint8_t id, const uint8_t* body, size_t len) {
 
 // ------------------------------------------------------------------ радіо / сеанс (таск "ext")
 bool wantRadio() {
-    return st == State::Pairing || (en && isPaired && src == Source::Module);
+    return st == State::Pairing || (en && isPaired);
 }
 
 void newSession() {
@@ -536,7 +563,7 @@ void onFrame(const b::Rx& rx) {
 void tick() {
     const uint32_t now = os::millis();
     // власні піни
-    if (local())
+    if (b::localSupported())
         b::localPoll();
     // радіо
     const bool want = wantRadio();
@@ -610,14 +637,19 @@ void tick() {
         link->poll(now);
 }
 
+bool localBusy() {
+    return !journal.empty() && (journal.rbegin()->first & uint32_t(LOCAL) << 8); // ключі LOCAL — найбільші
+}
+
 void taskFn(void*) {
     for (;;) {
         int idle;
         {
             Guard g;
             tick();
-            // власні піни — кожну 1 мс; радіо — скільки дозволяє лінк (кадр чи нова команда будять раніше); інакше — рідко
-            idle = local() ? 1 : !radioOn ? 50 : welcomed ? link->waitMs(os::millis()) : 10;
+            // радіо — скільки дозволяє лінк (кадр чи нова команда будять раніше); інакше — рідко. Власні піни в роботі —
+            // кожну 1 мс: стеження, розклад, прийом UART
+            idle = localBusy() ? 1 : !radioOn ? 50 : welcomed ? link->waitMs(os::millis()) : 10;
         }
         wake->wait(idle);
     }
@@ -636,6 +668,79 @@ void ensureStarted() {
     os::startTask("ext", taskFn, nullptr, 6144, 4, 0, true);
 }
 
+// Перелік власних пінів — раз: вони відповідають одразу
+void startLocal() {
+    b::localStart(localReply);
+    for (size_t before = 1; before != localDict.size();) {
+        before = localDict.size();
+        const uint8_t q[2] = {uint8_t(before), uint8_t(before >> 8)};
+        b::localHandle(M_IDENTIFY, q, 2);
+    }
+    localInf = parseDictionary(localDict);
+}
+
+const Info& side(bool local) {
+    return local ? localInf : inf;
+}
+
+// Чим зайнятий пін (під Guard)
+std::string usedBy(int id) {
+    for (const Port& p : uarts[(id & LOCAL) != 0])
+        if (p.used && (p.a == id || p.b == id))
+            return "uart";
+    for (const Port& p : i2cs[(id & LOCAL) != 0])
+        if (p.used && (p.a == id || p.b == id))
+            return "i2c";
+    if ((id & LOCAL) && uart::usesPin(id & 0xFF))
+        return "uart"; // Lua serial
+    if (journal.count(jkey(M_PWM, id)))
+        return "pwm";
+    for (uint8_t m : {M_PIN_MODE, M_PIN_WATCH, M_ADC_STREAM})
+        if (journal.count(jkey(m, id)))
+            return "gpio";
+    return "";
+}
+
+// Шина/порт для пінів a, b (під Guard): та, що вже на котромусь із них, або перша вільна з limit. -1 — помилка (err)
+int allocate(Port* table, int limit, int a, int b, const char* what) {
+    const bool local = ((a >= 0 ? a : b) & LOCAL) != 0;
+    if ((a < 0 && b < 0) || (a >= 0 && b >= 0 && (a & LOCAL) != (b & LOCAL)) || (a >= 0 && a == b)) {
+        err = "both pins must be on the same device";
+        return -1;
+    }
+    if (!local && st != State::Connected) {
+        err = "module not connected";
+        return -1;
+    }
+    int n = -1;
+    for (int i = 0; i < limit && n < 0; i++)
+        if (table[i].used && ((a >= 0 && table[i].a == a) || (b >= 0 && table[i].b == b)))
+            n = i;
+    const Port old = n >= 0 ? table[n] : Port{};
+    if (n >= 0)
+        table[n].used = false; // свої піни — не «зайняті»
+    for (int id : {a, b}) {
+        const std::string u = id >= 0 ? usedBy(id) : "";
+        if (u == "uart" || u == "i2c") {
+            err = pinName(id) + " is busy (" + u + ")";
+            if (n >= 0)
+                table[n] = old;
+            return -1;
+        }
+    }
+    for (int i = 0; i < limit && n < 0; i++)
+        if (!table[i].used)
+            n = i;
+    if (n < 0) {
+        err = std::string("no free ") + what;
+        return -1;
+    }
+    table[n].used = true;
+    table[n].a = a;
+    table[n].b = b;
+    return local ? n | LOCAL : n;
+}
+
 } // namespace
 
 // ------------------------------------------------------------------ API
@@ -651,35 +756,12 @@ void begin() {
     Guard g;
     isPaired = parseHex(prefs::getString(NS, "mac"), modMac, 6) && parseHex(prefs::getString(NS, "lmk"), lmk, 16);
     en = prefs::getString(NS, "enabled", "1") == "1";
-    const std::string s = prefs::getString(NS, "source", hasLocal() ? "local" : "module");
-    src = (s == "local" && hasLocal()) ? Source::Local : Source::Module;
-    if (src == Source::Local)
-        b::localStart(localReply);
+    const std::string dict = prefs::getString(NS, "dict");
+    if (isPaired && !dict.empty())
+        inf = parseDictionary(dict);
+    if (hasLocal())
+        startLocal();
     ensureStarted();
-}
-
-Source source() {
-    Guard g;
-    return src;
-}
-
-void setSource(Source s) {
-    if (!os::requireRoot("ext source"))
-        return;
-    Guard g;
-    if (s == Source::Local && !hasLocal())
-        return;
-    if (s == src)
-        return;
-    if (local())
-        b::localHandle(M_SHUTDOWN, nullptr, 0);
-    journal.clear();
-    src = s;
-    haveInfo = false;
-    prefs::putString(NS, "source", s == Source::Local ? "local" : "module");
-    if (s == Source::Local)
-        b::localStart(localReply);
-    poke();
 }
 
 void setEnabled(bool on) {
@@ -702,9 +784,8 @@ State state() {
     return st;
 }
 
-bool ready() {
-    Guard g;
-    return local() || st == State::Connected;
+bool ready(int id) {
+    return (id & LOCAL) ? hasLocal() : st == State::Connected;
 }
 
 const char* toString(State s) {
@@ -778,6 +859,8 @@ void forget() {
     memset(lmk, 0, 16);
     prefs::remove(NS, "mac");
     prefs::remove(NS, "lmk");
+    prefs::remove(NS, "dict");
+    inf = Info{};
     if (st != State::Pairing)
         st = State::Off;
     newSession();
@@ -799,33 +882,68 @@ LinkStats stats() {
 }
 
 bool info(Info& out) {
-    {
-        Guard g;
-        if (!local()) {
-            if (st != State::Connected || !haveInfo)
-                return false;
-            out = inf;
-            return true;
-        }
-        if (haveInfo) {
-            out = inf;
-            return true;
-        }
-        dictBuf.clear();
-        const uint8_t q[2] = {0, 0};
-        b::localHandle(M_IDENTIFY, q, 2); // власні піни відповідають одразу
-        while (!haveInfo) {
-            const uint8_t q2[2] = {uint8_t(dictBuf.size()), uint8_t(dictBuf.size() >> 8)};
-            const size_t before = dictBuf.size();
-            b::localHandle(M_IDENTIFY, q2, 2);
-            if (dictBuf.size() == before) {
-                parseDictionary();
-                inf.source = Source::Local;
-            }
-        }
-        out = inf;
-    }
+    Guard g;
+    if (st != State::Connected || !haveInfo)
+        return false;
+    out = inf;
     return true;
+}
+
+std::string pinName(int id) {
+    if (id < 0)
+        return "";
+    Guard g;
+    if (id & LOCAL) {
+        for (const Pin& p : localInf.pins)
+            if (p.gpio == (id & 0xFF) && !p.name.empty())
+                return p.name;
+        return "GPIO" + std::to_string(id & 0xFF);
+    }
+    return "EXT " + std::to_string(id);
+}
+
+int pinByName(const std::string& name) {
+    std::string s; // без пробілів, великими
+    for (char c : name)
+        if (c != ' ' && c != '\t')
+            s += char(toupper(uint8_t(c)));
+    if (s.empty())
+        return -1;
+    Guard g;
+    for (bool local : {true, false})
+        for (const Pin& p : side(local).pins)
+            if (!p.name.empty() && p.name == s)
+                return local ? p.gpio | LOCAL : p.gpio;
+    const size_t skip = s.compare(0, 3, "EXT") == 0 ? 3 : 0;
+    if (s.size() == skip || s.size() > skip + 2 || s.find_first_not_of("0123456789", skip) != std::string::npos)
+        return -1;
+    const int n = atoi(s.c_str() + skip);
+    if (inf.pins.empty())
+        return n; // переліку ще немає — скаже модуль
+    for (const Pin& p : inf.pins)
+        if (p.gpio == n)
+            return n;
+    return -1;
+}
+
+std::vector<PinInfo> pins(uint8_t need) {
+    std::vector<PinInfo> out;
+    Guard g;
+    for (bool local : {true, false})
+        for (const Pin& p : side(local).pins) {
+            if ((p.caps & need) != need)
+                continue;
+            PinInfo i;
+            i.id = local ? p.gpio | LOCAL : p.gpio;
+            i.caps = p.caps;
+            i.name = i.label = pinName(i.id);
+            if (!local && !p.name.empty())
+                i.label += " " + p.name;
+            i.used = usedBy(i.id);
+            i.online = local || st == State::Connected;
+            out.push_back(i);
+        }
+    return out;
 }
 
 uint64_t micros() {
@@ -842,41 +960,41 @@ const char* lastError() {
 bool pinMode(int pin, Mode m, int value) {
     const uint8_t body[3] = {uint8_t(pin), uint8_t(m), uint8_t(value ? 1 : 0)};
     Guard g;
-    journalErase(M_PWM, uint8_t(pin));
-    journalPut(M_PIN_MODE, uint8_t(pin), body, 3);
-    return post(M_PIN_MODE, body, 3);
+    journalErase(M_PWM, pin);
+    journalPut(M_PIN_MODE, pin, body, 3);
+    return post(pin, M_PIN_MODE, body, 3);
 }
 
-static uint32_t moduleTime(uint64_t at) {
-    return uint32_t(int64_t(at) + offset);
+static uint32_t moduleTime(int pin, uint64_t at) {
+    return uint32_t(int64_t(at) + ((pin & LOCAL) ? 0 : offset));
 }
 
 bool digitalWrite(int pin, int value, uint64_t at) {
     const uint8_t body[2] = {uint8_t(pin), uint8_t(value ? 1 : 0)};
     Guard g;
-    auto it = journal.find(uint16_t(M_PIN_MODE << 8 | uint8_t(pin)));
+    auto it = journal.find(jkey(M_PIN_MODE, pin));
     if (it != journal.end() && it->second.size() == 3 &&
         (it->second[1] == uint8_t(Mode::Output) || it->second[1] == uint8_t(Mode::OpenDrain)))
         it->second[2] = body[1];
     else {
         const uint8_t mb[3] = {uint8_t(pin), uint8_t(Mode::Output), body[1]};
-        journalPut(M_PIN_MODE, uint8_t(pin), mb, 3);
+        journalPut(M_PIN_MODE, pin, mb, 3);
     }
-    journalErase(M_PWM, uint8_t(pin));
+    journalErase(M_PWM, pin);
     if (at) {
         uint8_t a[4];
         Writer w(a, 4);
-        w.u32(moduleTime(at));
-        if (!post(M_AT, a, 4))
+        w.u32(moduleTime(pin, at));
+        if (!post(pin, M_AT, a, 4))
             return false;
     }
-    return post(M_PIN_WRITE, body, 2);
+    return post(pin, M_PIN_WRITE, body, 2);
 }
 
 int digitalRead(int pin) {
     const uint8_t pre[1] = {uint8_t(pin)};
     uint8_t out[4];
-    const int n = request(M_PIN_READ, pre, 1, nullptr, 0, M_PIN_VALUE, uint8_t(pin), out, sizeof out);
+    const int n = request(M_PIN_READ, pre, 1, nullptr, 0, M_PIN_VALUE, pin, out, sizeof out);
     return n >= 2 ? out[1] : -1;
 }
 
@@ -884,10 +1002,10 @@ bool watch(int pin, int debounceMs) {
     const uint8_t body[2] = {uint8_t(pin), uint8_t(debounceMs < 0 ? 0 : debounceMs > 255 ? 255 : debounceMs)};
     Guard g;
     if (body[1])
-        journalPut(M_PIN_WATCH, uint8_t(pin), body, 2);
+        journalPut(M_PIN_WATCH, pin, body, 2);
     else
-        journalErase(M_PIN_WATCH, uint8_t(pin));
-    return post(M_PIN_WATCH, body, 2);
+        journalErase(M_PIN_WATCH, pin);
+    return post(pin, M_PIN_WATCH, body, 2);
 }
 
 bool pwm(int pin, uint32_t freq, float duty, uint64_t at) {
@@ -902,25 +1020,25 @@ bool pwm(int pin, uint32_t freq, float duty, uint64_t at) {
     w.u16(uint16_t(duty * 65535.0f + 0.5f));
     Guard g;
     if (freq) {
-        journalErase(M_PIN_MODE, uint8_t(pin));
-        journalPut(M_PWM, uint8_t(pin), body, 7);
+        journalErase(M_PIN_MODE, pin);
+        journalPut(M_PWM, pin, body, 7);
     } else {
-        journalErase(M_PWM, uint8_t(pin));
+        journalErase(M_PWM, pin);
     }
     if (at) {
         uint8_t a[4];
         Writer wa(a, 4);
-        wa.u32(moduleTime(at));
-        if (!post(M_AT, a, 4))
+        wa.u32(moduleTime(pin, at));
+        if (!post(pin, M_AT, a, 4))
             return false;
     }
-    return post(M_PWM, body, 7);
+    return post(pin, M_PWM, body, 7);
 }
 
 int adcRead(int pin) {
     const uint8_t pre[1] = {uint8_t(pin)};
     uint8_t out[4];
-    const int n = request(M_ADC_READ, pre, 1, nullptr, 0, M_ADC_VALUE, uint8_t(pin), out, sizeof out);
+    const int n = request(M_ADC_READ, pre, 1, nullptr, 0, M_ADC_VALUE, pin, out, sizeof out);
     return n >= 3 ? int(out[1] | out[2] << 8) : -1;
 }
 
@@ -931,10 +1049,10 @@ bool adcStream(int pin, int periodMs) {
     w.u16(uint16_t(periodMs < 0 ? 0 : periodMs > 65535 ? 65535 : periodMs));
     Guard g;
     if (periodMs > 0)
-        journalPut(M_ADC_STREAM, uint8_t(pin), body, 3);
+        journalPut(M_ADC_STREAM, pin, body, 3);
     else
-        journalErase(M_ADC_STREAM, uint8_t(pin));
-    return post(M_ADC_STREAM, body, 3);
+        journalErase(M_ADC_STREAM, pin);
+    return post(pin, M_ADC_STREAM, body, 3);
 }
 
 bool pollEvent(Event& e) {
@@ -943,23 +1061,30 @@ bool pollEvent(Event& e) {
     return events->receive(&e);
 }
 
-bool i2cBegin(int bus, int sda, int scl, uint32_t freq) {
+int i2cOpen(int sda, int scl, uint32_t freq) {
+    Guard g;
+    const bool local = (sda & LOCAL) != 0;
+    const int bus = sda < 0 || scl < 0 ? -1 : allocate(i2cs[local], std::min(BUSES, side(local).i2c), sda, scl, "I2C bus");
+    if (bus < 0)
+        return -1;
     uint8_t body[7];
     Writer w(body, 7);
     w.u8(uint8_t(bus));
     w.u8(uint8_t(sda));
     w.u8(uint8_t(scl));
     w.u32(freq);
-    Guard g;
-    journalPut(M_I2C_SETUP, uint8_t(bus), body, 7);
-    return post(M_I2C_SETUP, body, 7);
+    journalPut(M_I2C_SETUP, bus, body, 7);
+    return post(bus, M_I2C_SETUP, body, 7) ? bus : -1;
 }
 
 void i2cEnd(int bus) {
     const uint8_t body[7] = {uint8_t(bus), 0, 0, 0, 0, 0, 0};
+    if (bus < 0 || (bus & 0xFF) >= BUSES)
+        return;
     Guard g;
-    journalErase(M_I2C_SETUP, uint8_t(bus));
-    post(M_I2C_SETUP, body, 7);
+    i2cs[(bus & LOCAL) != 0][bus & 0xFF] = Port{};
+    journalErase(M_I2C_SETUP, bus);
+    post(bus, M_I2C_SETUP, body, 7);
 }
 
 int i2cTransfer(int bus, uint8_t addr, const uint8_t* wr, size_t wn, uint8_t* rd, size_t rn) {
@@ -976,7 +1101,7 @@ int i2cTransfer(int bus, uint8_t addr, const uint8_t* wr, size_t wn, uint8_t* rd
         memcpy(post_ + 2, wr, wn);
     uint8_t out[MAX_MTU];
     // ключ для ERROR — номер шини (модуль у помилці повертає bus)
-    const int n = request(M_I2C_XFER, pre, 1, post_, 2 + wn, M_I2C_RESULT, uint8_t(bus), out, sizeof out);
+    const int n = request(M_I2C_XFER, pre, 1, post_, 2 + wn, M_I2C_RESULT, bus, out, sizeof out);
     if (n < 1)
         return -1;
     if (out[0] == I2C_OK && rd && rn) {
@@ -1007,7 +1132,12 @@ std::vector<uint8_t> i2cScan(int bus) {
     return found;
 }
 
-bool uartBegin(int port, int rx, int tx, uint32_t baud, uint8_t cfg) {
+int uartOpen(int rx, int tx, uint32_t baud, uint8_t cfg) {
+    Guard g;
+    const bool local = ((rx >= 0 ? rx : tx) & LOCAL) != 0;
+    const int port = allocate(uarts[local], std::min(UARTS, side(local).uart), rx, tx, "UART");
+    if (port < 0)
+        return -1;
     uint8_t body[8];
     Writer w(body, 8);
     w.u8(uint8_t(port));
@@ -1015,18 +1145,20 @@ bool uartBegin(int port, int rx, int tx, uint32_t baud, uint8_t cfg) {
     w.u8(tx < 0 ? 0xFF : uint8_t(tx));
     w.u32(baud);
     w.u8(cfg);
-    Guard g;
-    if (port >= 0 && port < 3 && rings[port])
-        rings[port]->h = rings[port]->t = rings[port]->n = 0;
-    journalPut(M_UART_SETUP, uint8_t(port), body, 8);
-    return post(M_UART_SETUP, body, 8);
+    if (Ring* q = rings[local][port & 0xFF])
+        q->h = q->t = q->n = 0;
+    journalPut(M_UART_SETUP, port, body, 8);
+    return post(port, M_UART_SETUP, body, 8) ? port : -1;
 }
 
 void uartEnd(int port) {
     const uint8_t body[8] = {uint8_t(port), 0xFF, 0xFF, 0, 0, 0, 0, 3};
+    if (port < 0 || (port & 0xFF) >= UARTS)
+        return;
     Guard g;
-    journalErase(M_UART_SETUP, uint8_t(port));
-    post(M_UART_SETUP, body, 8);
+    uarts[(port & LOCAL) != 0][port & 0xFF] = Port{};
+    journalErase(M_UART_SETUP, port);
+    post(port, M_UART_SETUP, body, 8);
 }
 
 size_t uartWrite(int port, const uint8_t* data, size_t n) {
@@ -1036,23 +1168,29 @@ size_t uartWrite(int port, const uint8_t* data, size_t n) {
         const size_t k = n - done < 200 ? n - done : 200;
         body[0] = uint8_t(port);
         memcpy(body + 1, data + done, k);
-        if (!postWait(M_UART_WRITE, body, k + 1))
+        if (!postWait(port, M_UART_WRITE, body, k + 1))
             break;
         done += k;
     }
     return done;
 }
 
+static Ring* ringOf(int port) {
+    return port >= 0 && (port & 0xFF) < UARTS ? rings[(port & LOCAL) != 0][port & 0xFF] : nullptr;
+}
+
 size_t uartAvailable(int port) {
     Guard g;
-    return port >= 0 && port < 3 && rings[port] ? rings[port]->n : 0;
+    const Ring* q = ringOf(port);
+    return q ? q->n : 0;
 }
 
 size_t uartRead(int port, uint8_t* buf, size_t n) {
     Guard g;
-    if (port < 0 || port >= 3 || !rings[port])
+    Ring* q = ringOf(port);
+    if (!q)
         return 0;
-    Ring& r = *rings[port];
+    Ring& r = *q;
     size_t k = 0;
     while (k < n && r.n) {
         buf[k++] = r.b[r.t];
@@ -1065,7 +1203,16 @@ size_t uartRead(int port, uint8_t* buf, size_t n) {
 void shutdown() {
     Guard g;
     journal.clear();
-    post(M_SHUTDOWN, nullptr, 0);
+    for (auto& t : i2cs)
+        for (Port& p : t)
+            p = Port{};
+    for (auto& t : uarts)
+        for (Port& p : t)
+            p = Port{};
+    if (hasLocal())
+        post(LOCAL, M_SHUTDOWN, nullptr, 0);
+    if (st == State::Connected)
+        post(0, M_SHUTDOWN, nullptr, 0);
 }
 
 } // namespace ext

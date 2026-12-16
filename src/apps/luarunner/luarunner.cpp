@@ -7,6 +7,8 @@
 
 #include "system/lua/runtime.h"
 #include "system/notify.h"
+#include "system/screensaver.h"
+#include "system/ui.h"
 #include "system/users.h"
 #include "system/theme.h"
 
@@ -155,8 +157,11 @@ void LuaRunnerApp::relaunch(const std::string& path, std::vector<std::string> ar
 }
 
 void LuaRunnerApp::launch(const std::string& path, std::vector<std::string> args) {
-    if (!LuaRun::launched().add(path))
+    if (!LuaRun::launched().add(path)) { // уже відкритий — хоч увімкнути екран (тривога вдруге)
+        ui::Lock lock;
+        ui::screensaver::wake();
         return;
+    }
     auto run = std::make_shared<LuaRun>();
     run->path = path;
     run->args = std::move(args);

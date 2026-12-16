@@ -778,7 +778,7 @@ int sys_has(lua_State* L) {
 }
 
 // sys.manifest([path]) -> {name, title, desc, author, version, icon, config (кількість полів), requires = {...}, runnable,
-// fields = {{key, type, label, default, help, unit, min, max, step, maxlen, options, option_labels, from}, ...}} | nil (файл
+// fields = {{key, type, label, default, help, unit, min, max, step, maxlen, options, option_labels, from, need}, ...}} | nil (файл
 // не відкрився). Без path — цей скрипт. Перекладено мовою інтерфейсу (lang/ поруч зі скриптом)
 int sys_manifest(lua_State* L) {
     const char* path = scriptArg(L, 1);
@@ -813,6 +813,8 @@ int sys_manifest(lua_State* L) {
                 setField(L, "default", f.def.c_str());
                 setField(L, "help", f.help.c_str());
                 setField(L, "unit", f.unit.c_str());
+                if (!f.need.empty())
+                    setField(L, "need", f.need.c_str());
                 if (!f.from.empty())
                     setField(L, "from", f.from.c_str());
                 if (f.hasMin) {

@@ -3,7 +3,11 @@
 -- @author  nilka
 -- @version 1.0
 
--- Піни — ext (модуль розширення або власні піни плати); PIN — номер GPIO або підпис ("LED", "P3").
+-- Піни — ext: плати ("P3") і модуля розширення ("EXT 4", ext4, "LED"; просто число — теж модуль).
+-- "EXT 4" двома словами — теж назва піна
+for i = #arg - 1, 1, -1 do
+  if arg[i]:upper() == "EXT" and arg[i + 1]:match("^%d+$") then arg[i] = "EXT " .. table.remove(arg, i + 1) end
+end
 local USAGE = [[
 usage: gpio read PIN
        gpio write PIN 0|1
@@ -11,6 +15,7 @@ usage: gpio read PIN
        gpio pwm PIN HZ DUTY      (DUTY 0..1; HZ 0 — off)
        gpio adc PIN              (millivolts)
        gpio list
+PIN: P3 (board), ext4 (extension module), LED
 ]]
 local c = arg[1]
 if c == nil or c == "-h" or c == "--help" then
@@ -22,12 +27,12 @@ local function fail(msg, code)
     os.exit(code or 1)
 end
 if not ext or not ext.available then fail("no extension pins (ext)") end
-if not ext.ready() and not ext.wait(3) then fail("extension not connected (" .. ext.state() .. ")") end
 local function pin(i)
     local s = arg[i]
     if not s then io.stderr:write(USAGE) os.exit(2) end
-    local p = tonumber(s) or ext.find(s)
+    local p = ext.pin(tonumber(s) or s)
     if not p then fail("unknown pin " .. s, 2) end
+    if not ext.ready(p) and not ext.wait(3, p) then fail("extension module not connected (" .. ext.state() .. ")") end
     return p
 end
 local function ok(r)
@@ -56,14 +61,15 @@ elseif c == "adc" then
     if v == nil then fail(tostring(ext.error())) end
     print(v)
 elseif c == "list" then
-    local i = ext.info()
-    if not i then fail(tostring(ext.error())) end
-    for _i, p in ipairs(i.pins) do
+    local list = ext.pins()
+    if #list == 0 then fail("no pins: pair a module (ext pair)") end
+    for _i, p in ipairs(list) do
         local caps = {}
         for _j, k in ipairs({"input", "output", "adc", "pwm"}) do
             if p[k] then caps[#caps + 1] = k end
         end
-        print(string.format("%3d  %-6s %s%s", p.gpio, p.name or "", table.concat(caps, " "), p.strapping and "  (strapping)" or ""))
+        print(string.format("%-10s GPIO%-3d %s%s%s%s", p.label, p.gpio, table.concat(caps, " "), p.strapping and " (strapping)" or "",
+            p.used and " [" .. p.used .. "]" or "", p.online and "" or " offline"))
     end
 else
     io.stderr:write("gpio: unknown command ", c, "\n", USAGE)

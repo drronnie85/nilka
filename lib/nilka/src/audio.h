@@ -91,6 +91,7 @@ void stopAll(); // крім системних голосів (markSystem)
 void markSystem(Voice v); // системний звук ОС: stopAll (кінець скрипта) його не обриває
 bool playing(Voice v);
 bool anyPlaying();
+bool outputActive(); // вихід працює (щось звучить або щойно замовкло); з будь-якого таску
 bool streaming(); // грає потік не на паузі (музика) — системні звуки тоді мовчать
 
 // Лише для налагодження плат із перемикачем джерела звуку (Knob: CH445P, GPIO0)

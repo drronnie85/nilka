@@ -457,6 +457,15 @@ void Display::begin(size_t) {
     begun = true;
 }
 
+void Display::setPower(bool on) {
+    if (!on) {
+        std::lock_guard<std::mutex> l(fbMutex);
+        std::fill(std::begin(fb), std::end(fb), uint16_t(0));
+    }
+    dirty = true;
+    os::log("[sim] screen %s\n", on ? "on" : "off");
+}
+
 void Display::applyRotation() {
     // Поворот — у drawBitmap (вікно лишається в положенні 0, як панель)
 }

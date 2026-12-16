@@ -162,7 +162,11 @@ namespace {
 const extp::PinInfo LOCAL_PINS[] = NILKA_EXT_PINS;
 TwoWire localWire(1); // Wire (0) — може бути зайнятий платою
 TwoWire* const LOCAL_WIRES[] = {&localWire};
-HardwareSerial* const LOCAL_UARTS[] = {&Serial2}; // той самий UART2, що й nilka::uart (Lua serial) — разом не можна
+#if NILKA_HAS_BTAUDIO
+HardwareSerial* const LOCAL_UARTS[] = {&Serial2}; // UART1 — міст BT; той самий UART2, що й nilka::uart (Lua serial) — разом не можна
+#else
+HardwareSerial* const LOCAL_UARTS[] = {&Serial1}; // UART2 — nilka::uart (Lua serial)
+#endif
 ReplyFn localReplyFn = nullptr;
 extp::Executor* exec = nullptr;
 

@@ -3,46 +3,36 @@
 -- @author  nilka
 -- @version 1.0
 
--- i2cdetect [-y] [BUS [SDA SCL [HZ]]] — таблиця адрес, як у Linux. Шина — ext (модуль розширення або власні піни
--- плати, ext set_source); SDA SCL — спершу налаштувати шину.
+-- i2cdetect [-y] SDA SCL [HZ] — таблиця адрес, як у Linux. Піни — ext: плати ("P3") чи модуля ("ext4").
+-- "EXT 4" двома словами — теж назва піна
+for i = #arg - 1, 1, -1 do
+  if arg[i]:upper() == "EXT" and arg[i + 1]:match("^%d+$") then arg[i] = "EXT " .. table.remove(arg, i + 1) end
+end
 local getopt = require("getopt")
+local USAGE = "i2cdetect [-y] SDA SCL [HZ]"
 local _o, a = getopt(arg, {
-    usage = "i2cdetect [-y] [BUS [SDA SCL [HZ]]]",
+    usage = USAGE,
     {"y", nil, "no confirmation (always; for Linux compatibility of scripts)"},
-    max = 4,
+    max = 3,
 })
-local bus = tonumber(a[1] or 0)
-if not bus or (a[2] and not a[3]) then
-    io.stderr:write("usage: i2cdetect [-y] [BUS [SDA SCL [HZ]]]\n")
+local function fail(msg, code)
+    io.stderr:write("i2cdetect: ", msg, "\n")
+    os.exit(code or 1)
+end
+if not a[2] then
+    io.stderr:write("usage: ", USAGE, "\n")
     os.exit(2)
 end
-if not ext or not ext.available then
-    io.stderr:write("i2cdetect: no extension pins (ext)\n")
-    os.exit(1)
-end
-if not ext.ready() and not ext.wait(3) then
-    io.stderr:write("i2cdetect: extension not connected (" .. ext.state() .. ")\n")
-    os.exit(1)
-end
+if not ext or not ext.available then fail("no extension pins (ext)") end
 local function pin(s)
-    return tonumber(s) or ext.find(s)
+    return ext.pin(tonumber(s) or s) or fail("unknown pin " .. s, 2)
 end
-if a[2] then
-    local sda, scl = pin(a[2]), pin(a[3])
-    if not sda or not scl then
-        io.stderr:write("i2cdetect: unknown pin\n")
-        os.exit(2)
-    end
-    if not ext.i2c_begin(bus, sda, scl, tonumber(a[4]) or 100000) then
-        io.stderr:write("i2cdetect: i2c_begin failed: " .. tostring(ext.error()) .. "\n")
-        os.exit(1)
-    end
-end
+local sda, scl = pin(a[1]), pin(a[2])
+if not ext.ready(sda) and not ext.wait(3, sda) then fail("extension module not connected (" .. ext.state() .. ")") end
+local bus = ext.i2c_begin(sda, scl, math.tointeger(tonumber(a[3])) or 100000)
+if not bus then fail(ext.error()) end
 local found = ext.i2c_scan(bus)
-if not found then
-    io.stderr:write("i2cdetect: scan failed (" .. tostring(ext.error()) .. "); set up the bus: i2cdetect BUS SDA SCL\n")
-    os.exit(1)
-end
+if #found == 0 and ext.error() ~= "" then fail(ext.error()) end
 local set = {}
 for _i, addr in ipairs(found) do set[addr] = true end
 local out = {"     0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f\n"}

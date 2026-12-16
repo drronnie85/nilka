@@ -221,9 +221,9 @@ add -u: @users
 |---|---|
 | `beep [-f HZ] [-l MS] [-r N] [-d MS]` | (Lua) тон баззера чи динаміка: частота (1000), тривалість (200), повтори, пауза |
 | `vibrate [MS [СИЛА]]`, `vibrate -e EFFECT` | (Lua) вібромотор: імпульс (200 мс, 100 %) / ефект click sharp bump double triple tick buzz alert |
-| `gpio read PIN`, `gpio write PIN 0\|1`, `gpio mode PIN in\|out\|pullup\|pulldown\|od` | (Lua) піни розширення (`ext`): номер GPIO або підпис (`LED`, `P3`) |
+| `gpio read PIN`, `gpio write PIN 0\|1`, `gpio mode PIN in\|out\|pullup\|pulldown\|od` | (Lua) піни плати (`P3`) і модуля розширення (`ext4`, `LED`); `gpio list` — перелік і чим зайняті |
 | `gpio pwm PIN HZ DUTY`, `gpio adc PIN`, `gpio list` | ШІМ (DUTY 0..1), АЦП у мВ, піни й можливості |
-| `i2cdetect [-y] [BUS [SDA SCL [HZ]]]` | (Lua) таблиця адрес I2C на шині `ext` (з SDA SCL — спершу налаштувати шину) |
+| `i2cdetect [-y] SDA SCL [HZ]` | (Lua) таблиця адрес I2C на пінах `ext`: `i2cdetect P5 P6`, `i2cdetect ext6 ext7` |
 
 ### Розклад — cron
 
@@ -383,21 +383,20 @@ Web (Settings -> Мережа -> Сервери -> Web): сторінка з і�
 
 Модуль extbridge по ESP-NOW (Knob, будь-яка плата) або власні піни плати (Лілка: P3–P8) — [протокол](ext-protocol.md).
 Команда — Lua (`/rom/bin/ext.lua`) поверх `ext.*` (docs/lua-api.md).
-Номер піна — GPIO пристрою (`ext info`).
+PIN — `P3` (плата), `ext4` або `EXT 4` (модуль; просто число — теж модуль), `LED`; перелік — `ext info`.
 
 | Команда | Опис |
 |---|---|
-| `ext [status]` | стан: джерело, модуль, канал, RTT, кадри |
+| `ext [status]` | стан: модуль, канал, RTT, кадри |
 | `ext on\|off`, `ext pair`, `ext forget` | модуль: увімкнути / сполучити (на модулі — BOOT 2 с) / забути |
-| `ext source local\|module` | Лілка: свої піни чи модуль |
-| `ext info` | чип, прошивка, піни і що вміють |
+| `ext info` | чип, прошивка модуля; піни плати й модуля, що вміють і чим зайняті |
 | `ext mode PIN in\|out\|pullup\|pulldown\|od [V]`, `ext write PIN V`, `ext read PIN` | GPIO |
 | `ext pwm PIN HZ [DUTY%]` | ШІМ (`HZ` 0 — вимкнути) |
 | `ext adc PIN`, `ext stream PIN [MS]` | АЦП: разово / потік подій (0 — стоп) |
 | `ext watch PIN [MS]`, `ext events [SEC]` | стежити за піном (антидребезг, 0 — стоп) / вивести події |
 | `ext blink PIN [N] [MS]` | N перемикань за розкладом модуля (рівні проміжки, хоч би як ішли кадри) |
-| `ext i2c BUS SDA SCL [HZ]`, `ext scan [BUS]`, `ext xfer BUS ADDR NREAD [HEX]` | I2C: шина (HZ 0 — закрити), пошук, транзакція (запис HEX, потім читання) |
-| `ext uart PORT RX TX BAUD`, `ext send PORT TEXT`, `ext recv PORT [SEC]` | UART (пін 255 — немає, BAUD 0 — закрити) |
+| `ext i2c SDA SCL [HZ]`, `ext scan BUS`, `ext xfer BUS ADDR NREAD [HEX]`, `ext i2c-end BUS` | I2C: відкрити (друкує номер шини), пошук, транзакція (запис HEX, потім читання) |
+| `ext uart RX TX BAUD`, `ext send PORT TEXT`, `ext recv PORT [SEC]`, `ext uart-end PORT` | UART: відкрити (друкує номер порту; `-` — піна немає) |
 | `ext shutdown` | усі піни — входи, шини закрити |
 
 Налаштування пінів і шин запам'ятовуються й повторюються, коли модуль перепідключився. Settings -> Пристрої -> Розширення — те саме з меню.

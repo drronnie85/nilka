@@ -39,6 +39,8 @@ lv_indev_t* encDev = nullptr;
 int32_t encDiff = 0; // накопичене для LVGL encoder-indev
 bool encEnter = false; // A на Лілці = ENTER
 bool firstFrame = true;
+std::atomic<bool> screenOff{false}; // setScreenPower
+int shownBright = 100; // остання яскравість (повернути після ввімкнення екрана)
 void* bufs[2] = {nullptr, nullptr};
 
 // Пряма відправка кадру (pushFrame) ділить із LVGL буфери і колбек завершення DMA
@@ -97,6 +99,10 @@ void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
         for (int32_t y = a->y1; y <= a->y2; y++, s += w)
             memcpy(captureBuf + size_t(y) * W + a->x1, s, size_t(w) * 2);
     }
+    if (screenOff) {
+        lv_display_flush_ready(d);
+        return;
+    }
     lv_draw_sw_rgb565_swap(px, lv_area_get_size(a));
     dimPixels(px, lv_area_get_size(a));
     while (direct) // pushFrame передає кадр — чекаємо (рідко: лише якщо LVGL щось перемалював під час гри)
@@ -107,7 +113,8 @@ void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
         lvglFrames++;
     if (firstFrame && lv_display_flush_is_last(d)) {
         firstFrame = false;
-        nilka::backlight.set(uint8_t(brightness())); // вмикаємо підсвітку після першого кадру — без «сміття» на старті
+        shownBright = brightness();
+        nilka::backlight.set(uint8_t(shownBright)); // вмикаємо підсвітку після першого кадру — без «сміття» на старті
     }
 }
 
@@ -690,6 +697,8 @@ bool overlayStreaming() {
 }
 
 bool pushFrameImpl(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t& area, bool withScreen) {
+    if (screenOff)
+        return true; // ніхто не бачить
     std::vector<lv_area_t> boxes, direct_, under; // у координатах екрана
     int32_t oy;
     {
@@ -995,7 +1004,8 @@ void setBrightness(int percent, bool save) {
     if (save)
         nilka::prefs::putInt("display", "bright", percent);
 #if NILKA_LCD_BL >= 0
-    if (!firstFrame) // до першого кадру підсвітка вимкнена — увімкнеться з цим значенням
+    shownBright = percent;
+    if (!firstFrame && !screenOff) // до першого кадру підсвітка вимкнена — увімкнеться з цим значенням
         nilka::backlight.set(uint8_t(percent));
 #else
     const int k = percent >= 100 ? 256 : percent * 256 / 100;
@@ -1006,6 +1016,34 @@ void setBrightness(int percent, bool save) {
         lv_obj_invalidate(lv_layer_bottom());
     }
 #endif
+}
+
+bool screenPowered() {
+    return !screenOff;
+}
+
+void setScreenPower(bool on) {
+    Lock l;
+    if (on == !screenOff || firstFrame)
+        return;
+    while (direct) // кадр pushFrame ще передається
+        nilka::os::sleepMs(1);
+    if (!on) {
+        screenOff = true;
+        while (lvglFlushing) // і останній шматок LVGL
+            nilka::os::sleepMs(1);
+        nilka::backlight.set(0);
+        nilka::display.setPower(false);
+        return;
+    }
+    nilka::display.setPower(true);
+    screenOff = false;
+    stopStreaming();
+    lv_obj_invalidate(lv_layer_sys()); // на весь екран — перемалювати все, поки підсвітка ще не горить
+    lv_refr_now(disp);
+    while (lvglFlushing)
+        nilka::os::sleepMs(1);
+    nilka::backlight.set(uint8_t(shownBright));
 }
 
 void setRotation(int r) {

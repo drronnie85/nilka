@@ -35,7 +35,7 @@
 | Кнопки | ↑↓←→ A B C D Select Start: GPIO 38 41 39 40 5 6 10 9 0 4 |
 | SD | SDSPI на шині дисплея, CS16 |
 | Звук | I2S: BCLK42 LRCK1 DOUT2; баззер — GPIO11 |
-| Розширення | P3–P8 = GPIO 48 47 21 14 13 12 (`nilka::ext`, `ext source local`); P6–P8 — ADC2 (АЦП лише без WiFi); UART P4/P3 = RX47/TX48 |
+| Розширення | P3–P8 = GPIO 48 47 21 14 13 12 (`nilka::ext`, назви `P3`–`P8`); P6–P8 — ADC2 (АЦП лише без WiFi); UART P4/P3 = RX47/TX48 |
 | Батарея | GPIO3, дільник 33k/100k |
 | Живлення периферії | GPIO46 = 1 (без нього чорний екран) |
 

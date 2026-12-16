@@ -156,6 +156,20 @@ local function display_menu(open_theme)
   end
   m:add("image", _("Wallpaper"), app("wallpaper"))
   m:add("eye_close", _("Screensaver"), app("screensaver"))
+  local function off_text(v) return v == 0 and _("never") or _("%d min", v) end
+  m:add("power", _("Screen off"), off_text(screensaver.get().off), function(m, i)
+    local s = ui.Menu(_("Screen off"))
+    local cur = screensaver.get().off
+    for _i, v in ipairs({0, 1, 2, 5, 10, 15, 30, 60}) do
+      local k = s:add(v == cur and "ok" or nil, off_text(v), function()
+        screensaver.set{off = v}
+        m:set_value(i, off_text(v))
+        return true
+      end)
+      if v == cur then s:select(k) end
+    end
+    s:show()
+  end)
   m:add("list", _("Status bar"), app("statusbar"))
   m:show()
   if unsaved then ui.set_brightness(unsaved) end

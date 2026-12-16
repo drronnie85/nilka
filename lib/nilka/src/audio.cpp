@@ -367,6 +367,8 @@ bool mix(int16_t* out) {
     return any;
 }
 
+std::atomic<bool> outOn{true};
+
 void task(void*) {
     static int16_t* const buf = os::permanentLarge<int16_t>(CHUNK * 2);
     uint32_t lastActive = os::millis();
@@ -410,6 +412,7 @@ void task(void*) {
             backend::pause(true);
             paused = true;
         }
+        outOn = !paused;
         if (paused)
             os::sleepMs(5);
         else
@@ -689,6 +692,10 @@ bool anyPlaying() {
     return false;
 }
 
+bool outputActive() {
+    return mtx && outOn;
+}
+
 bool streaming() {
     if (!mtx)
         return false;
@@ -706,6 +713,9 @@ void setRoute(bool level) {
 #else // !NILKA_HAS_AUDIO
 
 bool available() {
+    return false;
+}
+bool outputActive() {
     return false;
 }
 void begin() {

@@ -91,6 +91,7 @@ void deliver(void* ctx, uint8_t id, const uint8_t* body, size_t len);
 Link usbLink(MAX_MTU, RTO_MS, sendUsb, deliver, reinterpret_cast<void*>(TR_USB));
 Link nowLink(MAX_MTU, RTO_MS, sendNow, deliver, reinterpret_cast<void*>(TR_NOW));
 Tr owner = TR_NONE;
+void ledOff();
 bool sessionData = false; // у сеансі вже були дані (дубль H після цього — не скидає)
 uint32_t lastRx = 0;
 
@@ -154,8 +155,6 @@ HardwareSerial* const UARTS[] = {
 #endif
 };
 
-PinInfo userPins[PIN_COUNT];
-int userPinCount = 0;
 Executor* exec = nullptr;
 esp_timer_handle_t wakeTimer;
 
@@ -375,6 +374,8 @@ void handleFrame(Tr tr, const uint8_t* f, size_t n) {
             shutdownAll();
             linkOf(tr).reset(s);
             owner = tr;
+            if (!pairing.active)
+                ledOff(); // до першої команди хоста: далі світлодіод (C3) — його
             sessionData = false;
         }
         lastRx = ms;
@@ -464,44 +465,63 @@ void pollUsb() {
 }
 
 // ------------------------------------------------------------------ світлодіод, кнопка
-bool ledShared = false;
-
-void led(bool on) {
+// Є зв'язок з хостом — не горить. Інакше показує стан:
+//                        C3 (синій)              S3 (RGB)
+//   сполучення           швидко блимає           синій, швидко блимає
+//   шукає свій хост      спалах раз на секунду   жовтий, плавно дихає
+//   не сполучений        спалах раз на 3 с       червоний, спалах раз на 3 с
 #if defined(STATUS_LED_RGB)
-    rgbLedWrite(STATUS_LED, 0, on ? 16 : 0, on ? 8 : 0);
-#elif defined(STATUS_LED_INVERTED)
-    digitalWrite(STATUS_LED, on ? LOW : HIGH);
-#else
-    digitalWrite(STATUS_LED, on ? HIGH : LOW);
-#endif
+void led(uint32_t rgb) {
+    static uint32_t last = ~0u;
+    if (rgb == last)
+        return;
+    last = rgb;
+    rgbLedWrite(STATUS_LED, rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff);
 }
 
-void updateLed(uint32_t ms) {
-    static int last = -1;
-    if (ledShared) {
-        static bool hostOwns = false;
-        if (owner != TR_NONE) {
-            hostOwns = true;
-            return;
-        }
-        if (hostOwns) { // хост пішов (shutdownAll зробив пін входом) — світлодіод знову наш
-            hostOwns = false;
-            pinMode(STATUS_LED, OUTPUT);
-            last = -1;
-        }
-    }
-    bool on;
+void ledOff() {
+    led(0);
+}
+
+void ledState(uint32_t ms) {
     if (pairing.active)
-        on = (ms / 100) % 2;
-    else if (owner != TR_NONE)
-        on = true;
-    else if (host.paired)
-        on = ms % 1000 < 50;
-    else
-        on = ms % 3000 < 50;
-    if (int(on) != last) {
-        last = on;
-        led(on);
+        led((ms / 100) % 2 ? 0x000040 : 0);
+    else if (host.paired) {
+        const uint32_t t = ms % 2000, up = t < 1000 ? t : 2000 - t; // 0..1000..0
+        const uint32_t k = up * up / 1000;                          // око бачить яскравість нелінійно
+        led((48 * k / 1000) << 16 | (24 * k / 1000) << 8);
+    } else
+        led(ms % 3000 < 60 ? 0x300000 : 0);
+}
+#else
+// Світлодіод є і в переліку пінів: щойно хост на зв'язку, ним керує хост, тож тут його більше не чіпаємо.
+// Після сеансу shutdownAll() лишає пін входом (не горить) — тому на кожну зміну знову робимо його виходом.
+void led(bool on) {
+    static bool last = false;
+    if (on == last)
+        return;
+    last = on;
+    pinMode(STATUS_LED, OUTPUT);
+    digitalWrite(STATUS_LED, on ? LOW : HIGH);
+}
+
+void ledOff() {
+    led(false);
+}
+
+void ledState(uint32_t ms) {
+    led(pairing.active ? (ms / 100) % 2 : ms % (host.paired ? 1000 : 3000) < 60);
+}
+#endif
+
+void updateLed(uint32_t ms) {
+    static bool ours = false;
+    if (owner == TR_NONE || pairing.active) { // сполучення з кнопки видно і під час сеансу
+        ours = true;
+        ledState(ms);
+    } else if (ours) {
+        ours = false;
+        ledOff();
     }
 }
 
@@ -529,10 +549,7 @@ void setup() {
     Serial.begin(115200);
     loopTask = xTaskGetCurrentTaskHandle();
     pinMode(BOOT_BUTTON, INPUT_PULLUP);
-#if !defined(STATUS_LED_RGB)
-    pinMode(STATUS_LED, OUTPUT);
-#endif
-    led(false);
+    ledOff();
 
     esp_timer_create_args_t ta = {};
     ta.callback = wakeCb;
@@ -551,13 +568,7 @@ void setup() {
     esp_now_register_recv_cb(onNowRecv);
     setPeer(BROADCAST, nullptr);
     loadPairing();
-    for (const auto& p : PINS)
-        if (p.gpio != BOOT_BUTTON) {
-            userPins[userPinCount++] = p;
-            if (p.gpio == STATUS_LED)
-                ledShared = true; // світлодіод у переліку пінів — поки є хост, ним керує хост
-        }
-    Executor::Config ec{userPins, userPinCount, WIRES, I2C_BUSES, UARTS, UART_PORTS, EXT_CHIP,
+    Executor::Config ec{PINS, PIN_COUNT, WIRES, I2C_BUSES, UARTS, UART_PORTS, EXT_CHIP,
                         EXTBRIDGE_VERSION " " __DATE__, macStr(myMac).c_str()};
     exec = new Executor(ec, execReply, execRoom, nullptr);
     exec->begin();

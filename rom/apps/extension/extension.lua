@@ -3,7 +3,7 @@
 -- @author  nilka
 -- @icon    shuffle
 -- Системний застосунок (Settings -> Devices -> Extension). Піни плати (Лілка) або модуль по ESP-NOW (ext.*);
--- керування — root (ui.require_admin). Екран перебудовується, коли змінились джерело / ввімкнення / стан / модуль.
+-- керування — root (ui.require_admin). Екран перебудовується, коли змінились ввімкнення / стан / модуль.
 
 nilka.need_gui() -- графічний: з оболонки — помилка
 
@@ -14,13 +14,26 @@ local function admin(fn, ...)
 end
 
 local function signature(s)
-  return s.source .. tostring(s.enabled) .. s.state .. s.mac
+  return tostring(s.enabled) .. s.state .. s.mac
 end
 
-local function pinNames(i)
-  local names = {}
-  for _i, p in ipairs(i.pins) do names[#names + 1] = p.name end
-  return table.concat(names, " ")
+-- Перелік пінів: що вміє, чим зайнятий
+local function show_pins(title, module)
+  local s = ui.Menu(title)
+  for _i, p in ipairs(ext.pins()) do
+    if p.module == module then
+      s:add(p.used and "ok" or nil, p.label, p.used or (p.adc and "ADC " or "") .. (p.strapping and "BOOT" or ""))
+    end
+  end
+  s:show()
+end
+
+local function count(module)
+  local n = 0
+  for _i, p in ipairs(ext.pins()) do
+    if p.module == module then n = n + 1 end
+  end
+  return n
 end
 
 local function build(m)
@@ -28,16 +41,11 @@ local function build(m)
   shown = signature(s)
   local sel = m:selected()
   m:clear()
-  local loc = s.source == "local"
   if s.has_local then
-    m:add("shuffle", _("Pins"), loc and _("Board") or _("Module"), function()
-      admin(ext.set_source, loc and "module" or "local")
-    end)
+    m:add("list", _("Board"), count(false) .. " " .. _("pins"), function() show_pins(_("Board"), false) end)
+    m:separator()
   end
-  if loc then
-    local i = ext.info()
-    if i then m:add("list", pinNames(i)) end
-  elseif s.state == "pairing" then
+  if s.state == "pairing" then
     m:add("refresh", _("Hold BOOT"))
     m:add("close", _("Cancel"), function() admin(ext.pair_stop) end)
   else
@@ -48,7 +56,7 @@ local function build(m)
       local state = s.state == "connected" and "Connected" or s.state == "searching" and "Searching..." or "Off"
       m:add(s.state == "connected" and "ok" or "wifi", _("State"), _(state))
       local i = s.state == "connected" and ext.info()
-      if i then m:add("list", i.chip, #i.pins .. " " .. _("pins")) end
+      if i then m:add("list", i.chip, count(true) .. " " .. _("pins"), function() show_pins(_("Module"), true) end) end
       m:add(nil, s.mac)
     end
     m:add("plus", s.paired and _("Pair new") or _("Pair"), function() admin(ext.pair) end)

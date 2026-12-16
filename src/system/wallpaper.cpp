@@ -307,6 +307,8 @@ bool luaFrame(const std::shared_ptr<LuaJob>& j, void* frame, const int32_t* area
             setSource(nullptr);
             return true;
         }
+        if (!screenPowered())
+            return false; // екран вимкнено — скрипт чекає
         bool fresh = false;
         if (src != frame) {
             setSource(frame);

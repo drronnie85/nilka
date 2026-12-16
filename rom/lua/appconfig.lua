@@ -11,7 +11,7 @@
 local M = {}
 local tr = ui.tr
 
-local TYPE_ICON = {bool = "ok", select = "list", number = "plus", password = "eye_close", color = "tint"}
+local TYPE_ICON = {bool = "ok", select = "list", number = "plus", password = "eye_close", color = "tint", pin = "shuffle"}
 
 -- Варіанти select з файлу (from=): {{"значення", "назва" [, {{"значення", "назва"}, ...}]}, ...} — лише дані.
 -- Немає файлу або він зіпсований — nil
@@ -29,6 +29,7 @@ end
 
 local function display(f, v)
   if f.type == "password" then return v == "" and "-" or "******" end
+  if f.type == "pin" and v == "" then return tr("none") end
   if f.type == "bool" then return tr(v == "true" and "on" or "off") end
   if f.type == "number" and f.unit ~= "" then return v .. " " .. f.unit end
   if f.from then
@@ -44,6 +45,15 @@ local function display(f, v)
     end
   end
   return v == "" and "-" or v
+end
+
+-- Піни, що годяться полю: {{name, "підпис", "зайнятий"/"пін старту"/"", пін}, ...}; перелік дозволених — ext.pins()
+local function pin_items(f)
+  local r = {}
+  for _i, p in ipairs(ext and ext.pins(f.need or "") or {}) do
+    r[#r + 1] = {p.name, p.label, p.used and tr("busy") or p.strapping and tr("boot pin") or "", p}
+  end
+  return r
 end
 
 -- Іконка застосунку для меню: картинка з @icon (якщо файл є), символ з @icon або "play"
@@ -145,12 +155,41 @@ function M.edit(script)
     s:show()
   end
 
+  -- Плата / Модуль групами; зайнятий — лише позначка: це може бути й сам цей застосунок
+  local function pick_pin(i)
+    local f = fields[i]
+    local cur = values[f.key]
+    local s = ui.Menu(f.label)
+    local function item(v, text, note)
+      local n = s:add(v == cur and "ok" or "", text, note, function()
+        set(i, v)
+        return true -- закрити
+      end)
+      if v == cur then s:select(n) end
+    end
+    item("", tr("none"), "")
+    local group
+    for _i, o in ipairs(pin_items(f)) do
+      local p = o[4]
+      local g = not p.module and tr("Board") or p.online and tr("Module") or tr("Module") .. ": " .. tr("offline")
+      if g ~= group then
+        s:separator(g)
+        group = g
+      end
+      item(o[1], o[2], o[3])
+    end
+    if not group then s:add("warning", tr("Pair a module first")) end
+    s:show()
+  end
+
   local function edit(i)
     local f, cur = fields[i], values[fields[i].key]
     if f.type == "bool" then
       set(i, cur == "true" and "false" or "true")
     elseif f.from then
       pick_from(i)
+    elseif f.type == "pin" then
+      pick_pin(i)
     elseif f.type == "select" then
       pick_option(i)
     elseif f.type == "number" then
@@ -238,6 +277,12 @@ function M.edit_text(script)
         local g = pick(f.label, choices(f) or {})
         if g and g[3] and #g[3] > 0 then g = pick(g[2], {{g[1], g[2]}, table.unpack(g[3])}) end
         if g then set(f, g[1]) end
+      elseif f.type == "pin" then
+        local list = pin_items(f)
+        local names = {tr("none")}
+        for k, o in ipairs(list) do names[k + 1] = o[2] .. "\t" .. o[3] end
+        local k = ui.menu(f.label, names)
+        if k then set(f, k == 1 and "" or list[k - 1][1]) end
       elseif f.type == "select" then
         local k = ui.menu(f.label, f.option_labels)
         if k then set(f, f.options[k]) end

@@ -60,7 +60,29 @@ bool exists(const std::string& p) {
     return !p.empty() && nilka::fs::stat(p, e);
 }
 
+// Без живлення екрана немає й звуку (NILKA_POWER_AUDIO) — поки щось грає, не вимикати, а заграло — увімкнути
+bool soundNeedsPower() {
+#ifdef NILKA_POWER_AUDIO
+    return nilka::audio::outputActive();
+#else
+    return false;
+#endif
+}
+
+void tickOff() {
+    const int off = offMinutes();
+    if (off > 0 && nilka::os::millis() - lastInput >= uint32_t(off) * 60000 && !soundNeedsPower())
+        setScreenPower(false);
+}
+
 void tick(lv_timer_t*) {
+    if (!screenPowered()) {
+        if (soundNeedsPower())
+            wake();
+        return;
+    }
+    if (app && nilka::os::millis() - lastInput >= 60000)
+        tickOff();
     if (app || nilka::os::millis() - lastInput < 60000) // менше хвилини не буває — налаштування не читаємо
         return;
     App* top = AppManager::top();
@@ -68,8 +90,9 @@ void tick(lv_timer_t*) {
         lastInput = nilka::os::millis(); // після гри чи відео — відлік спочатку
         return;
     }
-    if (nilka::os::millis() - lastInput >= uint32_t(minutes()) * 60000 && !show())
-        lastInput = nilka::os::millis(); // немає що показувати — наступна перевірка за хвилину
+    tickOff();
+    if (screenPowered() && nilka::os::millis() - lastInput >= uint32_t(minutes()) * 60000)
+        show();
 }
 
 } // namespace
@@ -88,6 +111,25 @@ void setFile(const std::string& f) {
 
 void setMinutes(int m) {
     users::putPrefInt(NS, "minutes", std::max(1, std::min(m, MAX_MINUTES)));
+}
+
+int offMinutes() {
+    return std::max(0, std::min(users::prefInt(NS, "off", DEFAULT_OFF), MAX_MINUTES));
+}
+
+void setOffMinutes(int m) {
+    users::putPrefInt(NS, "off", std::max(0, std::min(m, MAX_MINUTES)));
+}
+
+void screenOff() {
+    setScreenPower(false);
+}
+
+void wake() {
+    if (screenPowered())
+        return;
+    lastInput = nilka::os::millis();
+    setScreenPower(true);
 }
 
 bool show() {
@@ -111,8 +153,10 @@ bool onInput(const nilka::Event& e) {
         touching = true;
     else if (e.type == nilka::EventType::TouchUp)
         touching = false;
-    if (app) {
-        app->close();
+    if (app || !screenPowered()) {
+        if (app)
+            app->close();
+        wake();
         waking = true;
         wokeAt = now;
         return true;
@@ -135,7 +179,7 @@ bool onInput(const nilka::Event& e) {
 
 void begin() {
     lastInput = nilka::os::millis();
-    lv_timer_create(tick, 1000, nullptr);
+    lv_timer_create(tick, 250, nullptr);
 }
 
 } // namespace screensaver

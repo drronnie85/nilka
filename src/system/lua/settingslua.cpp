@@ -3,7 +3,7 @@
 //   statusbar.widgets() / layout() / set_layout{left, center, right} / reload();  ui.frames()
 //   feedback.volume() / set_volume(0..100), feedback.vibro() / set_vibro(bool)
 //   wallpaper.get() -> {mode, fit, color, image, script}; wallpaper.set{...} — змінені поля й перемалювати;
-//   screensaver.get() -> {file ("" — немає), minutes}; screensaver.set{file, minutes}; screensaver.show() -> bool;
+//   screensaver.get() -> {file ("" — немає), minutes, off, screen}; screensaver.set{file, minutes, off}; .screen_off(); screensaver.show() -> bool;
 //   wallpaper.modes / fits / image_exts — списки значень
 // І BT-колонка (є й без екрана): btaudio.available (поле), status(), devices(), scan(), connect(addr [, name]),
 //   connect_last(), disconnect(), forget() (останні чотири — root)
@@ -375,6 +375,10 @@ int ss_get(lua_State* L) {
     lua_setfield(L, -2, "file");
     lua_pushinteger(L, ui::screensaver::minutes());
     lua_setfield(L, -2, "minutes");
+    lua_pushinteger(L, ui::screensaver::offMinutes());
+    lua_setfield(L, -2, "off");
+    lua_pushboolean(L, ui::screenPowered());
+    lua_setfield(L, -2, "screen");
     return 1;
 }
 
@@ -382,11 +386,22 @@ int ss_set(lua_State* L) {
     luaL_checktype(L, 1, LUA_TTABLE);
     const char* file = lua_getfield(L, 1, "file") == LUA_TNIL ? nullptr : luaL_checkstring(L, -1);
     const int min = lua_getfield(L, 1, "minutes") == LUA_TNIL ? 0 : int(luaL_checknumber(L, -1));
+    const int off = lua_getfield(L, 1, "off") == LUA_TNIL ? -1 : int(luaL_checknumber(L, -1));
     ui::Lock lock;
+    if (off >= 0)
+        ui::screensaver::setOffMinutes(off);
     if (file)
         ui::screensaver::setFile(file);
     if (min > 0)
         ui::screensaver::setMinutes(min);
+    return 0;
+}
+
+// Вимкнути екран зараз (увімкне дотик, кнопка чи новий застосунок)
+int ss_off(lua_State* L) {
+    needScreen(L, "screensaver.screen_off");
+    ui::Lock lock;
+    ui::screensaver::screenOff();
     return 0;
 }
 
@@ -464,7 +479,7 @@ void openSettings(lua_State* L) {
     luaL_newlib(L, fb);
     lua_setglobal(L, "feedback");
 
-    static const luaL_Reg ssl[] = {{"get", ss_get}, {"set", ss_set}, {"show", ss_show}, {nullptr, nullptr}};
+    static const luaL_Reg ssl[] = {{"get", ss_get}, {"set", ss_set}, {"show", ss_show}, {"screen_off", ss_off}, {nullptr, nullptr}};
     luaL_newlib(L, ssl);
     lua_setglobal(L, "screensaver");
 

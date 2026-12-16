@@ -1,22 +1,27 @@
-// Lua: ext — піни розширення (nilka::ext): модуль extbridge по ESP-NOW або власні піни плати (Лілка P3-P8).
-//   ext.available — є джерело пінів;  ext.ready() -> bool;  ext.state() -> "off"|"searching"|"connected"|"pairing"
-//   ext.wait([sec = 5]) -> bool — дочекатися зв'язку;  ext.error() -> текст останньої помилки
-//   ext.info() -> {chip, firmware, mac, i2c, uart, pins = {{gpio, name, input, output, adc, pwm}, ...}} | nil
-//   ext.find(name) -> gpio | nil — пін за підписом ("LED", "P3")
+// Lua: ext — піни розширення (nilka::ext): модуль extbridge по ESP-NOW і власні піни плати (Лілка P3-P8), одночасно.
+// PIN — назва: "EXT 4" (модуль; "ext4"), "P3" (плата), "LED" (підпис на модулі) або число — GPIO модуля.
+//   ext.available;  ext.ready([pin]) -> bool — модуль на зв'язку (пін плати — завжди);  ext.state() -> "off"|"searching"|"connected"|"pairing"
+//   ext.wait([sec = 5 [, pin]]) -> bool — дочекатися;  ext.error() -> текст останньої помилки
+//   ext.info() -> {chip, firmware, mac, i2c, uart} модуля | nil
+//   ext.pins(["in"|"out"|"adc"|"pwm"...]) -> {{name, label, module, gpio, input, output, adc, pwm, strapping, used, online}, ...}
+//   ext.pin(x) -> назва | nil — чи є такий пін
 //   ext.mode(pin, "in"|"out"|"pullup"|"pulldown"|"od" [, рівень]) -> bool
 //   ext.write(pin, 0|1|bool [, at]) -> bool;  ext.read(pin) -> 0|1|nil;  ext.micros() — годинник для at
 //   ext.pwm(pin, hz, duty 0..1) -> bool (hz 0 — вимкнути);  ext.adc(pin) -> мВ | nil
 //   ext.watch(pin [, ms = 10]) / ext.stream(pin, ms) -> bool (0 — стоп);  ext.event() -> {type="pin"|"adc", pin, value, time} | nil
-//   ext.i2c_begin(bus, sda, scl [, hz]);  ext.i2c_end(bus);  ext.i2c_scan(bus) -> {адреси}
+//   ext.i2c_begin(sda, scl [, hz]) -> bus | nil;  ext.i2c_end(bus);  ext.i2c_scan(bus) -> {адреси}
 //   ext.i2c(bus, addr, write_str, read_n) -> статус (0 — ок), прочитаний рядок
-//   ext.uart_begin(port, rx, tx, baud);  ext.uart_end(port);  ext.uart_write(port, str) -> n
+//   ext.uart_begin(rx, tx, baud) -> port | nil (rx або tx nil / "" — не потрібен);  ext.uart_end(port);  ext.uart_write(port, str) -> n
 //   ext.uart_available(port) -> n;  ext.uart_read(port [, n]) -> рядок
-// Налаштування пінів живуть і після скрипта (як у Arduino), модуль повторює їх після перепідключення.
+// Шини й порти закриваються з кінцем скрипта, що відкрив їх останнім (ext.keep_open() — лишити); режими пінів, ШІМ — живуть.
+// Модуль повторює налаштування після перепідключення.
 #include <lua.hpp>
 #include <nilka.h>
 
+#include <stdio.h>
 #include <string.h>
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -42,8 +47,72 @@ const char* stateName(ext::State s) {
     }
 }
 
+int pinOf(const char* name) {
+    return ext::pinByName(name);
+}
+
 int pin(lua_State* L, int i = 1) {
-    return int(luaL_checkinteger(L, i));
+    if (lua_type(L, i) == LUA_TNUMBER)
+        return int(luaL_checkinteger(L, i)) & 0xFF;
+    const char* name = luaL_checkstring(L, i);
+    const int p = pinOf(name);
+    if (p < 0)
+        luaL_error(L, "ext: unknown pin '%s'", name);
+    return p;
+}
+
+// Необов'язковий пін: nil, "", від'ємне число — немає
+int optPin(lua_State* L, int i) {
+    if (lua_isnoneornil(L, i) || (lua_type(L, i) == LUA_TNUMBER && lua_tointeger(L, i) < 0) ||
+        (lua_type(L, i) == LUA_TSTRING && !*lua_tostring(L, i)))
+        return -1;
+    return pin(L, i);
+}
+
+void pushPin(lua_State* L, int id) {
+    char name[16]; // без std::string під час виклику Lua
+    snprintf(name, sizeof name, "%s", ext::pinName(id).c_str());
+    lua_pushstring(L, name);
+}
+
+// Власники шин і портів: хто відкрив останнім, той і закриває з кінцем скрипта. Номер скрипта — у реєстрі.
+std::atomic<uint32_t> owners[2][2][3]; // [uart][плата][номер]
+std::atomic<uint32_t> nextOwner{0};
+const char* const OWNER_KEY = "nilka.ext.owner";
+
+std::atomic<uint32_t>& ownerOf(bool uart, int n) {
+    return owners[uart][(n & ext::LOCAL) != 0][(n & 0xFF) % 3];
+}
+
+int opened(lua_State* L, bool uart, int n) {
+    if (n < 0)
+        return 0;
+    lua_getfield(L, LUA_REGISTRYINDEX, OWNER_KEY);
+    ownerOf(uart, n) = uint32_t(lua_tointeger(L, -1));
+    lua_pushinteger(L, n);
+    return 1;
+}
+
+int e_gc(lua_State* L) {
+    lua_getfield(L, LUA_REGISTRYINDEX, OWNER_KEY);
+    const uint32_t me = uint32_t(lua_tointeger(L, -1));
+    for (int local = 0; me && local < 2; local++)
+        for (int n = 0; n < 3; n++) {
+            const int id = local ? n | ext::LOCAL : n;
+            uint32_t mine = me;
+            if (owners[1][local][n].compare_exchange_strong(mine, 0))
+                ext::uartEnd(id);
+            mine = me;
+            if (owners[0][local][n].compare_exchange_strong(mine, 0))
+                ext::i2cEnd(id);
+        }
+    return 0;
+}
+
+int e_keep_open(lua_State* L) {
+    lua_pushinteger(L, 0);
+    lua_setfield(L, LUA_REGISTRYINDEX, OWNER_KEY);
+    return 0;
 }
 
 int result(lua_State* L, bool ok) {
@@ -52,7 +121,7 @@ int result(lua_State* L, bool ok) {
 }
 
 int e_ready(lua_State* L) {
-    return result(L, ext::ready());
+    return result(L, ext::ready(optPin(L, 1) < 0 ? 0 : pin(L, 1)));
 }
 
 int e_state(lua_State* L) {
@@ -62,10 +131,11 @@ int e_state(lua_State* L) {
 
 int e_wait(lua_State* L) {
     const uint32_t ms = uint32_t(luaL_optnumber(L, 1, 5) * 1000);
+    const int p = optPin(L, 2) < 0 ? 0 : pin(L, 2);
     const uint32_t t0 = os::millis();
-    while (!ext::ready() && os::millis() - t0 < ms)
+    while (!ext::ready(p) && os::millis() - t0 < ms)
         os::sleepMs(20); // хук переривання Lua не діє в C — але чекаємо недовго
-    return result(L, ext::ready());
+    return result(L, ext::ready(p));
 }
 
 int e_error(lua_State* L) {
@@ -88,40 +158,57 @@ int e_info(lua_State* L) {
     lua_setfield(L, -2, "i2c");
     lua_pushinteger(L, i.uart);
     lua_setfield(L, -2, "uart");
-    lua_createtable(L, int(i.pins.size()), 0);
-    for (size_t k = 0; k < i.pins.size(); k++) {
-        const ext::Pin& p = i.pins[k];
-        lua_createtable(L, 0, 6);
-        lua_pushinteger(L, p.gpio);
-        lua_setfield(L, -2, "gpio");
-        lua_pushstring(L, p.name.c_str());
-        lua_setfield(L, -2, "name");
-        lua_pushboolean(L, p.caps & ext::CAP_IN);
-        lua_setfield(L, -2, "input");
-        lua_pushboolean(L, p.caps & ext::CAP_OUT);
-        lua_setfield(L, -2, "output");
-        lua_pushboolean(L, p.caps & ext::CAP_ADC);
-        lua_setfield(L, -2, "adc");
-        lua_pushboolean(L, p.caps & ext::CAP_PWM);
-        lua_setfield(L, -2, "pwm");
-        lua_pushboolean(L, p.caps & ext::CAP_STRAP);
-        lua_setfield(L, -2, "strapping");
-        lua_rawseti(L, -2, lua_Integer(k + 1));
-    }
-    lua_setfield(L, -2, "pins");
     return 1;
 }
 
-int e_find(lua_State* L) {
-    const char* name = luaL_checkstring(L, 1);
-    ext::Info i;
-    if (ext::info(i))
-        for (const ext::Pin& p : i.pins)
-            if (p.name == name) {
-                lua_pushinteger(L, p.gpio);
-                return 1;
-            }
-    return 0;
+// ext.pins([need...]) — дозволені піни плати й модуля; need: "in", "out", "adc", "pwm" (усі разом, через кому — теж)
+int e_pins(lua_State* L) {
+    uint8_t need = 0;
+    for (int i = 1; i <= lua_gettop(L); i++) {
+        const char* n = luaL_optstring(L, i, "");
+        need |= (strstr(n, "in") ? ext::CAP_IN : 0) | (strstr(n, "out") ? ext::CAP_OUT : 0) |
+                (strstr(n, "adc") ? ext::CAP_ADC : 0) | (strstr(n, "pwm") ? ext::CAP_PWM : 0);
+    }
+    const std::vector<ext::PinInfo> list = ext::pins(need);
+    lua_createtable(L, int(list.size()), 0);
+    for (size_t k = 0; k < list.size(); k++) {
+        const ext::PinInfo& p = list[k];
+        lua_createtable(L, 0, 11);
+        lua_pushstring(L, p.name.c_str());
+        lua_setfield(L, -2, "name");
+        lua_pushstring(L, p.label.c_str());
+        lua_setfield(L, -2, "label");
+        lua_pushboolean(L, !(p.id & ext::LOCAL));
+        lua_setfield(L, -2, "module");
+        lua_pushinteger(L, p.id & 0xFF);
+        lua_setfield(L, -2, "gpio");
+        if (!p.used.empty()) {
+            lua_pushstring(L, p.used.c_str());
+            lua_setfield(L, -2, "used");
+        }
+        lua_pushboolean(L, p.online);
+        lua_setfield(L, -2, "online");
+        static const struct {
+            const char* name;
+            uint8_t cap;
+        } CAPS[] = {{"input", ext::CAP_IN}, {"output", ext::CAP_OUT}, {"adc", ext::CAP_ADC}, {"pwm", ext::CAP_PWM},
+                    {"strapping", ext::CAP_STRAP}};
+        for (const auto& c : CAPS) {
+            lua_pushboolean(L, p.caps & c.cap);
+            lua_setfield(L, -2, c.name);
+        }
+        lua_rawseti(L, -2, lua_Integer(k + 1));
+    }
+    return 1;
+}
+
+// ext.pin(x) -> назва | nil
+int e_pin(lua_State* L) {
+    const int p = lua_type(L, 1) == LUA_TNUMBER ? int(luaL_checkinteger(L, 1)) : pinOf(luaL_checkstring(L, 1));
+    if (p < 0)
+        return 0;
+    pushPin(L, p);
+    return 1;
 }
 
 int e_mode(lua_State* L) {
@@ -182,7 +269,7 @@ int e_event(lua_State* L) {
     lua_createtable(L, 0, 4);
     lua_pushstring(L, e.type == ext::Event::Adc ? "adc" : "pin");
     lua_setfield(L, -2, "type");
-    lua_pushinteger(L, e.pin);
+    pushPin(L, e.pin);
     lua_setfield(L, -2, "pin");
     lua_pushinteger(L, e.value);
     lua_setfield(L, -2, "value");
@@ -192,8 +279,8 @@ int e_event(lua_State* L) {
 }
 
 int e_i2c_begin(lua_State* L) {
-    return result(L, ext::i2cBegin(int(luaL_checkinteger(L, 1)), int(luaL_checkinteger(L, 2)),
-                                   int(luaL_checkinteger(L, 3)), uint32_t(luaL_optinteger(L, 4, 100000))));
+    const int sda = pin(L, 1), scl = pin(L, 2);
+    return opened(L, false, ext::i2cOpen(sda, scl, uint32_t(luaL_optinteger(L, 3, 100000))));
 }
 
 int e_i2c_end(lua_State* L) {
@@ -228,9 +315,8 @@ int e_i2c(lua_State* L) {
 }
 
 int e_uart_begin(lua_State* L) {
-    return result(L, ext::uartBegin(int(luaL_checkinteger(L, 1)), int(luaL_checkinteger(L, 2)),
-                                    int(luaL_checkinteger(L, 3)), uint32_t(luaL_checkinteger(L, 4)),
-                                    uint8_t(luaL_optinteger(L, 5, 3))));
+    const int rx = optPin(L, 1), tx = optPin(L, 2);
+    return opened(L, true, ext::uartOpen(rx, tx, uint32_t(luaL_checkinteger(L, 3)), uint8_t(luaL_optinteger(L, 4, 3))));
 }
 
 int e_uart_end(lua_State* L) {
@@ -266,14 +352,12 @@ int e_shutdown(lua_State*) {
     return 0;
 }
 
-// ext.status() -> {enabled, source = "local"|"module", has_local, state, paired, mac, channel, rtt_ms, sent, resent,
+// ext.status() -> {enabled, has_local, state, paired, mac, channel, rtt_ms, sent, resent,
 // received, dropped, pairings}
 int e_status(lua_State* L) {
     lua_createtable(L, 0, 12);
     lua_pushboolean(L, ext::enabled());
     lua_setfield(L, -2, "enabled");
-    lua_pushstring(L, ext::source() == ext::Source::Local ? "local" : "module");
-    lua_setfield(L, -2, "source");
     lua_pushboolean(L, ext::hasLocal());
     lua_setfield(L, -2, "has_local");
     lua_pushstring(L, ext::toString(ext::state()));
@@ -308,18 +392,6 @@ int e_set_enabled(lua_State* L) {
     return 0;
 }
 
-// ext.set_source("local"|"module") -> bool (false — у плати немає власних пінів)
-int e_set_source(lua_State* L) {
-    const bool local = strcmp(luaL_checkstring(L, 1), "local") == 0;
-    if (local && !ext::hasLocal()) {
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-    ext::setSource(local ? ext::Source::Local : ext::Source::Module);
-    lua_pushboolean(L, 1);
-    return 1;
-}
-
 // ext.pair() — почати сполучення (60 с), ext.pair_stop(); результат — ext.status().pairings зріс
 int e_pair(lua_State* L) {
     ext::startPairing();
@@ -342,7 +414,6 @@ void openExt(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"status", e_status},
         {"set_enabled", e_set_enabled},
-        {"set_source", e_set_source},
         {"pair", e_pair},
         {"pair_stop", e_pair_stop},
         {"forget", e_forget},
@@ -351,7 +422,9 @@ void openExt(lua_State* L) {
         {"wait", e_wait},
         {"error", e_error},
         {"info", e_info},
-        {"find", e_find},
+        {"pins", e_pins},
+        {"pin", e_pin},
+        {"keep_open", e_keep_open},
         {"mode", e_mode},
         {"write", e_write},
         {"read", e_read},
@@ -376,6 +449,14 @@ void openExt(lua_State* L) {
     luaL_newlib(L, fns);
     lua_pushboolean(L, ext::supported());
     lua_setfield(L, -2, "available");
+    lua_pushinteger(L, lua_Integer(++nextOwner));
+    lua_setfield(L, LUA_REGISTRYINDEX, OWNER_KEY);
+    lua_newuserdatauv(L, 0, 0); // сторож: lua_close закриває наші шини й порти
+    lua_newtable(L);
+    lua_pushcfunction(L, e_gc);
+    lua_setfield(L, -2, "__gc");
+    lua_setmetatable(L, -2);
+    lua_setfield(L, LUA_REGISTRYINDEX, "nilka.ext.guard");
     lua_setglobal(L, "ext");
 }
 

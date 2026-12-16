@@ -3,6 +3,7 @@
 #include <atomic>
 #include <vector>
 
+#include "screensaver.h"
 #include "statusbar.h"
 #include "ui.h"
 #include "system/users.h"
@@ -163,6 +164,7 @@ void AppManager::open(App* app) {
     stack.push_back(app);
     AppAccess::create(app);
     AppAccess::show(app, LV_SCR_LOAD_ANIM_OVER_TOP, false); // новий виїжджає знизу вгору поверх
+    screensaver::wake(); // тривога, діалог сервісу — показати, навіть якщо екран спить
 }
 
 void AppManager::close(App* app, lv_screen_load_anim_t anim) {

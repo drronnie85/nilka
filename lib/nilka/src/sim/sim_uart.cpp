@@ -21,7 +21,8 @@ std::string pending; // ще не «прийняте»
 std::string rx; // прийняте, чекає на read
 uint32_t lastSentence = 0, lastFeed = 0;
 
-std::string gga(uint32_t ms) {
+} // namespace
+std::string gga(uint32_t ms) { // і для вигаданого приймача на піні 5 модуля / P4 плати (sim_ext.cpp)
     const double t = ms / 1000.0;
     const double lat = 50.4501 + 0.002 * sin(t / 30), lon = 30.5234 + 0.003 * cos(t / 30);
     auto dm = [](double deg, int degDigits) {
@@ -42,6 +43,7 @@ std::string gga(uint32_t ms) {
     return out;
 }
 
+namespace {
 // під mtx
 void pump() {
     if (!open)
@@ -81,6 +83,10 @@ void end() {
 
 bool supported() {
     return true; // вигаданий GPS
+}
+
+bool usesPin(int) {
+    return false;
 }
 
 bool isOpen() {

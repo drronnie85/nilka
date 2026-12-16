@@ -21,6 +21,7 @@
 #define NILKA_LCD_BL         -1 // підсвітка не керується
 // Живлення периферії (дисплей тощо): 1 — увімкнено, 0 — сон (LILKA_SLEEP у lilka-sdk)
 #define NILKA_POWER_EN       46
+#define NILKA_POWER_AUDIO    1 // той самий вимикач живить і звук: без екрана звуку немає
 #define NILKA_LCD_FREQ_HZ    (80 * 1000 * 1000)
 #define NILKA_LCD_SPI_MODE   3
 // Повороти 0..3 (x90°): MADCTL і зсув видимої частини панелі в пам'яті контролера (240x320, зсув 20 рядків —

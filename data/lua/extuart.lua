@@ -1,11 +1,10 @@
--- @name    UART модуля
--- @desc    Тест UART через ext: шле рядки в порт модуля, показує прийняте
+-- @name    UART
+-- @desc    Тест UART на пінах плати чи модуля: шле рядки, показує прийняте
 -- @author  nilka
 -- @version 1.0
 -- @icon    usb
--- @config  port number "Порт"  default=0 min=0 max=2 help="UART модуля (C3: 0 або 1)"
--- @config  tx   number "TX"    default=21 min=0 max=48 help="Пін передачі (C3 SuperMini: TX = GPIO21)"
--- @config  rx   number "RX"    default=20 min=0 max=48 help="Пін прийому (C3 SuperMini: RX = GPIO20). Перемичка TX-RX — луна"
+-- @config  tx   pin "TX" need=out default="EXT 21" help="Пін передачі"
+-- @config  rx   pin "RX" need=in default="EXT 20" help="Пін прийому. Перемичка TX-RX — луна"
 -- @config  baud select "Швидкість" default=115200 options=9600,19200,38400,57600,115200,230400,460800
 -- @config  every number "Кожні" default=1000 min=100 max=10000 step=100 unit="мс"
 
@@ -15,9 +14,9 @@
 
 nilka.need_gui() -- графічний: з оболонки — помилка
 local cfg = config or {}
-local PORT = tonumber(cfg.port) or 0
-local TX = tonumber(cfg.tx) or 21
-local RX = tonumber(cfg.rx) or 20
+local TX, RX = cfg.tx or "EXT 21", cfg.rx or "EXT 20"
+local ANY = RX ~= "" and RX or TX -- за ним видно, чи пристрій на зв'язку
+local PORT
 local BAUD = tonumber(cfg.baud) or 115200
 local EVERY = tonumber(cfg.every) or 1000
 
@@ -42,9 +41,10 @@ local function show(s) -- непридатні символи — \xNN
 end
 
 local function open()
-    opened = ext.uart_begin(PORT, RX, TX, BAUD)
+    PORT = ext.uart_begin(RX, TX, BAUD)
+    opened = PORT ~= nil
     if opened then
-        add("*", string.format("uart%d tx%d rx%d %d", PORT, TX, RX, BAUD))
+        add("*", string.format("TX %s  RX %s  %d", TX, RX, BAUD))
     else
         add("!", ext.error())
     end
@@ -60,11 +60,11 @@ end
 function nilka.init()
     W, H = display.width, display.height
     CX, CY = W // 2, H // 2
-    if ext.wait(5) then open() end
+    if ext.wait(5, ANY) then open() end
 end
 
 function nilka.update(dt)
-    if not ext.ready() then
+    if not ext.ready(ANY) then
         opened = false -- після повернення модуля налаштування повторить ядро, але пін міг змінитися — відкриємо знову
     elseif not opened then
         open()
@@ -108,14 +108,14 @@ end
 function nilka.draw()
     display.clear(0x101418)
     local top = display.round and 70 or 8
-    display.text("UART модуля", CX, top, 0xFFFFFF, 20, "center")
+    display.text("UART", CX, top, 0xFFFFFF, 20, "center")
     local st
-    if not ext.ready() then
+    if not ext.ready(ANY) then
         st = "модуль: " .. ext.state()
     else
         st = string.format("> %d B   < %d B", sent, recv)
     end
-    display.text(st, CX, top + 28, ext.ready() and 0x9AA4AE or 0xFF8A2E, 14, "center")
+    display.text(st, CX, top + 28, ext.ready(ANY) and 0x9AA4AE or 0xFF8A2E, 14, "center")
     local y = top + 56
     local left = display.round and 50 or 10
     for _, e in ipairs(log) do
