@@ -36,6 +36,7 @@ Heap heapInternal();
 Heap heapPsram(); // нулі — немає PSRAM
 
 struct Task {
+    uint32_t id = 0; // номер таска (імена повторюються)
     std::string name;
     int core; // -1 — будь-яке
     int priority;

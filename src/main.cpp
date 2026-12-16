@@ -8,6 +8,7 @@
 #include "system/appmanager.h"
 #include "system/splash.h"
 #include "system/statusbar.h"
+#include "system/screensaver.h"
 #include "system/wallpaper.h"
 #endif
 #include "services/ftp/ftp.h"
@@ -69,6 +70,7 @@ void startOs() {
     ui::splash::hide();
     ui::AppManager::setSettings(launchSettings); // жест / кнопка «налаштування» звідусіль
     ui::wallpaper::apply(); // шпалери під усіма звичайними екранами
+    ui::screensaver::begin();
     memStep("launcher");
 #endif
     syslogd::begin(); // /var/log; звіт про падіння — після лаунчера (ui::notify)

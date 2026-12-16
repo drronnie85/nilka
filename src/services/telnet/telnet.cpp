@@ -253,7 +253,7 @@ void begin() {
     if (started)
         return;
     started = true;
-    on = prefs::getInt(NS, "enabled", 1) != 0;
+    on = prefs::getInt(NS, "enabled", 0) != 0; // без шифрування — вмикають свідомо; типово — SSH
     if (on)
         startTask();
 }

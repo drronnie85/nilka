@@ -1,6 +1,7 @@
 #include "battery.h"
 #include "config.h"
 #include "os.h"
+#include "usbdrive.h"
 
 #if !defined(NILKA_SIM)
 
@@ -46,8 +47,9 @@ int millivolts() {
 #endif
 }
 
-bool external() {
-    if (millivolts() > EXTERNAL_MV)
+bool computer() {
+    const usbdrive::State s = usbdrive::state(); // USB зайнятий TinyUSB — контролер Serial/JTAG хоста не бачить
+    if (s == usbdrive::State::Waiting || s == usbdrive::State::Connected)
         return true;
 #if ARDUINO_USB_MODE
     // Лінії USB на АЦП немає (Лілка міряє лише батарею) — питаємо USB-контролер: хост шле SOF щомілісекунди.
@@ -59,6 +61,10 @@ bool external() {
     }
 #endif
     return false;
+}
+
+bool external() {
+    return millivolts() > EXTERNAL_MV || computer();
 }
 
 int level() {

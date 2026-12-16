@@ -23,6 +23,15 @@ void close(int sock);
 uint16_t localPort(int sock);
 std::string localIp(int sock);
 
+// UDP (неблокуюче). Адреса — у порядку байт мережі, щоб відповісти тому самому
+struct UdpPeer {
+    uint32_t ip = 0;
+    uint16_t port = 0;
+};
+int listenUdp(uint16_t port);
+int recvFrom(int sock, void* buf, size_t len, UdpPeer& from); // > 0 — байт, 0 — нічого
+bool sendTo(int sock, const void* data, size_t len, const UdpPeer& to);
+
 // IPv4-адреса за іменем (DNS); "" — не знайдено
 std::string resolve(const std::string& host);
 // Один ping (ICMP echo) на IPv4-адресу: час відповіді в мс; -1 — немає відповіді за timeoutMs. ttl — TTL відповіді

@@ -189,8 +189,9 @@ local function page(name)
 end
 
 -- kind — лише пакети цього типу ("theme" — з Settings -> Екран -> Тема -> Ще теми)
+local MORE = {theme = "More themes", keyboard = "More layouts"}
 local function available(kind)
-  local m = ui.Menu(kind == "theme" and _("More themes") or _("Available"))
+  local m = ui.Menu(_(MORE[kind] or "Available"))
   local function build(m)
     m:clear()
     local any = false
@@ -218,9 +219,9 @@ end
 
 local function main(cmd, arg)
   if cmd == "install" and arg then return install_zip(arg) end
-  if cmd == "themes" then
+  if cmd == "themes" or cmd == "keyboards" then
     load_repo()
-    return available("theme")
+    return available(cmd:sub(1, -2))
   end
   local m = ui.Menu(_("Packages"))
   local function build(m)

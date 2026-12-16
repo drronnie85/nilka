@@ -140,6 +140,40 @@ void close(int sock) {
     if (sock >= 0)
         ::close(sock);
 }
+
+int listenUdp(uint16_t port) {
+    const auto s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s < 0)
+        return -1;
+    sockaddr_in a = {};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
+        ::close(s);
+        return -1;
+    }
+    nonBlocking(s);
+    return int(s);
+}
+
+int recvFrom(int sock, void* buf, size_t len, UdpPeer& from) {
+    sockaddr_in a = {};
+    socklen_t sl = sizeof(a);
+    const int n = int(::recvfrom(sock, static_cast<char*>(buf), len, 0, reinterpret_cast<sockaddr*>(&a), &sl));
+    from.ip = a.sin_addr.s_addr;
+    from.port = a.sin_port;
+    return n > 0 ? n : 0;
+}
+
+bool sendTo(int sock, const void* data, size_t len, const UdpPeer& to) {
+    sockaddr_in a = {};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = to.ip;
+    a.sin_port = to.port;
+    return ::sendto(sock, static_cast<const char*>(data), len, 0, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == int(len);
+}
+
 uint16_t localPort(int sock) {
     sockaddr_in a = {};
     socklen_t len = sizeof(a);

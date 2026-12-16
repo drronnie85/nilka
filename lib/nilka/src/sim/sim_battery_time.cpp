@@ -15,6 +15,9 @@ void begin() {
 int millivolts() {
     return NILKA_BATTERY_PIN >= 0 ? 3950 : 0;
 }
+bool computer() {
+    return false;
+}
 bool external() {
     return false;
 }

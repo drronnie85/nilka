@@ -15,6 +15,7 @@ public:
     // Закрити (App::close()). anim — як іде застосунок: за жестом (FromLeft -> OUT_RIGHT), інакше вниз
     static void close(App* app, lv_screen_load_anim_t anim = LV_SCR_LOAD_ANIM_OUT_BOTTOM);
     static App* top();
+    static bool ownsScreen(const App* app); // займає весь екран сам (гра, відео, клавіатура) — без шпалер / статусбару
     static void relayout(); // змінились розміри екрана (поворот) — перерозкласти вміст усіх застосунків
     // Замінити весь стек новими застосунками (корінь..верхній), без анімації — напр. після зміни мови
     static void rebuild(std::vector<App*> apps);

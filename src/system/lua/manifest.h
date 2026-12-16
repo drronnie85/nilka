@@ -33,6 +33,7 @@ struct ConfigField {
     std::string help;
     std::string unit;
     std::vector<std::string> options; // select: значення
+    std::string from; // select: файл з варіантами (абсолютний шлях) замість options
     std::vector<std::string> optionLabels; // те саме, перекладене (для показу)
     double min = 0, max = 0, step = 1;
     bool hasMin = false, hasMax = false;

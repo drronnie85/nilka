@@ -548,16 +548,19 @@ int result(lua_State* L, bool ok, Installer* in) {
     return 2;
 }
 
-// pkg.dirs() -> {apps, bin, lib, themes, statusbar} — куди ставиться вміст архіву
+// pkg.dirs() -> {apps, bin, lib, themes, statusbar, keyboards} — куди ставиться вміст архіву
 int l_dirs(lua_State* L) {
-    lua_createtable(L, 0, 5);
-    const char* k[] = {"apps", "bin", "lib", "themes", "statusbar"};
-    for (int i = 0; i < 5; i++) {
+    static const struct {
+        const char* key;
+        std::string (*dir)();
+    } DIRS[] = {{"apps", appsRoot}, {"bin", binDir}, {"lib", libDir}, {"themes", themesDir}, {"statusbar", statusbarDir}, {"keyboards", keyboardsDir}};
+    lua_createtable(L, 0, 6);
+    for (const auto& k : DIRS) {
         {
-            const std::string d = i == 0 ? appsRoot() : i == 1 ? binDir() : i == 2 ? libDir() : i == 3 ? themesDir() : statusbarDir();
+            const std::string d = k.dir();
             lua_pushlstring(L, d.data(), d.size());
         }
-        lua_setfield(L, -2, k[i]);
+        lua_setfield(L, -2, k.key);
     }
     return 1;
 }
@@ -911,6 +914,10 @@ std::string statusbarDir() {
     return std::string(fs::USR) + "/share/statusbar";
 }
 
+std::string keyboardsDir() {
+    return std::string(fs::USR) + "/share/keyboards";
+}
+
 int compareVersions(const std::string& a, const std::string& b) {
     size_t i = 0, j = 0;
     while (i < a.size() || j < b.size()) {
@@ -1038,6 +1045,11 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
                 return e.name.rfind("statusbar/", 0) == 0;
             }))
             ok = in.copy("statusbar", statusbarDir());
+        // keyboards/ -> розкладки клавіатури (system/keyboard.h): /usr/share/keyboards/<мова>.lua
+        if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
+                return e.name.rfind("keyboards/", 0) == 0;
+            }))
+            ok = in.copy("keyboards", keyboardsDir());
         for (size_t i = 0; ok && i < m.desktop.size(); i++)
             ok = in.desktop(m.desktop[i], "");
         for (size_t i = 0; ok && i < m.services.size(); i++)

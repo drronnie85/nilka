@@ -13,11 +13,32 @@ local tr = ui.tr
 
 local TYPE_ICON = {bool = "ok", select = "list", number = "plus", password = "eye_close", color = "tint"}
 
+-- Варіанти select з файлу (from=): {{"значення", "назва" [, {{"значення", "назва"}, ...}]}, ...} — лише дані.
+-- Немає файлу або він зіпсований — nil
+local function choices(f)
+  if f.from and f.tree == nil then
+    f.tree = false
+    local h = io.open(f.from, "r")
+    local code = h and load(h:read("a"), "=" .. f.from, "t", {})
+    if h then h:close() end
+    local ok, t = pcall(code or error)
+    if ok and type(t) == "table" then f.tree = t end
+  end
+  return f.tree or nil
+end
+
 local function display(f, v)
   if f.type == "password" then return v == "" and "-" or "******" end
   if f.type == "bool" then return tr(v == "true" and "on" or "off") end
   if f.type == "number" and f.unit ~= "" then return v .. " " .. f.unit end
-  if f.type == "select" then
+  if f.from then
+    for _i, g in ipairs(choices(f) or {}) do
+      if g[1] == v then return g[2] end
+      for _j, o in ipairs(g[3] or {}) do
+        if o[1] == v then return o[2] end
+      end
+    end
+  elseif f.type == "select" then
     for k, o in ipairs(f.options) do
       if o == v then return f.option_labels[k] end
     end
@@ -87,10 +108,49 @@ function M.edit(script)
     s:show()
   end
 
+  -- Варіанти з файлу: група відкриває підменю, де перший пункт — вона сама
+  local function pick_from(i)
+    local f = fields[i]
+    local tree = choices(f)
+    if not tree then
+      ui.notify(tr("Can't open"), 2500, "error")
+      return
+    end
+    local cur = values[f.key]
+    local s = ui.Menu(f.label)
+    local function item(menu, o)
+      local n = menu:add(o[1] == cur and "ok" or "", o[2], function()
+        set(i, o[1])
+        if menu ~= s then s:close() end
+        return true -- закрити
+      end)
+      if o[1] == cur then menu:select(n) end
+    end
+    for _i, g in ipairs(tree) do
+      if not g[3] or #g[3] == 0 then
+        item(s, g)
+      else
+        local mine = g[1] == cur
+        for _j, o in ipairs(g[3]) do mine = mine or o[1] == cur end
+        local n = s:add(mine and "ok" or "", g[2], function()
+          local sub = ui.Menu(g[2])
+          item(sub, g)
+          sub:separator()
+          for _j, o in ipairs(g[3]) do item(sub, o) end
+          sub:show()
+        end)
+        if mine then s:select(n) end
+      end
+    end
+    s:show()
+  end
+
   local function edit(i)
     local f, cur = fields[i], values[fields[i].key]
     if f.type == "bool" then
       set(i, cur == "true" and "false" or "true")
+    elseif f.from then
+      pick_from(i)
     elseif f.type == "select" then
       pick_option(i)
     elseif f.type == "number" then
@@ -168,6 +228,16 @@ function M.edit_text(script)
       if f.type == "bool" then
         local v = ui.ask(f.label, nil, cur == "true")
         if v ~= nil then set(f, v and "true" or "false") end
+      elseif f.from then
+        local function pick(title, list) -- -> варіант
+          local names = {}
+          for k, o in ipairs(list) do names[k] = o[2] end
+          local k = ui.menu(title, names)
+          return k and list[k]
+        end
+        local g = pick(f.label, choices(f) or {})
+        if g and g[3] and #g[3] > 0 then g = pick(g[2], {{g[1], g[2]}, table.unpack(g[3])}) end
+        if g then set(f, g[1]) end
       elseif f.type == "select" then
         local k = ui.menu(f.label, f.option_labels)
         if k then set(f, f.options[k]) end

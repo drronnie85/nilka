@@ -17,6 +17,9 @@ enum class Fit { Center, Tile, Stretch, Fit, Fill };
 void attach(lv_obj_t* scr); // AppManager: кожен звичайний екран
 bool active(); // шпалери є (не «нема») — AppManager анімує зсувом
 void apply(); // перечитати налаштування й перемалювати (під ui::Lock)
+// Заставка: поки path не порожній, замість налаштованих шпалер — цей файл (.lua або картинка/GIF) на весь екран, на чорному.
+// Під ui::Lock; "" — назад до шпалер.
+void setOverride(const std::string& path);
 
 Mode mode();
 Fit fit();

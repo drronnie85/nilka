@@ -7,9 +7,11 @@
 #include <nilka.h>
 
 #include "system/i18n.h"
+#include "system/luadata.h"
 #include "system/themefont.h"
 #include "system/ui.h"
 #include "system/users.h"
+#include "system/screensaver.h"
 #include "system/wallpaper.h"
 
 namespace fs = nilka::fs;
@@ -42,6 +44,8 @@ struct Theme {
     std::string wpFile, wpScript, wpFit;
     bool wpColor = false;
     uint32_t wpRgb = 0;
+    std::string saver; // заставка: файл у папці теми
+    int saverMin = 0;
     std::string preview;
     std::string fonts[4];
     std::vector<std::pair<std::string, SoundSpec>> sounds;
@@ -60,39 +64,6 @@ bool exists(const std::string& p) {
     return fs::stat(p, e);
 }
 
-void* luaAlloc(void*, void* p, size_t, size_t n) {
-    if (n == 0) {
-        free(p);
-        return nullptr;
-    }
-    return nilka::os::reallocLarge(p, n);
-}
-
-void stepLimit(lua_State* L, lua_Debug*) {
-    luaL_error(L, "theme.lua: too long");
-}
-
-bool readText(const std::string& path, std::string& out) {
-    FILE* f = fs::open(path, "rb");
-    if (!f)
-        return false;
-    char buf[512];
-    size_t n;
-    out.clear();
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && out.size() < 16384)
-        out.append(buf, n);
-    fs::close(f);
-    return true;
-}
-
-// Поле таблиці на вершині стеку
-std::string strField(lua_State* L, const char* k) {
-    lua_getfield(L, -1, k);
-    std::string s = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
-    lua_pop(L, 1);
-    return s;
-}
-
 bool colorField(lua_State* L, const char* k, uint32_t& out) {
     lua_getfield(L, -1, k);
     const bool ok = lua_isinteger(L, -1);
@@ -102,7 +73,6 @@ bool colorField(lua_State* L, const char* k, uint32_t& out) {
     return ok;
 }
 
-// Без функцій у значеннях — лише літерали: виконуємо фрагмент у порожньому оточенні
 int extract(lua_State* L) {
     Theme& t = *static_cast<Theme*>(lua_touserdata(L, lua_upvalueindex(1)));
     luaL_checktype(L, 1, LUA_TTABLE);
@@ -111,15 +81,15 @@ int extract(lua_State* L) {
     if (lua_type(L, -1) == LUA_TSTRING) {
         t.nameEn = t.nameUk = lua_tostring(L, -1);
     } else if (lua_istable(L, -1)) {
-        t.nameEn = strField(L, "en");
-        t.nameUk = strField(L, "uk");
+        t.nameEn = luadata::field(L, "en");
+        t.nameUk = luadata::field(L, "uk");
         if (t.nameUk.empty())
             t.nameUk = t.nameEn;
     }
     lua_pop(L, 1);
-    t.light = strField(L, "base") == "light";
+    t.light = luadata::field(L, "base") == "light";
     t.pal = t.light ? LIGHT : DARK;
-    t.preview = strField(L, "preview");
+    t.preview = luadata::field(L, "preview");
     if (lua_getfield(L, 1, "highlight") == LUA_TBOOLEAN)
         t.highlight = lua_toboolean(L, -1);
     lua_pop(L, 1);
@@ -150,9 +120,9 @@ int extract(lua_State* L) {
                 if (lua_type(L, -1) == LUA_TSTRING) {
                     s.rtttl = lua_tostring(L, -1);
                 } else if (lua_istable(L, -1)) {
-                    s.file = strField(L, "file");
-                    s.rtttl = strField(L, "rtttl");
-                    s.wave = strField(L, "wave");
+                    s.file = luadata::field(L, "file");
+                    s.rtttl = luadata::field(L, "rtttl");
+                    s.wave = luadata::field(L, "wave");
                 }
                 if (!s.file.empty() || !s.rtttl.empty())
                     t.sounds.emplace_back(lua_tostring(L, -2), s);
@@ -161,11 +131,18 @@ int extract(lua_State* L) {
         }
     }
     lua_pop(L, 1);
+    if (lua_getfield(L, 1, "screensaver") == LUA_TTABLE) {
+        t.saver = luadata::field(L, "file");
+        if (lua_getfield(L, -1, "minutes") == LUA_TNUMBER)
+            t.saverMin = int(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
     if (lua_getfield(L, 1, "wallpaper") == LUA_TTABLE) {
         t.hasWallpaper = true;
-        t.wpFile = strField(L, "file");
-        t.wpScript = strField(L, "script");
-        t.wpFit = strField(L, "fit");
+        t.wpFile = luadata::field(L, "file");
+        t.wpScript = luadata::field(L, "script");
+        t.wpFit = luadata::field(L, "fit");
         t.wpColor = colorField(L, "color", t.wpRgb);
     }
     lua_pop(L, 1);
@@ -173,36 +150,7 @@ int extract(lua_State* L) {
 }
 
 bool parse(const std::string& dir, Theme& t, std::string* err) {
-    std::string code;
-    if (!readText(fs::join(dir, "theme.lua"), code)) {
-        if (err)
-            *err = "no theme.lua in " + dir;
-        return false;
-    }
-    lua_State* L = lua_newstate(luaAlloc, nullptr);
-    if (!L)
-        return false;
-    luaL_requiref(L, "_G", luaopen_base, 1); // потрібна лише для lua_pcall; оточення фрагмента — порожнє
-    lua_settop(L, 0);
-    lua_sethook(L, stepLimit, LUA_MASKCOUNT, 100000);
-    bool ok = false;
-    if (luaL_loadbufferx(L, code.data(), code.size(), "=theme.lua", "t") == LUA_OK) {
-        lua_newtable(L);
-        lua_setupvalue(L, -2, 1); // _ENV = {}
-        if (lua_pcall(L, 0, 1, 0) == LUA_OK) {
-            if (lua_istable(L, -1)) {
-                lua_pushlightuserdata(L, &t);
-                lua_pushcclosure(L, extract, 1);
-                lua_insert(L, -2);
-                ok = lua_pcall(L, 1, 0, 0) == LUA_OK;
-            } else {
-                lua_pushstring(L, "theme.lua must return a table");
-            }
-        }
-    }
-    if (!ok && err)
-        *err = lua_isstring(L, -1) ? lua_tostring(L, -1) : "theme.lua: error";
-    lua_close(L);
+    const bool ok = luadata::load(fs::join(dir, "theme.lua"), extract, &t, err);
     if (ok && t.nameEn.empty())
         t.nameEn = t.nameUk = fs::basename(dir);
     if (ok && t.preview.empty() && exists(fs::join(dir, "preview.png")))
@@ -390,6 +338,10 @@ bool set(const std::string& id, std::string* err) {
         wp::setMode(wp::Mode::None);
     }
     wp::apply();
+    // І заставку: свою або ніякої
+    screensaver::setFile(t.saver.empty() ? "" : fs::join(dir, t.saver));
+    if (t.saverMin > 0)
+        screensaver::setMinutes(t.saverMin);
     return true;
 }
 

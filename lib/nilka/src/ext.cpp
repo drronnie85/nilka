@@ -612,14 +612,14 @@ void tick() {
 
 void taskFn(void*) {
     for (;;) {
-        bool active;
+        int idle;
         {
             Guard g;
             tick();
-            active = radioOn || local();
+            // власні піни — кожну 1 мс; радіо — скільки дозволяє лінк (кадр чи нова команда будять раніше); інакше — рідко
+            idle = local() ? 1 : !radioOn ? 50 : welcomed ? link->waitMs(os::millis()) : 10;
         }
-        // активний — кожну 1 мс (і раніше, якщо прийшов кадр); інакше — рідко
-        wake->wait(active ? 1 : 50);
+        wake->wait(idle);
     }
 }
 

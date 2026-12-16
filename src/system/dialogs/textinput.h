@@ -2,9 +2,11 @@
 // Введення тексту — окремий застосунок поверх поточного. Вигляд за формою екрана:
 //   круглий     — кільце символів по краю. Енкодер вибирає символ (він великий у центрі),
 //                 тап по центру — ввести його; тап по символу на кільці — ввести одразу.
-//                 Кнопки: скасувати, стерти, сторінка (abc/ABC/123), OK. Свайп від верхнього краю — скасувати.
+//                 Кнопки: скасувати, стерти, розкладка, сторінка (abc/ABC/123), OK. Свайп від верхнього краю — скасувати.
 //   прямокутний — клавіатура-сітка. Стрілки — рух, A — натиснути, B — стерти (на порожньому — скасувати), ✕ — скасувати,
 //                 Select — наступна сторінка, Start — OK. Тач теж працює.
+// Розкладки — system/keyboard.h; кнопка з короткою назвою поточної («eng», «укр») перемикає по колу (одна — кнопки немає).
+// Починає з останньої вживаної, паролі (masked) — з en.
 //
 //   ui::AppManager::open(new ui::TextInput("Password", "", true, [](const std::string& s) { ... }));
 // onDone викликається лише після OK (тоді ж діалог закривається).
@@ -13,6 +15,7 @@
 #include <vector>
 
 #include "system/app.h"
+#include "system/keyboard.h"
 
 namespace ui {
 
@@ -31,6 +34,11 @@ private:
     void type(const std::string& s);
     void backspace();
     void setPage(int page);
+    void nextLayout();
+    const keyboard::Layout& layout() const {
+        return layouts[layoutIdx];
+    }
+    std::string pageName(int page) const; // "abc", "ABC" — перші літери розкладки
     void finish();
     void updateText();
 
@@ -45,7 +53,7 @@ private:
 
     // прямокутний
     void createRect();
-    void buildRows();
+    void buildMatrix();
     void moveRect(int dRow, int dCol);
     void pressKey(uint32_t index);
     static void onMatrixEvent(lv_event_t* e);
@@ -56,17 +64,29 @@ private:
     bool reveal = false; // показати маскований текст (тап по полю)
     Done onDone;
     int page = 0;
+    std::vector<keyboard::Layout> layouts; // увімкнені
+    size_t layoutIdx = 0;
 
     lv_obj_t* field = nullptr; // мітка з текстом
     lv_obj_t* pageBtnLbl = nullptr;
+    lv_obj_t* layoutBtnLbl = nullptr;
 
     // круглий
     std::vector<lv_obj_t*> ring;
+    keyboard::Chars ringChars;
     int ringSel = 0;
     lv_obj_t* bigChar = nullptr;
 
     // прямокутний
+    enum class Act : uint8_t { Type, Cancel, Page, Layout, Erase, Ok };
+    struct KeyAct {
+        Act act;
+        int page;
+    };
     lv_obj_t* matrix = nullptr;
+    std::vector<std::string> labels; // тексти кнопок і вказівники на них: LVGL тримає мапу весь час
+    std::vector<const char*> map;
+    std::vector<KeyAct> acts; // за індексом кнопки
     std::vector<std::vector<uint32_t>> rows; // індекси кнопок матриці по рядках
     int row = 0, col = 0;
 };

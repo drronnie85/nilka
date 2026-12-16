@@ -65,7 +65,7 @@ if #ts == 0 then
     io.stderr:write("top: no task info here\n")
     os.exit(1)
 end
-for _i, t in ipairs(ts) do prev[t.name] = t.runtime end
+for _i, t in ipairs(ts) do prev[t.id] = t.runtime end
 prevTotal = total
 sys.sleep(500) -- перший замір — за пів секунди
 
@@ -120,13 +120,13 @@ while true do
     local dt = total - prevTotal
     local sum = 0
     for _i, t in ipairs(ts) do
-        local p = prev[t.name]
+        local p = prev[t.id]
         t.cpu = (dt > 0 and p) and (t.runtime - p) * 100 / dt or 0
         if not t.name:find("^IDLE") then sum = sum + t.cpu end
     end
     draw(ts, sum)
     prev = {}
-    for _i, t in ipairs(ts) do prev[t.name] = t.runtime end
+    for _i, t in ipairs(ts) do prev[t.id] = t.runtime end
     prevTotal = total
     done = done + 1
     if n > 0 and done >= n then break end

@@ -12,7 +12,8 @@ class Link {
 public:
     static constexpr int WINDOW = 8;
     static constexpr size_t OUTBOX = 4096;
-    static constexpr uint32_t ACK_DELAY_MS = 2; // ack чекає попутного кадру не довше
+    static constexpr uint32_t ACK_DELAY_MS = 10; // ack чекає попутного кадру не довше (RTO від 40 мс)
+    static constexpr int ACK_FRAMES = 4; // або стільки кадрів — потік не впирається у вікно відправника
     static constexpr uint32_t RTO_MAX_MS = 640;
 
     using SendFn = void (*)(void* ctx, const uint8_t* frame, size_t n);
@@ -30,6 +31,7 @@ public:
 
     enum class Rx { Ok, NotData, BadSession };
     Rx receive(const uint8_t* frame, size_t n, uint32_t nowMs);
+    int waitMs(uint32_t nowMs) const; // скільки можна спати до наступного poll (якщо нічого не прийде)
     void poll(uint32_t nowMs); // відправити нове, повтори, ack; викликати часто (кожну 1 мс)
 
     struct Stats {
@@ -57,6 +59,7 @@ private:
     uint32_t rtxAt = 0; // відлік тайм-ауту повтору
     bool ackDue = false;
     uint32_t ackAt = 0;
+    int unacked = 0; // прийнято кадрів від останнього ack
     Slot slots[WINDOW];
     uint8_t box[OUTBOX];
     size_t head = 0, tail = 0, used = 0;

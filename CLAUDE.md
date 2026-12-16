@@ -113,8 +113,14 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (хеш пікселів під кожним віджетом; копії пікселів не тримати — це внутрішня RAM) — інвалідує і одразу lv_refr_now (складає LVGL; тому стек "lua push" 16 КБ; з -O2 LVGL 10 замало); зсув кадру — з координат canvas. `system/notify.*` — `ui::notify(text, ms)`
   з будь-якого таску: пігулка знизу, черга; Lua `ui.notify(text [, ms])`. pushFrame змішує пігулку в кадр сам
   (знімок, див. шпалери нижче). Сервіс network при підключенні: `timesync::start()` + notify.
+- Точка налаштування WiFi (`src/services/portal`, 12.2026): AP+STA (`wifi::startAp`, WPA2, ім'я = hostname, пароль prefs "wifi"/"appass",
+  типовий `nilka-setup`), DNS на все -> наша адреса (`net::listenUdp`), DHCP option 114, сторінка на 80 (web тим часом не слухає;
+  спільний HTTP — `services/web/httputil.*`). Зміна мережі — з паролем root (checkRemote). Коли піднімати — `network::fallbackTick`:
+  "wifi"/"fallback" (типово лише без `NILKA_HAS_DISPLAY`; там і "enabled" типово 1): немає збереженої — 3 с, не підключається — 60 с;
+  прибирає після підключення (30 с, якщо сторінкою користувались). Поки сторінка зайнята (`portal::busy`), автопідключення
+  стоїть — воно перекидало б канал точки. Таск 8 КБ PSRAM. Sim: AP — прапорець, сторінка 127.0.0.1:80/8080. На залізі НЕ перевірено.
 - `nilka::timesync` — POSIX TZ у prefs "clock"/"tz" (за замовч. Київ), SNTP (configTzTime) після підключення; до синхронізації
-  часу нема (годинник сховано). sim — час ПК. `nilka::battery` — `NILKA_BATTERY_PIN/MUL/DIV` (Лілка: GPIO3, 33k/100k; Knob: GPIO1 = BATT_ADC,
+  часу нема (годинник сховано). sim — час ПК. `nilka::battery` — `NILKA_BATTERY_PIN/MUL/DIV` (`computer()` — ПК на USB або usbdrive -> у віджеті значок USB замість батарейки; Лілка: GPIO3, 33k/100k; Knob: GPIO1 = BATT_ADC,
   10k/10k від лінії 5V — понад 4.4 В `external()` = USB; інакше — `HWCDC::isPlugged()` (SOF від ПК; зарядку без даних Лілка не бачить)), 3.2..4.1 В, -1 — немає. `sys::freeHeap()` — внутрішня RAM.
 - LVGL 9.3 баг: `LONG_DOT` до першого set_text — перші байти тексту підміняються «Text». Спершу текст, потім режим.
 - `ui::post(fn)` (`ui.h`) — виконати наступним циклом LVGL; для open/close з колбеків віджетів екрана, що видаляється.
@@ -126,10 +132,15 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   видалення файлу/папки (`fs::removeAll` — з усім вмістом), забути мережу, забути колонку.
 - `src/system/dialogs/textinput.*` — `ui::TextInput` (App): круглий — кільце символів (енкодер + тап, сторінки abc/ABC/123/#+=),
   прямокутний — lv_buttonmatrix з 2D-навігацією стрілками (A — натиснути, B — стерти, Select — сторінка, Start — OK).
+- Розкладки клавіатури (`system/keyboard.*`, 12.2026): Lua-файл лише з даними (`system/luadata.*` — спільний завантажувач з темами):
+  name, short, rows, ring, upper; ~/.local/share/keyboards > /usr/share/keyboards (пакети: keyboards/, `kind = "keyboard"`) > /rom/share/keyboards
+  (en, uk). Особисте "keyboard": off (список вимкнених — нова працює одразу), last. TextInput: кнопка з short перемикає по колу (одна
+  розкладка — кнопки немає), masked — з en; дії кнопок сітки — `acts`, не за текстом. Settings -> Система -> Клавіатура. `rows` згодом —
+  і для фізичної клавіатури. Перекладу інтерфейсу пакет не додає (рішення користувача).
 - `nilka::net` (`net.h`) — неблокуючі TCP-сокети: ESP lwIP, sim winsock (лише 127.0.0.1, лінкується ws2_32).
 - `src/system/shell/` — busybox-подібна оболонка, незалежна від транспорту (`shell::Output` + `Shell::exec(line)`):
   віртуальний корінь "/" з /flash, /sd; `> >>`; лапки. Аплети: `commands.cpp` (COMMANDS) + cmd_text/cmd_proc/cmd_net (див. нижче).
-- `src/services/telnet` — сервер на 23, увімкнений за замовчуванням (prefs "telnet"/enabled). IAC WILL ECHO/SGA,
+- `src/services/telnet` — сервер на 23, типово ВИМКНЕНИЙ (prefs "telnet"/enabled; для тестів sim telnet-ом — `telnet/enabled` = 1 у nilka_prefs.txt). IAC WILL ECHO/SGA,
   посимвольний режим, ехо сервером, вхід login:/Password: користувачем ОС (3 спроби), idle 15 хв. Слухає при WiFi Connected (у sim — завжди).
 - `src/services/ssh` — SSH-2 сервер (порт 22, sim — ще й 2222, за замовч. увімкнений, prefs "ssh"/enabled; ключі хоста там само:
   ed25519 = seed, ecdsa = priv||pub, hex — читає лише root: secretPref, rom/bin/prefs.lua). `transport.*` — пакети, KEX (curve25519,
@@ -394,6 +405,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Хост: `nilka::ext` (ext.h/ext.cpp спільне; ext_esp.cpp — ESP-NOW + Executor на `NILKA_EXT_PINS` (Лілка P3-P8: 48 47 21 14 13 12,
   Wire1 / Serial2 — той самий UART2, що nilka::uart); sim/sim_ext.cpp — вигаданий модуль з власним Link). Таск "ext" (6 КБ PSRAM,
   core 0, prio 4) під Guard: маяк B 200 мс, H 300 мс, CLOCK 500 мс (зсув — мін. RTT з 8 вибірок), тиша 3 с — новий сеанс.
+  Радіокадри дорогі (wifi + ext на ядрі 0): UART модуль збирає до паузи 5 мс / 60 мс, ack — до 10 мс або 4 кадри, таск спить `Link::waitMs`
+  (GPS 9600 до цього — ~120 кадрів/с, ~35% ядра 0).
   Запити з тегом -> Waiter + os::Signal (0.6 с; ERROR з тим самим pin/bus будить одразу). Журнал налаштувань (map id<<8|pin) —
   replay після W+словника. `wifi::holdRadio` — лічильник: STA без сну навіть із вимкненим WiFi. Сполучення автоматичне (перший O).
   Shell `ext` (cmd_ext.cpp, EXT_COMMANDS), Settings -> Пристрої -> Розширення (`rom/apps/extension`). Перевірено в sim (telnet): pair, info, GPIO,
@@ -401,7 +414,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Lua `ext.*` (lua/extlua.cpp; приклад data/lua/c3led.lua). Світлодіод C3 (GPIO8) — пін "LED": поки є хост — його, інакше стан.
   Тест UART — data/lua/extuart.lua; консоль модуля `spy` (за замовч. on) друкує UART_WRITE/UART_DATA. Модуль бере канал
   з маяка B хоста (сидів на сусідньому каналі — чув із втратами ~30%).
-  Статусбар: віджет extension (значок USB праворуч перед WiFi; зелений/сірий/синій) — лише коли джерело — модуль.
+  Статусбар: віджет extension (значок shuffle праворуч перед WiFi; зелений/сірий/синій) — лише коли джерело — модуль.
 - Яскравість: `ui::brightness/setBrightness(p, save)` (prefs "display"/"bright", 5..100, застосовується з першим кадром замість 100),
   `brightnessSupported()` = `NILKA_LCD_BL >= 0` (Лілка — ні); Settings -> Display -> Brightness і Sound -> Volume — повзунки
   меню (`m:slider`; яскравість — set_brightness(v, false) наживо, зберігається раз на секунду в on_tick і при виході).
@@ -454,7 +467,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   зверненні після старту (`prepareTmp` у ensureLoaded). Lua `os.tmpname()`; Lua resolve лишає як є шляхи під `fs::roots()`.
 - Маніфест Lua (`system/lua/manifest.*`, без Lua): коментарі `-- @name/@desc/@author/@version/@icon/@config` на початку
   скрипта; `@config KEY TYPE "Назва" default= help= options= min= max= step= unit= maxlen=` (text password bool select
-  number color). Значення — `luart::dataPath(script, ".config")` = ~/appdata/<шлях без розширення>/config (key=value; state —
+  number color; `select from=файл.lua` — варіанти з файлу даних, до двох рівнів, читає appconfig.lua). Значення — `luart::dataPath(script, ".config")` = ~/appdata/<шлях без розширення>/config (key=value; state —
   `.../state`; `luart::appDir` — застосунок-папка "x/x.lua" -> ".../x"; ~ — `users::dataHome()` (root -> nilka; `appDir(script, create, homeDir)` — чужа, для purge); без /home — /flash/appdata/<ім'я>; `data/` — `fs.data_dir()`),
   у Lua — глобальна `config` (`setConfig` у runFile), `ui.config()` -> `rom/lua/appconfig.lua` (поля через sys.manifest().fields,
   sys.app_config/set_app_config; довгий тап — help, «Скинути все»; потім `ui._reload_config` перечитує config). C++ (Files, робочий
@@ -634,6 +647,12 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   малює в прихований canvas на lv_layer_bottom, після render віддає &frontBuf; nullptr у __gc). prefs "wallpaper":
   mode/fit/color/image/script. `rom/apps/wallpaper` (Lua) — пункти за типом, файл через ui.pick_file. Меню: підкладки ITEM_BG_OPA 190.
 
+- Заставка бездіяльності (`system/screensaver.*`, не плутати зі splash): порожній прозорий fullscreen `SaverApp` + `wallpaper::setOverride(file)`
+  (.lua / картинка / GIF на весь екран, `Context::wallpaperFull`); той самий Lua, що й шпалери, на круглому не перезапускається. Особисте
+  "screensaver" file/minutes; `theme::set` ставить `screensaver = {file, minutes}` теми або прибирає. `onInput` у dispatchInput ковтає ввід, що розбудив.
+  Не вмикається поверх `AppManager::ownsScreen` (fullscreen / без шпалер) і USB-накопичувача. Накрили застосунком — закривається через
+  600 мс (видалити екран під час анімації переходу — зависання LVGL). Settings -> Екран -> Заставка (`rom/apps/screensaver`), Lua `screensaver.*`.
+
 - mDNS (`nilka::mdns`, `mdns_svc.h`: ESPmDNS / sim — лог): network при Connected -> `network::announce()` (ім'я + _telnet/_ftp/_http
   для увімкнених; сервіси викликають announce у setEnabled), при втраті — end. Ім'я — prefs "wifi"/"host" ("" — `nilka-xxyyzz` з MAC,
   щоб кілька пристроїв не конфліктували), `wifi::setHostname` до увімкнення радіо. Потужність — prefs "wifi"/"txpower" (чверті дБм, 0 — ядро),
@@ -715,7 +734,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   announce (паніка esp_timer при `service ftp start; service web start`) — ім'я/сервіси міняються на місці, під м'ютексом.
   Далі (рішення користувача 12.2026): сервіс root — лише з `users::rootOnlyPath` (/usr /etc /rom /var, домашня root;
   перевірка в svc::add і startUnit — інакше `user=`); домашні папки приватні (mayRead: у /home — список, своя, /home/public;
-  fs::list теж через хук). Свідомо лишено: telnet увімкнено за замовчуванням і типовий пароль `nilka` (лише попередження
+  fs::list теж через хук). Telnet типово вимкнено (рішення користувача 12.2026). Свідомо лишено: типовий пароль `nilka` (лише попередження
   при вході); telnet/FTP без шифрування (є SSH); OTA без підпису.
 
 - Екран і термінал (`Context::screen`, Lua `nilka.screen`): право показувати на екрані — gui (luarunner, шпалери), сервіс
@@ -744,7 +763,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   внутрішня RAM, без цього тане по ~2.5 КБ/хв. `m:select()` до show() діє.
 - Пакет `airalert` (nilka_pkgs): «Тривога» — застосунок, сервіс (`airalert.lua --service [BASE]`, user nilka, screen) і віджет. siren.pp.ua/api/v3
   (без ключа, ліміт 50/хв): тривоги — ПО РАЙОНАХ, `alerts/<область>` їх не бачить -> для області `alerts` цілком і свої райони (core.lua);
-  `activeAlertLevels` Red/Yellow -> ракети / дрони (типу цілі API не дає). Відбій — дві відповіді підряд; 4 збої — «немає даних».
+  `activeAlertLevels` Red/Yellow -> ракети / дрони (типу цілі API не дає). Відбій — дві відповіді підряд; збій зв'язку не показується: лишається останній стан, у застосунку — час останньої відповіді.
+  Тривога — `alert.lua` (повний екран 5 с, запускає сервіс через ui.launch), відбій — notify; віджет — ракета / літак / нічого.
   services в install.lua пакета: `user`, `screen`. Перевірено на вигаданому сервері (sim) і живому (Knob).
 - luarunner: скрипт, що завершився мовчки (бібліотека, getopt.lua), сам закриває консоль. usbdrive: `sdRawOpen` знімає VFS картки й чекає 500 мс
   перед розмонтуванням (гонка з відкритими файлами).

@@ -13,6 +13,9 @@ namespace {
 
 constexpr int MAX_GPIO = 49;
 constexpr size_t UART_CHUNK = 200;
+// Прийняте по UART іде одним повідомленням, коли лінія замовкла на UART_GAP_MS або найстаршому байту UART_AGE_MS: на 9600
+// бод шматки по 5 мс — це 5 байтів і ~100 радіокадрів на секунду
+constexpr int32_t UART_GAP_MS = 5, UART_AGE_MS = 60;
 constexpr int MAX_TIMED = 32;
 constexpr int MAX_BUSES = 2;
 constexpr int MAX_UARTS = 3;
@@ -54,7 +57,7 @@ struct Port {
     bool on = false;
     uint8_t buf[UART_CHUNK];
     size_t n = 0;
-    uint32_t firstAt = 0;
+    uint32_t firstAt = 0, lastAt = 0;
 };
 
 } // namespace
@@ -584,9 +587,10 @@ void Executor::poll() {
         while (p.n < UART_CHUNK && ser.available() > 0) {
             if (p.n == 0)
                 p.firstAt = ms;
+            p.lastAt = ms;
             p.buf[p.n++] = uint8_t(ser.read());
         }
-        if (p.n && (p.n >= UART_CHUNK - 40 || int32_t(ms - p.firstAt) >= 5) && roomFn(ctx) >= p.n + 1) {
+        if (p.n && (p.n >= UART_CHUNK - 40 || int32_t(ms - p.lastAt) >= UART_GAP_MS || int32_t(ms - p.firstAt) >= UART_AGE_MS) && roomFn(ctx) >= p.n + 1) {
             uint8_t b[UART_CHUNK + 1];
             b[0] = uint8_t(u);
             memcpy(b + 1, p.buf, p.n);

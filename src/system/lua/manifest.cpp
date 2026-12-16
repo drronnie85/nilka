@@ -140,7 +140,9 @@ void parseConfig(const std::string& rest, Manifest& m) {
         else if (k == "options") {
             f.options = splitList(v);
             f.optionLabels = f.options;
-        } else if (k == "min") {
+        } else if (k == "from" && !v.empty())
+            f.from = v[0] == '/' ? v : fs::join(fs::parent(m.script), v);
+        else if (k == "min") {
             f.min = atof(v.c_str());
             f.hasMin = true;
         } else if (k == "max") {
@@ -158,7 +160,7 @@ void parseConfig(const std::string& rest, Manifest& m) {
     if (f.type != "text" && f.type != "password" && f.type != "bool" && f.type != "select" && f.type != "number" &&
         f.type != "color")
         f.type = "text";
-    if (f.type == "select" && f.options.empty())
+    if (f.type == "select" && f.options.empty() && f.from.empty())
         f.type = "text";
     f.def = normalize(f, f.def);
     for (const ConfigField& o : m.config)

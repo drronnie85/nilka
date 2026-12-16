@@ -322,6 +322,8 @@ int canvasGc(lua_State* L) {
 
 // nilka.fullscreen — полотно на весь екран (без статусбару); за замовчуванням — звичайний застосунок
 bool wantFullscreen(lua_State* L) {
+    if (context(L)->wallpaper && context(L)->wallpaperFull)
+        return true; // заставка — увесь екран
     if (context(L)->wallpaper || context(L)->widget)
         return false; // шпалери — у межах вмісту екрана
     bool v = false;

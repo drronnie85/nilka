@@ -1,4 +1,4 @@
-Music in this folder — all Public Domain or CC0, free to use, modify and redistribute.
+Music and video in this folder — all Public Domain or CC0, free to use, modify and redistribute.
 
 MIDI (Mutopia Project, Public Domain) — https://www.mutopiaproject.org
   Joplin - The Entertainer.mid                     piece-info.cgi?id=263
@@ -20,3 +20,6 @@ WAV / MP3 — Juhani Junkala, "Chiptune Adventures", CC0
 MP3 — Scott Joplin, Maple Leaf Rag, 1916 piano roll (Public Domain, Wikimedia Commons)
   https://commons.wikimedia.org/wiki/File:Maple_Leaf_Rag_-_played_by_Scott_Joplin_1916_sample.ogg
   Joplin - Maple Leaf Rag (1916 piano roll).mp3 (converted from OGG, 96 kbps mono)
+
+MJPEG video — made for nilka (procedural, tools/gen_sample_video.py), CC0
+  Nilka - Ringed planet.mjpeg

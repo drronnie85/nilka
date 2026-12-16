@@ -59,6 +59,7 @@ struct Context {
     // wallpaper(lv_draw_buf_t* кадру, area) -> true, якщо шпалери зараз видно (інакше скрипт чекає); nullptr — полотно знищується
     // area — що змінилось у кадрі ({x1, y1, x2, y2} у координатах полотна; nullptr — усе)
     std::function<bool(void*, const int32_t* area)> wallpaper;
+    bool wallpaperFull = false; // заставка: полотно на весь екран (інакше прямокутний — без смужки статусбару)
     // Віджет статусбару: полотно display — widgetW x widgetH ARGB8888 (clear() без кольору — прозоре), без застосунку;
     // render() під ui::Lock віддає кадр widget(const lv_draw_buf_t*); nullptr — полотно знищується. Цикл кадрів
     // (nilka.update/draw) веде хост статусбару — runFile лише виконує основний код (див. frame()).

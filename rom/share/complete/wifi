@@ -1,2 +1,4 @@
-: status on off scan connect disconnect forget txpower
+: status on off scan connect disconnect forget txpower setup fallback
+setup: on off password
+fallback: on off
 txpower: default

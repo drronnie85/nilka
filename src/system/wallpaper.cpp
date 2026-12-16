@@ -58,6 +58,7 @@ uint32_t scaleX = 256, scaleY = 256;
 lv_draw_buf_t* buf = nullptr; // декодоване зображення
 std::shared_ptr<DecodeJob> job;
 std::shared_ptr<LuaJob> lua;
+std::string over; // заставка (setOverride)
 lv_timer_t* timer = nullptr; // очікування декодування
 
 // Відображення однієї осі: d (0..dst-1) -> s (0..src-1) або -1
@@ -165,6 +166,7 @@ private:
 struct LuaStart {
     std::shared_ptr<LuaJob> job;
     std::string path;
+    bool full; // заставка — на весь екран
 };
 
 bool luaFrame(const std::shared_ptr<LuaJob>& j, void* frame, const int32_t* area);
@@ -182,6 +184,7 @@ void luaTask(void* arg) {
     luart::Context ctx;
     ctx.out = &out;
     ctx.gui = true;
+    ctx.wallpaperFull = st->full;
     ctx.cwd = nilka::fs::parent(st->path);
     std::shared_ptr<LuaJob> job = st->job;
     ctx.wallpaper = [job](void* frame, const int32_t* area) {
@@ -197,11 +200,11 @@ void luaTask(void* arg) {
     }
 }
 
-// Область шпалер — область вмісту звичайного екрана (прямокутний — без смужки статусбару)
+// Область шпалер — область вмісту звичайного екрана (прямокутний — без смужки статусбару); заставка — увесь екран
 void areaSize(int& w, int& h) {
     const Screen& sc = screen();
     w = sc.w;
-    h = sc.h - (sc.round ? 0 : statusbar::HEIGHT);
+    h = sc.h - (sc.round || !over.empty() ? 0 : statusbar::HEIGHT);
 }
 
 void refreshView() {
@@ -351,12 +354,16 @@ void applyBg(lv_obj_t* scr) {
         lv_obj_set_style_bg_opa(scr, LV_OPA_TRANSP, 0);
 }
 
+uint32_t backColor() {
+    return over.empty() ? color() : 0;
+}
+
 void applyLayer() {
     lv_obj_t* l = lv_layer_bottom();
     if (curMode == Mode::None) {
         lv_obj_set_style_bg_opa(l, LV_OPA_TRANSP, 0);
     } else {
-        lv_obj_set_style_bg_color(l, lv_color_hex(color()), 0);
+        lv_obj_set_style_bg_color(l, lv_color_hex(backColor()), 0);
         lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
     }
 }
@@ -549,9 +556,24 @@ bool active() {
     return curMode != Mode::None;
 }
 
+void setOverride(const std::string& path) {
+    if (path == over)
+        return;
+    const std::string was = over;
+    over = path;
+    // Той самий скрипт уже йде шпалерами, а область однакова (круглий екран) — хай іде далі без перезапуску
+    if (screen().round && mode() == Mode::Lua && scriptPath() == (path.empty() ? was : path) && lua) {
+        applyLayer();
+        return;
+    }
+    apply();
+}
+
 void apply() {
     clear();
-    curMode = mode();
+    const bool saver = !over.empty();
+    const bool script = saver && over.size() > 4 && over.compare(over.size() - 4, 4, ".lua") == 0;
+    curMode = saver ? (script ? Mode::Lua : Mode::Image) : mode();
     applyLayer();
     for (lv_obj_t* scr : screens)
         applyBg(scr);
@@ -560,27 +582,28 @@ void apply() {
         return;
     int w, h;
     areaSize(w, h);
-    const std::string p = m == Mode::Lua ? scriptPath() : imagePath();
+    const std::string p = saver ? over : m == Mode::Lua ? scriptPath() : imagePath();
+    const Fit how = saver ? Fit::Fill : fit();
     if (p.empty())
         return;
     if (m == Mode::Lua) {
         lua = std::make_shared<LuaJob>();
-        os::startTask("wallpaper", luaTask, new LuaStart{lua, p}, 24 * 1024, 1, 0, true); // стек у PSRAM
+        os::startTask("wallpaper", luaTask, new LuaStart{lua, p, saver}, 24 * 1024, 1, 0, true); // стек у PSRAM
         return;
     }
     if (image::isGifPath(p)) {
         lua = std::make_shared<LuaJob>(); // той самий шлях кадрів, що в Lua (luaFrame)
-        const uint16_t bg = lv_color_to_u16(lv_color_hex(color()));
-        os::startTask("wallpaper", gifTask, new GifStart{lua, p, fit(), w, h, uint16_t((bg >> 8) | (bg << 8))}, 16 * 1024, 1,
+        const uint16_t bg = lv_color_to_u16(lv_color_hex(backColor()));
+        os::startTask("wallpaper", gifTask, new GifStart{lua, p, how, w, h, uint16_t((bg >> 8) | (bg << 8))}, 16 * 1024, 1,
                       0, true); // стек у PSRAM (файл — через fs); 16 КБ — luaFrame рендерить накладку екрана LVGL (-O2: 6 КБ переповнювались)
         return;
     }
     job = std::make_shared<DecodeJob>();
     job->path = p;
-    job->fit = fit();
+    job->fit = how;
     job->w = w;
     job->h = h;
-    job->bg = lv_color_to_u16(lv_color_hex(color()));
+    job->bg = lv_color_to_u16(lv_color_hex(backColor()));
     os::startTask("wallpaper", decodeTask, new std::shared_ptr<DecodeJob>(job), 8192, 1, 0);
     timer = lv_timer_create(onDecodeTimer, 100, nullptr);
 }

@@ -55,6 +55,13 @@ struct IpInfo {
 };
 bool ipInfo(IpInfo& out); // false — не підключено
 
+// Своя точка доступу поруч зі станцією (налаштування WiFi без екрана: services/portal). Радіо має бути ввімкнене.
+// Канал один на двох: коли станція підключається, точка переходить на її канал. password — від 8 символів, "" — відкрита.
+bool startAp(const std::string& ssid, const std::string& password);
+void stopAp();
+bool apActive();
+std::string apIp(); // "192.168.4.1"; "" — вимкнена
+
 // 0..3 (для іконки)
 inline int bars(int8_t rssi) {
     return rssi >= -55 ? 3 : rssi >= -67 ? 2 : rssi >= -78 ? 1 : 0;

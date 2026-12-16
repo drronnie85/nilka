@@ -86,6 +86,30 @@ int txPower() {
 
 void holdRadio(bool) {} // у симуляторі «радіо» модуля розширення — вигадане (sim_ext.cpp)
 
+bool apOn = false; // точка доступу — лише прапорець: сторінка слухає 127.0.0.1
+
+bool startAp(const std::string& ssid, const std::string&) {
+    std::lock_guard<std::recursive_mutex> l(mtx);
+    if (st == State::Off)
+        return false;
+    os::log("[sim wifi] AP %s\n", ssid.c_str());
+    return apOn = true;
+}
+
+void stopAp() {
+    std::lock_guard<std::recursive_mutex> l(mtx);
+    apOn = false;
+}
+
+bool apActive() {
+    std::lock_guard<std::recursive_mutex> l(mtx);
+    return apOn;
+}
+
+std::string apIp() {
+    return apActive() ? "127.0.0.1" : "";
+}
+
 void setEnabled(bool on) {
     std::lock_guard<std::recursive_mutex> l(mtx);
     if (on == (st != State::Off))
@@ -94,6 +118,7 @@ void setEnabled(bool on) {
     err = Error::None;
     scanning = scanned = false;
     curIp.clear();
+    apOn = apOn && on;
 }
 
 bool enabled() {

@@ -139,6 +139,7 @@ struct CtlGuard {
 std::string customHost;
 int txQuarter = 0;
 int holds = 0; // holdRadio: радіо потрібне ESP-NOW
+std::atomic<bool> ap{false}; // своя точка доступу
 
 std::string defaultHostname() {
     uint8_t mac[6];
@@ -203,6 +204,8 @@ static void setEnabledImpl(bool on) {
             curIp.clear();
         }
         WiFi.scanDelete();
+        if (ap.exchange(false))
+            WiFi.softAPdisconnect(true);
         if (holds > 0) {
             WiFi.disconnect(false); // радіо лишається для ESP-NOW
         } else {
@@ -231,6 +234,44 @@ static void holdRadioImpl(bool on) {
     } else {
         WiFi.setSleep(true);
     }
+}
+
+static bool startApImpl(const std::string& ssid, const std::string& password) {
+    CtlGuard g;
+    if (st == State::Off)
+        return false;
+    const int ch = WiFi.channel();
+    if (!WiFi.softAP(ssid.c_str(), password.empty() ? nullptr : password.c_str(), ch > 0 ? ch : 1))
+        return false;
+    WiFi.AP.enableDhcpCaptivePortal(); // телефон сам пропонує відкрити сторінку
+    if (txQuarter > 0)
+        WiFi.setTxPower(wifi_power_t(txQuarter));
+    ap = true;
+    return true;
+}
+
+bool startAp(const std::string& ssid, const std::string& password) {
+    bool ok = false;
+    os::runInternal([&] { ok = startApImpl(ssid, password); });
+    return ok;
+}
+
+void stopAp() {
+    os::runInternal([] {
+        CtlGuard g;
+        if (ap.exchange(false))
+            WiFi.softAPdisconnect(true);
+    });
+}
+
+bool apActive() {
+    return ap;
+}
+
+std::string apIp() {
+    if (!ap)
+        return "";
+    return WiFi.softAPIP().toString().c_str();
 }
 
 void holdRadio(bool on) {

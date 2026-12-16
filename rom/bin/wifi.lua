@@ -4,7 +4,8 @@
 -- @version 1.0
 
 -- Команда оболонки (вбудована /rom/bin). Через сервіс network: паролі запам'ятовуються, автопідключення.
-local USAGE = "usage: wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID|txpower [DBM|default]]\n"
+local USAGE = "usage: wifi [status|on|off|scan|connect SSID [PASS]|disconnect|forget SSID|txpower [DBM|default]\n" ..
+    "            |setup [on|off|password [PASS]]|fallback [on|off]]\n"
 local function ifconfig()
     local st = wifi.state()
     print("wlan0  " .. (st == "off" and "Off" or st == "disconnected" and "Disconnected"
@@ -16,9 +17,20 @@ local function ifconfig()
     end
 end
 
+local function show_setup()
+    local s = wifi.setup()
+    if not s.active then
+        print("setup AP is off" .. (s.fallback and " (starts by itself when there is no network)" or ""))
+        return
+    end
+    print("ap0    " .. s.ssid .. (s.password and "  password " .. s.password or ""))
+    print("       inet " .. s.ip .. "  http://" .. s.ip)
+end
+
 local sub = arg[1] or "status"
 if sub == "status" then
     ifconfig()
+    if wifi.setup().active then show_setup() end
 elseif sub == "on" or sub == "off" then
     wifi.set_enabled(sub == "on")
 elseif sub == "scan" then
@@ -57,6 +69,29 @@ elseif sub == "txpower" then -- сила передавача: 2..19.5 дБм, d
             os.exit(1)
         end
     end
+elseif sub == "setup" then -- точка доступу зі сторінкою вибору мережі
+    if arg[2] == "password" then -- без PASS — повернути типовий
+        local ok, err = wifi.set_setup_password(arg[3] or "")
+        if not ok then
+            io.stderr:write("wifi: ", err, "\n")
+            os.exit(1)
+        end
+    elseif arg[2] == "on" or arg[2] == "off" then
+        wifi.set_setup(arg[2] == "on")
+        for _i = 1, 30 do
+            if wifi.setup().active == (arg[2] == "on") then break end
+            sys.sleep(100)
+        end
+        show_setup()
+    elseif not arg[2] then
+        show_setup()
+    else
+        io.stderr:write(USAGE)
+        os.exit(2)
+    end
+elseif sub == "fallback" then
+    if arg[2] == "on" or arg[2] == "off" then wifi.set_fallback(arg[2] == "on") end
+    print("fallback " .. (wifi.setup().fallback and "on" or "off"))
 elseif sub == "-h" or sub == "--help" then
     io.write(USAGE)
 else

@@ -37,3 +37,6 @@ src/system/build_info.h
 src/system/romfs_data.h
 # копії docs/*.md для man (tools/romfs.py, sim/run.ps1)
 rom/share/doc/
+
+# Моделі корпусів і залізо (поки локально)
+/hardware/

@@ -88,6 +88,7 @@ std::vector<Task> tasks(uint32_t* totalRunTime) {
     out.reserve(n);
     for (UBaseType_t i = 0; i < n; i++) {
         Task t;
+        t.id = uint32_t(st[i].xTaskNumber);
         t.name = st[i].pcTaskName;
         const BaseType_t c = xTaskGetCoreID(st[i].xHandle);
         t.core = c == tskNO_AFFINITY ? -1 : int(c);

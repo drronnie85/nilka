@@ -63,6 +63,22 @@ local function theme_name()
   return ui.theme()
 end
 
+-- Чи є в репозиторіях невстановлені пакети типу kind (або списків ще немає: невідомо)
+local function repo_has(kind)
+  local f = io.popen("pkg avail 2>/dev/null")
+  local known, left = false, false
+  for line in (f:read("a") or ""):gmatch("[^\r\n]+") do -- name version title desc installed missing kind
+    local c = {}
+    for v in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = v end
+    if c[7] then
+      known = true
+      if c[7] == kind and c[5] == "" then left = true end
+    end
+  end
+  f:close()
+  return left or not known
+end
+
 local function theme_menu()
   local m = ui.Menu(_("Theme"))
   local more = false
@@ -87,18 +103,7 @@ local function theme_menu()
   -- «Ще теми» — лише коли в репозиторіях є невстановлені (або списків ще немає: невідомо). Перевірка — після показу
   local function check(m)
     m.on_tick = nil
-    local f = io.popen("pkg avail 2>/dev/null")
-    local known, left = false, false
-    for line in (f:read("a") or ""):gmatch("[^\r\n]+") do -- name version title desc installed missing kind
-      local c = {}
-      for v in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = v end
-      if c[7] then
-        known = true
-        if c[7] == "theme" and c[5] == "" then left = true end
-      end
-    end
-    f:close()
-    if more ~= (left or not known) then
+    if more ~= repo_has("theme") then
       more = not more
       local sel = m:selected()
       build(m)
@@ -139,6 +144,7 @@ local function display_menu()
   local th = m:add("tint", _("Theme"), theme_name(), theme_menu)
   m.on_show = function(m) m:set_value(th, theme_name()) end -- повернулись з «Ще теми» / вибору
   m:add("image", _("Wallpaper"), app("wallpaper"))
+  m:add("eye_close", _("Screensaver"), app("screensaver"))
   m:add("list", _("Status bar"), app("statusbar"))
   m:show()
   if unsaved then ui.set_brightness(unsaved) end
@@ -260,6 +266,46 @@ local function language_menu()
     end)
     if l.code == cur then m:select(i) end
   end
+  m:show()
+end
+
+-- Розкладки екранної клавіатури (system/keyboard.h): тап — увімкнути / вимкнути. Нові — пакети (keyboards/)
+local function keyboard_menu()
+  local m = ui.Menu(_("Keyboard"))
+  local more = false
+  local function build(m)
+    local sel = m:selected()
+    m:clear()
+    for _i, k in ipairs(keyboard.layouts()) do
+      m:add("keyboard", k.name, _(k.enabled and "on" or "off"), function(m)
+        if keyboard.set_enabled(k.id, not k.enabled) then
+          build(m)
+        else
+          ui.notify(_("At least one layout is needed"))
+        end
+      end)
+    end
+    if more then
+      m:separator()
+      m:add("download", _("More layouts"), function()
+        ui.launch("/rom/apps/packages/packages.lua", "keyboards")
+      end)
+    end
+    if sel and sel <= m:count() then m:select(sel) end
+  end
+  m.interval = 100
+  local function check(m) -- після показу: pkg читає списки репозиторіїв
+    m.on_tick = nil
+    if more ~= repo_has("keyboard") then
+      more = not more
+      build(m)
+    end
+  end
+  m.on_show = function(m)
+    build(m)
+    m.on_tick = check
+  end
+  build(m)
   m:show()
 end
 
@@ -394,7 +440,8 @@ local function system_menu(open_language)
   local m = ui.Menu(_("System"))
   local short = {}
   for _i, l in ipairs(ui.languages()) do short[l.code] = l.short end
-  m:add("keyboard", _("Language"), short[ui.language()], language_menu)
+  m:add("list", _("Language"), short[ui.language()], language_menu)
+  m:add("keyboard", _("Keyboard"), keyboard_menu)
   m:add("bell", _("Date & time"), admin(datetime_menu))
   m:add("edit", _("Name"), wifi.hostname(), admin(edit_name))
   m:add("sd", _("Storage"), storage_value(), admin(storage_menu))

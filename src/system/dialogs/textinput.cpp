@@ -14,35 +14,13 @@ namespace {
 
 const lv_color_t COLOR_DIM = lv_color_hex(0x8A929C);
 
-// ---- круглий: сторінки кільця (символи по одному байту, ASCII)
-const char* const RING_PAGES[] = {
-    "abcdefghijklmnopqrstuvwxyz",
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-    "0123456789 .-_@!?#$%&*",
-    "+=/:;,'\"()[]{}<>~^|\\`",
-};
-const char* const RING_PAGE_NAMES[] = {"abc", "ABC", "123", "#+="};
+// Сторінки: 0 малі, 1 великі (з розкладки), далі спільні для всіх мов
+const char* const RING_COMMON[] = {"0123456789 .-_@!?#$%&*", "+=/:;,'\"()[]{}<>~^|\\`"};
+const char* const RING_COMMON_NAMES[] = {"123", "#+="};
 constexpr int RING_PAGE_COUNT = 4;
 
-// ---- прямокутний: мапи lv_buttonmatrix (мають жити весь час)
-#define KB_BOTTOM(a, b) LV_SYMBOL_CLOSE, a, b, " ", LV_SYMBOL_BACKSPACE, LV_SYMBOL_OK, ""
-const char* const MAP_LOWER[] = {
-    "1", "2", "3",  "4", "5", "6", "7",  "8", "9", "0", "\n", "q", "w", "e",  "r",
-    "t", "y", "u",  "i", "o", "p", "\n", "a", "s", "d", "f",  "g", "h", "j",  "k",
-    "l", "-", "\n", "z", "x", "c", "v",  "b", "n", "m", ".",  "@", "_", "\n", KB_BOTTOM("ABC", "#+="),
-};
-const char* const MAP_UPPER[] = {
-    "1", "2", "3",  "4", "5", "6", "7",  "8", "9", "0", "\n", "Q", "W", "E",  "R",
-    "T", "Y", "U",  "I", "O", "P", "\n", "A", "S", "D", "F",  "G", "H", "J",  "K",
-    "L", "-", "\n", "Z", "X", "C", "V",  "B", "N", "M", ".",  "@", "_", "\n", KB_BOTTOM("abc", "#+="),
-};
-const char* const MAP_SYMBOLS[] = {
-    "!", "?", "#",  "$", "%", "&", "*",  "+", "=", "/", "\n", "(",  ")", "[",  "]",
-    "{", "}", "<",  ">", "^", "~", "\n", ":", ";", ",", "'",  "\"", "`", "|",  "\\",
-    "-", "_", "\n", "1", "2", "3", "4",  "5", "6", "7", "8",  "9",  "0", "\n", KB_BOTTOM("abc", "ABC"),
-};
-#undef KB_BOTTOM
-const char* const* const RECT_MAPS[] = {MAP_LOWER, MAP_UPPER, MAP_SYMBOLS};
+const char* const DIGITS = "1234567890";
+const char* const RECT_SYMBOLS[] = {"!?#$%&*+=/", "()[]{}<>^~", ":;,'\"`|\\-_", "1234567890"};
 constexpr int RECT_PAGE_COUNT = 3;
 
 int32_t textWidth(lv_obj_t* obj, const char* txt) {
@@ -84,6 +62,11 @@ TextInput::TextInput(std::string title, std::string initial, bool masked, Done o
 }
 
 void TextInput::onCreate() {
+    layouts = keyboard::active();
+    const std::string want = masked ? "en" : keyboard::last();
+    for (size_t i = 0; i < layouts.size(); i++)
+        if (layouts[i].id == want)
+            layoutIdx = i;
     if (display().round)
         createRound();
     else
@@ -106,17 +89,35 @@ void TextInput::backspace() {
 void TextInput::setPage(int p) {
     if (display().round) {
         page = (p + RING_PAGE_COUNT) % RING_PAGE_COUNT;
-        lv_label_set_text(pageBtnLbl, RING_PAGE_NAMES[(page + 1) % RING_PAGE_COUNT]);
+        lv_label_set_text(pageBtnLbl, pageName((page + 1) % RING_PAGE_COUNT).c_str());
+        if (layoutBtnLbl)
+            lv_label_set_text(layoutBtnLbl, layout().shortName.c_str());
         buildRing();
     } else {
         page = (p + RECT_PAGE_COUNT) % RECT_PAGE_COUNT;
-        lv_buttonmatrix_set_map(matrix, RECT_MAPS[page]);
-        buildRows();
+        buildMatrix();
         moveRect(0, 0);
     }
 }
 
+std::string TextInput::pageName(int p) const {
+    if (p > 1)
+        return RING_COMMON_NAMES[p - 2];
+    std::string s;
+    for (size_t i = 0; i < 3 && i < layout().ring[p].size(); i++)
+        s += layout().ring[p][i];
+    return s;
+}
+
+// Регістр лишається; зі сторінки символів — на малі
+void TextInput::nextLayout() {
+    layoutIdx = (layoutIdx + 1) % layouts.size();
+    setPage(page < 2 ? page : 0);
+}
+
 void TextInput::finish() {
+    if (!masked)
+        keyboard::setLast(layout().id);
     // onDone — наступним циклом: колбек може відкрити інший застосунок, а це видаляє наш екран
     if (onDone) {
         Done cb = onDone;
@@ -259,20 +260,27 @@ void TextInput::createRound() {
     lv_obj_add_event_cb(bigChar, onCenterClicked, LV_EVENT_CLICKED, this);
     lv_obj_align(bigChar, LV_ALIGN_CENTER, 0, 2);
 
-    // Кнопки: скасувати (без жесту), стерти, сторінка, OK
-    lv_obj_t* bs = makeButton(scr, LV_SYMBOL_BACKSPACE, onButtonClicked, this);
-    lv_obj_t* pg = makeButton(scr, "", onButtonClicked, this);
-    lv_obj_t* ok = makeButton(scr, LV_SYMBOL_OK, onButtonClicked, this);
-    lv_obj_t* cancel = makeButton(scr, LV_SYMBOL_CLOSE, onButtonClicked, this);
-    lv_obj_set_style_bg_color(cancel, lv_color_hex(0x505860), 0);
-    pageBtnLbl = lv_obj_get_child(pg, 0);
-    lv_obj_set_style_text_font(pageBtnLbl, ui::theme::font(14), 0);
-    const int32_t bx[] = {-30, 26, 82, -86};
-    lv_obj_t* btns[] = {bs, pg, ok, cancel};
-    for (int i = 0; i < 4; i++) {
-        lv_obj_set_size(btns[i], 48, 40);
-        lv_obj_align(btns[i], LV_ALIGN_CENTER, bx[i], 70);
-        lv_obj_set_user_data(btns[i], reinterpret_cast<void*>(intptr_t(i)));
+    // Кнопки зліва направо: скасувати (без жесту), стерти, розкладка (якщо їх кілька), сторінка, OK; число — onButtonClicked
+    const bool multi = layouts.size() > 1;
+    const int order[] = {3, 0, multi ? 4 : 1, multi ? 1 : 2, 2};
+    const int count = multi ? 5 : 4;
+    const int32_t width = multi ? 40 : 48, step = multi ? 42 : 56;
+    for (int i = 0; i < count; i++) {
+        const int id = order[i];
+        lv_obj_t* b = makeButton(
+            scr, id == 0 ? LV_SYMBOL_BACKSPACE : id == 2 ? LV_SYMBOL_OK : id == 3 ? LV_SYMBOL_CLOSE : "", onButtonClicked, this
+        );
+        lv_obj_set_size(b, width, 40);
+        lv_obj_set_style_pad_hor(b, 0, 0);
+        lv_obj_align(b, LV_ALIGN_CENTER, (2 * i - count + 1) * step / 2, 70);
+        lv_obj_set_user_data(b, reinterpret_cast<void*>(intptr_t(id)));
+        if (id == 3)
+            lv_obj_set_style_bg_color(b, lv_color_hex(0x505860), 0);
+        if (id == 1 || id == 4) {
+            lv_obj_t* l = lv_obj_get_child(b, 0);
+            lv_obj_set_style_text_font(l, ui::theme::font(14), 0);
+            (id == 1 ? pageBtnLbl : layoutBtnLbl) = l;
+        }
     }
 
     setPage(0);
@@ -283,17 +291,16 @@ void TextInput::buildRing() {
         lv_obj_delete(o);
     ring.clear();
 
-    const char* chars = RING_PAGES[page];
-    const int n = int(strlen(chars));
+    ringChars = page < 2 ? layout().ring[page] : keyboard::split(RING_COMMON[page - 2]);
+    const int n = int(ringChars.size());
     const float r = float(LV_MIN(display().w, display().h)) / 2 - 20;
     for (int i = 0; i < n; i++) {
         lv_obj_t* l = lv_label_create(screen());
-        const char ch[2] = {chars[i], 0};
-        if (ch[0] == ' ') {
+        if (ringChars[i] == " ") {
             lv_label_set_text(l, "spc");
             lv_obj_set_style_text_font(l, ui::theme::font(14), 0);
         } else {
-            lv_label_set_text(l, ch);
+            lv_label_set_text(l, ringChars[i].c_str());
         }
         const float a = (-90.0f + 360.0f * i / n) * 3.14159265f / 180.0f;
         lv_obj_align(l, LV_ALIGN_CENTER, int32_t(lroundf(r * cosf(a))), int32_t(lroundf(r * sinf(a))));
@@ -316,19 +323,17 @@ void TextInput::highlightRing(int index) {
         const bool on = i == ringSel;
         lv_obj_set_style_text_color(ring[i], on ? accent : theme::text(), 0);
         lv_obj_set_style_text_opa(ring[i], on ? LV_OPA_COVER : LV_OPA_70, 0);
-        if (RING_PAGES[page][i] != ' ')
+        if (ringChars[i] != " ")
             lv_obj_set_style_text_font(ring[i], on ? ui::theme::font(28) : ui::theme::font(20), 0);
     }
-    const char c = RING_PAGES[page][ringSel];
-    const char ch[2] = {c, 0};
-    lv_label_set_text(bigChar, c == ' ' ? "spc" : ch);
+    lv_label_set_text(bigChar, ringChars[ringSel] == " " ? "spc" : ringChars[ringSel].c_str());
 }
 
 void TextInput::onRingClicked(lv_event_t* e) {
     auto* self = static_cast<TextInput*>(lv_event_get_user_data(e));
     const int i = int(intptr_t(lv_obj_get_user_data(lv_event_get_current_target_obj(e))));
     self->highlightRing(i);
-    self->type(std::string(1, RING_PAGES[self->page][i]));
+    self->typeSelected();
 }
 
 void TextInput::onCenterClicked(lv_event_t* e) {
@@ -337,7 +342,7 @@ void TextInput::onCenterClicked(lv_event_t* e) {
 }
 
 void TextInput::typeSelected() {
-    type(std::string(1, RING_PAGES[page][ringSel]));
+    type(ringChars[ringSel]);
 }
 
 void TextInput::onButtonClicked(lv_event_t* e) {
@@ -354,6 +359,9 @@ void TextInput::onButtonClicked(lv_event_t* e) {
             break;
         case 3:
             self->close(); // скасувати — без колбека
+            break;
+        case 4:
+            self->nextLayout();
             break;
     }
 }
@@ -404,22 +412,52 @@ void TextInput::createRect() {
     setPage(0);
 }
 
-void TextInput::buildRows() {
+// Сторінка сітки: цифри й ряди розкладки (або символи), знизу — службові кнопки
+void TextInput::buildMatrix() {
+    std::vector<std::string> ls; // LVGL дивиться на стару мапу, доки не отримає нову
+    acts.clear();
     rows.clear();
-    rows.emplace_back();
-    uint32_t idx = 0;
-    for (const char* const* m = RECT_MAPS[page]; **m; m++) {
-        if (strcmp(*m, "\n") == 0) {
-            rows.emplace_back();
-            continue;
-        }
-        rows.back().push_back(idx++);
+    auto add = [&](const std::string& text, Act act, int pg = 0) {
+        rows.back().push_back(uint32_t(acts.size()));
+        acts.push_back({act, pg});
+        ls.push_back(text);
+    };
+    auto addRow = [&](const keyboard::Chars& chars) {
+        rows.emplace_back();
+        for (const std::string& ch : chars)
+            add(ch, Act::Type);
+        ls.push_back("\n");
+    };
+    if (page < 2) {
+        addRow(keyboard::split(DIGITS));
+        for (const keyboard::Chars& r : layout().rows[page])
+            addRow(r);
+    } else {
+        for (const char* r : RECT_SYMBOLS)
+            addRow(keyboard::split(r));
     }
-    // Нижній ряд ширший: скасувати, сторінки, пробіл, стерти, OK
-    const uint32_t last = idx - 6;
-    const uint32_t widths[] = {2, 3, 3, 4, 3, 3};
-    for (uint32_t i = 0; i < 6; i++)
-        lv_buttonmatrix_set_button_width(matrix, last + i, widths[i]);
+    const bool multi = layouts.size() > 1;
+    rows.emplace_back();
+    add(LV_SYMBOL_CLOSE, Act::Cancel);
+    add(pageName(page == 0 ? 1 : 0), Act::Page, page == 0 ? 1 : 0);
+    add(page == 2 ? pageName(1) : "#+=", Act::Page, page == 2 ? 1 : 2);
+    if (multi)
+        add(layout().shortName, Act::Layout);
+    add(" ", Act::Type);
+    add(LV_SYMBOL_BACKSPACE, Act::Erase);
+    add(LV_SYMBOL_OK, Act::Ok);
+
+    std::vector<const char*> m;
+    for (const std::string& l : ls)
+        m.push_back(l.c_str());
+    m.push_back("");
+    lv_buttonmatrix_set_map(matrix, m.data());
+    labels = std::move(ls); // переміщення вектора адрес рядків не міняє
+    map = std::move(m);
+    // Нижній ряд ширший
+    const std::vector<uint32_t>& bottom = rows.back();
+    for (size_t i = 0; i < bottom.size(); i++)
+        lv_buttonmatrix_set_button_width(matrix, bottom[i], i == 0 ? 2 : labels[labels.size() - bottom.size() + i] == " " ? 4 : 3);
 }
 
 void TextInput::moveRect(int dRow, int dCol) {
@@ -437,23 +475,29 @@ void TextInput::moveRect(int dRow, int dCol) {
 }
 
 void TextInput::pressKey(uint32_t index) {
-    const char* t = lv_buttonmatrix_get_button_text(matrix, index);
-    if (!t)
+    if (index >= acts.size())
         return;
-    if (strcmp(t, LV_SYMBOL_BACKSPACE) == 0)
-        backspace();
-    else if (strcmp(t, LV_SYMBOL_CLOSE) == 0)
-        close(); // скасувати — без колбека
-    else if (strcmp(t, LV_SYMBOL_OK) == 0)
-        finish();
-    else if (strcmp(t, "abc") == 0)
-        setPage(0);
-    else if (strcmp(t, "ABC") == 0)
-        setPage(1);
-    else if (strcmp(t, "#+=") == 0)
-        setPage(2);
-    else
-        type(t);
+    const KeyAct a = acts[index];
+    switch (a.act) {
+        case Act::Type:
+            type(lv_buttonmatrix_get_button_text(matrix, index));
+            break;
+        case Act::Cancel:
+            close(); // скасувати — без колбека
+            break;
+        case Act::Page:
+            setPage(a.page);
+            break;
+        case Act::Layout:
+            nextLayout();
+            break;
+        case Act::Erase:
+            backspace();
+            break;
+        case Act::Ok:
+            finish();
+            break;
+    }
 }
 
 void TextInput::onMatrixEvent(lv_event_t* e) {

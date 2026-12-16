@@ -4,7 +4,7 @@
 //   fs:   list(dir) -> {{name, dir, size}, ...}, exists(p), is_dir(p), size(p), mkdir(p), remove(p), rename(a, b),
 //         path(p) -> абсолютний шлях, cwd()
 //   wifi: state() -> "off"|"disconnected"|"connecting"|"connected", ip(), ssid(), rssi(), status() -> таблиця
-//   battery: level(), usb(), mv(), status(), available;  time: now(), synced(), sync(), zone(), set_zone(), zones()
+//   battery: level(), usb(), computer(), mv(), status(), available;  time: now(), synced(), sync(), zone(), set_zone(), zones()
 //   ui:   alert(title, text), ask(title, text [, default_yes = true]) -> true | false | nil (Back), menu(title, {items} [, fn]) -> index | nil (з fn — не закривається, fn(i) на вибір), input(title [, default [, masked]]) -> text | nil
 //         (блокують скрипт до відповіді користувача; Back — nil); notify(text [, ms]) — не блокує
 //   statusbar: add(text [, "left"|"center"|"right"]) -> w; w:set(text); w:remove() (і сам — коли скрипт завершився)
@@ -156,7 +156,7 @@ int sys_heap(lua_State* L) {
     return 1;
 }
 
-// sys.tasks() -> {{name, core (-1 — будь-яке), priority, stack, stack_free, psram, runtime}...}, total_runtime
+// sys.tasks() -> {{id, name, core (-1 — будь-яке), priority, stack, stack_free, psram, runtime}...}, total_runtime
 // (лічильники — для CPU%: різниця runtime / різниця total; порожньо — немає даних, напр. симулятор)
 int sys_tasks(lua_State* L) {
     auto* v = new (lua_newuserdatauv(L, sizeof(std::vector<nilka::sys::Task>), 0)) std::vector<nilka::sys::Task>();
@@ -174,6 +174,7 @@ int sys_tasks(lua_State* L) {
         lua_pushboolean(L, t.psramStack);
         lua_setfield(L, -2, "psram");
         setField(L, "runtime", lua_Integer(t.runTime));
+        setField(L, "id", lua_Integer(t.id));
         lua_rawseti(L, -2, lua_Integer(k + 1));
     }
     v->~vector();
@@ -777,8 +778,8 @@ int sys_has(lua_State* L) {
 }
 
 // sys.manifest([path]) -> {name, title, desc, author, version, icon, config (кількість полів), requires = {...}, runnable,
-// fields = {{key, type, label, default, help, unit, min, max, step, maxlen, options, option_labels}, ...}} | nil (файл не
-// відкрився). Без path — цей скрипт. Перекладено мовою інтерфейсу (lang/ поруч зі скриптом)
+// fields = {{key, type, label, default, help, unit, min, max, step, maxlen, options, option_labels, from}, ...}} | nil (файл
+// не відкрився). Без path — цей скрипт. Перекладено мовою інтерфейсу (lang/ поруч зі скриптом)
 int sys_manifest(lua_State* L) {
     const char* path = scriptArg(L, 1);
     bool ok;
@@ -812,6 +813,8 @@ int sys_manifest(lua_State* L) {
                 setField(L, "default", f.def.c_str());
                 setField(L, "help", f.help.c_str());
                 setField(L, "unit", f.unit.c_str());
+                if (!f.from.empty())
+                    setField(L, "from", f.from.c_str());
                 if (f.hasMin) {
                     lua_pushnumber(L, f.min);
                     lua_setfield(L, -2, "min");
@@ -862,7 +865,9 @@ int time_now(lua_State* L) {
     return 1;
 }
 
-// battery.level() -> 0..100 | -1 (немає);  usb() -> живлення ззовні;  mv() -> напруга;  status() -> {level, usb, mv}
+// battery.level() -> 0..100 | -1 (немає);  usb() -> живлення ззовні;
+// computer() -> на USB комп'ютер (COM-порт) або режим USB-накопичувача;  mv() -> напруга;
+// status() -> {level, usb, computer, mv}
 int bat_level(lua_State* L) {
     lua_pushinteger(L, nilka::battery::level());
     return 1;
@@ -870,6 +875,11 @@ int bat_level(lua_State* L) {
 
 int bat_usb(lua_State* L) {
     lua_pushboolean(L, nilka::battery::external());
+    return 1;
+}
+
+int bat_computer(lua_State* L) {
+    lua_pushboolean(L, nilka::battery::computer());
     return 1;
 }
 
@@ -884,6 +894,8 @@ int bat_status(lua_State* L) {
     lua_setfield(L, -2, "level");
     lua_pushboolean(L, nilka::battery::external());
     lua_setfield(L, -2, "usb");
+    lua_pushboolean(L, nilka::battery::computer());
+    lua_setfield(L, -2, "computer");
     lua_pushinteger(L, nilka::battery::millivolts());
     lua_setfield(L, -2, "mv");
     return 1;
@@ -1241,6 +1253,46 @@ int wifi_forget(lua_State* L) {
         network::forget(s);
     }
     return 0;
+}
+
+// wifi.setup() -> {active, ssid, password (лише root), ip, fallback};  wifi.set_setup(bool) — точка налаштування вручну;
+// wifi.set_fallback(bool) — піднімати самостійно без мережі;  wifi.set_setup_password(p) -> true | nil, err ("" — типовий)
+int wifi_setup(lua_State* L) {
+    lua_createtable(L, 0, 5);
+    {
+        lua_pushboolean(L, wifi::apActive());
+        lua_setfield(L, -2, "active");
+        setField(L, "ssid", wifi::hostname().c_str());
+        if (users::isRoot())
+            setField(L, "password", network::apPassword().c_str());
+        setField(L, "ip", wifi::apIp().c_str());
+        lua_pushboolean(L, network::fallback());
+        lua_setfield(L, -2, "fallback");
+    }
+    return 1;
+}
+
+int wifi_set_setup(lua_State* L) {
+    if (lua_toboolean(L, 1))
+        network::startSetup();
+    else
+        network::stopSetup();
+    return 0;
+}
+
+int wifi_set_fallback(lua_State* L) {
+    network::setFallback(lua_toboolean(L, 1));
+    return 0;
+}
+
+int wifi_set_setup_password(lua_State* L) {
+    if (!network::setApPassword(luaL_checkstring(L, 1))) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "password must be 8..63 characters");
+        return 2;
+    }
+    lua_pushboolean(L, 1);
+    return 1;
 }
 
 // wifi.hostname() / wifi.set_hostname(name) ("" — за замовчуванням, nilka-xxyyzz)
@@ -2430,7 +2482,8 @@ void openService(lua_State* L) {
 bool secretPref(const char* ns, const char* key) {
     if (users::isRoot())
         return false;
-    return (strcmp(ns, "wifi") == 0 && key[0] == 'p' && isxdigit((unsigned char)key[1])) ||
+    return (strcmp(ns, "wifi") == 0 &&
+            ((key[0] == 'p' && isxdigit((unsigned char)key[1])) || strcmp(key, "appass") == 0)) ||
            (strcmp(ns, "ssh") == 0 && strcmp(key, "enabled") != 0);
 }
 
@@ -2580,6 +2633,10 @@ void openModules(lua_State* L) {
         {"last_error", wifi_last_error},
         {"default_hostname", wifi_default_hostname},
         {"hold", wifi_hold},
+        {"setup", wifi_setup},
+        {"set_setup", wifi_set_setup},
+        {"set_fallback", wifi_set_fallback},
+        {"set_setup_password", wifi_set_setup_password},
         {nullptr, nullptr},
     };
     static const luaL_Reg uil[] = {
@@ -2605,7 +2662,7 @@ void openModules(lua_State* L) {
     lib(L, "fs", fsl);
     lib(L, "wifi", wifil);
     static const luaL_Reg batl[] = {
-        {"level", bat_level}, {"usb", bat_usb}, {"mv", bat_mv}, {"status", bat_status}, {nullptr, nullptr},
+        {"level", bat_level}, {"usb", bat_usb}, {"computer", bat_computer}, {"mv", bat_mv}, {"status", bat_status}, {nullptr, nullptr},
     };
     lib(L, "battery", batl);
     lua_getglobal(L, "battery");

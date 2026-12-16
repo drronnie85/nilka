@@ -1,0 +1,142 @@
+#include "screensaver.h"
+
+#include <algorithm>
+
+#include <nilka.h>
+
+#include "system/app.h"
+#include "system/appmanager.h"
+#include "system/ui.h"
+#include "system/users.h"
+#include "system/wallpaper.h"
+
+namespace ui {
+namespace screensaver {
+
+namespace {
+
+constexpr const char* NS = "screensaver";
+constexpr uint32_t SWALLOW_MS = 300; // після пробудження: решта того самого жесту / оберту — теж не застосункам
+
+class SaverApp;
+SaverApp* app = nullptr;
+uint32_t lastInput = 0;
+uint32_t wokeAt = 0;
+bool waking = false;    // ще ковтаємо ввід, яким розбудили
+bool touching = false;
+
+class SaverApp : public App {
+public:
+    explicit SaverApp(std::string f) : App("screensaver"), path(std::move(f)) {
+        setFullscreen(true);
+    }
+
+protected:
+    void onCreate() override {
+        app = this;
+        wallpaper::attach(screen()); // прозорий екран над шпалерами (повноекранним AppManager їх не дає)
+        wallpaper::setOverride(path);
+    }
+    void onHide() override {
+        // Поверх щось відкрили (тривога, діалог) — заставка своє відпрацювала. Не одразу: її екран ще їде в анімації переходу
+        lv_timer_t* t = lv_timer_create([](lv_timer_t*) {
+            if (app && AppManager::top() != app)
+                app->close();
+        }, 600, nullptr);
+        lv_timer_set_repeat_count(t, 1);
+    }
+    void onDestroy() override {
+        app = nullptr;
+        lastInput = nilka::os::millis();
+        wallpaper::setOverride("");
+    }
+
+private:
+    std::string path;
+};
+
+bool exists(const std::string& p) {
+    nilka::fs::Entry e;
+    return !p.empty() && nilka::fs::stat(p, e);
+}
+
+void tick(lv_timer_t*) {
+    if (app || nilka::os::millis() - lastInput < 60000) // менше хвилини не буває — налаштування не читаємо
+        return;
+    App* top = AppManager::top();
+    if (!top || AppManager::ownsScreen(top) || nilka::usbdrive::state() != nilka::usbdrive::State::Off) {
+        lastInput = nilka::os::millis(); // після гри чи відео — відлік спочатку
+        return;
+    }
+    if (nilka::os::millis() - lastInput >= uint32_t(minutes()) * 60000 && !show())
+        lastInput = nilka::os::millis(); // немає що показувати — наступна перевірка за хвилину
+}
+
+} // namespace
+
+std::string file() {
+    return users::prefString(NS, "file", "");
+}
+
+int minutes() {
+    return std::max(1, std::min(users::prefInt(NS, "minutes", DEFAULT_MINUTES), MAX_MINUTES));
+}
+
+void setFile(const std::string& f) {
+    users::putPrefString(NS, "file", f);
+}
+
+void setMinutes(int m) {
+    users::putPrefInt(NS, "minutes", std::max(1, std::min(m, MAX_MINUTES)));
+}
+
+bool show() {
+    if (app)
+        return true;
+    const std::string f = file();
+    if (!exists(f))
+        return false;
+    AppManager::open(new SaverApp(f));
+    return true;
+}
+
+bool active() {
+    return app != nullptr;
+}
+
+bool onInput(const nilka::Event& e) {
+    const uint32_t now = nilka::os::millis();
+    lastInput = now;
+    if (e.type == nilka::EventType::TouchDown)
+        touching = true;
+    else if (e.type == nilka::EventType::TouchUp)
+        touching = false;
+    if (app) {
+        app->close();
+        waking = true;
+        wokeAt = now;
+        return true;
+    }
+    if (!waking)
+        return false;
+    if (now - wokeAt < SWALLOW_MS) {
+        if (touching || e.type == nilka::EventType::TouchUp)
+            wokeAt = now;
+        return true;
+    }
+    if ((touching && e.type != nilka::EventType::TouchDown) || e.type == nilka::EventType::KeyRepeat ||
+        e.type == nilka::EventType::KeyUp) { // палець чи кнопку, якою розбудили, ще не відпустили
+        wokeAt = now;
+        return true;
+    }
+    waking = false;
+    return false;
+}
+
+void begin() {
+    lastInput = nilka::os::millis();
+    lv_timer_create(tick, 1000, nullptr);
+}
+
+} // namespace screensaver
+} // namespace ui

@@ -95,6 +95,9 @@ f:write(os.date() .. " " .. score .. "\n"); f:close()
   `bluetooth`, `charge`, `game`... Без `@icon` — ▶. Назва й іконка — на робочому столі (у Files — ім'я файлу).
 - `@config KEY TYPE "Назва" [default=...] [help="..."]` — поле налаштувань. Типи: `text` (`maxlen=`), `password`,
   `bool` (`default=true`), `select` (`options=a,b,c`), `number` (`min= max= step= unit=`), `color` (`default=#2E9BFF`).
+  Довгий список — `select from=regions.lua`: файл поруч зі скриптом, лише дані:
+  `return {{"31", "м. Київ"}, {"14", "Київська обл.", {{"73", "Білоцерківський р-н"}, ...}}}` — значення, назва і, якщо треба,
+  підсписок (відкривається другим кроком; перший пункт у ньому — сама група). Типово — порожнє значення.
 - `@requires CAP...` — потрібне залізо (див. `sys.has`; `a|b` — будь-що з двох). Чого немає — робочий стіл скрипт
   не показує, Files перед запуском питає «Запустити все одно?», деталі показують «Немає на пристрої».
 - Довгий тап по скрипту (Files — деталі, робочий стіл) — назва, автор, версія, опис, «Налаштування» і
@@ -188,7 +191,7 @@ Settings -> Застосунки -> Пакети — те саме, що ком�
 репозиторіїв; ⚠ — бракує заліза, встановлення лише після підтвердження), «Оновити все», «Оновити списки».
 Застосунок ставиться в `/usr/apps/NAME`, команди з `bin/` архіву — у `/usr/bin` (це `PATH`), бібліотеки з `lib/` —
 у `/usr/lib` (ця папка є в `package.path` кожного скрипта, тож `require("NAME")` працює звідусіль). `/usr` — `/sd/usr`,
-без картки `/flash/usr`; пише лише root. `pkg.dirs()` -> `{apps, bin, lib, themes, statusbar}` (і в хуках). Теми з `themes/` архіву — у
+без картки `/flash/usr`; пише лише root. `pkg.dirs()` -> `{apps, bin, lib, themes, statusbar, keyboards}` (і в хуках). Теми з `themes/` архіву — у
 `/usr/share/themes`; у `install.lua` такого пакета `kind = "theme"` — «Ще теми» в налаштуваннях
 показують лише їх. Віджети статусбару з `statusbar/` архіву — у `/usr/share/statusbar` (див.
 [statusbar](#statusbar)); після встановлення / видалення статусбар перечитує їх сам.
@@ -207,6 +210,7 @@ return {
             surface = 0xFFF6EE, surface2 = 0xF3DCC8,    -- чого немає — з base
             move = 0x5B9A6A, move_text = 0xFFFFFF},     -- пункт під час перенесення: підкладка (типово secondary) і текст (типово чорний / білий)
   highlight = true,                           -- вибраний пункт меню: підкладка кольору primary (типово); false — лише текст primary
+  screensaver = {file = "stars.lua", minutes = 5},     -- заставка: .lua, картинка або GIF; нічого — без заставки
   wallpaper = {file = "wallpaper.jpg", fit = "fill"},  -- або {script = "stars.lua"}, {color = 0x102030}, нічого — без шпалер
   fonts = {[14] = "font14.fnt", [20] = "font20.fnt", [28] = "font28.fnt", [48] = "font48.fnt"}, -- шрифти інтерфейсу
   preview = "preview.png",                    -- мініатюра (типово preview.png, якщо є)
@@ -224,6 +228,30 @@ return {
 Шрифти — по файлу на розмір інтерфейсу (14, 20, 28, 48; можна не всі). Файл `.fnt` робить `tools/mkfont.py` з TTF/OTF, BDF
 або шрифту u8g2; чого в ньому немає (значки, рідкісні знаки), береться з Montserrat. Діють у всьому інтерфейсі й віджетах
 статусбару; `display.text` у застосунках — завжди Montserrat (щоб не зсувалась їхня розкладка). Статусбар і повідомлення — темні пігулки в будь-якій темі.
+
+### Розкладки клавіатури
+
+Розкладка екранної клавіатури — один Lua-файл лише з даними (як тема: без функцій, порожнє оточення). Ім'я файла — її id:
+
+```lua
+-- ~/.local/share/keyboards/de.lua
+return {
+  name = "Deutsch", short = "deu",             -- назва в налаштуваннях; підпис на кнопці перемикання (до 4 літер)
+  rows = {"qwertzuiopü", "asdfghjklöä", "yxcvbnmß.-"},  -- сітка прямокутного екрана: 1..4 ряди до 14 символів
+  ring = "abcdefghijklmnopqrstuvwxyzäöüß",     -- кільце круглого екрана (до 48 символів); немає — rows підряд
+  upper = {["ß"] = "ß"},                       -- великі літери, яких система не виведе сама (латиницю й кирилицю — виведе)
+}
+```
+
+Цифри, розділові знаки й службові кнопки — спільні для всіх. Де шукаються (перша з тим самим ім'ям перемагає):
+`~/.local/share/keyboards`, `/usr/share/keyboards` (пакети: папка `keyboards/` архіву, `kind = "keyboard"` в `install.lua` —
+тоді пакет видно в «Ще розкладки»), `/rom/share/keyboards` (вбудовані `en`, `uk`). Нова працює одразу; зайві вимикають у
+Settings -> Система -> Клавіатура. На клавіатурі перемикає кнопка з короткою назвою поточної розкладки; вона запам'ятовується,
+а паролі завжди починають з `en`. Символи мають бути в шрифті інтерфейсу: вбудований має латиницю (Latin-1: ä ñ é) і
+кирилицю, а польської, чеської, турецької (ą ł ř ğ) — ні.
+
+`keyboard.layouts() -> {{id, name, short, enabled}...}`, `keyboard.set_enabled(id, bool) -> bool` (`false` — немає такої або
+вона остання ввімкнена) — особисте налаштування.
 
 Бібліотека — пакет лише з `lib/`. Застосунок оголошує `depends = { "mylib>=1.0" }`: `pkg install` ставить/оновлює
 ланцюжок залежностей (напр. застосунок -> бібліотека -> її бібліотека), `pkg remove` відмовляє, поки від пакета хтось залежить (`-f` — все одно), `pkg autoremove`
@@ -256,6 +284,7 @@ hello-1.0.zip
   app/beat.lua
   app/lang/uk.lua         -- переклади (див. «Переклади»)
   bin/hi.lua              -> /usr/bin/hi.lua (команда оболонки `hi`; лише типове встановлення)
+  keyboards/de.lua        -> /usr/share/keyboards/de.lua (розкладка клавіатури)
   lib/hello_util.lua      -> /usr/lib/hello_util.lua (require("hello_util") з будь-якого скрипта)
 ```
 
@@ -378,7 +407,7 @@ Lua API менеджера:
 `sys.info() -> {chip, cores, mhz, flash, psram, heap_free, heap_total, psram_free, mac, os, version, compiler, lvgl,
   reset_reason, width, height, round, sd}`,
 `sys.heap() -> {ram = {total, free, min, block}, psram = {...}}` (min — найменше вільне з початку роботи, block — найбільший блок),
-`sys.tasks() -> {{name, core, priority, stack, stack_free, psram, runtime}...}, total_runtime` (таски FreeRTOS; CPU% —
+`sys.tasks() -> {{id, name, core, priority, stack, stack_free, psram, runtime}...}, total_runtime` (таски FreeRTOS; CPU% —
   різниця `runtime` / різниця `total_runtime` між двома викликами; у симуляторі — порожньо),
 `sys.inputs()` (`"touch, encoder"`), `sys.audio()` (`"i2s, buzzer, vibro"`),
 `sys.reboot()`,
@@ -467,6 +496,9 @@ value) -> значення | nil, err` — записати одне (приво
   пароль запам'ятовується після успішного підключення; `wifi.saved(ssid) -> bool`;
 - `wifi.disconnect()` (без автопідключення, доки не попросять), `wifi.forget(ssid)`;
 - `wifi.hostname()`, `wifi.set_hostname(name) -> true | nil, err` (літери, цифри, `-`, до 32; `""` — за замовчуванням `nilka-xxyyzz`, `wifi.default_hostname()`);
+- точка налаштування (своя мережа зі сторінкою вибору WiFi): `wifi.setup() -> {active, ssid, ip, fallback, password}`
+  (`password` — лише root), `wifi.set_setup(bool)` — підняти / прибрати, `wifi.set_fallback(bool)` — піднімати самій без
+  мережі (типово — лише плати без екрана), `wifi.set_setup_password(p) -> true | nil, err` (`""` — типовий); зміни — лише root;
 - `wifi.txpower() -> дБм | nil` (типова), `wifi.set_txpower(дБм | nil)` — 2..19.5, nil/0 — типова (лише root);
 
 ## time
@@ -478,7 +510,7 @@ value) -> значення | nil, err` — записати одне (приво
 
 ## battery
 
-`battery.available`, `battery.level() -> 0..100 | -1` (батареї немає), `battery.usb()` — живлення від USB, `battery.mv()`,
+`battery.available`, `battery.level() -> 0..100 | -1` (батареї немає), `battery.usb()` — живлення від USB, `battery.computer()` — на USB комп'ютер (COM-порт) або режим USB-накопичувача, `battery.mv()`,
 `battery.status() -> {level, usb, mv}`.
 
 ## Залізо
@@ -660,6 +692,9 @@ servers, services, sound, statusbar, wallpaper, wifi); запускаються 
 - `statusbar.order() -> "id,id,..."`, `statusbar.set_order(s)` — порядок віджетів (див. [statusbar](#statusbar));
 - `feedback.volume()`, `feedback.set_volume(0..100)`, `feedback.vibro()`, `feedback.set_vibro(bool)` — гучність ОС і
   віброклац на ввід;
+- `screensaver.get() -> {file, minutes}` (`file` "" — немає), `screensaver.set{file, minutes}` (файл — `.lua`, як шпалери,
+  або bmp/png/jpg/gif; 1..120 хв), `screensaver.show() -> bool` — показати зараз. Будь-який ввід її закриває; поверх
+  повноекранних застосунків (ігри, відео) не вмикається.
 - `wallpaper.get() -> {mode, fit, color, image, script}`, `wallpaper.set{...}` — змінені поля й одразу перемалювати
   (`image`/`script` вмикають відповідний режим); `wallpaper.modes` (none color image script), `wallpaper.fits`
   (center tile stretch fit fill), `wallpaper.image_exts`; `wallpaper._luma(path) -> 0..255 | nil` (службова) — середня яскравість

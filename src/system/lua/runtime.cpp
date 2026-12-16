@@ -456,7 +456,8 @@ void protectSystem(lua_State* L) {
     rootOnly(L, "time", {"sync", "set_zone"});
     rootOnly(L, "fs", {"set_home"});
     rootOnly(L, "ui", {"inject"});
-    rootOnly(L, "wifi", {"set_enabled", "connect", "disconnect", "forget", "set_hostname", "set_txpower"});
+    rootOnly(L, "wifi", {"set_enabled", "connect", "disconnect", "forget", "set_hostname", "set_txpower", "set_setup",
+                       "set_fallback", "set_setup_password"});
     rootOnly(L, "prefs", {"set", "remove", "clear"});
     rootOnly(L, "service", {"start", "stop", "restart", "enable", "disable", "add", "remove", "set_restart", "reload"});
     rootOnly(L, "ext", {"set_enabled", "set_source", "pair", "pair_stop", "forget"});

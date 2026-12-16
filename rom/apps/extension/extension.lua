@@ -48,7 +48,7 @@ local function build(m)
       local state = s.state == "connected" and "Connected" or s.state == "searching" and "Searching..." or "Off"
       m:add(s.state == "connected" and "ok" or "wifi", _("State"), _(state))
       local i = s.state == "connected" and ext.info()
-      if i then m:add("usb", i.chip, #i.pins .. " " .. _("pins")) end
+      if i then m:add("list", i.chip, #i.pins .. " " .. _("pins")) end
       m:add(nil, s.mac)
     end
     m:add("plus", s.paired and _("Pair new") or _("Pair"), function() admin(ext.pair) end)

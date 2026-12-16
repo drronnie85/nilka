@@ -5,10 +5,11 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <map>
 #include <vector>
 
 #include "services/network/network.h"
+#include "services/portal/portal.h"
+#include "services/web/httputil.h"
 #include "system/notify.h"
 #include "system/screenshot.h"
 #include "system/users.h"
@@ -21,11 +22,10 @@ namespace {
 namespace net = nilka::net;
 namespace prefs = nilka::prefs;
 using nilka::os::log;
+using namespace httputil;
 
 const char* NS = "web";
 constexpr uint32_t POLL_MS = 20;
-constexpr uint32_t IO_TIMEOUT_MS = 10000;
-constexpr size_t MAX_HEADER = 4096;
 
 nilka::os::RecursiveMutex& mtx() {
     static nilka::os::RecursiveMutex m;
@@ -83,79 +83,6 @@ $('go').onclick=()=>{
 };
 </script></body></html>)html";
 
-struct Request {
-    std::string method, path, query;
-    std::map<std::string, std::string> headers; // ключі малими
-    std::string body; // те, що вже прочитано після заголовків
-};
-
-std::string lower(std::string s) {
-    for (char& c : s)
-        c = char(tolower(uint8_t(c)));
-    return s;
-}
-
-// Читати до кінця заголовків; false — клієнт пішов / тайм-аут / завеликий
-bool readRequest(int sock, Request& r) {
-    std::string buf;
-    char tmp[512];
-    uint32_t last = nilka::os::millis();
-    size_t end;
-    while ((end = buf.find("\r\n\r\n")) == std::string::npos) {
-        const int n = net::recv(sock, tmp, sizeof(tmp));
-        if (n < 0 || buf.size() > MAX_HEADER)
-            return false;
-        if (n == 0) {
-            if (nilka::os::millis() - last > IO_TIMEOUT_MS)
-                return false;
-            nilka::os::sleepMs(5);
-            continue;
-        }
-        last = nilka::os::millis();
-        buf.append(tmp, size_t(n));
-    }
-    r.body = buf.substr(end + 4);
-    buf.resize(end);
-    size_t pos = buf.find("\r\n");
-    const std::string first = buf.substr(0, pos);
-    const size_t s1 = first.find(' '), s2 = first.find(' ', s1 + 1);
-    if (s1 == std::string::npos)
-        return false;
-    r.method = first.substr(0, s1);
-    std::string target = first.substr(s1 + 1, s2 == std::string::npos ? std::string::npos : s2 - s1 - 1);
-    const size_t q = target.find('?');
-    r.path = target.substr(0, q);
-    r.query = q == std::string::npos ? "" : target.substr(q + 1);
-    while (pos != std::string::npos && pos < buf.size()) {
-        const size_t next = buf.find("\r\n", pos + 2);
-        const std::string line = buf.substr(pos + 2, next == std::string::npos ? std::string::npos : next - pos - 2);
-        const size_t c = line.find(':');
-        if (c != std::string::npos) {
-            size_t v = c + 1;
-            while (v < line.size() && line[v] == ' ')
-                v++;
-            r.headers[lower(line.substr(0, c))] = line.substr(v);
-        }
-        pos = next;
-    }
-    return true;
-}
-
-void respond(int sock, int code, const char* type, const void* body, size_t n, const char* extra = "") {
-    const char* text = code == 200 ? "OK" : code == 401 ? "Unauthorized" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : code == 400 ? "Bad Request" : "Error";
-    char head[256];
-    snprintf(head, sizeof(head),
-             "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %u\r\nCache-Control: no-store\r\n%sConnection: close\r\n\r\n",
-             code, text, type, unsigned(n), extra);
-    net::send(sock, head, strlen(head));
-    if (n)
-        net::send(sock, body, n, IO_TIMEOUT_MS);
-}
-
-void respondText(int sock, int code, const std::string& s) {
-    respond(sock, code, "text/plain; charset=utf-8", s.data(), s.size());
-}
-
 // HTTP Basic -> uid користувача (users); -1 — немає / неправильний пароль
 int authorized(const Request& r, const std::string& peer) {
     auto it = r.headers.find("authorization");
@@ -173,17 +100,6 @@ int authorized(const Request& r, const std::string& peer) {
         return -1;
     }
     return u.uid;
-}
-
-std::string jsonEscape(const std::string& s) {
-    std::string r;
-    for (char c : s) {
-        if (c == '"' || c == '\\')
-            r += '\\';
-        if (uint8_t(c) >= 0x20)
-            r += c;
-    }
-    return r;
 }
 
 std::string infoJson() {
@@ -295,9 +211,9 @@ void handle(int sock, const std::string& peer) {
 bool wantListen() {
     Guard g;
 #ifdef NILKA_SIM
-    return on;
+    return on && !portal::active();
 #else
-    return on && nilka::wifi::state() == nilka::wifi::State::Connected;
+    return on && nilka::wifi::state() == nilka::wifi::State::Connected && !portal::active(); // порт 80 — один на двох
 #endif
 }
 

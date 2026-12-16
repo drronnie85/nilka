@@ -84,6 +84,7 @@ void Link::reset(uint8_t session) {
     sess = session;
     txSeq = rxExpect = 0;
     inflight = 0;
+    unacked = 0;
     ackDue = false;
     head = tail = used = 0;
     rto = rtoBase;
@@ -117,6 +118,7 @@ void Link::transmit(Slot& s, uint32_t now) {
     s.data[3] = rxExpect; // свіжий ack і в повторах
     sendFn(ctx, s.data, s.len);
     ackDue = false;
+    unacked = 0;
     (void)now;
 }
 
@@ -124,6 +126,7 @@ void Link::sendAck(uint32_t now) {
     uint8_t f[HDR] = {K_DATA, sess, txSeq, rxExpect};
     sendFn(ctx, f, HDR);
     ackDue = false;
+    unacked = 0;
     (void)now;
 }
 
@@ -157,12 +160,23 @@ Link::Rx Link::receive(const uint8_t* f, size_t n, uint32_t now) {
             ackDue = true;
             ackAt = now + ACK_DELAY_MS;
         }
+        if (++unacked >= ACK_FRAMES)
+            ackAt = now;
     } else {
         stats.dropped++; // дубль або поза порядком — підтвердити одразу, щоб відправник знав, звідки повторювати
         ackDue = true;
         ackAt = now;
     }
     return Rx::Ok;
+}
+
+int Link::waitMs(uint32_t now) const {
+    if (used > 0 || inflight > 0)
+        return 1;
+    if (!ackDue)
+        return 10;
+    const int32_t d = int32_t(ackAt - now);
+    return d > 1 ? int(d) : 1;
 }
 
 void Link::poll(uint32_t now) {

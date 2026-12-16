@@ -68,7 +68,8 @@ bool wantListen() {
 #ifdef NILKA_SIM
     return on;
 #else
-    return on && nilka::wifi::state() == nilka::wifi::State::Connected;
+    // і на точці налаштування: плата без екрана й мережі лишається досяжною
+    return on && (nilka::wifi::state() == nilka::wifi::State::Connected || nilka::wifi::apActive());
 #endif
 }
 
@@ -733,7 +734,7 @@ std::string status() {
     return "ssh -p " + std::to_string(port) + " 127.0.0.1";
 #else
     if (nilka::wifi::state() != nilka::wifi::State::Connected)
-        return "Waiting for WiFi";
+        return nilka::wifi::apActive() ? "ssh " + nilka::wifi::apIp() : "Waiting for WiFi";
     return "ssh " + nilka::wifi::ip();
 #endif
 }

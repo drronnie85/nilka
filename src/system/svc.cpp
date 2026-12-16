@@ -47,7 +47,8 @@ std::string wifiStatus() {
         return "off";
     const std::string ip = nilka::wifi::ip();
     return nilka::wifi::state() == nilka::wifi::State::Connected ? "connected " + nilka::wifi::ssid() + " " + ip
-                                                                  : "not connected";
+           : nilka::wifi::apActive() ? "setup AP " + nilka::wifi::hostname() + " " + nilka::wifi::apIp()
+                                     : "not connected";
 }
 
 std::string cronStatus() {

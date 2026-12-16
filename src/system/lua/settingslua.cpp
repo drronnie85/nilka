@@ -3,6 +3,7 @@
 //   statusbar.widgets() / layout() / set_layout{left, center, right} / reload();  ui.frames()
 //   feedback.volume() / set_volume(0..100), feedback.vibro() / set_vibro(bool)
 //   wallpaper.get() -> {mode, fit, color, image, script}; wallpaper.set{...} — змінені поля й перемалювати;
+//   screensaver.get() -> {file ("" — немає), minutes}; screensaver.set{file, minutes}; screensaver.show() -> bool;
 //   wallpaper.modes / fits / image_exts — списки значень
 // І BT-колонка (є й без екрана): btaudio.available (поле), status(), devices(), scan(), connect(addr [, name]),
 //   connect_last(), disconnect(), forget() (останні чотири — root)
@@ -122,6 +123,8 @@ void openBtaudio(lua_State* L) {
 #include "system/imagecodec.h"
 #include "system/statusbar.h"
 #include "system/ui.h"
+#include "system/keyboard.h"
+#include "system/screensaver.h"
 #include "system/wallpaper.h"
 
 namespace luart {
@@ -366,6 +369,67 @@ int wp_set(lua_State* L) {
     return 0;
 }
 
+int ss_get(lua_State* L) {
+    lua_createtable(L, 0, 2);
+    lua_pushstring(L, ui::screensaver::file().c_str());
+    lua_setfield(L, -2, "file");
+    lua_pushinteger(L, ui::screensaver::minutes());
+    lua_setfield(L, -2, "minutes");
+    return 1;
+}
+
+int ss_set(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    const char* file = lua_getfield(L, 1, "file") == LUA_TNIL ? nullptr : luaL_checkstring(L, -1);
+    const int min = lua_getfield(L, 1, "minutes") == LUA_TNIL ? 0 : int(luaL_checknumber(L, -1));
+    ui::Lock lock;
+    if (file)
+        ui::screensaver::setFile(file);
+    if (min > 0)
+        ui::screensaver::setMinutes(min);
+    return 0;
+}
+
+// Показати зараз; false — файлу немає
+int ss_show(lua_State* L) {
+    needScreen(L, "screensaver.show");
+    bool ok;
+    {
+        ui::Lock lock;
+        ok = ui::screensaver::show();
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+// keyboard.layouts() -> {{id, name, short, enabled}...}; keyboard.set_enabled(id, bool) -> bool (остання ввімкнена — false)
+int kb_layouts(lua_State* L) {
+    auto* v = new (lua_newuserdatauv(L, sizeof(std::vector<ui::keyboard::Info>), 0))
+        std::vector<ui::keyboard::Info>(ui::keyboard::list());
+    lua_createtable(L, int(v->size()), 0);
+    for (size_t i = 0; i < v->size(); i++) {
+        const ui::keyboard::Info& k = (*v)[i];
+        lua_createtable(L, 0, 4);
+        lua_pushstring(L, k.id.c_str());
+        lua_setfield(L, -2, "id");
+        lua_pushstring(L, k.name.c_str());
+        lua_setfield(L, -2, "name");
+        lua_pushstring(L, k.shortName.c_str());
+        lua_setfield(L, -2, "short");
+        lua_pushboolean(L, k.enabled);
+        lua_setfield(L, -2, "enabled");
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+    v->~vector();
+    return 1;
+}
+
+int kb_set_enabled(lua_State* L) {
+    const char* id = luaL_checkstring(L, 1);
+    lua_pushboolean(L, ui::keyboard::setEnabled(id, lua_toboolean(L, 2)));
+    return 1;
+}
+
 void pushList(lua_State* L, const char* const* names) {
     lua_newtable(L);
     for (int i = 0; names[i]; i++) {
@@ -399,6 +463,14 @@ void openSettings(lua_State* L) {
     };
     luaL_newlib(L, fb);
     lua_setglobal(L, "feedback");
+
+    static const luaL_Reg ssl[] = {{"get", ss_get}, {"set", ss_set}, {"show", ss_show}, {nullptr, nullptr}};
+    luaL_newlib(L, ssl);
+    lua_setglobal(L, "screensaver");
+
+    static const luaL_Reg kbl[] = {{"layouts", kb_layouts}, {"set_enabled", kb_set_enabled}, {nullptr, nullptr}};
+    luaL_newlib(L, kbl);
+    lua_setglobal(L, "keyboard");
 
     static const luaL_Reg wpl[] = {{"get", wp_get}, {"set", wp_set}, {"_luma", wp_luma}, {nullptr, nullptr}};
     luaL_newlib(L, wpl);

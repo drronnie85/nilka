@@ -16,6 +16,7 @@
 #include "screenshot.h"
 #include "statusbar.h"
 #include "theme.h"
+#include "system/screensaver.h"
 #include "system/wallpaper.h"
 
 #include "src/core/lv_obj_draw_private.h"
@@ -144,6 +145,13 @@ void encReadCb(lv_indev_t*, lv_indev_data_t* data) {
 void dispatchInput() {
     nilka::Event e;
     while (nilka::input.poll(e)) {
+        if (screensaver::onInput(e)) { // ввід, що будить із заставки, далі не йде — і LVGL його не бачить
+            touchLatched = false;
+            encEnter = false;
+            if (touchDev)
+                lv_indev_wait_release(touchDev);
+            continue;
+        }
         feedback::onInput(e);
         if (e.type == nilka::EventType::KeyUp && e.key == nilka::Key::A)
             encEnter = false;

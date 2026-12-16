@@ -131,6 +131,9 @@ struct AppAccess {
     static bool& closing(App* app) {
         return app->closing;
     }
+    static bool ownsScreen(const App* app) {
+        return app->fullscreen || !app->wallpaper;
+    }
     static lv_obj_t* scr(App* app) {
         return app->scr;
     }
@@ -227,6 +230,10 @@ void AppManager::relayout() {
 
 App* AppManager::top() {
     return stack.empty() ? nullptr : stack.back();
+}
+
+bool AppManager::ownsScreen(const App* app) {
+    return AppAccess::ownsScreen(app);
 }
 
 bool AppManager::dispatch(const nilka::Event& e) {

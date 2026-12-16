@@ -5,6 +5,7 @@
 #include <lvgl.h>
 
 #include "services/ftp/ftp.h"
+#include "services/portal/portal.h"
 #include "services/ssh/ssh.h"
 #include "services/telnet/telnet.h"
 #include "services/web/web.h"
@@ -46,6 +47,14 @@ int holds = 0;
 uint32_t retryAt = 0;
 uint32_t retryDelay = RETRY_MIN_MS;
 bool started = false;
+bool forced = false; // startSetup()
+bool openedOffline = false; // точка піднята без мережі: з'явиться мережа — прибрати
+uint32_t offlineSince = 0;
+uint32_t onlineSince = 0;
+
+constexpr uint32_t FALLBACK_NEW_MS = 3000; // збереженої мережі немає
+constexpr uint32_t FALLBACK_LOST_MS = 60000; // є, але не підключається
+constexpr uint32_t LINGER_MS = 30000; // після підключення — щоб сторінка встигла показати нову адресу
 
 // Ключ NVS — до 15 символів, а SSID до 32 байт: беремо хеш (FNV-1a)
 std::string passKey(const std::string& ssid) {
@@ -60,6 +69,34 @@ std::string passKey(const std::string& ssid) {
 std::string savedPassword(const std::string& ssid) {
     // Відкриті мережі теж «збережені»: значення — порожній рядок, тому дивимось на has()
     return prefs::getString(NS, passKey(ssid).c_str(), "");
+}
+
+// Коли піднімати й прибирати точку налаштування. Під Guard
+void fallbackTick(wifi::State st) {
+    const uint32_t now = nilka::os::millis();
+    if (st == wifi::State::Connected) {
+        offlineSince = now;
+        if (portal::active() && openedOffline && (!portal::busy() || now - onlineSince > LINGER_MS)) {
+            forced = false;
+            portal::stop();
+        }
+        return;
+    }
+    onlineSince = now;
+    if (st == wifi::State::Off)
+        offlineSince = now;
+    if (st == wifi::State::Off || !(forced || fallback())) {
+        if (portal::active())
+            portal::stop();
+        return;
+    }
+    openedOffline = true;
+    if (portal::active())
+        return;
+    const std::string last = prefs::getString(NS, "last", "");
+    const bool known = !last.empty() && isSaved(last);
+    if (forced || (holds == 0 && now - offlineSince > (known ? FALLBACK_LOST_MS : FALLBACK_NEW_MS)))
+        portal::start();
 }
 
 void tick() {
@@ -77,6 +114,8 @@ void tick() {
         }
     }
 
+    fallbackTick(st);
+
     if (st == wifi::State::Connected) {
         retryDelay = RETRY_MIN_MS;
         return;
@@ -85,6 +124,8 @@ void tick() {
     // Автопідключення до останньої мережі
     if (st != wifi::State::Disconnected || pending || userDisconnected || holds > 0)
         return;
+    if (portal::busy())
+        return; // хтось саме налаштовує: спроба підключення перекинула б точку на інший канал
     const uint32_t now = nilka::os::millis();
     if (int32_t(now - retryAt) < 0)
         return;
@@ -125,7 +166,8 @@ void begin() {
     started = true;
     wifi::setHostname(prefs::getString(NS, "host", ""));
     wifi::setTxPower(prefs::getInt(NS, "txpower", 0));
-    if (prefs::getInt(NS, "enabled", 0))
+    offlineSince = nilka::os::millis();
+    if (prefs::getInt(NS, "enabled", NILKA_HAS_DISPLAY ? 0 : 1)) // без екрана увімкнути нікому
         wifi::setEnabled(true);
     nilka::os::startTask("network", task, nullptr, 4096, 1, -1);
 }
@@ -137,6 +179,8 @@ void setEnabled(bool on) {
     prefs::putInt(NS, "enabled", on ? 1 : 0);
     wifi::setEnabled(on);
     pending = false;
+    if (!on)
+        forced = false;
     userDisconnected = false;
     retryAt = 0;
     retryDelay = RETRY_MIN_MS;
@@ -169,6 +213,49 @@ void setTxPower(int q) {
 
 int txPower() {
     return prefs::getInt(NS, "txpower", 0);
+}
+
+void setFallback(bool on) {
+    if (nilka::os::requireRoot("wifi fallback"))
+        prefs::putInt(NS, "fallback", on ? 1 : 0);
+}
+
+bool fallback() {
+    return prefs::getInt(NS, "fallback", NILKA_HAS_DISPLAY ? 0 : 1) != 0;
+}
+
+void startSetup() {
+    if (!nilka::os::requireRoot("wifi setup"))
+        return;
+    if (!wifi::enabled())
+        setEnabled(true);
+    Guard g;
+    forced = true;
+    openedOffline = wifi::state() != wifi::State::Connected;
+    portal::start();
+}
+
+void stopSetup() {
+    if (!nilka::os::requireRoot("wifi setup"))
+        return;
+    Guard g;
+    forced = false;
+    offlineSince = nilka::os::millis();
+    portal::stop();
+}
+
+std::string apPassword() {
+    return prefs::getString(NS, "appass", DEFAULT_AP_PASSWORD);
+}
+
+bool setApPassword(const std::string& p) {
+    if ((!p.empty() && (p.size() < 8 || p.size() > 63)) || !nilka::os::requireRoot("wifi setup password"))
+        return false;
+    if (p.empty())
+        prefs::remove(NS, "appass");
+    else
+        prefs::putString(NS, "appass", p);
+    return true;
 }
 
 void announce() {

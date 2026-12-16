@@ -9,6 +9,7 @@ namespace battery {
 void begin();
 int level(); // 0..100 %, -1 — батареї немає (або не під'єднана)
 int millivolts(); // напруга батареї, 0 — немає
+bool computer(); // на USB — комп'ютер (COM-порт) або режим USB-накопичувача, а не зарядка
 bool external(); // живлення ззовні (USB): напруга вища, ніж дає батарея, або на USB — комп'ютер
 
 } // namespace battery
