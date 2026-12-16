@@ -203,6 +203,55 @@ int ping(const std::string& ip, uint32_t timeoutMs, int* ttl) {
     return int(r->RoundTripTime);
 }
 
+std::string trace(const std::string& ip, int ttl, uint32_t timeoutMs, int& rtt, bool& reached) {
+    init();
+    IN_ADDR a;
+    if (inet_pton(AF_INET, ip.c_str(), &a) != 1)
+        return "";
+    HANDLE h = IcmpCreateFile();
+    if (h == INVALID_HANDLE_VALUE)
+        return "";
+    char data[32] = "nilka trace";
+    char reply[sizeof(ICMP_ECHO_REPLY) + sizeof(data) + 64];
+    IP_OPTION_INFORMATION opt = {};
+    opt.Ttl = UCHAR(ttl);
+    const DWORD n = IcmpSendEcho(h, a.S_un.S_addr, data, sizeof(data), &opt, reply, sizeof(reply), timeoutMs);
+    IcmpCloseHandle(h);
+    const auto* r = reinterpret_cast<ICMP_ECHO_REPLY*>(reply);
+    if (n == 0 || (r->Status != IP_SUCCESS && r->Status != IP_TTL_EXPIRED_TRANSIT))
+        return "";
+    rtt = int(r->RoundTripTime);
+    reached = r->Status == IP_SUCCESS;
+    char buf[INET_ADDRSTRLEN] = "";
+    IN_ADDR from;
+    from.S_un.S_addr = r->Address;
+    inet_ntop(AF_INET, &from, buf, sizeof(buf));
+    return buf;
+}
+
+std::vector<Connection> connections() {
+    std::vector<Connection> out;
+    ULONG size = 0;
+    GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
+    std::vector<char> buf(size + 4096);
+    size = ULONG(buf.size());
+    if (GetExtendedTcpTable(buf.data(), &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) != NO_ERROR)
+        return out;
+    static const char* const STATES[] = {"CLOSED",     "CLOSED",     "LISTEN",  "SYN_SENT", "SYN_RCVD", "ESTABLISHED", "FIN_WAIT_1",
+                                         "FIN_WAIT_2", "CLOSE_WAIT", "CLOSING", "LAST_ACK", "TIME_WAIT", "CLOSED"};
+    const auto* t = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(buf.data());
+    for (DWORD i = 0; i < t->dwNumEntries; i++) {
+        const auto& r = t->table[i];
+        if (r.dwOwningPid != GetCurrentProcessId())
+            continue;
+        char l[INET_ADDRSTRLEN] = "", f[INET_ADDRSTRLEN] = "";
+        inet_ntop(AF_INET, &r.dwLocalAddr, l, sizeof(l));
+        inet_ntop(AF_INET, &r.dwRemoteAddr, f, sizeof(f));
+        out.push_back({l, f, ntohs(u_short(r.dwLocalPort)), ntohs(u_short(r.dwRemotePort)), STATES[r.dwState <= 12 ? r.dwState : 0]});
+    }
+    return out;
+}
+
 } // namespace net
 } // namespace nilka
 

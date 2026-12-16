@@ -8,6 +8,7 @@
 #include "system/appmanager.h"
 #include "system/i18n.h"
 #include "system/ui.h"
+#include "system/theme.h"
 
 namespace ui {
 
@@ -44,9 +45,9 @@ protected:
         lv_obj_remove_flag(swatch, LV_OBJ_FLAG_SCROLLABLE);
         titleLbl = lv_label_create(swatch);
         lv_label_set_text(titleLbl, title.c_str());
-        lv_obj_set_style_text_font(titleLbl, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(titleLbl, ui::theme::font(14), 0);
         hexLbl = lv_label_create(swatch);
-        lv_obj_set_style_text_font(hexLbl, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_font(hexLbl, ui::theme::font(20), 0);
 
         for (int i = 0; i < N_BARS; i++)
             makeBar(root, i);
@@ -60,7 +61,7 @@ protected:
         lv_obj_set_style_outline_pad(ok, 2, LV_STATE_FOCUS_KEY);
         lv_obj_t* l = lv_label_create(ok);
         lv_label_set_text(l, "OK");
-        lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_font(l, ui::theme::font(20), 0);
         lv_obj_center(l);
         lv_obj_add_event_cb(ok, [](lv_event_t* e) {
             static_cast<ColorPickerApp*>(lv_event_get_user_data(e))->answer();

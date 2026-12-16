@@ -1,15 +1,17 @@
 #pragma once
-// Вибір плати: -DNILKA_BOARD_KNOB, -DNILKA_BOARD_LILKA_V2 або -DNILKA_BOARD_HEADLESS (див. platformio.ini).
+// Вибір плати: -DNILKA_BOARD_KNOB, -DNILKA_BOARD_LILKA_V2, -DNILKA_BOARD_LILKA_ENC або -DNILKA_BOARD_HEADLESS (див. platformio.ini).
 // Кожна плата описує дисплей (NILKA_DISPLAY_*), піни і що є з вводу (NILKA_HAS_KEYS/ENCODER/TOUCH).
 
 #if defined(NILKA_BOARD_LILKA_V2)
 #include "boards/lilka_v2.h"
+#elif defined(NILKA_BOARD_LILKA_ENC)
+#include "boards/lilka_encoder.h"
 #elif defined(NILKA_BOARD_KNOB)
 #include "boards/knob.h"
 #elif defined(NILKA_BOARD_HEADLESS)
 #include "boards/headless.h"
 #else
-#error "Плата не вибрана: додай -DNILKA_BOARD_KNOB, -DNILKA_BOARD_LILKA_V2 або -DNILKA_BOARD_HEADLESS у build_flags"
+#error "Плата не вибрана: додай -DNILKA_BOARD_KNOB, -DNILKA_BOARD_LILKA_V2, -DNILKA_BOARD_LILKA_ENC або -DNILKA_BOARD_HEADLESS у build_flags"
 #endif
 
 // Чого плата не задала — того немає. Без NILKA_HAS_DISPLAY (headless) UI не збирається: лише оболонка,
@@ -30,6 +32,12 @@
 #endif
 #ifndef NILKA_HAS_ENCODER
 #define NILKA_HAS_ENCODER 0
+#endif
+#ifndef NILKA_ENC_BTN
+#define NILKA_ENC_BTN -1 // кнопки в енкодері немає
+#endif
+#ifndef NILKA_ENC_QUADRATURE
+#define NILKA_ENC_QUADRATURE 0 // 0 — «bidi switch» (Knob)
 #endif
 #ifndef NILKA_HAS_TOUCH
 #define NILKA_HAS_TOUCH 0

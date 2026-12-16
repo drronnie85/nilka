@@ -16,6 +16,9 @@ namespace ui {
 class Title {
 public:
     explicit Title(lv_obj_t* parent);
+    ~Title();
+    Title(const Title&) = delete;
+    Title& operator=(const Title&) = delete;
     void set(const char* text);
     const std::string& text() const {
         return txt;
@@ -31,6 +34,7 @@ private:
         int32_t rot; // десяті градуса
     };
     void layoutArc();
+    void renderMask();
     static void onDraw(lv_event_t* e);
 
     const bool round;
@@ -38,6 +42,9 @@ private:
     lv_obj_t* label = nullptr; // прямокутний
     std::string txt;
     std::vector<Letter> letters; // круглий: готові позиції
+    // Готовий напис (A8): повернуті літери LVGL перетворює попіксельно, та ще й наново в кожній смузі кадру
+    lv_draw_buf_t* mask = nullptr;
+    int32_t maskX = 0, maskY = 0; // лівий верхній кут відносно box
 };
 
 } // namespace ui

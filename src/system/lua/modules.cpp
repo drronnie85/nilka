@@ -1609,8 +1609,13 @@ struct LMenu {
     };
     std::string title;
     std::vector<Item> items;
+    std::vector<Item> shown; // що на екрані під час перебудови
     bool settings = false; // корінь налаштувань (AppManager::openSettings знаходить його в стеку)
     ui::MenuApp* app = nullptr; // під ui::Lock; nullptr — закрито
+    // Перебудова відкритого меню (clear + add...): на екран — разом, коли скрипт повернеться чекати подій (menuCommit)
+    bool rebuilding = false;
+    int selBefore = -1;  // вибір на час clear()
+    int selWanted = -2;  // select() до показу або під час перебудови; -2 — не було
     nilka::os::RecursiveMutex mtx; // events
     struct Ev {
         int kind, index, value; // індекс з 1; value — повзунок
@@ -1678,6 +1683,44 @@ void menuAddTo(const std::shared_ptr<LMenu>& m, size_t i) {
     });
 }
 
+// Показати перебудоване меню (після clear). Пункти ті самі за видом — міняються лише тексти й значки: вибір і прокрутка
+// не збиваються, навіть якщо в цей час крутять. Інакше — заново, але за один кадр. Під ui::Lock
+void menuCommit(const std::shared_ptr<LMenu>& m) {
+    if (!m->rebuilding)
+        return;
+    m->rebuilding = false;
+    if (!m->app)
+        return;
+    const int now = m->app->selected(); // -1 — «назад»
+    const int want = m->selWanted >= -1 && now == m->selBefore ? m->selWanted : now; // крутили далі — їхній вибір
+    bool same = m->shown.size() == m->items.size();
+    for (size_t i = 0; same && i < m->items.size(); i++) {
+        const LMenu::Item &a = m->shown[i], &b = m->items[i];
+        same = a.sep == b.sep && a.slider == b.slider && (!a.sep || a.text == b.text) &&
+               (!a.slider || (a.spec.min == b.spec.min && a.spec.max == b.spec.max && a.spec.step == b.spec.step &&
+                              a.spec.unit == b.spec.unit));
+    }
+    if (same) {
+        for (size_t i = 0; i < m->items.size(); i++) {
+            const LMenu::Item& it = m->items[i];
+            if (it.sep)
+                continue;
+            m->app->setIcon(int(i), it.icon);
+            m->app->setText(int(i), it.text);
+            if (it.slider)
+                m->app->setSliderValue(int(i), it.spec.value);
+        }
+        if (want != now)
+            m->app->select(want);
+    } else {
+        m->app->clear();
+        for (size_t i = 0; i < m->items.size(); i++)
+            menuAddTo(m, i);
+        m->app->select(std::min(want, int(m->items.size()) - 1));
+    }
+    m->shown.clear();
+}
+
 // h:add(icon, text) / h:add_sep([text]) -> індекс (з 1)
 int menuAdd(lua_State* L, bool sep) {
     auto& m = lmenu(L);
@@ -1692,7 +1735,7 @@ int menuAdd(lua_State* L, bool sep) {
     {
         ui::Lock lock;
         m->items.push_back(std::move(it));
-        if (m->app)
+        if (m->app && !m->rebuilding)
             menuAddTo(m, m->items.size() - 1);
     }
     lua_pushinteger(L, lua_Integer(m->items.size()));
@@ -1722,7 +1765,7 @@ int menu_add_slider(lua_State* L) {
     {
         ui::Lock lock;
         m->items.push_back(std::move(it));
-        if (m->app)
+        if (m->app && !m->rebuilding)
             menuAddTo(m, m->items.size() - 1);
     }
     lua_pushinteger(L, lua_Integer(m->items.size()));
@@ -1738,7 +1781,7 @@ int menu_set_slider(lua_State* L) {
         return luaL_argerror(L, 2, "not a slider");
     ui::Lock lock;
     m->items[size_t(i - 1)].spec.value = v;
-    if (m->app)
+    if (m->app && !m->rebuilding)
         m->app->setSliderValue(int(i - 1), v);
     return 0;
 }
@@ -1756,7 +1799,7 @@ int menu_set(lua_State* L) {
     const bool iconChanged = it.icon != icon;
     it.icon = icon;
     it.text = text;
-    if (m->app) {
+    if (m->app && !m->rebuilding) {
         if (iconChanged)
             m->app->setIcon(int(i - 1), it.icon);
         m->app->setText(int(i - 1), it.text);
@@ -1771,7 +1814,7 @@ int menu_remove(lua_State* L) {
         return 0;
     ui::Lock lock;
     m->items.erase(m->items.begin() + (i - 1));
-    if (m->app)
+    if (m->app && !m->rebuilding)
         m->app->remove(int(i - 1));
     return 0;
 }
@@ -1779,9 +1822,13 @@ int menu_remove(lua_State* L) {
 int menu_clear(lua_State* L) {
     auto& m = lmenu(L);
     ui::Lock lock;
+    if (m->app && !m->rebuilding) {
+        m->rebuilding = true;
+        m->selBefore = m->app->selected();
+        m->shown = std::move(m->items);
+    }
+    m->selWanted = -2;
     m->items.clear();
-    if (m->app)
-        m->app->clear();
     return 0;
 }
 
@@ -1790,8 +1837,12 @@ int menu_select(lua_State* L) {
     auto& m = lmenu(L);
     const lua_Integer i = luaL_checkinteger(L, 2);
     ui::Lock lock;
-    if (m->app)
+    if (m->rebuilding)
+        m->selWanted = int(i - 1);
+    else if (m->app)
         m->app->select(int(i - 1));
+    else
+        m->selWanted = int(i - 1); // ще не на екрані — menu_open
     return 0;
 }
 
@@ -1801,6 +1852,7 @@ int menu_selected(lua_State* L) {
     int i = -1;
     {
         ui::Lock lock;
+        menuCommit(m);
         if (m->app)
             i = m->app->selected();
     }
@@ -1815,6 +1867,7 @@ int menu_move(lua_State* L) {
     auto& m = lmenu(L);
     const lua_Integer i = luaL_checkinteger(L, 2);
     ui::Lock lock;
+    menuCommit(m);
     if (!m->app || i < 1 || i > lua_Integer(m->items.size()))
         return 0;
     std::weak_ptr<LMenu> wm = m;
@@ -1836,6 +1889,8 @@ int menu_open(lua_State* L) {
     ui::Lock lock;
     if (m->app)
         return 0;
+    m->rebuilding = false;
+    m->shown.clear();
     m->mtx.lock();
     m->events.clear();
     m->mtx.unlock();
@@ -1859,6 +1914,9 @@ int menu_open(lua_State* L) {
         }
     });
     ui::AppManager::open(app);
+    if (m->selWanted >= 0 && m->selWanted < int(m->items.size()))
+        app->select(m->selWanted);
+    m->selWanted = -2;
     if (m->settings)
         ui::AppManager::markSettings(app);
     return 0;
@@ -1902,6 +1960,10 @@ int menu_wait(lua_State* L) {
     auto& m = lmenu(L);
     std::shared_ptr<LMenu> keep = m;
     const lua_Integer timeout = luaL_optinteger(L, 2, -1); // мс; минув — "tick"
+    if (m->rebuilding) {
+        ui::Lock lock;
+        menuCommit(m);
+    }
     const uint32_t start = nilka::os::millis();
     int kind = 0, index = 0, value = 0;
     for (;;) {

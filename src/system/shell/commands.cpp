@@ -100,8 +100,7 @@ bool copyFile(const std::string& from, const std::string& to) {
             break;
         }
     fclose(in);
-    fclose(out);
-    return ok;
+    return fs::close(out) && ok;
 }
 
 // Якщо ціль — папка, копіюємо/переносимо всередину під тим самим ім'ям
@@ -347,22 +346,60 @@ void cmdRmdir(Shell& sh, const Args& a) {
             sh.fail("rmdir: can't remove %s (not empty?)\n", a[i].c_str());
 }
 
-void cmdMv(Shell& sh, const Args& a) {
-    if (!need(sh, a, 2))
+// Файл або папка з усім вмістом
+bool copyTree(Shell& sh, const std::string& from, const std::string& to) {
+    if (sh.interrupted && sh.interrupted())
+        return false;
+    if (!isDir(from))
+        return copyFile(from, to);
+    if (!isDir(to) && !fs::mkdir(to))
+        return false;
+    std::vector<fs::Entry> items;
+    if (!fs::list(from, items))
+        return false;
+    bool ok = true;
+    for (const fs::Entry& e : items)
+        ok = copyTree(sh, fs::join(from, e.name), fs::join(to, e.name)) && ok;
+    return ok;
+}
+
+// cp / mv: FROM TO або FROM... DIR
+void copyOrMove(Shell& sh, const Args& a, bool move) {
+    const char* me = move ? "mv" : "cp";
+    const Opts o = parse(a);
+    if (o.rest.size() < 2)
+        return (void)need(sh, a, 99);
+    const std::string dst = sh.resolve(o.rest.back());
+    if (o.rest.size() > 2 && !isDir(dst)) {
+        sh.fail("%s: %s: not a directory\n", me, o.rest.back().c_str());
         return;
-    const std::string from = sh.resolve(a[1]);
-    const std::string to = targetPath(from, sh.resolve(a[2]));
-    // rename між /flash і /sd не працює — тоді копія + видалення
-    if (!fs::rename(from, to) && !(copyFile(from, to) && fs::remove(from)))
-        sh.fail("mv: can't move %s\n", a[1].c_str());
+    }
+    for (size_t i = 0; i + 1 < o.rest.size(); i++) {
+        const std::string from = sh.resolve(o.rest[i]), to = targetPath(from, dst);
+        const std::string rf = fs::real(from), rt = fs::real(to);
+        const bool dir = isDir(from);
+        if (dir && !move && !has(o, 'r') && !has(o, 'R') && !has(o, 'a')) {
+            sh.fail("cp: %s: is a directory (use -r)\n", o.rest[i].c_str());
+        } else if (rf == rt || (dir && rt.compare(0, rf.size() + 1, rf + "/") == 0)) { // у себе — нескінченно або стерло б
+            sh.fail("%s: can't %s %s into itself\n", me, move ? "move" : "copy", o.rest[i].c_str());
+        } else if (move && fs::isMountPoint(from)) {
+            sh.fail("mv: %s is a mount point\n", o.rest[i].c_str());
+        } else if (move && fs::rename(from, to)) {
+            continue;
+        } else if (!copyTree(sh, from, to)) {
+            sh.fail("%s: can't %s %s\n", me, move ? "move" : "copy", o.rest[i].c_str());
+        } else if (move && !fs::removeAll(from)) { // rename між /flash і /sd не працює — копія + видалення
+            sh.fail("mv: can't remove %s\n", o.rest[i].c_str());
+        }
+    }
+}
+
+void cmdMv(Shell& sh, const Args& a) {
+    copyOrMove(sh, a, true);
 }
 
 void cmdCp(Shell& sh, const Args& a) {
-    if (!need(sh, a, 2))
-        return;
-    const std::string from = sh.resolve(a[1]);
-    if (!copyFile(from, targetPath(from, sh.resolve(a[2]))))
-        sh.fail("cp: can't copy %s\n", a[1].c_str());
+    copyOrMove(sh, a, false);
 }
 
 // df [-h] — як у Linux: без -h у блоках по 1 КБ
@@ -945,8 +982,8 @@ const Command COMMANDS[] = {
     {"mkdir", "mkdir [-p] DIR...", cmdMkdir},
     {"rm", "rm [-r] PATH...", cmdRm},
     {"rmdir", "rmdir DIR...", cmdRmdir},
-    {"mv", "mv FROM TO", cmdMv},
-    {"cp", "cp FROM TO", cmdCp},
+    {"mv", "mv FROM TO | mv FROM... DIR", cmdMv},
+    {"cp", "cp [-r] FROM TO | cp [-r] FROM... DIR", cmdCp},
     {"df", "df [-h]", cmdDf},
     {"mount", "mount [/sd | [--bind] [-r] SRC DST]", cmdMount},
     {"umount", "umount /sd | DST", cmdUmount},
@@ -1059,6 +1096,10 @@ extern const Command MORE_COMMANDS[];
 extern const size_t MORE_COMMANDS_COUNT;
 extern const Command ZIP_COMMANDS[];
 extern const size_t ZIP_COMMANDS_COUNT;
+extern const Command TAR_COMMANDS[];
+extern const size_t TAR_COMMANDS_COUNT;
+extern const Command SCREEN_COMMANDS[];
+extern const size_t SCREEN_COMMANDS_COUNT;
 extern const Command SHELL_COMMANDS[];
 extern const size_t SHELL_COMMANDS_COUNT;
 
@@ -1069,7 +1110,10 @@ const Command* commands(size_t& count) {
         v.insert(v.begin() + 2 + long(TEXT_COMMANDS_COUNT), MORE_COMMANDS, MORE_COMMANDS + MORE_COMMANDS_COUNT);
         v.insert(v.begin() + 2 + long(TEXT_COMMANDS_COUNT + MORE_COMMANDS_COUNT), ZIP_COMMANDS,
                  ZIP_COMMANDS + ZIP_COMMANDS_COUNT);
+        v.insert(v.begin() + 2 + long(TEXT_COMMANDS_COUNT + MORE_COMMANDS_COUNT + ZIP_COMMANDS_COUNT), TAR_COMMANDS,
+                 TAR_COMMANDS + TAR_COMMANDS_COUNT);
         v.insert(v.end() - 2, PROC_COMMANDS, PROC_COMMANDS + PROC_COMMANDS_COUNT); // перед exit/logout
+        v.insert(v.end() - 2, SCREEN_COMMANDS, SCREEN_COMMANDS + SCREEN_COMMANDS_COUNT);
         v.insert(v.end() - 2, NET_COMMANDS, NET_COMMANDS + NET_COMMANDS_COUNT);
         v.insert(v.end() - 2, SHELL_COMMANDS, SHELL_COMMANDS + SHELL_COMMANDS_COUNT);
         return v;

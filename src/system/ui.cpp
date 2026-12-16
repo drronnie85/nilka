@@ -181,13 +181,16 @@ void dispatchInput() {
                 touchShot = true;
             }
         }
-        if (e.type == nilka::EventType::Gesture || e.type == nilka::EventType::TouchDown || e.type == nilka::EventType::TouchUp) // TEMP
-            nilka::os::log("[input] %s %s %d,%d action %d shot %d top %s\n", nilka::toString(e.type),
-                           e.type == nilka::EventType::Gesture ? nilka::toString(e.gesture) : "", e.pt.x, e.pt.y,
-                           int(e.action), int(touchShot), AppManager::top() ? AppManager::top()->name() : "-");
         if (touchShot && (e.type == nilka::EventType::Rotate || e.type == nilka::EventType::Gesture))
             continue;
-        if (AppManager::dispatch(e))
+        App* const before = AppManager::top();
+        const bool handled = AppManager::dispatch(e);
+        if (AppManager::top() != before && touchDev) {
+            // Екран змінився жестом: дотик, якого LVGL ще не бачив (кадр був довгий), — не тап по новому екрану
+            touchLatched = false;
+            lv_indev_wait_release(touchDev);
+        }
+        if (handled)
             continue;
         switch (e.type) {
             case nilka::EventType::Rotate:

@@ -1,9 +1,15 @@
 #ifndef NILKA_SIM
 #include <errno.h>
+#include <esp_random.h>
 #include <fcntl.h>
 #include <lwip/inet.h>
 #include <lwip/netdb.h>
+#include <lwip/icmp.h>
+#include <lwip/inet_chksum.h>
+#include <lwip/ip.h>
+#include <lwip/priv/tcp_priv.h>
 #include <lwip/sockets.h>
+#include <lwip/tcpip.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -203,6 +209,92 @@ int ping(const std::string& ip, uint32_t timeoutMs, int* ttl) {
     if (ttl)
         *ttl = st.ttl;
     return st.rtt;
+}
+
+std::string trace(const std::string& ip, int ttl, uint32_t timeoutMs, int& rtt, bool& reached) {
+    sockaddr_in to = {};
+    to.sin_family = AF_INET;
+    if (!inet_aton(ip.c_str(), &to.sin_addr))
+        return "";
+    const int s = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
+    if (s < 0)
+        return "";
+    setsockopt(s, IPPROTO_IP, IP_TTL, &ttl, sizeof(ttl));
+    static uint16_t seq = 0;
+    const uint16_t id = uint16_t(esp_random()), n = ++seq;
+    uint8_t pkt[sizeof(icmp_echo_hdr) + 32] = {};
+    auto* h = reinterpret_cast<icmp_echo_hdr*>(pkt);
+    ICMPH_TYPE_SET(h, ICMP_ECHO);
+    h->id = id;
+    h->seqno = htons(n);
+    h->chksum = inet_chksum(pkt, sizeof(pkt));
+    std::string from;
+    const uint32_t start = os::millis();
+    if (sendto(s, pkt, sizeof(pkt), 0, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == int(sizeof(pkt))) {
+        uint32_t spent;
+        while (from.empty() && (spent = os::millis() - start) < timeoutMs) {
+            timeval tv = {long((timeoutMs - spent) / 1000), long((timeoutMs - spent) % 1000 * 1000 + 1)};
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+            uint8_t buf[128];
+            sockaddr_in a = {};
+            socklen_t al = sizeof(a);
+            const int got = recvfrom(s, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&a), &al);
+            if (got <= 0)
+                continue;
+            // IP-заголовок, ICMP; у «час вийшов» / «недосяжно» далі — заголовок нашого пакета і його перші 8 байт
+            auto icmpAt = [&](int off) -> int {
+                if (off + int(sizeof(ip_hdr)) > got)
+                    return -1;
+                const int at = off + IPH_HL_BYTES(reinterpret_cast<const ip_hdr*>(buf + off));
+                return at + int(sizeof(icmp_echo_hdr)) <= got ? at : -1;
+            };
+            int at = icmpAt(0);
+            if (at < 0)
+                continue;
+            const int type = buf[at];
+            if (type == ICMP_TE || type == ICMP_DUR)
+                at = icmpAt(at + 8);
+            else if (type != ICMP_ER)
+                continue; // наш власний запит до себе тощо
+            if (at < 0)
+                continue;
+            icmp_echo_hdr r;
+            memcpy(&r, buf + at, sizeof(r));
+            if (r.id != id || r.seqno != htons(n))
+                continue; // чужий ping
+            rtt = int(os::millis() - start);
+            reached = type != ICMP_TE;
+            from = inet_ntoa(a.sin_addr);
+        }
+    }
+    ::close(s);
+    return from;
+}
+
+std::vector<Connection> connections() {
+    std::vector<Connection> out;
+    out.reserve(24); // без виділень під замком lwIP, поки вистачає
+    auto add = [&out](const tcp_pcb* p) {
+        if (out.size() >= 24)
+            return;
+        char l[16], r[16];
+        ipaddr_ntoa_r(&p->local_ip, l, sizeof(l));
+        ipaddr_ntoa_r(&p->remote_ip, r, sizeof(r));
+        out.push_back({l, r, p->local_port, p->remote_port, tcp_debug_state_str(p->state)});
+    };
+    LOCK_TCPIP_CORE();
+    for (const tcp_pcb_listen* p = tcp_listen_pcbs.listen_pcbs; p; p = p->next) {
+        char l[16];
+        ipaddr_ntoa_r(&p->local_ip, l, sizeof(l));
+        if (out.size() < 24)
+            out.push_back({l, "0.0.0.0", p->local_port, 0, "LISTEN"});
+    }
+    for (const tcp_pcb* p = tcp_active_pcbs; p; p = p->next)
+        add(p);
+    for (const tcp_pcb* p = tcp_tw_pcbs; p; p = p->next)
+        add(p);
+    UNLOCK_TCPIP_CORE();
+    return out;
 }
 
 

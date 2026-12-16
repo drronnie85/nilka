@@ -7,6 +7,7 @@
 #include "system/notify.h"
 #include "system/ui.h"
 #include "system/i18n.h"
+#include "system/theme.h"
 
 namespace usb = nilka::usbdrive;
 
@@ -22,12 +23,12 @@ void UsbDriveApp::onCreate() {
 
     lv_obj_t* icon = lv_label_create(c);
     lv_label_set_text(icon, LV_SYMBOL_USB);
-    lv_obj_set_style_text_font(icon, &lv_font_montserrat_48, 0);
+    lv_obj_set_style_text_font(icon, ui::theme::font(48), 0);
     lv_obj_set_style_text_color(icon, lv_theme_get_color_primary(c), 0);
 
     status = lv_label_create(c);
     lv_label_set_text(status, ui::tr("Starting..."));
-    lv_obj_set_style_text_font(status, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_font(status, ui::theme::font(20), 0);
 
     hint = lv_label_create(c);
     lv_label_set_text(hint, "");

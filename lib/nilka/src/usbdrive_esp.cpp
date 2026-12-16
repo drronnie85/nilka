@@ -9,12 +9,13 @@
 #include <sdkconfig.h>
 
 #if CONFIG_TINYUSB_MSC_ENABLED
-#include <USB.h>
 #include <USBMSC.h>
 #include <atomic>
 #include <esp32-hal-tinyusb.h>
+#include <esp_mac.h>
 #include <soc/rtc_cntl_reg.h>
 #include <soc/usb_serial_jtag_reg.h>
+#include "usb_stubs_esp.inc"
 #endif
 
 namespace nilka {
@@ -80,10 +81,31 @@ bool start() {
     msc->onStartStop(onStartStop);
     msc->mediaPresent(true);
     msc->begin(fs::sdSectors(), uint16_t(sectorSize));
-    USB.manufacturerName("nilka");
-    USB.productName(sys::info().board);
+    // Напряму, без об'єкта USB Arduino: його конструктор ще на старті створює таск "arduino_usb_events" (внутрішня RAM)
+    static const std::string product = sys::info().board;
+    static char serial[13];
+    uint8_t mac[6] = {};
+    esp_efuse_mac_get_default(mac);
+    snprintf(serial, sizeof(serial), "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    tinyusb_device_config_t cfg = {};
+    cfg.vid = USB_VID;
+    cfg.pid = USB_PID;
+    cfg.fw_version = 0x0100;
+    cfg.usb_version = 0x0200;
+    cfg.usb_class = TUSB_CLASS_MISC;
+    cfg.usb_subclass = MISC_SUBCLASS_COMMON;
+    cfg.usb_protocol = MISC_PROTOCOL_IAD;
+    cfg.usb_attributes = TUSB_DESC_CONFIG_ATT_SELF_POWERED;
+    cfg.usb_power_ma = 500;
+    cfg.webusb_url = "";
+    cfg.manufacturer_name = "nilka";
+    cfg.product_name = product.c_str();
+    cfg.serial_number = serial;
     cur = State::Waiting;
-    USB.begin(); // PHY -> OTG
+    if (tinyusb_init(&cfg) != ESP_OK) { // PHY -> OTG
+        cur = State::Failed;
+        return false;
+    }
     return true;
 }
 

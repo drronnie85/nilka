@@ -28,6 +28,8 @@
 #include <string>
 #include <vector>
 
+#include "scaledview.h"
+
 namespace ui {
 
 class Title;
@@ -101,6 +103,8 @@ private:
         lv_obj_t* valueLbl = nullptr; // прямокутний: значення праворуч
         lv_obj_t* iconImg = nullptr; // іконка-картинка (створюється, коли потрібна)
         bool sep = false; // роздільник (без міток)
+        std::shared_ptr<ScaledView> view; // круглий: зменшена копія, поки пункт не в центрі
+        std::string viewKey; // вміст, з якого знято маски копії
         uint8_t tone = 0; // як пофарбований: звичайний / вибраний / переноситься (setTone)
         // Повзунок
         bool slider = false;

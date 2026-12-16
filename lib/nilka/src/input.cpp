@@ -94,8 +94,77 @@ Event make(EventType t) {
 }
 
 #if NILKA_HAS_ENCODER
+#if NILKA_ENC_BTN >= 0
+// Одна кнопка в осі енкодера -> події кнопок Лілки (як LILKA_ENCODER у Keira): клік — A, утримання — B,
+// натиснути й крутити — стрілки ← →. Відпускання — трохи згодом: LVGL і Lua мають побачити натиснуту кнопку.
+constexpr uint32_t ENC_HOLD_MS = 500;
+constexpr uint32_t ENC_KEY_UP_MS = 40;
+
+struct {
+    bool raw = false;
+    bool down = false;
+    bool used = false; // це натискання вже щось означало (утримання або поворот)
+    uint32_t changedAt = 0, downAt = 0;
+    bool keyHeld = false;
+    Key key = Key::A; // натиснута зараз «кнопка»
+    uint32_t upAt = 0;
+} eb;
+
+void encKeyUp() {
+    if (!eb.keyHeld)
+        return;
+    eb.keyHeld = false;
+    Event e = make(EventType::KeyUp);
+    e.key = eb.key;
+    push(e);
+}
+
+void encKey(Key k) {
+    encKeyUp();
+    Event e = make(EventType::KeyDown);
+    e.key = k;
+    push(e);
+    eb.keyHeld = true;
+    eb.key = k;
+    eb.upAt = os::millis() + ENC_KEY_UP_MS;
+}
+
+void pollEncButton() {
+    const uint32_t now = os::millis();
+    if (eb.keyHeld && int32_t(now - eb.upAt) >= 0)
+        encKeyUp();
+    const bool raw = encoder.buttonPressed();
+    if (raw != eb.raw) {
+        eb.raw = raw;
+        eb.changedAt = now;
+    }
+    if (eb.raw != eb.down && now - eb.changedAt >= KEY_DEBOUNCE_MS) {
+        eb.down = eb.raw;
+        if (eb.down) {
+            eb.downAt = now;
+            eb.used = false;
+        } else if (!eb.used) {
+            encKey(Key::A);
+        }
+    }
+    if (eb.down && !eb.used && now - eb.downAt >= ENC_HOLD_MS) {
+        eb.used = true;
+        encKey(Key::B);
+    }
+}
+#endif
+
 void pollEncoder() {
     const int32_t d = encoder.takeDelta();
+#if NILKA_ENC_BTN >= 0
+    pollEncButton();
+    if (d && eb.down) {
+        eb.used = true;
+        for (int32_t i = abs(d); i > 0; i--)
+            encKey(d > 0 ? Key::Right : Key::Left);
+        return;
+    }
+#endif
     if (!d)
         return;
     Event e = make(EventType::Rotate);

@@ -1,6 +1,8 @@
 #include "nilka.h"
 #include "os.h"
 
+#include "sysinfo.h"
+
 namespace nilka {
 
 Display display;
@@ -48,6 +50,7 @@ bool Display::isRound() const {
 }
 
 void begin(size_t maxTransferBytes) {
+    auto mem = [](const char* step) { os::log("[mem]   %-10s RAM %u KB free\n", step, unsigned(sys::freeHeap() / 1024)); };
 #if NILKA_HAS_DISPLAY
     backlight.begin();
     display.setRotation(uint8_t(prefs::getInt("display", "rot", 0))); // ui::setRotation
@@ -68,14 +71,20 @@ void begin(size_t maxTransferBytes) {
 #if NILKA_HAS_VIBRO
     vibro::begin(); // після тачу: спільна I2C-шина
 #endif
+    mem("display");
     input.begin();
+    mem("input");
     fs::begin(); // після дисплея: на Лілці SD на його SPI-шині
+    mem("fs");
     battery::begin();
     audio::begin();
+    mem("audio");
     btaudio::begin();
     buzzer::begin(); // після audio: без справжнього баззера грає через нього
     timesync::begin();
+    mem("bt");
     ext::begin(); // модуль розширення / власні піни
+    mem("ext");
     os::log("[nilka] ready: %s %dx%d%s, reset: %s\n", NILKA_BOARD_NAME, NILKA_DISPLAY_WIDTH, NILKA_DISPLAY_HEIGHT, NILKA_DISPLAY_ROUND ? " round" : "", sys::resetReason());
 }
 

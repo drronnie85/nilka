@@ -190,6 +190,49 @@ int n_ping(lua_State* L) {
     return 2;
 }
 
+// net.trace(ip, ttl [, timeout_ms = 1000]) -> addr, rtt_ms, reached | nil (крок traceroute)
+int n_trace(lua_State* L) {
+    const char* ip = luaL_checkstring(L, 1);
+    const int ttl = int(luaL_checkinteger(L, 2));
+    const uint32_t to = uint32_t(luaL_optinteger(L, 3, 1000));
+    luaL_argcheck(L, ttl > 0 && ttl < 256, 2, "1..255");
+    int rtt = 0;
+    bool reached = false;
+    {
+        const std::string from = net::trace(ip, ttl, to, rtt, reached);
+        if (from.empty())
+            lua_pushnil(L);
+        else
+            lua_pushstring(L, from.c_str());
+    }
+    if (lua_isnil(L, -1))
+        return 1;
+    lua_pushinteger(L, rtt);
+    lua_pushboolean(L, reached);
+    return 3;
+}
+
+// net.connections() -> {{local_ip, local_port, remote_ip, remote_port, state}, ...}
+int n_connections(lua_State* L) {
+    const std::vector<net::Connection> v = net::connections();
+    lua_createtable(L, int(v.size()), 0);
+    for (size_t i = 0; i < v.size(); i++) {
+        lua_createtable(L, 0, 5);
+        lua_pushstring(L, v[i].localIp.c_str());
+        lua_setfield(L, -2, "local_ip");
+        lua_pushinteger(L, v[i].localPort);
+        lua_setfield(L, -2, "local_port");
+        lua_pushstring(L, v[i].remoteIp.c_str());
+        lua_setfield(L, -2, "remote_ip");
+        lua_pushinteger(L, v[i].remotePort);
+        lua_setfield(L, -2, "remote_port");
+        lua_pushstring(L, v[i].state);
+        lua_setfield(L, -2, "state");
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+    return 1;
+}
+
 // ---------------------------------------------------------------- mqtt
 
 const char* const MQTT = "nilka.mqtt";
@@ -677,7 +720,7 @@ void openNet(lua_State* L) {
 
     static const luaL_Reg netFns[] = {
         {"connect", n_connect}, {"listen", n_listen}, {"accept", n_accept}, {"send", n_send},
-        {"receive", n_receive}, {"settimeout", n_settimeout}, {"close", n_close}, {"resolve", n_resolve}, {"ping", n_ping}, {nullptr, nullptr},
+        {"receive", n_receive}, {"settimeout", n_settimeout}, {"close", n_close}, {"resolve", n_resolve}, {"ping", n_ping}, {"trace", n_trace}, {"connections", n_connections}, {nullptr, nullptr},
     };
     luaL_newlib(L, netFns);
     lua_setglobal(L, "net");

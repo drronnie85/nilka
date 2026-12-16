@@ -321,7 +321,7 @@ int Menu::addSeparator(const char* text) {
         lv_label_set_text(s.obj, text);
         lv_obj_remove_flag(s.obj, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_text_color(s.obj, theme::textDim(), 0);
-        lv_obj_set_style_text_font(s.obj, round ? &lv_font_montserrat_20 : &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(s.obj, round ? ui::theme::font(20) : ui::theme::font(14), 0);
         if (!round) {
             lv_obj_set_width(s.obj, lv_pct(100));
             lv_obj_set_style_pad_left(s.obj, 12, 0);
@@ -376,7 +376,7 @@ void Menu::createItemRound(Item& it) {
     lv_obj_set_style_pad_column(it.obj, 12, 0);
     lv_obj_remove_flag(it.obj, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(it.obj, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_text_font(it.obj, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_font(it.obj, ui::theme::font(28), 0);
 
     it.iconLbl = lv_label_create(it.obj);
     it.textLbl = lv_label_create(it.obj);
@@ -448,6 +448,8 @@ void Menu::setTone(int index, Tone t) {
     }
     lv_obj_set_style_text_color(it.obj, text, 0);
     lv_obj_set_style_text_color(it.valueLbl, value, 0);
+    if (it.view)
+        it.view->recolored();
     if (!round) {
         lv_obj_set_style_bg_color(it.obj, accent, 0);
         lv_obj_set_style_bg_opa(it.obj, t != Normal && theme::highlight() ? ITEM_BG_OPA : LV_OPA_TRANSP, 0);
@@ -483,6 +485,17 @@ void Menu::layoutHighlight(int32_t y) {
     lv_obj_set_style_bg_color(hl, moveIdx >= 0 ? theme::move() : lv_theme_get_color_primary(root), 0);
 }
 
+namespace {
+void setHidden(lv_obj_t* o, bool hidden) {
+    if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) == hidden)
+        return;
+    if (hidden)
+        lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else
+        lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+} // namespace
+
 void Menu::layoutRound() {
     calcCenters();
     const float p = pos / 1000.0f;
@@ -494,25 +507,38 @@ void Menu::layoutRound() {
         const int32_t y = centers[size_t(i)] - cy;
         const float ad = fabsf(float(y)) / float(spacing);
         setTone(i, i == moveIdx ? Moved : i == lit && moveIdx < 0 ? Selected : Normal);
+        const bool line = items[i].sep && items[i].text.empty();
+        if (!line && !items[i].view)
+            items[i].view = std::make_shared<ScaledView>();
+        ScaledView* view = items[i].view.get();
         if (ad > VISIBLE_RANGE + 0.5f) {
-            lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+            setHidden(o, true);
+            if (view) {
+                view->hide();
+                if (ad > VISIBLE_RANGE + 6)
+                    view->freeMasks();
+            }
             continue;
         }
-        lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
         const float k = ad < 1.5f ? ad : 1.5f;
         const float scale = 1.0f - 0.32f * k;
-        lv_obj_align(o, LV_ALIGN_CENTER, 0, y);
-        lv_obj_set_style_transform_scale(o, int32_t(256 * scale), 0);
         const float opa = 255 * (1.0f - 0.6f * (ad < 1.6f ? ad : 1.6f));
-        // text_opa (успадковують мітки), а не opa: LVGL 9.3 не малює opa < 255 разом із transform_scale
         lv_opa_t a = lv_opa_t(opa < 0 ? 0 : opa);
         if (dimmed(i))
             a = lv_opa_t(a / 4); // правка повзунка / перенесення: решта блякне
-        lv_obj_set_style_text_opa(o, a, 0);
-        if (items[i].iconImg)
-            lv_obj_set_style_image_opa(items[i].iconImg, a, 0); // картинка text_opa не успадковує
-        if (items[i].sep && items[i].text.empty())
+        if (line) {
+            setHidden(o, false);
+            lv_obj_align(o, LV_ALIGN_CENTER, 0, y);
+            lv_obj_set_width(o, int32_t(float(lv_obj_get_width(root) * 30 / 100) * scale));
             lv_obj_set_style_bg_opa(o, lv_opa_t(a * LV_OPA_60 / 255), 0);
+        } else if (y == 0) { // у центрі — сам пункт (довгий текст прокручується), решта — зменшені копії
+            setHidden(o, false);
+            lv_obj_align(o, LV_ALIGN_CENTER, 0, 0);
+            view->hide();
+        } else {
+            view->show(o, y, int32_t(256 * scale), a);
+            setHidden(o, true);
+        }
     }
 
     if (items.size() > 1) {
@@ -608,6 +634,8 @@ void Menu::onRootEvent(lv_event_t* e) {
             m->sel = idx;
             m->updateMarquee();
             m->animateTo(idx);
+        } else if (m->pos != m->sel * 1000) {
+            m->animateTo(m->sel); // дотик спинив доводку між пунктами — закінчити її
         }
     } else if (code == LV_EVENT_SHORT_CLICKED) {
         // Тап (не після перетягування і не довге натискання): центр — відкрити, сусід — вибрати
@@ -740,7 +768,7 @@ void Menu::refreshItem(Item& it) {
     }
     if (round) {
         const bool row = !value.empty();
-        lv_obj_set_style_text_font(it.obj, row ? &lv_font_montserrat_20 : &lv_font_montserrat_28, 0);
+        lv_obj_set_style_text_font(it.obj, row ? ui::theme::font(20) : ui::theme::font(28), 0);
         lv_obj_set_width(it.obj, row ? avail : LV_SIZE_CONTENT);
         lv_obj_set_flex_grow(it.textLbl, row ? 1 : 0); // назва займає решту — значення притиснуте праворуч
     }
@@ -807,10 +835,13 @@ void Menu::refreshItem(Item& it) {
         lv_obj_remove_flag(it.textLbl, LV_OBJ_FLAG_HIDDEN);
 
     if (round) {
-        // Масштаб відносно центру пункту
-        lv_obj_update_layout(it.obj);
-        lv_obj_set_style_transform_pivot_x(it.obj, lv_obj_get_width(it.obj) / 2, 0);
-        lv_obj_set_style_transform_pivot_y(it.obj, lv_obj_get_height(it.obj) / 2, 0);
+        lv_obj_update_layout(it.obj); // ширина — для підкладки
+        // Лише справжня зміна: вибір щокроку перебудовує мітки двох пунктів, а знімати маски заново — кілька мс
+        std::string key = it.icon + "\n" + it.text + "\n" + std::to_string(int(lv_label_get_long_mode(it.textLbl))) + "\n" +
+                          std::to_string(lv_obj_get_width(it.textLbl));
+        if (it.view && key != it.viewKey)
+            it.view->changed();
+        it.viewKey = std::move(key);
     }
 }
 
@@ -927,6 +958,8 @@ void Menu::remove(int index) {
     stopEdit();
     stopMove();
     lv_obj_delete(items[index].obj);
+    if (items[index].view)
+        items[index].view->remove();
     items.erase(items.begin() + index);
     marquee = -1;
     if (round && items.size() <= 1)
@@ -939,8 +972,11 @@ void Menu::clear() {
     lv_anim_delete(this, animExec);
     stopEdit();
     stopMove();
-    for (size_t i = off(); i < items.size(); i++)
+    for (size_t i = off(); i < items.size(); i++) {
         lv_obj_delete(items[i].obj);
+        if (items[i].view)
+            items[i].view->remove();
+    }
     items.resize(off());
     marquee = -1;
     sel = 0;

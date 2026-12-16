@@ -63,3 +63,4 @@ endfunction()
 
 nilka_sim(nilka_sim_knob NILKA_BOARD_KNOB)
 nilka_sim(nilka_sim_lilka NILKA_BOARD_LILKA_V2)
+nilka_sim(nilka_sim_lilka_enc NILKA_BOARD_LILKA_ENC)

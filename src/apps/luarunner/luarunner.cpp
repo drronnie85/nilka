@@ -8,6 +8,7 @@
 #include "system/lua/runtime.h"
 #include "system/notify.h"
 #include "system/users.h"
+#include "system/theme.h"
 
 namespace {
 
@@ -174,7 +175,7 @@ void LuaRunnerApp::onCreate() {
 
     status = lv_label_create(c);
     lv_obj_set_width(status, lv_pct(100));
-    lv_obj_set_style_text_font(status, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(status, ui::theme::font(14), 0);
     lv_obj_set_style_text_color(status, COLOR_DIM, 0);
     lv_obj_set_style_text_align(status, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text_fmt(status, LV_SYMBOL_PLAY " %s", nilka::fs::basename(path).c_str());
@@ -190,7 +191,7 @@ void LuaRunnerApp::onCreate() {
 
     log = lv_label_create(box);
     lv_obj_set_width(log, lv_pct(100));
-    lv_obj_set_style_text_font(log, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(log, ui::theme::font(14), 0);
     lv_label_set_long_mode(log, LV_LABEL_LONG_WRAP);
     lv_label_set_text(log, "");
 
@@ -223,6 +224,7 @@ void LuaRunnerApp::onTimer(lv_timer_t* t) {
 }
 
 void LuaRunnerApp::pump() {
+    const bool finished = run->finished; // до виводу: надруковане перед самим кінцем не загубити
     std::string add;
     run->mtx.lock();
     add.swap(run->pending);
@@ -244,12 +246,14 @@ void LuaRunnerApp::pump() {
             lv_obj_scroll_by(box, 0, -lv_obj_get_scroll_bottom(box), LV_ANIM_OFF);
         }
     }
-    if (run->finished && run->killed && run->ok) {
-        // Гра завершилась (закрили полотно або вийшла сама) — назад туди, звідки запускали, без проміжної консолі
+    const bool silent = text.find_first_not_of(" \t\r\n") == std::string::npos;
+    if (finished && run->ok && (run->killed || silent)) {
+        // Гра завершилась (закрили полотно або вийшла сама) або скрипт нічого не вивів (бібліотека, меню) — назад туди,
+        // звідки запускали, без порожньої консолі
         close();
         return;
     }
-    if (run->finished && !finishedShown) {
+    if (finished && !finishedShown) {
         finishedShown = true;
         lv_label_set_text_fmt(status, "%s %s", run->ok ? LV_SYMBOL_OK : LV_SYMBOL_WARNING, nilka::fs::basename(path).c_str());
     }

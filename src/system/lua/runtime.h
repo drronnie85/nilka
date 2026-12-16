@@ -42,7 +42,12 @@ struct Context {
     // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted
     std::atomic<bool> killed{false};
     bool exited = false; // скрипт викликав os.exit()
+    uint32_t abortThrown = 0; // коли вперше кинули "interrupted": секунда на завершення в pcall (підсумок ping)
+    bool interrupted = false; // ^C у терміналі: про помилку не повідомляти
     int exitCode = 0; // os.exit(code): true/відсутній — 0, false — 1 (для $? оболонки)
+    // Звук цього скрипта (sound.cpp): наприкінці зупиняється лише він — інші скрипти (сервіс-сирена) грають далі
+    std::vector<uint32_t> voices; // голоси nilka::audio
+    bool usedRtttl = false, usedBuzzer = false, usedVibro = false;
     int pid = 0; // у таблиці процесів (procs): з open() до close(); kill PID -> killed
     std::string script; // шлях запущеного файлу (runFile) — для ui.config()
     // Сервіс (svc): ім'я, м'яка зупинка (service.stopping(), sys.sleep прокидається), service.set_status()
@@ -98,7 +103,7 @@ void openSettings(lua_State* L); // settingslua.cpp — statusbar (хост ві
 void openProcIo(lua_State* L); // procio.cpp — io.stdout/stderr, os.execute, io.popen
 void openDisplay(lua_State* L); // display.cpp
 void openSound(lua_State* L); // sound.cpp — audio, buzzer, vibro, notes
-void stopSound(); // sound.cpp — тиша наприкінці скрипта
+void stopSound(Context* ctx); // sound.cpp — зупинити звук, який почав цей скрипт
 bool openKeira(lua_State* L); // keira.cpp — імена Lua API KeiraOS поверх nilka
 void openComm(lua_State* L); // comm.cpp — serial, http
 void openExt(lua_State* L); // extlua.cpp — ext (піни розширення)

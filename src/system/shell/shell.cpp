@@ -218,6 +218,21 @@ int Shell::readByte(int timeoutMs) {
     }
 }
 
+int Shell::readRaw(uint8_t* b, size_t n) {
+    if (inGone || !rawInput || (sig->load() & SIG_INT))
+        return -1;
+    if (!inBuf.empty()) {
+        n = std::min(n, inBuf.size());
+        memcpy(b, inBuf.data(), n);
+        inBuf.erase(0, n);
+        return int(n);
+    }
+    const int r = rawInput(b, n);
+    if (r < 0)
+        inGone = true;
+    return r;
+}
+
 void Shell::resetInput() {
     inBuf.clear();
     inIntr = false;

@@ -121,6 +121,9 @@ public:
     // -1 — час вийшов, -2 — ^C або розрив
     int readByte(int timeoutMs);
     void resetInput(); // після команди: набране наперед і ^C — відкинути
+    // Сирий ввід (screen): усе, що натиснули, разом з ^C і ^Z — поки rawKeys, термінал їх не перехоплює. -1 — розрив або kill
+    std::atomic<bool> rawKeys{false};
+    int readRaw(uint8_t* b, size_t n);
     // Підглянуте (interrupted), але не прочитане командою — забрати (термінал віддає це наступному рядку)
     std::string takeInput() {
         std::string s;

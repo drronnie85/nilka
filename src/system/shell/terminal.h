@@ -35,7 +35,8 @@ public:
     void poll(); // завершення задач, повідомлення (wall)
     // Розмір вікна від транспорту (telnet NAWS): $COLUMNS/$LINES оболонки; команді на передньому плані — у ввід
     // послідовність ESC [ 8 ; рядки ; стовпці t (Lua term.getkey -> "resize")
-    void resize(int cols, int rows);
+    // force — і коли розмір той самий (screen: програмі час перемалюватись)
+    void resize(int cols, int rows, bool force = false);
     bool alive() const {
         return alive_ && !(sessSig->load() & 2); // kill сеансу (ps) — закрити
     }

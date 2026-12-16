@@ -571,6 +571,12 @@ bool sdRawOpen() {
     if (raw)
         return true;
 #if NILKA_SD_MMC || NILKA_SD_SPI
+    if (card) {
+        // Інші таски (syslogd, cron, Lua) можуть саме зараз бути всередині FAT, а відмонтування звільняє її структури:
+        // спершу /sd зникає для нових викликів, початі встигають завершитись. (Назад не монтується — лише перезапуск.)
+        esp_vfs_unregister(SD);
+        os::sleepMs(500);
+    }
     unmountSd(); // FAT і драйвер хоста — геть; далі сирий доступ
     sdmmc_host_t host = sdHost();
     esp_err_t err;

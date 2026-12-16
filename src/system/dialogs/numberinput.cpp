@@ -52,24 +52,24 @@ protected:
 
         lv_obj_t* t = lv_label_create(root);
         lv_label_set_text(t, title.c_str());
-        lv_obj_set_style_text_font(t, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_font(t, ui::theme::font(20), 0);
         lv_obj_set_style_text_opa(t, LV_OPA_70, 0);
 
         valueLbl = lv_label_create(root);
-        lv_obj_set_style_text_font(valueLbl, &lv_font_montserrat_48, 0);
+        lv_obj_set_style_text_font(valueLbl, ui::theme::font(48), 0);
         lv_obj_set_style_text_color(valueLbl, lv_theme_get_color_primary(root), 0);
 
         if (!spec.unit.empty()) {
             lv_obj_t* u = lv_label_create(root);
             lv_label_set_text(u, spec.unit.c_str());
-            lv_obj_set_style_text_font(u, &lv_font_montserrat_20, 0);
+            lv_obj_set_style_text_font(u, ui::theme::font(20), 0);
         }
         if (spec.hasMin || spec.hasMax) {
             lv_obj_t* r = lv_label_create(root);
             const std::string range = (spec.hasMin ? fmt(spec.min, spec.step) : std::string("...")) + " - " +
                                       (spec.hasMax ? fmt(spec.max, spec.step) : std::string("..."));
             lv_label_set_text(r, range.c_str());
-            lv_obj_set_style_text_font(r, &lv_font_montserrat_14, 0);
+            lv_obj_set_style_text_font(r, ui::theme::font(14), 0);
             lv_obj_set_style_text_opa(r, LV_OPA_60, 0);
         }
         if (!spec.help.empty()) {
@@ -78,12 +78,12 @@ protected:
             lv_label_set_long_mode(h, LV_LABEL_LONG_WRAP);
             lv_obj_set_width(h, lv_pct(100));
             lv_obj_set_style_text_align(h, LV_TEXT_ALIGN_CENTER, 0);
-            lv_obj_set_style_text_font(h, &lv_font_montserrat_14, 0);
+            lv_obj_set_style_text_font(h, ui::theme::font(14), 0);
             lv_obj_set_style_text_opa(h, LV_OPA_70, 0);
         }
         lv_obj_t* ok = lv_label_create(root);
         lv_label_set_text(ok, display().round ? ui::tr("Tap - OK") : ui::tr("A - OK"));
-        lv_obj_set_style_text_font(ok, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(ok, ui::theme::font(14), 0);
         lv_obj_set_style_text_opa(ok, LV_OPA_50, 0);
         update();
     }

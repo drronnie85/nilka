@@ -7,6 +7,7 @@
 #include <nilka.h>
 
 #include "system/i18n.h"
+#include "system/themefont.h"
 #include "system/ui.h"
 #include "system/users.h"
 #include "system/wallpaper.h"
@@ -19,6 +20,9 @@ namespace theme {
 namespace {
 
 constexpr const char* DEFAULT_ID = "dark";
+
+constexpr int FONT_SIZES[] = {14, 20, 28, 48};
+const lv_font_t* const STOCK[] = {&lv_font_montserrat_14, &lv_font_montserrat_20, &lv_font_montserrat_28, &lv_font_montserrat_48};
 
 struct Palette {
     uint32_t primary, secondary, text, textDim, surface, surface2;
@@ -39,6 +43,7 @@ struct Theme {
     bool wpColor = false;
     uint32_t wpRgb = 0;
     std::string preview;
+    std::string fonts[4];
     std::vector<std::pair<std::string, SoundSpec>> sounds;
 };
 
@@ -48,6 +53,7 @@ nilka::os::RecursiveMutex* soundMtx = nullptr;
 Palette pal = DARK;
 bool isLight = false;
 bool hasHighlight = true;
+const lv_font_t* curFonts[4] = {STOCK[0], STOCK[1], STOCK[2], STOCK[3]};
 
 bool exists(const std::string& p) {
     fs::Entry e;
@@ -128,6 +134,13 @@ int extract(lua_State* L) {
         colorField(L, "surface", t.pal.surface);
         colorField(L, "surface2", t.pal.surface2);
     }
+    lua_pop(L, 1);
+    if (lua_getfield(L, 1, "fonts") == LUA_TTABLE)
+        for (int i = 0; i < 4; i++) {
+            if (lua_geti(L, -1, FONT_SIZES[i]) == LUA_TSTRING)
+                t.fonts[i] = lua_tostring(L, -1);
+            lua_pop(L, 1);
+        }
     lua_pop(L, 1);
     if (lua_getfield(L, 1, "sounds") == LUA_TTABLE) {
         lua_pushnil(L);
@@ -231,7 +244,13 @@ void setSounds(std::vector<std::pair<std::string, SoundSpec>>&& s) {
     soundMtx->unlock();
 }
 
-void apply(const Palette& p, bool light, bool highlight) {
+void apply(const Palette& p, bool light, bool highlight, const std::string* fonts = nullptr, const std::string& dir = "") {
+    for (int i = 0; i < 4; i++) {
+        const lv_font_t* f = nullptr;
+        if (fonts && !fonts[i].empty() && fonts[i].find("..") == std::string::npos)
+            f = loadFont(fs::join(dir, fonts[i]), STOCK[i]);
+        curFonts[i] = f ? f : STOCK[i];
+    }
     pal = p;
     isLight = light;
     hasHighlight = highlight;
@@ -239,7 +258,7 @@ void apply(const Palette& p, bool light, bool highlight) {
     if (!d)
         return;
     lv_display_set_theme(d, lv_theme_default_init(d, lv_color_hex(p.primary), lv_color_hex(p.secondary), !light,
-                                                  LV_FONT_DEFAULT));
+                                                  font(20)));
 }
 
 int fitIndex(const std::string& s) {
@@ -318,7 +337,7 @@ void load() {
         setSounds({});
         return;
     }
-    apply(t.pal, t.light, t.highlight);
+    apply(t.pal, t.light, t.highlight, t.fonts, dir);
     setSounds(std::move(t.sounds));
 }
 
@@ -349,7 +368,7 @@ bool set(const std::string& id, std::string* err) {
         return false;
     curId = id;
     users::putPrefString("ui", "theme", id);
-    apply(t.pal, t.light, t.highlight);
+    apply(t.pal, t.light, t.highlight, t.fonts, dir);
     setSounds(std::move(t.sounds));
     // Тема замінює шпалери: свої (картинка / Lua / колір) або без шпалер
     namespace wp = wallpaper;
@@ -372,6 +391,13 @@ bool set(const std::string& id, std::string* err) {
     }
     wp::apply();
     return true;
+}
+
+const lv_font_t* font(int size) {
+    for (int i = 0; i < 3; i++)
+        if (size <= FONT_SIZES[i])
+            return curFonts[i];
+    return curFonts[3];
 }
 
 lv_color_t text() {

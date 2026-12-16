@@ -11,6 +11,7 @@
 #include "system/notify.h"
 #include "system/screen.h"
 #include "system/ui.h"
+#include "system/theme.h"
 
 namespace os = nilka::os;
 
@@ -212,7 +213,7 @@ void VideoPlayerApp::onCreate() {
 
     pauseLabel = lv_label_create(scr);
     lv_label_set_text(pauseLabel, LV_SYMBOL_PAUSE);
-    lv_obj_set_style_text_font(pauseLabel, &lv_font_montserrat_48, 0);
+    lv_obj_set_style_text_font(pauseLabel, ui::theme::font(48), 0);
     lv_obj_set_style_bg_color(pauseLabel, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(pauseLabel, LV_OPA_50, 0);
     lv_obj_set_style_pad_all(pauseLabel, 12, 0);

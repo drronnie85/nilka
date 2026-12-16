@@ -54,13 +54,14 @@ PlatformIO (pioarduino, Arduino-ESP32 3.x):
 ```
 pio run -e knob -t upload      # Knob
 pio run -e lilka -t upload     # Лілка
+pio run -e lilka_enc -t upload # Лілка з енкодером і екраном 320x240
 pio run -e headless -t upload  # без екрана (голий ESP32-S3): оболонка, мережа, Lua, сервіси
 pio run -e knob -t uploadfs    # data/ -> /flash (перезаписує весь розділ)
 ```
 
 Версія — `РРРР.ММ.ДД.N`: дата збірки і наскрізний номер (`tools/build_number.txt`).
 
-ПК-симулятор (Windows, MSVC): `powershell -File sim/run.ps1 [knob|lilka|both]`.
+ПК-симулятор (Windows, MSVC): `powershell -File sim/run.ps1 [knob|lilka|lilka_enc|both]`.
 
 ## Ліцензія
 

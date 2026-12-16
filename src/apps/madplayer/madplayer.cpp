@@ -8,6 +8,7 @@
 #include "system/screen.h"
 #include "system/ui.h"
 #include "system/i18n.h"
+#include "system/theme.h"
 
 namespace audio = nilka::audio;
 namespace fs = nilka::fs;
@@ -87,7 +88,7 @@ void MadPlayerApp::onCreate() {
     lv_obj_set_style_text_color(timeLbl, DIM, 0);
     lv_label_set_text(timeLbl, "");
     stateLbl = lv_label_create(c);
-    lv_obj_set_style_text_font(stateLbl, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_font(stateLbl, ui::theme::font(28), 0);
     lv_label_set_text(stateLbl, LV_SYMBOL_PLAY);
     if (sc.round) {
         lv_obj_align(timeLbl, LV_ALIGN_BOTTOM_MID, 0, -44);

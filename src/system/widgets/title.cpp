@@ -4,6 +4,11 @@
 
 #include <math.h>
 
+#include <lvgl.h>
+#include "src/core/lv_refr_private.h"
+#include "src/display/lv_display_private.h"
+#include "src/draw/lv_draw_private.h"
+
 #include "system/screen.h"
 
 namespace ui {
@@ -12,7 +17,7 @@ namespace {
 constexpr float PI = 3.14159265f;
 constexpr int32_t ARC_INSET = 46; // від краю кола до середини напису (статусбар — ззовні)
 constexpr float MAX_SPAN = 110.0f; // градусів дуги найбільше
-const lv_font_t* const FONT = &lv_font_montserrat_20;
+#define FONT ui::theme::font(20) // у темі може бути свій
 
 uint32_t utf8Next(const char* s, size_t& i) {
     const uint8_t c = uint8_t(s[i]);
@@ -32,6 +37,13 @@ std::vector<uint32_t> decode(const std::string& s) {
 }
 } // namespace
 
+Title::~Title() {
+    if (box) // об'єкт ще живий — малювати йому вже нічого
+        lv_obj_remove_event_cb_with_user_data(box, nullptr, this);
+    if (mask)
+        lv_draw_buf_destroy(mask);
+}
+
 Title::Title(lv_obj_t* parent) : round(screen().round) {
     box = lv_obj_create(parent);
     lv_obj_remove_style_all(box);
@@ -44,6 +56,9 @@ Title::Title(lv_obj_t* parent) : round(screen().round) {
         lv_obj_set_size(box, lv_pct(100), lv_pct(100));
         lv_obj_center(box);
         lv_obj_add_event_cb(box, onDraw, LV_EVENT_DRAW_MAIN, this);
+        lv_obj_add_event_cb(box, [](lv_event_t* e) {
+            static_cast<Title*>(lv_event_get_user_data(e))->box = nullptr;
+        }, LV_EVENT_DELETE, this);
         lv_obj_add_event_cb(box, [](lv_event_t* e) { // розмір відомий після розкладки
             static_cast<Title*>(lv_event_get_user_data(e))->layoutArc();
         }, LV_EVENT_SIZE_CHANGED, this);
@@ -64,7 +79,7 @@ Title::Title(lv_obj_t* parent) : round(screen().round) {
 
 void Title::set(const char* text) {
     const std::string t = text ? text : "";
-    if (t == txt)
+    if (t == txt || !box)
         return;
     txt = t;
     if (txt.empty()) {
@@ -82,6 +97,9 @@ void Title::set(const char* text) {
 
 void Title::layoutArc() {
     letters.clear();
+    if (mask)
+        lv_draw_buf_destroy(mask);
+    mask = nullptr;
     if (txt.empty())
         return;
     lv_obj_update_layout(box);
@@ -117,27 +135,80 @@ void Title::layoutArc() {
         pos += gw;
         letters.push_back({ch, rb * cosf(a), rb * sinf(a), int32_t(lroundf((a * 180.0f / PI + 90.0f) * 10.0f))});
     }
+    renderMask();
 }
 
-void Title::onDraw(lv_event_t* e) {
-    auto* t = static_cast<Title*>(lv_event_get_user_data(e));
-    if (t->letters.empty())
+void Title::renderMask() {
+    const float cx = float(lv_obj_get_width(box)) / 2, cy = float(lv_obj_get_height(box)) / 2;
+    const float pad = float(FONT->line_height);
+    float x1 = 1e6f, y1 = 1e6f, x2 = -1e6f, y2 = -1e6f;
+    for (const Letter& l : letters) {
+        x1 = LV_MIN(x1, cx + l.x - pad);
+        x2 = LV_MAX(x2, cx + l.x + pad);
+        y1 = LV_MIN(y1, cy + l.y - pad);
+        y2 = LV_MAX(y2, cy + l.y + pad);
+    }
+    const lv_area_t a = {LV_MAX(0, int32_t(x1)), LV_MAX(0, int32_t(y1)), int32_t(x2), int32_t(y2)};
+    const int32_t w = lv_area_get_width(&a), h = lv_area_get_height(&a);
+    lv_draw_buf_t* shot = lv_draw_buf_create(uint32_t(w), uint32_t(h), LV_COLOR_FORMAT_ARGB8888, 0);
+    if (!shot)
         return;
-    lv_layer_t* layer = lv_event_get_layer(e);
-    lv_area_t c;
-    lv_obj_get_coords(t->box, &c);
-    const float cx = c.x1 + lv_area_get_width(&c) / 2.0f, cy = c.y1 + lv_area_get_height(&c) / 2.0f;
-    for (const Letter& l : t->letters) {
+    lv_draw_buf_clear(shot, nullptr);
+    // Окремий шар, як у lv_snapshot
+    lv_display_t* disp = lv_obj_get_display(box);
+    lv_display_t* oldDisp = lv_refr_get_disp_refreshing();
+    lv_layer_t* oldHead = disp->layer_head;
+    lv_layer_t layer;
+    lv_layer_init(&layer);
+    layer.draw_buf = shot;
+    layer.buf_area = layer._clip_area = layer.phy_clip_area = a;
+    layer.color_format = LV_COLOR_FORMAT_ARGB8888;
+    disp->layer_head = &layer;
+    lv_refr_set_disp_refreshing(disp);
+    for (const Letter& l : letters) {
         lv_draw_letter_dsc_t d;
         lv_draw_letter_dsc_init(&d);
         d.unicode = l.ch;
         d.font = FONT;
-        d.color = theme::text();
-        d.opa = LV_OPA_70;
+        d.color = lv_color_white();
         d.rotation = l.rot;
         const lv_point_t p = {int32_t(lroundf(cx + l.x)), int32_t(lroundf(cy + l.y))};
-        lv_draw_letter(layer, &d, &p);
+        lv_draw_letter(&layer, &d, &p);
     }
+    while (layer.draw_task_head) {
+        lv_draw_dispatch_wait_for_request();
+        lv_draw_dispatch();
+    }
+    disp->layer_head = oldHead;
+    lv_refr_set_disp_refreshing(oldDisp);
+
+    mask = lv_draw_buf_create(uint32_t(w), uint32_t(h), LV_COLOR_FORMAT_A8, 0);
+    if (mask)
+        for (int32_t y = 0; y < h; y++) {
+            const uint8_t* in = shot->data + y * int32_t(shot->header.stride);
+            uint8_t* out = mask->data + y * int32_t(mask->header.stride);
+            for (int32_t x = 0; x < w; x++)
+                out[x] = in[x * 4 + 3];
+        }
+    maskX = a.x1;
+    maskY = a.y1;
+    lv_draw_buf_destroy(shot);
+}
+
+void Title::onDraw(lv_event_t* e) {
+    auto* t = static_cast<Title*>(lv_event_get_user_data(e));
+    if (!t->mask)
+        return;
+    lv_area_t c;
+    lv_obj_get_coords(t->box, &c);
+    lv_draw_image_dsc_t d;
+    lv_draw_image_dsc_init(&d);
+    d.src = t->mask;
+    d.recolor = theme::text();
+    d.opa = LV_OPA_70;
+    const int32_t x = c.x1 + t->maskX, y = c.y1 + t->maskY;
+    const lv_area_t a = {x, y, x + int32_t(t->mask->header.w) - 1, y + int32_t(t->mask->header.h) - 1};
+    lv_draw_image(lv_event_get_layer(e), &d, &a);
 }
 
 } // namespace ui

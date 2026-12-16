@@ -379,8 +379,8 @@ void Terminal::applySize() {
     sh->env["LINES"] = std::to_string(rows);
 }
 
-void Terminal::resize(int c, int r) {
-    if (c <= 0 || r <= 0 || (c == cols && r == rows))
+void Terminal::resize(int c, int r, bool force) {
+    if (c <= 0 || r <= 0 || (c == cols && r == rows && !(force && fg)))
         return;
     cols = c;
     rows = r;
@@ -399,11 +399,12 @@ void Terminal::key(uint8_t c) {
     if (!alive_)
         return;
     if (fg) { // команда на передньому плані: усе — їй, крім ^Z
-        if (c == 0x1a) {
+        const bool raw = fg->sh->rawKeys; // screen: ^Z і ^C — для сеансу всередині
+        if (c == 0x1a && !raw) {
             stopForeground();
             return;
         }
-        if (c == 0x03)
+        if (c == 0x03 && !raw)
             out.print("^C\n");
         std::lock_guard<std::mutex> l(fg->io->m);
         if (fg->io->buf.size() < 4096)

@@ -6,6 +6,7 @@
 #include "screen.h"
 #include "sounds.h"
 #include "ui.h"
+#include "system/theme.h"
 
 namespace ui {
 
@@ -80,7 +81,7 @@ void showNext() {
     lv_label_set_text(pill, it.text.c_str());
     lv_label_set_long_mode(pill, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(pill, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(pill, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(pill, ui::theme::font(14), 0);
     lv_obj_set_style_text_color(pill, lv_color_white(), 0);
     lv_obj_set_style_bg_color(pill, lv_color_hex(0x2A3440), 0);
     lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
@@ -90,7 +91,7 @@ void showNext() {
     // Ширина — за текстом, але не ширше за безпечну зону (на круглому — щоб влізти в низ кола)
     const int32_t maxW = s.round ? s.safeW() * 85 / 100 : s.w - 20;
     lv_point_t sz;
-    lv_text_get_size(&sz, it.text.c_str(), &lv_font_montserrat_14, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    lv_text_get_size(&sz, it.text.c_str(), ui::theme::font(14), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     lv_obj_set_width(pill, LV_MIN(sz.x + 28 + 1, maxW));
     lv_obj_set_user_data(pill, reinterpret_cast<void*>(uintptr_t(it.ms)));
     lv_obj_align(pill, LV_ALIGN_BOTTOM_MID, 0, 0);

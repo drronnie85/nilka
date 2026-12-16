@@ -1,7 +1,7 @@
 ﻿# Збирає і запускає ПК-симулятор nilka.
-#   powershell -File sim/run.ps1 [knob|lilka|both] [-Zoom 2] [-NoRun]
+#   powershell -File sim/run.ps1 [knob|lilka|lilka_enc|both] [-Zoom 2] [-NoRun]
 param(
-    [ValidateSet('knob', 'lilka', 'both')] [string]$Board = 'knob',
+    [ValidateSet('knob', 'lilka', 'lilka_enc', 'both')] [string]$Board = 'knob',
     [int]$Zoom = 2,
     [switch]$NoRun
 )

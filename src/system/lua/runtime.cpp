@@ -90,8 +90,13 @@ void hook(lua_State* L, lua_Debug*) {
         nilka::os::sleepMs(1);
         c->lastYield = now;
     }
-    if (c->killed || (c->aborted && c->aborted()))
+    if (c->killed || (c->aborted && c->aborted())) {
+        if (!c->killed && c->abortThrown && int32_t(now - c->abortThrown) < 1000) // |1 — може бути на 1 мс попереду
+            return;
+        if (!c->abortThrown)
+            c->abortThrown = now | 1;
         luaL_error(L, "interrupted");
+    }
 }
 
 int l_print(lua_State* L) {
@@ -466,6 +471,11 @@ int msgHandler(lua_State* L) {
     const char* msg = lua_tostring(L, 1);
     if (!msg)
         msg = lua_pushfstring(L, "(error object is a %s value)", luaL_typename(L, 1));
+    Context* c = context(L);
+    if (c->readByte && c->aborted && c->aborted()) { // ^C у терміналі — не помилка скрипта, стек ні до чого
+        c->interrupted = true;
+        return 1;
+    }
     luaL_traceback(L, L, msg, 1);
     return 1;
 }
@@ -482,7 +492,7 @@ bool call(lua_State* L, int nargs, int nresults) {
     const bool exited = lua_touserdata(L, -1) == &EXIT_KEY;
     if (exited)
         context(L)->exited = true;
-    else if (!context(L)->killed) { // закрили полотно (Back) — це не помилка, мовчимо
+    else if (!context(L)->killed && !context(L)->interrupted) { // закрили полотно (Back) — це не помилка, мовчимо
         if (shell::Output* out = context(L)->out)
             out->printf("%s\n", lua_tostring(L, -1) ? lua_tostring(L, -1) : "error");
     }
@@ -871,7 +881,8 @@ void close(lua_State* L) {
             procs::remove(ctx->pid);
             ctx->pid = 0;
         }
-        stopSound();
+        if (ctx)
+            stopSound(ctx);
         nilka::http::closeIdle(); // звільнити TLS збереженого з'єднання
     }
 }
@@ -906,7 +917,9 @@ void sleep(lua_State* L, uint32_t ms) {
             break;
         nilka::os::sleepMs(ms - done > 20 ? 20 : ms - done);
     }
-    context(L)->lastYield = nilka::os::millis();
+    c->lastYield = nilka::os::millis();
+    if (stop && !c->abortThrown)
+        c->abortThrown = c->lastYield | 1;
     if (stop)
         luaL_error(L, "interrupted");
 }

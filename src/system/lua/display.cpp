@@ -65,6 +65,7 @@
 #include "runtime.h"
 #include "system/appmanager.h"
 #include "system/statusbar.h"
+#include "system/theme.h"
 #include "system/ui.h"
 
 namespace luart {
@@ -512,11 +513,13 @@ lv_color_t color(lua_State* L, int i) {
     return lv_color_hex(uint32_t(luaL_checkinteger(L, i)) & 0xFFFFFF);
 }
 
-const lv_font_t* font(int size) {
+// Застосунки — завжди Montserrat (розкладка під нього), віджети статусбару — шрифт теми
+const lv_font_t* font(lua_State* L, int size) {
+    const bool widget = bool(context(L)->widget);
     if (size <= 17)
-        return &lv_font_montserrat_14;
+        return widget ? ui::theme::font(14) : &lv_font_montserrat_14;
     if (size <= 24)
-        return &lv_font_montserrat_20;
+        return widget ? ui::theme::font(20) : &lv_font_montserrat_20;
     if (size <= 38)
         return &lv_font_montserrat_28;
     return &lv_font_montserrat_48;
@@ -829,7 +832,7 @@ int d_text(lua_State* L) {
     int32_t x = int32_t(checkInt(L, 2));
     const int32_t y = int32_t(checkInt(L, 3));
     const lv_color_t col = color(L, 4);
-    const lv_font_t* f = font(int(optInt(L, 5, 20)));
+    const lv_font_t* f = font(L, int(optInt(L, 5, 20)));
     static const char* const aligns[] = {"left", "center", "right", nullptr};
     const int align = luaL_checkoption(L, 6, "left", aligns);
 
@@ -870,7 +873,7 @@ int d_text_arc(lua_State* L) {
     const float r = float(luaL_checknumber(L, 4));
     const float angle = float(luaL_checknumber(L, 5));
     const lv_color_t col = color(L, 6);
-    const lv_font_t* f = font(int(optInt(L, 7, 20)));
+    const lv_font_t* f = font(L, int(optInt(L, 7, 20)));
     if (r <= 0)
         return 0;
     // Унизу кола (кут 0..180) текст іде проти годинникової (зліва направо), літери головою до центру;
@@ -938,7 +941,7 @@ int d_symbol(lua_State* L) {
 
 int d_text_size(lua_State* L) {
     const char* s = luaL_checkstring(L, 1);
-    const lv_point_t sz = textSize(s, font(int(optInt(L, 2, 20))));
+    const lv_point_t sz = textSize(s, font(L, int(optInt(L, 2, 20))));
     lua_pushinteger(L, sz.x);
     lua_pushinteger(L, sz.y);
     return 2;

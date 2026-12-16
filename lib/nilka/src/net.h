@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include <string>
+#include <vector>
 
 namespace nilka {
 namespace net {
@@ -26,6 +27,16 @@ std::string localIp(int sock);
 std::string resolve(const std::string& host);
 // Один ping (ICMP echo) на IPv4-адресу: час відповіді в мс; -1 — немає відповіді за timeoutMs. ttl — TTL відповіді
 int ping(const std::string& ip, uint32_t timeoutMs = 1000, int* ttl = nullptr);
+// traceroute: ICMP echo з малим TTL -> хто відповів ("" — ніхто за timeoutMs), час і чи це вже сама ціль
+std::string trace(const std::string& ip, int ttl, uint32_t timeoutMs, int& rtt, bool& reached);
+
+// TCP-з'єднання пристрою (netstat); у симуляторі — лише цього процесу
+struct Connection {
+    std::string localIp, remoteIp;
+    uint16_t localPort, remotePort;
+    const char* state; // "LISTEN", "ESTABLISHED", ...
+};
+std::vector<Connection> connections();
 
 } // namespace net
 } // namespace nilka

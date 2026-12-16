@@ -8,6 +8,7 @@
 //               move = ..., move_text = ...},  -- пункт меню під час перенесення: підкладка (типово secondary) і текст на ній
 //     highlight = true,                        -- вибраний пункт меню: підкладка кольору primary (типово) чи лише текст primary
 //     wallpaper = {file = "wallpaper.jpg", fit = "fill"} | {script = "stars.lua"} | {color = 0x102030} | nil (без шпалер),
+//     fonts = {[14] = "font14.fnt", [20] = ..., [28] = ..., [48] = ...},  -- tools/mkfont.py; чого немає — Montserrat
 //     preview = "preview.png",                 -- мініатюра для вибору (типово preview.png, якщо є)
 //     sounds = {notify = "rtttl-рядок", screenshot = {file = "sounds/shot.wav", rtttl = "...", wave = "sine"}, ...},
 //   }                                          -- події — system/sounds.h; чого немає — звук ОС
@@ -46,6 +47,9 @@ bool light();
 bool highlight();                                      // вибраний пункт меню — на підкладці (інакше — кольором тексту)
 void load();                                          // кольори активної теми сеансу
 bool set(const std::string& id, std::string* err);    // зберегти, кольори, шпалери теми (під ui::Lock)
+
+// Шрифт інтерфейсу: size 14 | 20 | 28 | 48 — з активної теми (fonts у theme.lua) або Montserrat
+const lv_font_t* font(int size);
 
 lv_color_t text();       // основний текст
 lv_color_t textDim();    // значення в меню, підказки

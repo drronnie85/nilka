@@ -263,6 +263,7 @@ std::atomic<int> brightness{0};
 std::atomic<bool> touchDown{false};
 std::atomic<int> touchX{0}, touchY{0};
 std::atomic<int> encoderSteps{0}; // накопичене для Encoder::takeDelta
+std::atomic<bool> encoderButton{false}; // кнопка в осі енкодера
 int encoderPosition = 0;
 std::atomic<uint32_t> keyBits{0};
 
@@ -433,6 +434,8 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 encoderSteps += 1;
             if (down && (wp == VK_LEFT || wp == VK_UP))
                 encoderSteps -= 1;
+            if (wp == 'Z' || wp == VK_RETURN)
+                encoderButton = down; // кнопка в осі (NILKA_ENC_BTN)
 #endif
             (void)down;
             return 0;
@@ -533,6 +536,10 @@ int32_t Encoder::position() const {
     return encoderPosition;
 }
 
+bool Encoder::buttonPressed() const {
+    return encoderButton;
+}
+
 void Keys::begin() {
 }
 
@@ -603,6 +610,8 @@ void runScript(std::string script) {
             std::this_thread::sleep_for(std::chrono::milliseconds(a));
         } else if (!strcmp(cmd, "enc") && sscanf(line.c_str(), " %*s %d", &a) == 1) {
             encoderSteps += a;
+        } else if (!strcmp(cmd, "btn") && sscanf(line.c_str(), " %*s %d", &a) == 1) {
+            encoderButton = a != 0; // кнопка енкодера: btn 1 — натиснути, btn 0 — відпустити
         } else if (!strcmp(cmd, "tap") && sscanf(line.c_str(), " %*s %d %d", &a, &b) == 2) {
             touchX = a;
             touchY = b;

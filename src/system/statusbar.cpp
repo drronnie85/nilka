@@ -18,6 +18,7 @@
 #include "system/lua/manifest.h"
 #include "system/lua/runtime.h"
 #include "system/pkg/pkg.h"
+#include "system/theme.h"
 #include "ui.h"
 #include "users.h"
 
@@ -137,7 +138,7 @@ lv_obj_t* box(lv_obj_t* parent) {
 lv_obj_t* label(lv_obj_t* parent, lv_color_t color) {
     lv_obj_t* l = lv_label_create(parent);
     lv_label_set_text(l, "");
-    lv_obj_set_style_text_font(l, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(l, ui::theme::font(14), 0);
     lv_obj_set_style_text_color(l, color, 0);
     lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
     return l;
@@ -622,7 +623,9 @@ bool startWidget(Running& r) {
     Running* rp = &r;
     r.ctx.aborted = [rp] {
         const uint32_t b = rp->busy.load();
-        return hostGen.load() != rp->gen || (b && nilka::os::millis() - b > rp->limit.load());
+        return hostGen.load() != rp->gen || 
+               // різниця — знакова: busy = millis() | 1 може бути на 1 мс попереду
+               (b && int32_t(nilka::os::millis() - b) > int32_t(rp->limit.load()));
     };
     const std::string id = r.id;
     const uint32_t gen = r.gen;

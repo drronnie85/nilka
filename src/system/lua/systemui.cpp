@@ -35,6 +35,7 @@
 #include "system/i18n.h"
 #include "system/screen.h"
 #include "system/notify.h"
+#include "system/statusbar.h"
 #include "system/theme.h"
 #include "system/ui.h"
 
@@ -184,9 +185,12 @@ int u_set_theme(lua_State* L) {
     std::string* tid = new std::string(id);
     ui::post([script, args, tid] {
         std::string err;
+        const lv_font_t* before = ui::theme::font(14);
         if (!ui::theme::set(*tid, &err)) // у LVGL-таску: тема LVGL — спільні стилі
             ui::notify(err, 2500, ui::NotifyKind::Error);
         delete tid;
+        if (ui::theme::font(14) != before)
+            ui::statusbar::reload(); // віджети намальовані старим шрифтом
         ui::AppManager::rebuild({new LauncherApp()});
         if (!script->empty())
             LuaRunnerApp::relaunch(*script, *args);

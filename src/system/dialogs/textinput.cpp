@@ -166,7 +166,18 @@ bool TextInput::onEvent(const nilka::Event& e) {
     }
 
     if (e.type == EventType::Rotate) {
-        moveRect(0, e.delta);
+        // Сам лише енкодер: по всій клавіатурі підряд — з кінця ряду на початок наступного
+        for (int i = abs(e.delta); i > 0; i--) {
+            const int d = e.delta > 0 ? 1 : -1;
+            const int c = col + d;
+            if (c >= 0 && c < int(rows[row].size())) {
+                moveRect(0, d);
+            } else {
+                row = (row + d + int(rows.size())) % int(rows.size());
+                col = d > 0 ? 0 : int(rows[row].size()) - 1;
+                moveRect(0, 0);
+            }
+        }
         return true;
     }
     if (e.type != EventType::KeyDown && e.type != EventType::KeyRepeat)
@@ -213,7 +224,7 @@ void TextInput::createRound() {
 
     lv_obj_t* title = lv_label_create(scr);
     lv_label_set_text(title, titleText.c_str());
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(title, ui::theme::font(14), 0);
     lv_obj_set_style_text_color(title, COLOR_DIM, 0);
     lv_obj_align(title, LV_ALIGN_CENTER, 0, -98);
 
@@ -241,7 +252,7 @@ void TextInput::createRound() {
     }
 
     bigChar = lv_label_create(scr);
-    lv_obj_set_style_text_font(bigChar, &lv_font_montserrat_48, 0);
+    lv_obj_set_style_text_font(bigChar, ui::theme::font(48), 0);
     lv_obj_set_style_text_color(bigChar, lv_theme_get_color_primary(scr), 0);
     lv_obj_add_flag(bigChar, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(bigChar, 24);
@@ -255,7 +266,7 @@ void TextInput::createRound() {
     lv_obj_t* cancel = makeButton(scr, LV_SYMBOL_CLOSE, onButtonClicked, this);
     lv_obj_set_style_bg_color(cancel, lv_color_hex(0x505860), 0);
     pageBtnLbl = lv_obj_get_child(pg, 0);
-    lv_obj_set_style_text_font(pageBtnLbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(pageBtnLbl, ui::theme::font(14), 0);
     const int32_t bx[] = {-30, 26, 82, -86};
     lv_obj_t* btns[] = {bs, pg, ok, cancel};
     for (int i = 0; i < 4; i++) {
@@ -280,7 +291,7 @@ void TextInput::buildRing() {
         const char ch[2] = {chars[i], 0};
         if (ch[0] == ' ') {
             lv_label_set_text(l, "spc");
-            lv_obj_set_style_text_font(l, &lv_font_montserrat_14, 0);
+            lv_obj_set_style_text_font(l, ui::theme::font(14), 0);
         } else {
             lv_label_set_text(l, ch);
         }
@@ -306,7 +317,7 @@ void TextInput::highlightRing(int index) {
         lv_obj_set_style_text_color(ring[i], on ? accent : theme::text(), 0);
         lv_obj_set_style_text_opa(ring[i], on ? LV_OPA_COVER : LV_OPA_70, 0);
         if (RING_PAGES[page][i] != ' ')
-            lv_obj_set_style_text_font(ring[i], on ? &lv_font_montserrat_28 : &lv_font_montserrat_20, 0);
+            lv_obj_set_style_text_font(ring[i], on ? ui::theme::font(28) : ui::theme::font(20), 0);
     }
     const char c = RING_PAGES[page][ringSel];
     const char ch[2] = {c, 0};
@@ -360,7 +371,7 @@ void TextInput::createRect() {
     if (!titleText.empty()) {
         lv_obj_t* title = lv_label_create(root);
         lv_label_set_text(title, titleText.c_str());
-        lv_obj_set_style_text_font(title, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(title, ui::theme::font(14), 0);
         lv_obj_set_style_text_color(title, COLOR_DIM, 0);
     }
 
@@ -381,7 +392,7 @@ void TextInput::createRect() {
     lv_obj_set_style_pad_gap(matrix, 3, 0);
     lv_obj_set_style_border_width(matrix, 0, 0);
     lv_obj_set_style_bg_opa(matrix, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_text_font(matrix, &lv_font_montserrat_14, LV_PART_ITEMS);
+    lv_obj_set_style_text_font(matrix, ui::theme::font(14), LV_PART_ITEMS);
     lv_obj_set_style_radius(matrix, 4, LV_PART_ITEMS);
     // Вибрану кнопку LVGL малює зі станом самої матриці — тримаємо її «у фокусі»
     lv_obj_add_state(matrix, LV_STATE_FOCUSED);

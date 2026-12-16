@@ -47,7 +47,7 @@ protected:
         lv_obj_set_width(t, lv_pct(100));
         lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_text_font(t, &lv_font_montserrat_28, 0);
+        lv_obj_set_style_text_font(t, ui::theme::font(28), 0);
         lv_obj_set_style_text_color(t, theme::text(), 0);
         if (!text.empty()) {
             lv_obj_t* l = lv_label_create(panel);
@@ -55,7 +55,7 @@ protected:
             lv_obj_set_width(l, lv_pct(100));
             lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
             lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
-            lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+            lv_obj_set_style_text_font(l, ui::theme::font(20), 0);
             lv_obj_set_style_text_color(l, theme::textDim(), 0);
         }
 
@@ -93,7 +93,7 @@ private:
         lv_obj_set_style_outline_pad(b, 2, LV_STATE_FOCUS_KEY);
         lv_obj_t* l = lv_label_create(b);
         lv_label_set_text(l, label);
-        lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_font(l, ui::theme::font(20), 0);
         lv_obj_set_style_text_color(l, lv_color_white(), 0);
         lv_obj_center(l);
         lv_obj_add_event_cb(b, [](lv_event_t* e) {

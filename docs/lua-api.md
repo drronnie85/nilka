@@ -208,6 +208,7 @@ return {
             move = 0x5B9A6A, move_text = 0xFFFFFF},     -- пункт під час перенесення: підкладка (типово secondary) і текст (типово чорний / білий)
   highlight = true,                           -- вибраний пункт меню: підкладка кольору primary (типово); false — лише текст primary
   wallpaper = {file = "wallpaper.jpg", fit = "fill"},  -- або {script = "stars.lua"}, {color = 0x102030}, нічого — без шпалер
+  fonts = {[14] = "font14.fnt", [20] = "font20.fnt", [28] = "font28.fnt", [48] = "font48.fnt"}, -- шрифти інтерфейсу
   preview = "preview.png",                    -- мініатюра (типово preview.png, якщо є)
   sounds = {                                  -- системні звуки (див. sounds); чого немає — звук ОС
     notify = "n:d=16,o=6,b=200:e,g,c7",       -- рядок — RTTTL
@@ -218,7 +219,11 @@ return {
 
 Де шукаються (перша з тим самим іменем папки перемагає): `~/.local/share/themes`, `/usr/share/themes` (пакети),
 `/rom/share/themes` (вбудовані `dark`, `light`). Вибір (Settings -> Екран -> Тема) — особистий, ставить кольори й шпалери
-теми; шпалери потім можна змінити окремо. Статусбар і повідомлення — темні пігулки в будь-якій темі.
+теми; шпалери потім можна змінити окремо.
+
+Шрифти — по файлу на розмір інтерфейсу (14, 20, 28, 48; можна не всі). Файл `.fnt` робить `tools/mkfont.py` з TTF/OTF, BDF
+або шрифту u8g2; чого в ньому немає (значки, рідкісні знаки), береться з Montserrat. Діють у всьому інтерфейсі й віджетах
+статусбару; `display.text` у застосунках — завжди Montserrat (щоб не зсувалась їхня розкладка). Статусбар і повідомлення — темні пігулки в будь-якій темі.
 
 Бібліотека — пакет лише з `lib/`. Застосунок оголошує `depends = { "mylib>=1.0" }`: `pkg install` ставить/оновлює
 ланцюжок залежностей (напр. застосунок -> бібліотека -> її бібліотека), `pkg remove` відмовляє, поки від пакета хтось залежить (`-f` — все одно), `pkg autoremove`
@@ -286,7 +291,7 @@ return {
 | `pkg.write(dst, text)` | записати файл |
 | `pkg.mkdir(dst)` | створити папку |
 | `pkg.desktop(target [, args])` | ярлик на спільному робочому столі `/home/public/desktop` — бачать усі (з аргументами запуску) |
-| `pkg.service(name, script [, opts])` | сервіс (як `service.add`; той самий name — перезаписується) |
+| `pkg.service(name, script [, opts])` | сервіс (як `service.add`; той самий name — перезаписується); `opts` (і записи `services`): `args restart desc enabled user screen` |
 | `pkg.read(name)`, `pkg.exists(name)`, `pkg.files()` | читати архів |
 | `pkg.log(...)` | повідомлення (у консоль / лог) |
 
@@ -741,7 +746,8 @@ charging)`, `bars(x, y, lit, color [, off])`. Шрифт — `14` (висота 
   `sounds.output()` / `sounds.set_output("auto" | "speaker" | "buzzer" | "off")`, `sounds.play(ev)` (з обмеженнями),
   `sounds.preview(ev [, v]) -> true | nil, err` (одразу; без `v` — що звучить зараз).
 
-Наприкінці скрипта звук і вібро зупиняються (системні звуки — ні).
+Наприкінці скрипта зупиняються звук і вібро, які почав він сам (`audio.stop()` без аргументу — так само лише свої голоси):
+сирена сервісу не замовкає, коли закривається гра.
 
 ## serial
 
@@ -793,6 +799,8 @@ HTTPS перевіряється вбудованим набором корен�
 - `net.receive(fd [, max = 1024 [, timeout_ms]]) -> data | nil, "timeout" | "connection closed"`
 - `net.settimeout(fd, ms)` (за замовчуванням 5000), `net.close(fd)`.
 - `net.resolve(host) -> ip | nil`, `net.ping(ip [, timeout_ms = 1000]) -> rtt_ms, ttl | nil` (ICMP echo).
+- `net.trace(ip, ttl [, timeout_ms]) -> addr, rtt_ms, reached | nil` — хто відповів на ICMP echo з таким TTL (traceroute).
+- `net.connections() -> {{local_ip, local_port, remote_ip, remote_port, state}, ...}` — TCP-з'єднання й порти, що слухають.
 Сокети, не закриті скриптом, закриваються, коли він завершується.
 
 ## httpserver

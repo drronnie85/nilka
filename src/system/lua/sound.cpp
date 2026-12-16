@@ -10,10 +10,11 @@
 //     buzzer.hardware — справжній баззер (інакше — емуляція через звук); notes.C4, notes.AS5, notes.REST ...
 //   vibro.play(effect) — номер 1..123 (DRV2605) або "click" "sharp" "bump" "double" "triple" "tick" "buzz" "alert"
 //   vibro.pulse(ms [, strength 0..100]), vibro.stop(), vibro._reg(r [, v]) — регістр DRV2605 (налагодження)
-// Наприкінці скрипта звук, баззер і вібро зупиняються (luart::close).
+// Наприкінці скрипта його звук, баззер і вібро зупиняються (luart::close); звук інших скриптів — ні.
 #include <lua.hpp>
 #include <nilka.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -61,10 +62,15 @@ audio::PlayOptions options(lua_State* L, int i) {
 }
 
 void pushVoice(lua_State* L, audio::Voice v) {
-    if (v)
+    if (v) {
+        std::vector<uint32_t>& own = context(L)->voices;
+        if (own.size() >= 16) // ті, що вже відіграли
+            own.erase(std::remove_if(own.begin(), own.end(), [](uint32_t x) { return !audio::playing(x); }), own.end());
+        own.push_back(v);
         lua_pushinteger(L, lua_Integer(v));
-    else
+    } else {
         lua_pushnil(L);
+    }
 }
 
 int a_load(lua_State* L) {
@@ -145,9 +151,15 @@ int a_freq(lua_State* L) {
     return 1;
 }
 
+void stopVoices(Context* ctx) {
+    for (uint32_t v : ctx->voices)
+        audio::stop(v);
+    ctx->voices.clear();
+}
+
 int a_stop(lua_State* L) {
     if (lua_isnoneornil(L, 1))
-        audio::stopAll();
+        stopVoices(context(L)); // усі голоси цього скрипта
     else
         audio::stop(audio::Voice(luaL_checkinteger(L, 1)));
     return 0;
@@ -212,6 +224,7 @@ int s_index(lua_State* L) {
 int b_play(lua_State* L) {
     const lua_Integer f = luaL_checkinteger(L, 1);
     const lua_Integer ms = luaL_optinteger(L, 2, 0);
+    context(L)->usedBuzzer = true;
     buzzer::play(uint32_t(f < 0 ? 0 : f), uint32_t(ms < 0 ? 0 : ms));
     return 0;
 }
@@ -241,6 +254,7 @@ int b_melody(lua_State* L) {
             notes[size_t(i - 1)] = {uint16_t(lua_tointeger(L, -2)), int16_t(lua_tointeger(L, -1))};
             lua_pop(L, 3);
         }
+        context(L)->usedBuzzer = true;
         buzzer::playMelody(notes, uint32_t(tempo));
     }
     return 0;
@@ -277,6 +291,7 @@ int v_play(lua_State* L) {
     } else if (!lua_isnoneornil(L, 1)) {
         effect = int(luaL_checkinteger(L, 1));
     }
+    context(L)->usedVibro = true;
     vibro::play(effect);
     return 0;
 }
@@ -284,6 +299,7 @@ int v_play(lua_State* L) {
 int v_pulse(lua_State* L) {
     const lua_Integer ms = luaL_checkinteger(L, 1);
     const int strength = int(luaL_optinteger(L, 2, 100));
+    context(L)->usedVibro = true;
     vibro::pulse(uint32_t(ms < 0 ? 0 : ms), strength);
     return 0;
 }
@@ -339,6 +355,7 @@ int r_play(lua_State* L) {
             o.volume = int(luaL_checkinteger(L, -1));
         lua_pop(L, 1);
     }
+    context(L)->usedRtttl = true;
     char err[96];
     if (!rtttlPlay(text, o, err, sizeof(err))) {
         lua_pushnil(L);
@@ -531,11 +548,14 @@ void openSound(lua_State* L) {
     lua_setglobal(L, "notes");
 }
 
-void stopSound() {
-    audio::stopAll();
-    nilka::rtttl::stop();
-    buzzer::stop();
-    vibro::stop();
+void stopSound(Context* ctx) {
+    stopVoices(ctx);
+    if (ctx->usedRtttl)
+        nilka::rtttl::stop();
+    if (ctx->usedBuzzer)
+        buzzer::stop();
+    if (ctx->usedVibro)
+        vibro::stop();
 }
 
 } // namespace luart

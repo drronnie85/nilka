@@ -18,7 +18,7 @@ Waveshare ESP32-S3-Knob-Touch-LCD-1.8 — **JC3636K518CN**.
 
 ## Збірка
 pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x), потрібен PlatformIO Core >= 6.2.
-- envs: `knob` (default), `lilka`. `pio run -e lilka` / `pio run -e knob -t upload` / `pio device monitor`
+- envs: `knob` (default), `lilka`, `lilka_enc`, `headless`. `pio run -e lilka` / `pio run -e knob -t upload` / `pio device monitor`
 - `pio` не в PATH: `%USERPROFILE%\.platformio\penv\Scripts\pio.exe`. Запускати з PowerShell (під Git Bash
   pioarduino не бачить tool-esptoolpy).
 - Після зміни build-прапорців — clean. НЕ редагувати platformio.ini під час збірки (pio чистить build посеред компіляції).
@@ -64,8 +64,10 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (колір primary теми), scroll_to_view, тап = activate. `handle(e)` — Next/Prev/Activate з енкодера/кнопок
   (жести ігнорує: тач обробляє саме меню). Мітки — `fitLabel()`: ширина за текстом, а якщо не влазить — на вибраному пункті SCROLL (туди-назад, паузи 2 с — шаблон style anim), на інших
   фіксована ширина + висота в 1 рядок + LONG_DOT. Підкладка вибраного (`hl`) — окремий об'єкт під
-  пунктами, а не фон пункту: масштабований пункт LVGL малює в ARGB-шар і перетворює попіксельно, з фоном шар більший і
-  непрозорий (прокрутка під шпалерами 80 -> 57 мс/кадр). Прозорість сусідів — text_opa (+bg_opa підкладки), НЕ opa: LVGL 9.3.0 не малює opa<255 разом із transform_scale. setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; «< Back» на обох);
+  пунктами. Карусель НЕ вживає transform_scale (ARGB-шар + попіксельне перетворення): пункт не в центрі схований, замість
+  нього `ScaledView` (`widgets/scaledview.*`) — маски A8 міток (картинка — ARGB), зняті раз (`changed()` — лише коли вміст
+  справді змінився), стиснуті своїм білінійним кодом під масштаб кадру; LVGL лише накладає їх кольором мітки. `ui::Title`
+  на круглому — так само готова маска. Прокрутка Settings на Knob: 124 -> 61 мс/кадр (темна), 169 -> 82 («Воно», Lua-шпалери). setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; «< Back» на обох);
   публічні індекси його не враховують (selected() == -1 на «назад»), вибір за замовчуванням — перший власний пункт.
   Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
   видаляє анімацію (LVGL-об'єкти видаляє екран).
@@ -92,7 +94,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   ARGB8888 полотні WIDGET_W x WIDGET_H (140 x 18, без застосунку; render() під Lock віддає кадр `setFrame`: обрізати прозорі
   краї по ширині, порівняти зі старим, lv_image у пігулці). Хост — C++ таск "statusbar" (24 КБ PSRAM, від імені сеансу):
   кожен віджет — свій lua_State (`luart::open` + runFile без циклу), кадри веде хост (`luart::frame`: nilka.init/update/draw,
-  період з nilka.fps, за замовч. 1); ліміт кадру 1 с, перший 3 с (aborted за `busy`; render чекає ui::Lock — LVGL тримає його весь рендер) — віджет зупиняється, повтор через 30 с. Де стоїть — налаштування
+  період з nilka.fps, за замовч. 1); ліміт кадру 1 с, перший 3 с (aborted за `busy`, різниця часу — знакова; render чекає ui::Lock — LVGL тримає його весь рендер) — віджет зупиняється, повтор через 30 с. Де стоїть — налаштування
   хоста: особисте "statusbar" left/center/right (id через кому; чого немає — вимкнено, нове з пакета теж), `setLayout` —
   наживо (`layoutSerial`); зміна @config (`luart::configSerial()` у saveConfig) — перезапуск лише того віджета.
   `statusbar::reload()` — новий таск (поколінням `hostGen`; кадри старого ігноруються): вхід (applyPersonal), pkg install/remove.
@@ -287,6 +289,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Мови UI (`system/i18n.*`): `ui::tr("English")` — gettext-подібно, таблиця UK у i18n.cpp (нема — англійський рядок);
   `trPair(name, value)` для "назва\tзначення". prefs "ui"/"lang". Settings -> System -> Language: вибір -> `AppManager::rebuild({...})`
   (заміна всього стеку без анімації; showNow — lv_screen_load, бо screen_load_anim перемикає із затримкою).
+- `lib/nilka/src/usb_stubs_esp.inc` — порожні драйвери класів TinyUSB (audio, video, hid, midi, net, vendor, dfu) і host: таблиця
+  в usbd.c тягнула всі разом зі статичними буферами. Об'єкта `USB` Arduino немає (його конструктор створював таск при старті) —
+  usbdrive кличе `tinyusb_init` сам. Knob (12.2026): старт 240 -> 268 КБ, у спокої 85 -> ~115 КБ, блок 44 -> ~70 КБ.
 - `nilka::usbdrive` — SD як USB-флешка (TinyUSB MSC через USBMSC Arduino поверх `fs::sdRawOpen/sdRead/sdWrite`), Files -> SD card (довгий тап / Start — властивості) -> USB drive
   (`apps/usbdrive`): COM-порт зникає, вихід — Back або «витягти» на ПК -> перезапуск. Лілка — працює; Knob — не перевірено.
 - Пам'ять: telnet-таск (24 КБ) живе лише коли telnet увімкнено, "audio feed" (12 КБ) — лише поки є потоки (+3 с).
@@ -716,6 +721,29 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   у заголовках. ui.config без екрана — appconfig.edit_text. ui.launch/open — screen або root (`needScreenOrRoot`).
   `nilka.need_gui()` лишився як рання перевірка (за nilka.screen).
 
+- `lilka_enc` (`boards/lilka_encoder.h` поверх lilka_v2.h; LILKA_ENCODER у Keira, ../keira) — Лілка з екраном 320x240 (без зсувів) і
+  енкодером замість кнопок: `NILKA_ENC_QUADRATURE` (A 6, B 5, табличний декодер, крок — повний період), `NILKA_ENC_BTN` 4 ->
+  події кнопок у input.cpp: клік — A (на відпусканні), утримання 500 мс — B, натиснути й крутити — ← →; KeyUp через 40 мс.
+  HAS_KEYS = 0. Sim: `nilka_sim_lilka_enc`, Z/Enter — кнопка, сценарій `btn 1|0`. Menu/Home/Settings з неї поки недосяжні. TextInput:
+  обертання йде по всій клавіатурі підряд. На залізі НЕ перевірено.
+- Lua ui.Menu: clear() + add... відкритого меню — відкладена перебудова (`menuCommit` у modules.cpp: на wait/selected/move): той самий вид
+  пунктів — міняються лише тексти, вибір користувача не збивається. dispatchInput: змінився верхній застосунок — дотик, якого LVGL не
+  бачив, скидається (`lv_indev_wait_release`), інакше «тап-привид» по меню під ним.
+- Шрифти теми (`system/themefont.*`, theme.lua `fonts = {[14] = "x.fnt", ...}`): формат NFNT v1 (bpp 1/4), робить `tools/mkfont.py` (TTF/BDF/
+  u8g2); чого немає — Montserrat. Увесь UI бере `ui::theme::font(N)`, Lua-полотна застосунків — Montserrat, віджети статусбару — шрифт теми.
+- Оболонка: tar/gzip/gunzip/zcat (`cmd_tar.cpp`, потоковий deflate — `gzstream.*`), `cp -r`, кілька джерел у cp/mv; Lua — netstat traceroute httpd
+  cal bc sync (API `net.trace`, `net.connections`). `screen` (`cmd_screen.cpp`: таск з Terminal, кільце 16 КБ, до 4; клієнт —
+  `Shell::rawKeys/readRaw`; Ctrl-A d/k/a). ^C у Lua: скрипт, що перехопив "interrupted" pcall-ом, має 1 с на підсумок (`abortThrown`).
+- Звук Lua — власність скрипта (`Context::voices`, usedRtttl/Buzzer/Vibro): кінець скрипта й `audio.stop()` зупиняють лише свої голоси
+  (раніше будь-який скрипт, завершившись, глушив усіх). Сервіс-скрипт, що довго живе, — `collectgarbage()` у циклі: сміття Lua (< 512 Б) —
+  внутрішня RAM, без цього тане по ~2.5 КБ/хв. `m:select()` до show() діє.
+- Пакет `airalert` (nilka_pkgs): «Тривога» — застосунок, сервіс (`airalert.lua --service [BASE]`, user nilka, screen) і віджет. siren.pp.ua/api/v3
+  (без ключа, ліміт 50/хв): тривоги — ПО РАЙОНАХ, `alerts/<область>` їх не бачить -> для області `alerts` цілком і свої райони (core.lua);
+  `activeAlertLevels` Red/Yellow -> ракети / дрони (типу цілі API не дає). Відбій — дві відповіді підряд; 4 збої — «немає даних».
+  services в install.lua пакета: `user`, `screen`. Перевірено на вигаданому сервері (sim) і живому (Knob).
+- luarunner: скрипт, що завершився мовчки (бібліотека, getopt.lua), сам закриває консоль. usbdrive: `sdRawOpen` знімає VFS картки й чекає 500 мс
+  перед розмонтуванням (гонка з відкритими файлами).
+
 ## Статус
 - Knob: дисплей, тач, енкодер (1 клац = 1 крок) перевірені на залізі. Жести — не перевірені.
 - AppManager: перевірено в симуляторі на обох профілях (відкриття, Back, фокус, свайп лише від краю).
@@ -748,9 +776,13 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 (^Z fg bg nohup), кілька telnet-сеансів, who/wall; Lua-команди mosquitto_pub/sub, ntpdate (`timesync::syncNow`, Lua
 `time.sync`), iwlist, ip (`wifi::ipInfo`, Lua `wifi.status`).
 На потом (запит користувача, 12.2026):
-- Шпалери-картинка: прокрутка меню 96 -> 69 мс/кадр (12.2026: -O2 LVGL + окремі підкладки). Решта: transform_scale пунктів
-  каруселі (~20 мс; варіант — масштабувати лише мітку, без шару на весь пункт, або кешувати відмасштабовані мітки) і сама
-  картинка з PSRAM (~12 мс).
+- Керування `lilka_enc` (ідеї узгодити після тесту на залізі; кнопку BOOT не використовувати, подвійний клік — ні, затримує клік):
+  у Menu натиснути й повернути праворуч — дія Menu (контекст пункту), ліворуч — список ОС: додому / налаштування / знімок екрана;
+  TextInput: натиснути й крутити — ряди; ColorPicker: клік — наступна смуга, після останньої OK (зараз зі смуги не вийти);
+  Lua `controller` — справжній стан кнопки (для ігор; вихід — утримання 2 с): asteroids (клік — старт/постріл, утримання — тяга; зараз
+  не стартує), craters/tracker (клік — що робить енкодер: масштаб / ↔ / ↕), climate (клік — наступне поле, живлення — одне з полів).
+- Прокрутка меню: transform_scale прибрано (ScaledView); решта кадру — обхід об'єктів LVGL у кожній з 10-13 смуг, дуга-індикатор
+  і картинка з PSRAM. Далі — більші буфери (RAM тепер є) або кеш індикатора.
 - Settings на прямокутному (Лілка) після перегрупування (12.2026) — не перевірено; вхід/«Увійти як…» на залізі — не перевірено.
 - UI-застосунки на Lua (план 12.2026): системні екрани — Lua у /rom/apps (менше C++, правки без прошивки, ті самі
   service/wifi/pkg API, що й командний рядок). Зроблено: крок 0 (ui.Menu — `LMenu` у modules.cpp: пункти живуть у

@@ -6,6 +6,7 @@
 
 #include "system/i18n.h"
 #include "system/screen.h"
+#include "system/theme.h"
 
 namespace fs = nilka::fs;
 
@@ -81,7 +82,7 @@ void TextViewerApp::onCreate() {
     lv_obj_set_size(box, lv_pct(100), lv_pct(100));
     lv_obj_set_scroll_dir(box, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(box, LV_SCROLLBAR_MODE_OFF);
-    const lv_font_t* font = s.round ? &lv_font_montserrat_20 : &lv_font_montserrat_14;
+    const lv_font_t* font = s.round ? ui::theme::font(20) : ui::theme::font(14);
     line = lv_font_get_line_height(font);
     if (s.round) {
         lv_obj_set_style_pad_hor(box, s.w * 12 / 100, 0);
