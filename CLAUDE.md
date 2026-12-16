@@ -389,7 +389,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
   на Xtensa він не потрібен, а асемблер падає на typedef із C-заголовків.
 
-- Модуль розширення (`extbridge/`, окремий PlatformIO-проєкт, envs c3/s3; протокол — docs/ext-protocol.md): GPIO/ШІМ/АЦП/I2C/UART
+- Модуль розширення (`extbridge/`, окремий PlatformIO-проєкт, envs c3/s3/s3zero (Waveshare S3-Zero; плата й корпус — hardware/s3-cap-module); протокол — docs/ext-protocol.md): GPIO/ШІМ/АЦП/I2C/UART
   для Knob (пінів назовні немає) і будь-якого хоста, як у Klipper — модуль виконавець з годинником мкс, `M_AT` — команда в момент,
   стеження за пінами/АЦП-потік — на модулі. Спільний код без залежностей — `lib/nilkaext` (extproto.h — повідомлення, Writer/Reader,
   Deframer A5 5A+CRC16; extlink — go-back-N, вікно 8, RTO 40..640 мс; extcrypto — X25519+SHA256 через PSA, бо IDF 6/mbedtls 4
@@ -821,7 +821,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (3) BT-колонка, Розширення — `rom/apps/{bluetooth,extension}`, C++ видалено; Lua `btaudio.*`, `m:selected()`.
   (4-7) Services, WiFi, Packages, корінь Settings з усіма підменю — `rom/apps/{services,wifi,packages,settings}`, C++
   (apps/services, wificonfig, packages, settings.cpp) видалено. API: `lua/systemui.cpp` (ui.launch/open/can_open/user_icon,
-  brightness/rotation, language/set_language — rebuild({Launcher}) + `LuaRunnerApp::relaunch` того ж скрипта з аргументом),
+  brightness/rotation, language/set_language — rebuild({Launcher}, hold) + `LuaRunnerApp::relaunch` того ж скрипта з аргументом; hold — старий екран видно, доки
+  скрипт не чекає у верхньому меню: `AppManager::release` з menu_wait, запас 4 с),
   wifi.scan_start/scan_result/hold/saved/last_error/default_hostname, connect(.., wait=false), fs.info/home/set_home,
   sys.manifest/factory_reset, ui.config(script), pick_number preview="brightness", m.settings (markSettings), on_tick можна
   ставити/прибирати під час показу. `_()` у /rom падає на словник ОС (i18n.cpp) — lang/ лише для нового.

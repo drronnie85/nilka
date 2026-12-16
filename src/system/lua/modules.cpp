@@ -2029,6 +2029,12 @@ int menu_wait(lua_State* L) {
         keep->mtx.unlock();
         if (kind)
             break;
+        // Після зміни мови / теми: скрипт відкрив усе, що хотів, і чекає — час показати
+        if (ui::AppManager::holding()) {
+            ui::Lock lock;
+            if (keep->app && ui::AppManager::top() == keep->app)
+                ui::AppManager::release();
+        }
         if (timeout >= 0 && nilka::os::millis() - start >= uint32_t(timeout)) {
             context(L)->lastYield = nilka::os::millis();
             lua_pushstring(L, "tick");

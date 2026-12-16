@@ -125,7 +125,7 @@ int u_set_language(lua_State* L) {
     ui::setLanguage(l); // особисте налаштування сеансу
     // Усі екрани — новою мовою: лаунчер заново, цей скрипт (його меню закриються) — знову, коли завершиться
     ui::post([script, args] {
-        ui::AppManager::rebuild({new LauncherApp()});
+        ui::AppManager::rebuild({new LauncherApp()}, !script->empty()); // показ — menu_wait (modules.cpp)
         if (!script->empty())
             LuaRunnerApp::relaunch(*script, *args);
         delete script;
@@ -191,7 +191,7 @@ int u_set_theme(lua_State* L) {
         delete tid;
         if (ui::theme::font(14) != before)
             ui::statusbar::reload(); // віджети намальовані старим шрифтом
-        ui::AppManager::rebuild({new LauncherApp()});
+        ui::AppManager::rebuild({new LauncherApp()}, !script->empty()); // показ — menu_wait (modules.cpp)
         if (!script->empty())
             LuaRunnerApp::relaunch(*script, *args);
         delete script;

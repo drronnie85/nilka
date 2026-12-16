@@ -86,8 +86,12 @@ local function theme_menu()
     m:clear()
     local cur, at = ui.theme(), nil
     for _i, t in ipairs(ui.themes()) do
-      local i = m:add(t.preview ~= "" and t.preview or "tint", t.name, t.id == cur and "\u{F00C}" or nil, function()
-        if t.id ~= ui.theme() then ui.set_theme(t.id, "display") end
+      local i = m:add(t.preview ~= "" and t.preview or "tint", t.name, t.id == cur and "\u{F00C}" or nil, function(m, i)
+        if t.id ~= ui.theme() then
+          if at then m:set_value(at, nil) end
+          m:set_value(i, "\u{F00C}") -- видно одразу: екрани перебудуються, скрипт — заново (повернеться сюди)
+          ui.set_theme(t.id, "theme")
+        end
         return true
       end)
       if t.id == cur then at = i end
@@ -121,7 +125,7 @@ local function theme_menu()
   m:show()
 end
 
-local function display_menu()
+local function display_menu(open_theme)
   local m = ui.Menu(_("Display"))
   local function rot() return (ui.rotation() * 90) .. "\u{B0}" end
   local unsaved -- яскравість змінюється наживо, а зберігається раз на секунду / при виході (не на кожен клац)
@@ -142,7 +146,14 @@ local function display_menu()
     m:set_value(i, (r * 90) .. "\u{B0}")
   end)
   local th = m:add("tint", _("Theme"), theme_name(), theme_menu)
-  m.on_show = function(m) m:set_value(th, theme_name()) end -- повернулись з «Ще теми» / вибору
+  if open_theme then m:select(th) end
+  m.on_show = function(m) -- повернулись з «Ще теми» / вибору
+    m:set_value(th, theme_name())
+    if open_theme then
+      open_theme = nil
+      theme_menu()
+    end
+  end
   m:add("image", _("Wallpaper"), app("wallpaper"))
   m:add("eye_close", _("Screensaver"), app("screensaver"))
   m:add("list", _("Status bar"), app("statusbar"))
@@ -258,13 +269,20 @@ end
 
 local function language_menu()
   local m = ui.Menu(_("Language"))
-  local cur = ui.language()
+  local cur, at = ui.language(), nil
   for _i, l in ipairs(ui.languages()) do
-    local i = m:add(l.code == cur and "ok" or nil, l.name, function()
-      if l.code ~= cur then ui.set_language(l.code, "language") end -- екрани перебудуються, скрипт — заново
+    local i = m:add(l.code == cur and "ok" or nil, l.name, function(m, i)
+      if l.code ~= cur then
+        if at then m:set(at, {icon = ""}) end
+        m:set(i, {icon = "ok"}) -- видно одразу: екрани перебудуються, скрипт — заново (повернеться сюди)
+        ui.set_language(l.code, "language")
+      end
       return true
     end)
-    if l.code == cur then m:select(i) end
+    if l.code == cur then
+      at = i
+      m:select(i)
+    end
   end
   m:show()
 end
@@ -440,7 +458,7 @@ local function system_menu(open_language)
   local m = ui.Menu(_("System"))
   local short = {}
   for _i, l in ipairs(ui.languages()) do short[l.code] = l.short end
-  m:add("list", _("Language"), short[ui.language()], language_menu)
+  m:add("list", _("Language"), short[ui.language()], function() language_menu() end)
   m:add("keyboard", _("Keyboard"), keyboard_menu)
   m:add("bell", _("Date & time"), admin(datetime_menu))
   m:add("edit", _("Name"), wifi.hostname(), admin(edit_name))
@@ -480,14 +498,15 @@ local function main(arg)
   m.settings = true
   local net = m:add("wifi", _("Network"), network_value(), admin(network_menu))
   m:add("usb", _("Devices"), admin(devices_menu))
-  local disp = m:add("image", _("Display"), display_value(), display_menu)
+  local disp = m:add("image", _("Display"), display_value(), function() display_menu() end)
   local snd
   if audio.available or vibro.available then snd = m:add("volume", _("Sound"), sound_value(), app("sound")) end
   m:add("drive", _("Apps"), admin(apps_menu))
   m:add("eye_close", _("Users"), users_menu)
-  m:add("settings", _("System"), function() system_menu() end)
+  local system = m:add("settings", _("System"), function() system_menu() end)
   m:add("list", _("About"), app("about"))
   local first = true
+  if arg == "language" then m:select(system) elseif arg == "theme" then m:select(disp) end -- «назад» — на тому ж пункті
   m.on_show = function(m)
     m:set_value(net, network_value())
     m:set_value(disp, display_value())
@@ -495,7 +514,7 @@ local function main(arg)
     if first then
       first = false
       if arg == "language" then system_menu(true) end
-      if arg == "display" then display_menu() end
+      if arg == "theme" then display_menu(true) end
     end
   end
   m:show()
