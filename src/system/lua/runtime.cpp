@@ -1,6 +1,7 @@
 #include "runtime.h"
 
 #include "manifest.h"
+#include "system/keepawake.h"
 #include "lang.h"
 #include "system/procs.h"
 #include "system/users.h"
@@ -882,6 +883,8 @@ void close(lua_State* L) {
             procs::remove(ctx->pid);
             ctx->pid = 0;
         }
+        if (ctx && ctx->keepAwake)
+            ctx->keepAwake->on = false;
         if (ctx)
             stopSound(ctx);
         nilka::http::closeIdle(); // звільнити TLS збереженого з'єднання

@@ -4,8 +4,6 @@
 #include <string.h>
 
 #include "apps/textviewer/textviewer.h"
-#include "apps/videoplayer/videoplayer.h"
-#include "apps/imageviewer/imageviewer.h"
 #include "apps/luarunner/luarunner.h"
 #include "apps/madplayer/madplayer.h"
 #include "apps/usbdrive/usbdriveapp.h"
@@ -324,40 +322,6 @@ void FileManagerApp::buildDir() {
     });
 }
 
-namespace {
-
-// Список сусідніх файлів того ж роду (гортання в переглядачах): kind 0 — аудіо, 1 — зображення, 2 — відео
-bool sameKind(const std::string& p, int kind) {
-    return kind == 1   ? ui::image::isImagePath(p) || ui::image::isGifPath(p)
-           : kind == 2 ? ui::image::isVideoPath(p)
-                       : nilka::audio::isAudioPath(p);
-}
-
-void openMedia(const std::string& path, int kind) {
-    std::vector<std::string> files;
-    int index = 0;
-    std::vector<fs::Entry> list;
-    fs::list(fs::parent(path), list);
-    for (const fs::Entry& e : list) {
-        const std::string p = fs::join(fs::parent(path), e.name);
-        if (e.dir || !sameKind(p, kind))
-            continue;
-        if (p == path)
-            index = int(files.size());
-        files.push_back(p);
-    }
-    if (files.empty())
-        files.push_back(path);
-    if (kind == 1)
-        ui::AppManager::open(new ImageViewerApp(std::move(files), index));
-    else if (kind == 2)
-        ui::AppManager::open(new VideoPlayerApp(std::move(files), index));
-    else
-        ui::AppManager::open(new MadPlayerApp(std::move(files), index));
-}
-
-} // namespace
-
 const char* FileManagerApp::typeIcon(const std::string& name, bool dir) {
     return iconFor(fs::Entry{fs::basename(name), dir, 0});
 }
@@ -420,12 +384,8 @@ bool FileManagerApp::openPath(const std::string& p) {
         runLua(p);
     else if (isZip(p) && isPackage(p)) // пакет nilka — Settings -> Пакети спитає й встановить (пароль — там)
         LuaRunnerApp::launch("/rom/apps/packages/packages.lua", {"install", p});
-    else if (nilka::audio::isAudioPath(p))
-        openMedia(p, 0);
-    else if (ui::image::isImagePath(p) || ui::image::isGifPath(p))
-        openMedia(p, 1);
-    else if (ui::image::isVideoPath(p))
-        openMedia(p, 2);
+    else if (MadPlayerApp::kindOf(p) != MadPlayerApp::Kind::None)
+        MadPlayerApp::openFile(p);
     else if (TextViewerApp::isTextFile(p))
         ui::AppManager::open(new TextViewerApp(p));
     else

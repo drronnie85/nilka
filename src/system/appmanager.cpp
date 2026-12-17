@@ -280,10 +280,6 @@ App* AppManager::top() {
     return stack.empty() ? nullptr : stack.back();
 }
 
-bool AppManager::ownsScreen(const App* app) {
-    return AppAccess::ownsScreen(app);
-}
-
 bool AppManager::dispatch(const nilka::Event& e) {
     if (held)
         return true; // новий екран ще не видно

@@ -8,7 +8,11 @@
 --   man -k WORD  — короткий список команд, де трапляється WORD (як apropos)
 -- У термінал — через less, якщо не влазить на екран. Коди: 0, 1 — нічого не знайдено, 2 — аргументи.
 local DOC = "/rom/share/doc"
-local DOCS = {"shell.md", "lua-api.md", "hardware.md"}
+local DOCS = {"shell.md"}
+for _i, e in ipairs(fs.list(DOC .. "/lua") or {}) do
+    if e.name ~= "README.md" then DOCS[#DOCS + 1] = "lua/" .. e.name end
+end
+DOCS[#DOCS + 1] = "hardware.md"
 
 local function usage(code)
     io.stderr:write("usage: man NAME | man -k WORD\n")

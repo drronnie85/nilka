@@ -1,4 +1,7 @@
-#include "videoplayer.h"
+// MadPlayer: відео MJPEG (.mjpeg/.mjpg — кадри JPEG підряд, як у вендорського конвертера): на весь екран, до 30 к/с, по колу.
+// Таск "video" читає файл і декодує кадр у задній буфер (ui::JpegFrameDecoder), міняє буфери й передає передній
+// через ui::pushFrame (як полотно Lua). Тап — пауза.
+#include "mediaview.h"
 
 #include <nilka.h>
 
@@ -27,11 +30,12 @@ struct VideoState {
     uint16_t* backMem = nullptr;
     lv_draw_buf_t buf{};
     lv_obj_t* scr = nullptr;
+    lv_obj_t* root = nullptr;
     lv_obj_t* view = nullptr; // під ui::Lock; nullptr — застосунок закрито
     std::atomic<bool> quit{false};
     std::atomic<bool> paused{false};
+    std::atomic<bool> stopped{false}; // таск завершився (помилка) — наступний файл починає заново
     std::string next; // під ui::Lock: перейти на інший файл (не порожній)
-    std::string error;
     ~VideoState() {
         os::freeFrame(frontMem);
         os::freeFrame(backMem);
@@ -51,7 +55,8 @@ size_t findMarker(const uint8_t* d, size_t n, size_t from, uint8_t m) {
 void showError(VideoState* s, const char* text) {
     ui::Lock l;
     if (s->view) {
-        lv_obj_t* lab = lv_label_create(s->scr);
+        lv_obj_add_flag(s->view, LV_OBJ_FLAG_HIDDEN); // кадр попереднього відео
+        lv_obj_t* lab = lv_label_create(s->root);
         lv_label_set_text(lab, text);
         lv_obj_set_style_text_color(lab, lv_color_hex(0x8A929C), 0);
         lv_obj_center(lab);
@@ -66,6 +71,7 @@ void videoTask(void* arg) {
     FILE* f = nilka::fs::open(s->path, "rb");
     if (!f) {
         showError(s.get(), ui::tr("Can't read file"));
+        s->stopped = true;
         return;
     }
     // Кільце не потрібне: буфер з початком кадру на нулі, дочитуємо в хвіст
@@ -174,22 +180,48 @@ void videoTask(void* arg) {
     os::reallocLarge(data, 0);
     if (f)
         fclose(f);
+    s->stopped = true;
 }
 
-} // namespace
+class VideoView : public MediaView {
+public:
+    explicit VideoView(lv_obj_t* screen) : MediaView(screen) {
+    }
+    ~VideoView() override {
+        if (st) {
+            st->quit = true;
+            st->view = st->scr = st->root = nullptr; // ми під Lock (LVGL-таск)
+        }
+        lv_obj_clean(root); // зображення посилається на st->buf — прибрати раніше за st
+    }
+    void open(const std::string& path, const std::string& pos) override;
+    void activate() override {
+        if (st)
+            setPaused(!st->paused);
+    }
+    bool keepAwake() const override {
+        return st && !st->paused && !st->stopped;
+    }
 
-VideoPlayerApp::VideoPlayerApp(std::vector<std::string> fs, int i)
-    : App("video"), files(std::move(fs)), index(i < 0 ? 0 : i) {
-    if (index >= int(files.size()))
-        index = 0;
-    path = files.empty() ? std::string() : files[size_t(index)];
-    setFullscreen(true);
-}
+private:
+    void start(const std::string& path);
+    void setPaused(bool on) {
+        if (!pauseLabel)
+            return;
+        st->paused = on;
+        if (on)
+            lv_obj_remove_flag(pauseLabel, LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(pauseLabel, LV_OBJ_FLAG_HIDDEN);
+    }
 
-void VideoPlayerApp::onCreate() {
-    lv_obj_t* scr = screen();
-    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    std::shared_ptr<VideoState> st;
+    lv_obj_t* pauseLabel = nullptr;
+};
+
+void VideoView::start(const std::string& path) {
+    lv_obj_clean(root); // повідомлення про помилку попереднього файлу
+    pauseLabel = nullptr;
     st = std::make_shared<VideoState>();
     st->path = path;
     st->w = ui::screen().w;
@@ -198,7 +230,7 @@ void VideoPlayerApp::onCreate() {
     st->frontMem = static_cast<uint16_t*>(os::allocFrame(bytes));
     st->backMem = static_cast<uint16_t*>(os::allocFrame(bytes));
     if (!st->frontMem || !st->backMem) {
-        lv_obj_t* lab = lv_label_create(scr);
+        lv_obj_t* lab = lv_label_create(root);
         lv_label_set_text(lab, ui::tr("Out of memory"));
         lv_obj_center(lab);
         return;
@@ -206,12 +238,13 @@ void VideoPlayerApp::onCreate() {
     memset(st->frontMem, 0, bytes);
     lv_draw_buf_init(&st->buf, uint32_t(st->w), uint32_t(st->h), LV_COLOR_FORMAT_RGB565_SWAPPED, uint32_t(st->w) * 2,
                      st->frontMem, uint32_t(bytes));
-    st->view = lv_image_create(scr);
+    st->view = lv_image_create(root);
     lv_image_set_src(st->view, &st->buf);
     lv_obj_set_pos(st->view, 0, 0);
     st->scr = scr;
+    st->root = root;
 
-    pauseLabel = lv_label_create(scr);
+    pauseLabel = lv_label_create(root);
     lv_label_set_text(pauseLabel, LV_SYMBOL_PAUSE);
     lv_obj_set_style_text_font(pauseLabel, ui::theme::font(48), 0);
     lv_obj_set_style_bg_color(pauseLabel, lv_color_black(), 0);
@@ -225,55 +258,19 @@ void VideoPlayerApp::onCreate() {
     os::startTask("video", videoTask, new std::shared_ptr<VideoState>(st), 14 * 1024, 2, 1); // pushFrame може рендерити LVGL (-O2 — більші кадри)
 }
 
-void VideoPlayerApp::onDestroy() {
-    if (st) {
-        st->quit = true;
-        st->view = nullptr; // ми під Lock (LVGL-таск)
-        st->scr = nullptr;
+void VideoView::open(const std::string& path, const std::string& pos) {
+    if (!st || st->stopped || !st->view) {
+        start(path);
+    } else {
+        st->next = path; // той самий таск і буфери
+        setPaused(false);
     }
+    if (!pos.empty())
+        ui::notify(pos + "  " + nilka::fs::basename(path), 1500, ui::NotifyKind::Silent);
 }
 
-void VideoPlayerApp::step(int d) {
-    if (files.size() < 2 || !st || !st->view)
-        return;
-    index = (index + d + int(files.size())) % int(files.size());
-    path = files[size_t(index)];
-    st->next = path; // ми під Lock (LVGL-таск)
-    st->paused = false;
-    lv_obj_add_flag(pauseLabel, LV_OBJ_FLAG_HIDDEN);
-    ui::notify(nilka::fs::basename(path), 1500);
-}
+} // namespace
 
-bool VideoPlayerApp::onEvent(const nilka::Event& e) {
-    using nilka::Gesture;
-    if (e.type == nilka::EventType::KeyDown || e.type == nilka::EventType::KeyRepeat) {
-        if (e.key == nilka::Key::Left) {
-            step(-1);
-            return true;
-        }
-        if (e.key == nilka::Key::Right) {
-            step(1);
-            return true;
-        }
-    }
-    if (e.type == nilka::EventType::Gesture) {
-        const Gesture g = e.gesture;
-        if (g == Gesture::SwipeLeft || g == Gesture::ToLeft || g == Gesture::FromRight || g == Gesture::RightToLeft) {
-            step(1);
-            return true;
-        }
-        if (g == Gesture::SwipeRight || g == Gesture::ToRight || g == Gesture::FromLeft || g == Gesture::LeftToRight) {
-            step(-1);
-            return true;
-        }
-    }
-    if (e.action == nilka::Action::Activate && st) {
-        st->paused = !st->paused;
-        if (st->paused)
-            lv_obj_remove_flag(pauseLabel, LV_OBJ_FLAG_HIDDEN);
-        else
-            lv_obj_add_flag(pauseLabel, LV_OBJ_FLAG_HIDDEN);
-        return true;
-    }
-    return false;
+std::unique_ptr<MediaView> makeVideoView(lv_obj_t* screen) {
+    return std::make_unique<VideoView>(screen);
 }

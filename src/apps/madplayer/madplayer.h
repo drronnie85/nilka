@@ -1,21 +1,26 @@
 #pragma once
-// MadPlayer — програвач музики (ідея з KeiraOS, автори оригіналу — Олексій "Alder" Деркач і Андрій "and3rson" Дунай;
-// тут — власна реалізація на LVGL). Формати: WAV, MP3, MOD, MIDI (nilka::audio, потокове декодування).
-// Осцилограф із веселкою, назва, час і прогрес (на круглому — дуга по краю).
-// Тап / A — пауза; енкодер / ↑↓ — гучність; ←→ / свайп — попередній / наступний трек у папці; Back — вихід (звук зупиняється).
+// MadPlayer — музика, зображення й відео в одному застосунку (назва й ідея програвача — з KeiraOS, автори оригіналу —
+// Олексій "Alder" Деркач і Андрій "and3rson" Дунай; тут — власна реалізація на LVGL).
+// Гортає всі медіафайли папки підряд; вид (mediaview.h) міняється за родом файлу:
+//   музика (WAV MP3 MOD MIDI) — audioview.cpp, зображення (BMP PNG JPEG GIF) — imageview.cpp, відео (MJPEG) — videoview.cpp.
+// ←→ / свайп — попередній / наступний файл; тап / A — пауза (зображення — назва й розмір); енкодер / ↑↓ — гучність музики,
+// для решти — гортання. Трек дограв — наступний трек папки. Back — вихід.
 #include <memory>
 #include <string>
 #include <vector>
 
-#include <nilka.h>
-
 #include "system/app.h"
 
-struct TrackJob;
+class MediaView;
 
 class MadPlayerApp : public ui::App {
 public:
+    enum class Kind { None, Audio, Image, Video };
+    static Kind kindOf(const std::string& path);
+    static void openFile(const std::string& path); // разом з рештою медіафайлів його папки
+
     MadPlayerApp(std::vector<std::string> files, int index);
+    ~MadPlayerApp() override;
 
 protected:
     void onCreate() override;
@@ -23,29 +28,19 @@ protected:
     bool onEvent(const nilka::Event& e) override;
 
 private:
-    void start(int i);
+    void show();
     void step(int d);
-    void togglePause();
-    void changeVolume(int d);
-    void refresh();
-    static void onTimer(lv_timer_t* t);
-    static void onScopeDraw(lv_event_t* e);
+    void turn(int d);
+    void nextTrack();
+    void tick();
 
     std::vector<std::string> files;
     int index;
-    std::shared_ptr<TrackJob> job;
-    nilka::audio::Voice voice = 0;
-    bool finished = false;
-    std::string title, error;
-    float dur = 0;
-    int16_t samples[256] = {};
-    uint32_t hue = 0;
-    uint32_t volumeShownAt = 0;
-
-    lv_obj_t* titleLbl = nullptr;
-    lv_obj_t* scopeObj = nullptr;
-    lv_obj_t* timeLbl = nullptr;
-    lv_obj_t* stateLbl = nullptr;
-    lv_obj_t* progress = nullptr; // lv_arc (круглий) або lv_bar
+    Kind kind = Kind::None;
+    std::unique_ptr<MediaView> view;
+    bool pending = false;       // index змінився, а вид ще відкриває попередній
+    bool scrolled = false;      // гортали енкодером: поки крутять далі — гортання, навіть якщо натрапили на музику
+    uint32_t scrolledAt = 0;
+    std::shared_ptr<ui::KeepAwake> keep = std::make_shared<ui::KeepAwake>();
     lv_timer_t* timer = nullptr;
 };

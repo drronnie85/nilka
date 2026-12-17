@@ -29,6 +29,7 @@ struct LuaRun {
     std::atomic<bool> killed{false}; // скрипт був грою (полотно) — без помилки закрити й консоль
     bool quiet = false; // launch(): без консолі
     nilka::os::RecursiveMutex mtx;
+    std::shared_ptr<ui::KeepAwake> keep = std::make_shared<ui::KeepAwake>(); // screensaver.inhibit
     std::string pending; // вивід, ще не показаний
 
     // print скрипта -> pending (+ лог)
@@ -66,6 +67,7 @@ struct LuaRun {
         luart::Context ctx;
         ctx.out = &out;
         ctx.gui = true;
+        ctx.keepAwake = r->keep;
         ctx.cwd = nilka::fs::parent(r->path);
         LuaRun* raw = r.get();
         ctx.aborted = [raw] {
@@ -203,6 +205,7 @@ void LuaRunnerApp::onCreate() {
     run = std::make_shared<LuaRun>();
     run->path = path;
     run->args = args;
+    setKeepAwake(run->keep);
     // Ядро 1: на ядрі 0 таск-відправник кадрів display (крутиться в очікуванні DMA) і WiFi
     // Ядро 0: ядро 1 зайняте LVGL і передачею кадрів ("lua push") — малювання йде паралельно з передачею
     nilka::os::startTask("lua", LuaRun::task, new std::shared_ptr<LuaRun>(run), STACK, 1, 0, true); // стек у PSRAM: flash — через os::runInternal

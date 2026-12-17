@@ -19,6 +19,7 @@
 #include "system/users.h"
 #include "system/ui.h"
 #include "system/lua/runtime.h"
+#include "system/keepawake.h"
 #include "system/screen.h"
 #include "system/version.h"
 
@@ -657,6 +658,8 @@ void cmdLua(Shell& sh, const Args& args) {
     }
     vm->ctx.outTty = sh.outTty();
     vm->ctx.screen = onScreen;
+    if (onScreen)
+        vm->ctx.keepAwake = std::make_shared<ui::KeepAwake>();
     vm->L = luart::open(&vm->ctx);
     if (!vm->L)
         return sh.fail("lua: out of memory\n");

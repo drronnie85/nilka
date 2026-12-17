@@ -3,7 +3,7 @@
 //   statusbar.widgets() / layout() / set_layout{left, center, right} / reload();  ui.frames()
 //   feedback.volume() / set_volume(0..100), feedback.vibro() / set_vibro(bool)
 //   wallpaper.get() -> {mode, fit, color, image, script}; wallpaper.set{...} — змінені поля й перемалювати;
-//   screensaver.get() -> {file ("" — немає), minutes, off, screen}; screensaver.set{file, minutes, off}; .screen_off(); screensaver.show() -> bool;
+//   screensaver.get() -> {file ("" — немає), minutes, off, screen, inhibited (хто не дає гасити)}; .inhibit(bool); screensaver.set{file, minutes, off}; .screen_off(); screensaver.show() -> bool;
 //   wallpaper.modes / fits / image_exts — списки значень
 // І BT-колонка (є й без екрана): btaudio.available (поле), status(), devices(), scan(), connect(addr [, name]),
 //   connect_last(), disconnect(), forget() (останні чотири — root)
@@ -123,6 +123,7 @@ void openBtaudio(lua_State* L) {
 #include "system/imagecodec.h"
 #include "system/statusbar.h"
 #include "system/ui.h"
+#include "system/keepawake.h"
 #include "system/keyboard.h"
 #include "system/screensaver.h"
 #include "system/wallpaper.h"
@@ -369,8 +370,20 @@ int wp_set(lua_State* L) {
     return 0;
 }
 
+NOINLINE void pushInhibited(lua_State* L) {
+    std::string who;
+    {
+        ui::Lock lock;
+        who = ui::screensaver::inhibitedBy();
+    }
+    if (who.empty())
+        return;
+    lua_pushstring(L, who.c_str());
+    lua_setfield(L, -2, "inhibited");
+}
+
 int ss_get(lua_State* L) {
-    lua_createtable(L, 0, 2);
+    lua_createtable(L, 0, 5);
     lua_pushstring(L, ui::screensaver::file().c_str());
     lua_setfield(L, -2, "file");
     lua_pushinteger(L, ui::screensaver::minutes());
@@ -379,7 +392,25 @@ int ss_get(lua_State* L) {
     lua_setfield(L, -2, "off");
     lua_pushboolean(L, ui::screenPowered());
     lua_setfield(L, -2, "screen");
+    pushInhibited(L);
     return 1;
+}
+
+// screensaver.inhibit(bool) — поки вікно скрипта верхнє: ні заставки, ні вимкнення екрана. Кінець скрипта знімає.
+NOINLINE void setInhibit(Context* ctx, bool on) {
+    ui::Lock lock;
+    ctx->keepAwake->who = nilka::fs::basename(ctx->script);
+    ctx->keepAwake->on = on;
+}
+
+int ss_inhibit(lua_State* L) {
+    needScreen(L, "screensaver.inhibit");
+    luaL_checktype(L, 1, LUA_TBOOLEAN);
+    Context* ctx = context(L);
+    if (!ctx->keepAwake) // сервіс, шпалери, віджет: свого вікна для цього не мають
+        return luaL_error(L, "screensaver.inhibit: only for apps");
+    setInhibit(ctx, lua_toboolean(L, 1));
+    return 0;
 }
 
 int ss_set(lua_State* L) {
@@ -479,7 +510,8 @@ void openSettings(lua_State* L) {
     luaL_newlib(L, fb);
     lua_setglobal(L, "feedback");
 
-    static const luaL_Reg ssl[] = {{"get", ss_get}, {"set", ss_set}, {"show", ss_show}, {"screen_off", ss_off}, {nullptr, nullptr}};
+    static const luaL_Reg ssl[] = {{"get", ss_get}, {"set", ss_set}, {"show", ss_show}, {"screen_off", ss_off},
+                                    {"inhibit", ss_inhibit}, {nullptr, nullptr}};
     luaL_newlib(L, ssl);
     lua_setglobal(L, "screensaver");
 

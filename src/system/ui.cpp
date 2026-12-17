@@ -708,7 +708,8 @@ bool pushFrameImpl(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_are
             stopStreaming();
             return false;
         }
-        if (withScreen && (!lv_obj_is_valid(canvas) || !scrOvValid || scrOvScreen != scr)) {
+        // canvas могли видалити, поки ми не тримали Lock (MadPlayer перейшов з відео на інший файл)
+        if (!lv_obj_is_valid(canvas) || (withScreen && (!scrOvValid || scrOvScreen != scr))) {
             stopStreaming();
             return false; // екран змінився, поки ми не тримали Lock
         }

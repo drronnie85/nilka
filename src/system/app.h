@@ -10,8 +10,10 @@
 #include <lvgl.h>
 
 #include <functional>
+#include <memory>
 #include <nilka.h>
 
+#include "keepawake.h"
 #include "screen.h"
 
 namespace ui {
@@ -28,6 +30,13 @@ public:
     // Викликається в LVGL-таску, коли застосунок закрито (після onDestroy, до видалення об'єкта)
     void setOnClose(std::function<void()> cb) {
         onClose = std::move(cb);
+    }
+
+    void setKeepAwake(std::shared_ptr<KeepAwake> k) {
+        keep = std::move(k);
+    }
+    const KeepAwake* keepAwake() const {
+        return keep && keep->on ? keep.get() : nullptr;
     }
 
 protected:
@@ -76,6 +85,7 @@ private:
     bool fullscreen = false;
     bool wallpaper = true;
     std::function<void()> onClose;
+    std::shared_ptr<KeepAwake> keep;
 };
 
 } // namespace ui

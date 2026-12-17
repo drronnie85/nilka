@@ -116,7 +116,7 @@ add -u: @users
 | `awk [-F SEP] [-v X=Y] 'PROG' [FILE...]` | `BEGIN/END`, `шаблон {дія}`, `a,b {}`; `$0 $1 NF NR FS OFS`; масиви `a[k]`, `for (k in a)`, `delete`; `if while do for`, `next exit`; `print`, `printf`; `length substr index split sub gsub match sprintf tolower toupper int sqrt ...`. Без `getline` і перенаправлень усередині |
 | `printf FORMAT [ARG...]` | `%s %d %x %f %c %%`, `\n \t \e`; формат повторюється, поки є аргументи |
 | `diff [-U N] F1 F2` | уніфікований формат (кольори в терміналі); код 1 — є відмінності |
-| `man NAME`, `man -k WORD` | (Lua) довідка з цієї документації (`docs/shell.md`, `docs/lua-api.md`, `docs/hardware.md`, у прошивці — `/rom/share/doc`): рядки таблиць команд, розділи з NAME у заголовку, згадки Lua-функцій (`man ui.ask`, `man cron`, `man service`); довга — через `less`. `-k` — команди, де трапляється WORD |
+| `man NAME`, `man -k WORD` | (Lua) довідка з цієї документації (`docs/shell.md`, `docs/lua/*.md`, `docs/hardware.md`, у прошивці — `/rom/share/doc`): рядки таблиць команд, розділи з NAME у заголовку, згадки Lua-функцій (`man ui.ask`, `man cron`, `man service`); довга — через `less`. `-k` — команди, де трапляється WORD |
 | `picocom [-b BAUD] [-e] [-c cr\|lf\|crlf] [--rx PIN --tx PIN] [/dev/ttyS2] [BAUD]` | (Lua) термінал у UART плати (той самий порт, що Lua `serial`; Knob пінів не має — `--rx/--tx`): прийняте — на екран, клавіші — у порт (`-e` — ще й на екран, `-c` — що шле Enter, за замовч. CR). Вихід — Ctrl-A Ctrl-X (або ^C), Ctrl-A Ctrl-A — сам Ctrl-A |
 | `less [FILE...]`, `more` | (Lua) гортання: пробіл/b — сторінка, j/k/↑/↓, g/G, `/` — пошук (шаблон Lua; помилковий — як текст), n — далі, q — вийти (у конвеєрі — як cat) |
 | `rev`, `yes [TEXT]` | `yes` у конвеєрі — до 10000 рядків |
@@ -179,7 +179,7 @@ add -u: @users
 | `service NAME enable\|disable [--now]` | як systemctl: Lua — лише автозапуск (Settings: «Автозапуск»), `--now` — ще й запустити/зупинити; вбудовані — як start/stop |
 | `service NAME log [N]` | останні N (20) рядків логу сервісу |
 | `service NAME restart-policy no\|on-failure\|always` | перезапуск Lua-сервісу після завершення (Settings: «Рестарт / Restart») |
-| `service add [-u USER] [-s] SCRIPT [NAME]`, `service remove NAME`, `service reload` | Lua-сервіс зі скрипта (від root — лише зі скрипта в `/usr`, `/etc`, `/rom` або домашній root; інакше `-u USER`; `-s` — `screen=yes`: може показувати на екрані) (опис — `/etc/services.d/NAME`, `exec=` може мати аргументи: `exec=/x.lua A "B C"`; див. docs/lua-api.md) / прибрати / перечитати папку |
+| `service add [-u USER] [-s] SCRIPT [NAME]`, `service remove NAME`, `service reload` | Lua-сервіс зі скрипта (від root — лише зі скрипта в `/usr`, `/etc`, `/rom` або домашній root; інакше `-u USER`; `-s` — `screen=yes`: може показувати на екрані) (опис — `/etc/services.d/NAME`, `exec=` може мати аргументи: `exec=/x.lua A "B C"`; див. [docs/lua/service.md](lua/service.md)) / прибрати / перечитати папку |
 | `pkg update`, `pkg search [WORD]` | (Lua-команда, `/rom/bin/pkg.lua`) оновити індекси репозиторіїв / шукати (`[i]` — встановлено, `[u]` — є оновлення) |
 | `pkg install [-f] [--nodeps] NAME\|FILE.zip...` | встановити / оновити пакет з репозиторію (із залежностями, перевірка sha256) або з файлу (`-f` — ту саму чи старішу версію, або без заліза з `requires`) |
 | `pkg upgrade [NAME...]` | оновити встановлені до версій з репозиторіїв |
@@ -382,7 +382,7 @@ Web (Settings -> Мережа -> Сервери -> Web): сторінка з і�
 ## Піни розширення — ext
 
 Модуль extbridge по ESP-NOW (Knob, будь-яка плата) або власні піни плати (Лілка: P3–P8) — [протокол](ext-protocol.md).
-Команда — Lua (`/rom/bin/ext.lua`) поверх `ext.*` (docs/lua-api.md).
+Команда — Lua (`/rom/bin/ext.lua`) поверх `ext.*` ([docs/lua/pins.md](lua/pins.md)).
 PIN — `P3` (плата), `ext4` або `EXT 4` (модуль; просто число — теж модуль), `LED`; перелік — `ext info`.
 
 | Команда | Опис |

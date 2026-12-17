@@ -1,0 +1,56 @@
+# Lua API: Сервіси
+
+[Зміст](README.md)
+
+## service — фонові сервіси
+
+Будь-який скрипт можна запустити як сервіс: він працює у фоні у своєму таску, переживає закриття застосунків,
+стартує при ввімкненні (якщо `enabled`) і перезапускається за політикою. `print` і помилки — у системний лог
+з префіксом `[ім'я]` (`service NAME log`, `dmesg`). Сервіс може відкрити полотно, як звичайний скрипт.
+
+Додати: `service add -u nilka /flash/lua/heartbeat.lua` в оболонці, Settings -> Застосунки -> Сервіси -> Додати, або
+`service.add(path, name, {user = "nilka"})`. Сервіс від root запускається лише зі скрипта в папці, куди пише тільки root
+(`/usr`, `/etc`, `/rom`, домашня root; пакети ставлять у `/usr/apps`) — інакше звичайний користувач підмінив би скрипт
+або поклав поруч модуль для `require`. Скрипт з `/flash/lua`, `/sd`, `/home/...` — лише з `user=`.
+Опис — файл `/etc/services.d/NAME` (можна писати руками, потім `service reload`):
+```
+exec=/flash/lua/heartbeat.lua
+enabled=yes             # запускати при старті
+restart=on-failure      # no | on-failure | always — пауза 5..60 с (подвоюється)
+desc=Мій сервіс         # необов'язково; інакше @desc / @name маніфесту
+user=nilka              # від чийого імені (права на файли й дії); за замовчуванням root (лише системні папки)
+screen=yes              # може показувати на екрані (полотно, діалоги з [ім'я]); без — діалоги дають nil
+```
+
+Скрипт сервісу — звичайний: власний цикл або `nilka.init/update` (з `service.interval` — секунди між update
+замість `nilka.fps`). Зупинка м'яка: `service.stopping()` стає `true`, `sys.sleep` прокидається, цикл `nilka.update`
+завершується, викликається `service.on_stop()`; не завершився за 5 с — перерваний. `state` зберігається в обох випадках.
+
+```lua
+service.interval = 1
+function nilka.update(dt)
+    service.set_status("працюю " .. sys.millis() // 1000 .. " с")
+end
+function service.on_stop() print("бувай") end
+-- або власний цикл:  while not service.stopping() do ... sys.sleep(1000) end
+```
+
+| | |
+|---|---|
+| `service.name` | ім'я цього сервісу (не сервіс — ім'я файлу) |
+| `service.interval` | секунди між `nilka.update` (як у Keira) |
+| `service.stopping() -> bool` | сервіс просять зупинитись |
+| `service.on_stop` | функція, що викликається при м'якій зупинці |
+| `service.set_status(text)` | рядок стану (видно в `service`, Settings -> Застосунки -> Сервіси) |
+| `service.list() -> {name...}` | працюючі Lua-сервіси (як у Keira) |
+| `service.all() -> {{...}}` | усі сервіси: `name desc status state builtin enabled running can_stop` (+ Lua: `script args restart restarts uptime pid since` — `since` — секунд від зміни стану) |
+| `service.info(name) -> {...} \| nil` | один сервіс |
+| `service.start/stop/restart(name)` | `true` або `nil, помилка`; працює і з вбудованими (`wifi`, `ssh`, `telnet`, `ftp`, `web`, `cron`) |
+| `service.enable/disable(name [, now])` | як systemctl: Lua — лише автозапуск, `now` — ще й запустити/зупинити; вбудовані — увімк./вимк. |
+| `service.add(script [, name [, opts]]) -> name` | новий сервіс (за замовчуванням увімкнений і запущений); `opts`: `args` (рядок або список), `enabled`, `start`, `restart`, `desc`, `user` |
+| `service.remove(name)` | зупинити й видалити опис |
+| `service.set_restart(name, policy)` | `no` / `on-failure` / `always` |
+| `service.wait_stopped(name [, ms]) -> bool` | дочекатися зупинки Lua-сервісу (за замовч. 6000 мс) |
+| `service.reload()` | перечитати `/etc/services.d` |
+
+Приклад — `data/lua/heartbeat.lua` (лог у `fs.data_dir()`, статус, `on_stop`).

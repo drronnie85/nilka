@@ -1389,6 +1389,7 @@ void openDialog(const std::shared_ptr<Wait>& w, ui::App* app, bool deferDone) {
 
 // Відкрити застосунок діалогу (під Lock) і чекати. false — скрипт перервали (діалог закриваємо).
 bool runDialog(lua_State* L, const std::shared_ptr<Wait>& w, ui::App* app, bool deferDone) {
+    app->setKeepAwake(context(L)->keepAwake);
     openDialog(w, app, deferDone);
     while (!w->done) {
         if (aborted(L)) {
@@ -1584,6 +1585,7 @@ int ui_menu(lua_State* L) {
             ok = runDialog(L, w, app, false);
             index = w->index;
         } else {
+            app->setKeepAwake(context(L)->keepAwake);
             openDialog(w, app, false);
             while (!w->done) {
                 if (aborted(L)) {
@@ -1949,6 +1951,7 @@ int menu_open(lua_State* L) {
     m->events.clear();
     m->mtx.unlock();
     auto* app = new ui::MenuApp(m->title);
+    app->setKeepAwake(context(L)->keepAwake);
     m->app = app;
     for (size_t i = 0; i < m->items.size(); i++)
         menuAddTo(m, i);

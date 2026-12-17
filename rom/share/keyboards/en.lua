@@ -1,4 +1,4 @@
--- Вбудована розкладка (формат — docs/lua-api.md, «Розкладки клавіатури»)
+-- Вбудована розкладка (формат — docs/lua/themes.md, «Розкладки клавіатури»)
 return {
   name = "English", short = "eng",
   rows = {"qwertyuiop", "asdfghjkl-", "zxcvbnm.@_"},

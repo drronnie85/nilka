@@ -16,6 +16,9 @@
 #include "system/shell/shell.h"
 
 struct lua_State;
+namespace ui {
+struct KeepAwake;
+}
 
 namespace luart {
 
@@ -54,6 +57,7 @@ struct Context {
     std::string service;
     std::function<bool()> stopRequested;
     std::function<void(const std::string&)> setStatus;
+    std::shared_ptr<ui::KeepAwake> keepAwake; // screensaver.inhibit — для всіх вікон скрипта; close() знімає
     bool display = false; // скрипт відкривав полотно (гра) — після завершення консоль не потрібна
     // Скрипт шпалер: полотно display не відкриває застосунок; після кожного render() під ui::Lock викликається
     // wallpaper(lv_draw_buf_t* кадру, area) -> true, якщо шпалери зараз видно (інакше скрипт чекає); nullptr — полотно знищується

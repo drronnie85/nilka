@@ -9,8 +9,8 @@
 
 ## Можливості
 
-- Файловий менеджер (flash, SD, /home), переглядач зображень (BMP/PNG/JPEG/GIF), відео MJPEG, текстові файли,
-  MadPlayer (WAV/MP3/MOD/MIDI);
+- Файловий менеджер (flash, SD, /home), текстові файли;
+- MadPlayer — музика (WAV/MP3/MOD/MIDI), зображення (BMP/PNG/JPEG/GIF) і відео (MJPEG) папки підряд;
 - шпалери під усіма екранами: колір, зображення/GIF (центр/плитка/розтягнути/вписати/заповнити) або Lua-скрипт;
   Lua-сервіси (`service`, `/etc/services.d`: фонові скрипти з автозапуском і перезапуском); робочий стіл (`~/desktop`, ярлики на будь-які файли); скидання налаштувань;
   знімки екрана (`~/screenshots`); форматування SD;
@@ -41,7 +41,7 @@
 
 ## Документація
 
-- [Lua API](docs/lua-api.md)
+- [Lua API](docs/lua/README.md)
 - [Консоль: команди](docs/shell.md)
 - [Залізо](docs/hardware.md)
 - [Модуль розширення (extbridge): протокол](docs/ext-protocol.md)

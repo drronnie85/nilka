@@ -1,7 +1,11 @@
-#include "imageviewer.h"
+// MadPlayer: зображення (BMP, PNG, JPEG — у фоновому таску; GIF — lv_gif, файл цілком у PSRAM), вписані в екран.
+// Тап — назва й розмір.
+#include "mediaview.h"
 
 #include <atomic>
 #include <cstring>
+
+#include <nilka.h>
 
 #include "system/imagecodec.h"
 #include "system/screen.h"
@@ -93,22 +97,52 @@ void decodeTask(void* arg) {
     j->done = true;
 }
 
-} // namespace
+class ImageView : public MediaView {
+public:
+    explicit ImageView(lv_obj_t* screen);
+    ~ImageView() override;
+    void open(const std::string& path, const std::string& pos) override;
+    bool busy() const override {
+        return job != nullptr;
+    }
+    void activate() override {
+        infoShown = !infoShown;
+        if (infoShown)
+            lv_obj_remove_flag(info, LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(info, LV_OBJ_FLAG_HIDDEN);
+    }
+    void tick() override;
 
-ImageViewerApp::ImageViewerApp(std::vector<std::string> f, int i) : App("imageviewer"), files(std::move(f)), index(i) {
-    setFullscreen(true);
-}
+private:
+    bool loadGif(const std::string& path);
+    void dropGif();
+    void setImage(lv_draw_buf_t* b) { // nullptr — немає (порожній lv_image сипав би попередженнями)
+        lv_image_set_src(img, b);
+        lv_obj_set_flag(img, LV_OBJ_FLAG_HIDDEN, !b);
+    }
+    void setInfo(const std::string& path, const std::string& size);
 
-void ImageViewerApp::onCreate() {
-    lv_obj_t* scr = screen();
-    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-    img = lv_image_create(scr);
+    std::string pos;
+    std::shared_ptr<ImageJob> job;
+    lv_obj_t* img = nullptr;
+    lv_obj_t* info = nullptr;
+    lv_obj_t* status = nullptr;
+    lv_draw_buf_t* buf = nullptr;
+    bool infoShown = false;
+    lv_obj_t* gif = nullptr;
+    uint8_t* gifData = nullptr;
+    lv_image_dsc_t gifDsc{};
+};
+
+ImageView::ImageView(lv_obj_t* screen) : MediaView(screen) {
+    img = lv_image_create(root);
+    lv_obj_add_flag(img, LV_OBJ_FLAG_HIDDEN);
     lv_obj_center(img);
-    status = lv_label_create(scr);
+    status = lv_label_create(root);
     lv_obj_center(status);
     lv_obj_set_style_text_color(status, lv_color_hex(0x8A929C), 0);
-    info = lv_label_create(scr);
+    info = lv_label_create(root);
     lv_obj_set_style_bg_color(info, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(info, LV_OPA_70, 0);
     lv_obj_set_style_pad_all(info, 6, 0);
@@ -118,12 +152,9 @@ void ImageViewerApp::onCreate() {
     lv_label_set_long_mode(info, LV_LABEL_LONG_WRAP);
     lv_obj_align(info, LV_ALIGN_BOTTOM_MID, 0, ui::screen().round ? -40 : -8);
     lv_obj_add_flag(info, LV_OBJ_FLAG_HIDDEN);
-    timer = lv_timer_create(onTimer, 50, this);
-    load(index);
 }
 
-void ImageViewerApp::onDestroy() {
-    lv_timer_delete(timer);
+ImageView::~ImageView() {
     dropGif();
     if (job)
         job->cancel = true;
@@ -132,7 +163,7 @@ void ImageViewerApp::onDestroy() {
         lv_draw_buf_destroy(buf);
 }
 
-void ImageViewerApp::dropGif() {
+void ImageView::dropGif() {
     if (gif) {
         lv_obj_delete(gif);
         gif = nullptr;
@@ -141,7 +172,7 @@ void ImageViewerApp::dropGif() {
     gifData = nullptr;
 }
 
-bool ImageViewerApp::loadGif(const std::string& path) {
+bool ImageView::loadGif(const std::string& path) {
     size_t n = 0;
     gifData = ui::image::readFile(path, n);
     if (!gifData)
@@ -151,7 +182,7 @@ bool ImageViewerApp::loadGif(const std::string& path) {
     gifDsc.header.cf = LV_COLOR_FORMAT_RAW;
     gifDsc.data = gifData;
     gifDsc.data_size = uint32_t(n);
-    gif = lv_gif_create(screen());
+    gif = lv_gif_create(root);
     lv_gif_set_src(gif, &gifDsc);
     const int32_t w = lv_image_get_src_width(gif), h = lv_image_get_src_height(gif);
     if (w <= 0 || h <= 0) {
@@ -166,24 +197,26 @@ bool ImageViewerApp::loadGif(const std::string& path) {
     lv_image_set_scale(gif, uint32_t(scale));
     lv_obj_center(gif);
     lv_obj_move_to_index(gif, 0); // під підписами
-    lv_label_set_text(info, (fs::basename(path) + "\nGIF " + std::to_string(w) + " x " + std::to_string(h) +
-                             (files.size() > 1 ? "   " + std::to_string(index + 1) + "/" + std::to_string(files.size()) : ""))
-                                .c_str());
+    setInfo(path, "GIF " + std::to_string(w) + " x " + std::to_string(h));
     return true;
 }
 
-void ImageViewerApp::load(int i) {
-    if (job && !job->done)
+void ImageView::setInfo(const std::string& path, const std::string& size) {
+    lv_label_set_text(info, (fs::basename(path) + "\n" + size + (pos.empty() ? "" : "   " + pos)).c_str());
+}
+
+void ImageView::open(const std::string& path, const std::string& where) {
+    if (job)
         return; // ще декодує попереднє
-    index = i;
+    pos = where;
     dropGif();
-    if (ui::image::isGifPath(files[size_t(i)])) {
-        lv_image_set_src(img, nullptr);
+    if (ui::image::isGifPath(path)) {
+        setImage(nullptr);
         if (buf) {
             lv_draw_buf_destroy(buf);
             buf = nullptr;
         }
-        if (loadGif(files[size_t(i)])) {
+        if (loadGif(path)) {
             lv_obj_add_flag(status, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_label_set_text(status, ui::tr("Can't read file"));
@@ -194,81 +227,44 @@ void ImageViewerApp::load(int i) {
     lv_label_set_text(status, ui::tr("Loading..."));
     lv_obj_remove_flag(status, LV_OBJ_FLAG_HIDDEN);
     job = std::make_shared<ImageJob>();
-    job->path = files[size_t(i)];
+    job->path = path;
     job->maxW = ui::screen().w;
     job->maxH = ui::screen().h;
     nilka::os::startTask("image", decodeTask, new std::shared_ptr<ImageJob>(job), 8192, 2, 0);
 }
 
-void ImageViewerApp::step(int d) {
-    if (files.size() < 2)
-        return;
-    const int n = int(files.size());
-    load(((index + d) % n + n) % n);
-}
-
-void ImageViewerApp::onTimer(lv_timer_t* t) {
-    auto* self = static_cast<ImageViewerApp*>(lv_timer_get_user_data(t));
-    std::shared_ptr<ImageJob> j = self->job;
+void ImageView::tick() {
+    std::shared_ptr<ImageJob> j = job;
     if (!j || !j->done)
         return;
     if (!j->error.empty() && !j->px) {
-        lv_label_set_text(self->status, j->error.c_str());
-        lv_image_set_src(self->img, nullptr);
+        lv_label_set_text(status, j->error.c_str());
+        setImage(nullptr);
     } else {
         lv_draw_buf_t* nb = lv_draw_buf_create(uint32_t(j->w), uint32_t(j->h), LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
         if (nb) {
             for (int y = 0; y < j->h; y++)
                 memcpy(static_cast<uint8_t*>(nb->data) + size_t(y) * nb->header.stride, j->px + size_t(y) * j->w, size_t(j->w) * 2);
-            lv_image_set_src(self->img, nb);
-            if (self->buf)
-                lv_draw_buf_destroy(self->buf);
-            self->buf = nb;
-            lv_obj_center(self->img);
-            lv_obj_add_flag(self->status, LV_OBJ_FLAG_HIDDEN);
+            setImage(nb);
+            if (buf)
+                lv_draw_buf_destroy(buf);
+            buf = nb;
+            lv_obj_center(img);
+            lv_obj_add_flag(status, LV_OBJ_FLAG_HIDDEN);
             if (!j->error.empty()) { // частково (напр., битий кінець JPEG)
-                lv_label_set_text(self->status, j->error.c_str());
-                lv_obj_remove_flag(self->status, LV_OBJ_FLAG_HIDDEN);
+                lv_label_set_text(status, j->error.c_str());
+                lv_obj_remove_flag(status, LV_OBJ_FLAG_HIDDEN);
             }
         } else {
-            lv_label_set_text(self->status, ui::tr("Out of memory"));
+            lv_label_set_text(status, ui::tr("Out of memory"));
         }
     }
-    const std::string text = fs::basename(j->path) + "\n" + std::to_string(j->srcW) + " x " + std::to_string(j->srcH) +
-                             (self->files.size() > 1 ? "   " + std::to_string(self->index + 1) + "/" + std::to_string(self->files.size()) : "");
-    lv_label_set_text(self->info, text.c_str());
-    self->job.reset();
+    setInfo(j->path, std::to_string(j->srcW) + " x " + std::to_string(j->srcH));
+    job.reset();
 }
 
-bool ImageViewerApp::onEvent(const nilka::Event& e) {
-    using nilka::Action;
-    using nilka::Gesture;
-    if (e.type == nilka::EventType::Gesture) {
-        const Gesture g = e.gesture;
-        if (g == Gesture::SwipeLeft || g == Gesture::ToLeft || g == Gesture::FromRight || g == Gesture::RightToLeft) {
-            step(1);
-            return true;
-        }
-        if (g == Gesture::SwipeRight || g == Gesture::ToRight || g == Gesture::FromLeft || g == Gesture::LeftToRight) {
-            step(-1);
-            return true;
-        }
-    }
-    switch (e.action) {
-        case Action::Next:
-            step(1);
-            return true;
-        case Action::Prev:
-            step(-1);
-            return true;
-        case Action::Activate:
-            infoShown = !infoShown;
-            if (infoShown)
-                lv_obj_remove_flag(info, LV_OBJ_FLAG_HIDDEN);
-            else
-                lv_obj_add_flag(info, LV_OBJ_FLAG_HIDDEN);
-            return true;
-        default:
-            return false;
-    }
+} // namespace
+
+std::unique_ptr<MediaView> makeImageView(lv_obj_t* screen) {
+    return std::make_unique<ImageView>(screen);
 }

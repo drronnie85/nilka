@@ -86,8 +86,8 @@ void tick(lv_timer_t*) {
     if (app || nilka::os::millis() - lastInput < 60000) // менше хвилини не буває — налаштування не читаємо
         return;
     App* top = AppManager::top();
-    if (!top || AppManager::ownsScreen(top) || nilka::usbdrive::state() != nilka::usbdrive::State::Off) {
-        lastInput = nilka::os::millis(); // після гри чи відео — відлік спочатку
+    if (!top || top->keepAwake() || nilka::usbdrive::state() != nilka::usbdrive::State::Off) {
+        lastInput = nilka::os::millis(); // після відео чи карти — відлік спочатку
         return;
     }
     tickOff();
@@ -121,15 +121,20 @@ void setOffMinutes(int m) {
     users::putPrefInt(NS, "off", std::max(0, std::min(m, MAX_MINUTES)));
 }
 
+std::string inhibitedBy() {
+    const App* top = AppManager::top();
+    const KeepAwake* k = top ? top->keepAwake() : nullptr;
+    return k ? k->who : std::string();
+}
+
 void screenOff() {
     setScreenPower(false);
 }
 
 void wake() {
-    if (screenPowered())
-        return;
-    lastInput = nilka::os::millis();
-    setScreenPower(true);
+    lastInput = nilka::os::millis(); // і коли екран світить: нове вікно поверх заставки — інакше він тут же згас би
+    if (!screenPowered())
+        setScreenPower(true);
 }
 
 bool show() {
@@ -138,7 +143,9 @@ bool show() {
     const std::string f = file();
     if (!exists(f))
         return false;
+    const uint32_t t = lastInput;
     AppManager::open(new SaverApp(f));
+    lastInput = t; // open() — це wake(); до вимкнення екрана рахуємо від вводу, а не від заставки
     return true;
 }
 

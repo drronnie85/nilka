@@ -426,6 +426,7 @@ Canvas* canvas(lua_State* L) {
         lua_pop(L, 1);
         c->app = app;
         c->owner = context(L);
+        app->setKeepAwake(c->owner->keepAwake);
         c->owner->display = true;
         ui::AppManager::open(app);
         lua_rawgetp(L, LUA_REGISTRYINDEX, &KEY);

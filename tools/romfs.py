@@ -3,6 +3,7 @@
 # іменем на /flash чи /sd (раніше в PATH) перекриває вбудований. У симуляторі /rom — сама папка rom/ (без заголовка).
 # Заголовок переписується лише при зміні вмісту — інакше перекомпілювався б romfs.cpp на кожній збірці.
 import os
+import shutil
 
 try:
     Import("env")  # noqa: F821 (SCons)
@@ -15,8 +16,10 @@ header = os.path.join(root, "src", "system", "romfs_data.h")
 
 # Документація для man (rom/share/doc — не в git): docs/*.md без службових (протокол модуля, подяки)
 doc_out = os.path.join(src, "share", "doc")
-os.makedirs(doc_out, exist_ok=True)
-for name in ("shell.md", "lua-api.md", "hardware.md"):
+shutil.rmtree(os.path.join(doc_out, "lua"), ignore_errors=True)  # файли могли перейменувати
+os.makedirs(os.path.join(doc_out, "lua"), exist_ok=True)
+DOCS = ["shell.md", "hardware.md"] + sorted("lua/" + n for n in os.listdir(os.path.join(root, "docs", "lua")) if n.endswith(".md"))
+for name in DOCS:
     with open(os.path.join(root, "docs", name), "rb") as f:
         data = f.read().replace(b"\r\n", b"\n")
     dst = os.path.join(doc_out, name)

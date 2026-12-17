@@ -312,7 +312,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Зображення: `system/imagecodec.*` — `ui::image::decode(data, n, Sink)` BMP/PNG/JPEG блоками RGBA (Sink::begin/block), `size()`,
   `readFile()`. PNG/JPEG — lodepng і TJpgDec зі складу LVGL (`LV_USE_LODEPNG/TJPGD` у lv_conf, викликаються напряму):
   lodepng LVGL повертає `lv_draw_buf_t*` (байти RGBA, stride), TJpgDec LVGL віддає BGR; progressive JPEG — ні; PNG до ~3 Мп.
-  Lua `image.load` і `apps/imageviewer` (fullscreen, декодування в таску зі зменшенням під екран, гортання в папці, тап — інфо).
+  Lua `image.load` і MadPlayer.
 - Звукові формати й потоки (`audio.h`): `Stream` (rate, read стерео, rewind, duration; назви з метаданих немає — MadPlayer показує ім'я файлу), `openStream(path)` за розширенням:
   WAV (`audio.cpp`), MP3 — ESP: Helix (`audio_mp3_esp.cpp`, бібліотека вже в Arduino-ядрі), sim: Media Foundation
   (`sim/sim_mp3.cpp`; лінк mfplat mfreadwrite mfuuid ole32); MOD — власний програвач (`audio_mod.cpp`, ProTracker 4..32 кан.,
@@ -321,9 +321,12 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   декодує в кільце 16384 кадрів (PSRAM), мікшер читає з інтерполяцією; декодер видаляється у feed-таску. `setPaused`, `position`,
   `duration`, `setVoiceVolume`, `scope()` (осцилограф). `audio::load` — будь-який формат цілком (до 20 с). AAC/FLAC — немає.
   Lua: `audio.load` (усі формати), `audio.stream(path, opts)`, `audio.pause(v [, bool])`, `audio.position/duration(v)`.
-- `apps/madplayer` — MadPlayer (ідея Keira; своя реалізація): відкриття треку в таску, осцилограф-веселка, назва, час, прогрес
-  (дуга по краю / смуга), тап/A — пауза, енкодер/↑↓ — гучність (feedback), ←→/свайп — трек у папці, кінець — наступний.
-  Файловий менеджер відкриває аудіо в MadPlayer, зображення — у переглядачі (список сусідніх файлів того ж роду).
+- `apps/madplayer` — MadPlayer: музика, зображення, відео — один застосунок (fullscreen), гортає всі медіафайли папки підряд
+  (`MadPlayerApp::openFile/kindOf`; Files відкриває все ним). Вид — `MediaView` (mediaview.h: open/busy/activate/tick/volume/ended/
+  keepAwake) у власному контейнері, міняється за родом файлу: audioview (трек відкриває таск; осцилограф, дуга/смуга прогресу),
+  imageview (декодування в таску зі зменшенням під екран, GIF — lv_gif; тап — інфо), videoview (MJPEG, таск "video"). ←→/свайп — файл; енкодер/↑↓ —
+  гучність музики, для решти — гортання (натрапили на музику, крутячи далі без паузи 0.8 с, — теж гортання); швидке гортання проміжних не
+  відкриває (`pending`); кінець треку — наступний ТРЕК (обкладинки пропускає).
   Демо-файли (згенеровані) — `data/media/`. Скрипт симу: `key N` — номер nilka::Key (Up 0, Down 1, Left 2, Right 3, A 4, B 5).
 - `ui::MenuApp` (`system/menuapp.*`) — застосунок-меню: title + add(icon, text, cb) до відкриття, «назад» автоматично;
   пункти без cb — рядки інформації. `opener<T>()` — колбек «відкрити T». Версія ОС — `system/version.h`.
@@ -429,7 +432,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   «no screen on this device»); modules.cpp — ui-діалоги й statusbar під `#if NILKA_HAS_DISPLAY` (ui.notify/alert -> термінал).
   LVGL лишається бібліотекою (lodepng/inflate для pkg). Прошивка 2.1 МБ. Lua controller на headless-платі з кнопками
   поки не працює (живе в display.cpp). На залізі НЕ перевірено.
-- Документація для людей — `README.md`, `docs/lua-api.md`, `docs/shell.md`, `docs/hardware.md`, `docs/credits.md`,
+- Документація для людей — `README.md`, `docs/lua/*.md` (за темами, README.md — зміст), `docs/shell.md`, `docs/hardware.md`, `docs/credits.md`,
   `LICENSE` (GPL-3.0-or-later). ПІДТРИМУВАТИ: нова Lua-функція/команда/плата/бібліотека — одразу правити відповідний docs/*.md.
 - Версія: `tools/build_number.py` (pre-script) при справжній збірці (не при індексації IDE) збільшує `tools/build_number.txt`
   і пише `src/system/build_info.h` (у .gitignore) -> `nilkaVersion()` = "РРРР.ММ.ДД.N" (`system/version.cpp`), `nilkaCompiler()`.
@@ -621,7 +624,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (pkg.remove purge), наші простори prefs (не з '.', не phy/misc; -k — без "wifi"), увесь вміст /sd і /flash {etc,var,usr,home,tmp}
   (справжні шляхи, не bind; + перенесена домашня fs.home()), потім mkdir типових домашніх. Медіа в корені SD, /flash/lua — лишаються. `sys::factoryReset(keepWifi)` лише запускає його job-ом з `-y --reboot`
   (Settings -> Система -> Скидання налаштувань -> ask); `prefs reset` — `reset -y`. Lua `prefs.*`, `fs.remove_all`, `os.exit(code)` -> `$?`.
-- GIF — `LV_USE_GIF`, lv_gif у imageviewer (файл цілком у PSRAM, масштаб під екран). MJPEG — `apps/videoplayer`: таск "video"
+- GIF — `LV_USE_GIF`, lv_gif у MadPlayer (файл цілком у PSRAM, масштаб під екран). MJPEG — MadPlayer (videoview.cpp): таск "video"
   (core 1, як "lua push") шукає SOI/EOI, `ui::JpegFrameDecoder` (`system/jpegframe.*`: ESP — esp_new_jpeg з ядра, RGB565_BE;
   sim — TJpgDec), два буфери + `ui::pushFrame`, ~30 к/с, по колу; тап — пауза.
 - `system/wallpaper.*` — шпалери під УСІМА звичайними екранами: ОДИН lv_image на lv_layer_bottom (+ колір шару), звичайні
@@ -654,7 +657,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Заставка бездіяльності (`system/screensaver.*`, не плутати зі splash): порожній прозорий fullscreen `SaverApp` + `wallpaper::setOverride(file)`
   (.lua / картинка / GIF на весь екран, `Context::wallpaperFull`); той самий Lua, що й шпалери, на круглому не перезапускається. Особисте
   "screensaver" file/minutes; `theme::set` ставить `screensaver = {file, minutes}` теми або прибирає. `onInput` у dispatchInput ковтає ввід, що розбудив.
-  Не вмикається поверх `AppManager::ownsScreen` (fullscreen / без шпалер) і USB-накопичувача. Накрили застосунком — закривається через
+  Не вмикається (і екран не гасне), поки верхній застосунок просить — `App::setKeepAwake(shared_ptr<ui::KeepAwake>)`: Lua
+  `screensaver.inhibit(bool)` (один на скрипт — усі його вікна, `Context::keepAwake`; сервісам — помилка), MadPlayer під час відео;
+  полотно саме не блокує — або USB-накопичувача. Накрили застосунком — закривається через
   600 мс (видалити екран під час анімації переходу — зависання LVGL). Settings -> Екран -> Заставка (`rom/apps/screensaver`), Lua `screensaver.*`.
 
 - Вимкнення екрана (12.2026): особисте "screensaver"/"off" (хв, 0 — ніколи, типово 5; заставка — 2) -> `ui::setScreenPower` (screensaver.cpp `tickOff`):
@@ -843,7 +848,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SSH: sshd, ключі, scp, SFTP — зроблено; (5) tar, gzip/gunzip (zip/unzip і backup — зроблено); (7) netstat/ss (хто слухає/підключений),
   traceroute, httpd DIR (віддати папку); (9) screen/tmux-подібне: від'єднатися від команди й підключитися з іншого сеансу;
   (10) cal, bc, sync. Зроблено (12.2026): picocom (rom/bin, Ctrl-A Ctrl-X), man (rom/bin/man.lua; romfs.py і sim/run.ps1
-  копіюють docs/{shell,lua-api,hardware}.md у rom/share/doc — не в git; /rom ~296 КБ), Tab для підкоманд
+  копіюють docs/{shell,hardware}.md і docs/lua/*.md у rom/share/doc — не в git; /rom ~296 КБ), Tab для підкоманд
   (Terminal::complete: правила rom/share/complete/CMD, /usr/share/complete, ~/.config/complete; "КОНТЕКСТ: СЛОВА",
   * ... @commands @services @packages @avail @users @files @dirs; найточніше правило перемагає; sudo/nohup/time — пропуск),
   df -h (без -h — 1К-блоки), ls -h/--color (`Shell::outTty()`).
