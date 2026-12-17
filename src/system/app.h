@@ -39,6 +39,12 @@ public:
         return keep && keep->on ? keep.get() : nullptr;
     }
 
+    // Ривок енкодером праворуч — A, ліворуч — B, а кроки на мить притримуються. false — усі кроки одразу, без
+    // жестів (гра, що керує енкодером)
+    virtual bool spinGestures() const {
+        return true;
+    }
+
 protected:
     virtual void onCreate() {
     }

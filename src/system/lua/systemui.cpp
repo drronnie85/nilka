@@ -70,6 +70,16 @@ int u_set_brightness(lua_State* L) {
     return 0;
 }
 
+int u_spin_gestures(lua_State* L) {
+    lua_pushboolean(L, ui::spinGestures());
+    return 1;
+}
+
+int u_set_spin_gestures(lua_State* L) {
+    ui::setSpinGestures(lua_toboolean(L, 1));
+    return 0;
+}
+
 int u_rotation(lua_State* L) {
     lua_pushinteger(L, ui::rotation());
     return 1;
@@ -366,6 +376,7 @@ int u_render_stats(lua_State* L) {
 void openSystemUi(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"brightness", u_brightness}, {"set_brightness", u_set_brightness}, {"rotation", u_rotation},
+        {"spin_gestures", u_spin_gestures}, {"set_spin_gestures", u_set_spin_gestures},
         {"set_rotation", u_set_rotation}, {"language", u_language}, {"languages", u_languages},
         {"set_language", u_set_language}, {"theme", u_theme}, {"colors", u_colors}, {"themes", u_themes}, {"set_theme", u_set_theme}, {"launch", u_launch}, {"open", u_open},
         {"can_open", u_can_open}, {"user_icon", u_user_icon}, {"inject", u_inject},

@@ -58,7 +58,7 @@ end
 `controller.get_state() -> s` — стан з попереднього виклику (опитувати раз на кадр):
 
 - `s.up/down/left/right/a/b/c/d/select/start` = `{pressed, just_pressed, just_released}` (Лілка);
-- `s.rotate` — кроки енкодера (+ за годинниковою);
+- `s.rotate` — кроки енкодера (+ за годинниковою); різкий поворот — це `a` / `b`, див. [`nilka.spin_gestures`](app.md#вихід-і-системні-жести);
 - `s.touch` = `{pressed, just_pressed, just_released, x, y}`;
 - `s.gesture` — `"tap"`, `"long_press"`, `"swipe_up"`…, `"from_top"`…, `"to_left"`…, повні від краю до краю `"top_to_bottom"`, `"bottom_to_top"`, `"left_to_right"`, `"right_to_left"` або `nil`;
 - `s.swipe` — `"up"`/`"down"`/`"left"`/`"right"` або `nil`;

@@ -42,6 +42,11 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   зоні (>550) і рух усередину; To{...} — старт у центрі (<350), кінець у крайовій; TopToBottom/BottomToTop/LeftToRight/RightToLeft — від крайової зони до протилежної; інакше Swipe{Up,...}.
   `swipeDirection()` зводить усе до напрямку. Кожна подія має семантичну `Action`: Next/Prev (Rotate±, стрілки),
   Activate (Tap/A), Back (TopToBottom — повний свайп згори донизу / B), Menu (LongPress/Start). `caps()` — що є на пристрої.
+- Ривок енкодером (12.2026; `pollFlick` у input.cpp, будь-який енкодер): праворуч — KeyDown A, ліворуч — B, будь-де в ОС (`e.spin`). Після 500 мс
+  тиші весь рух >= 5 кроків за <= 350 мс в один бік, тоді 350 мс тиші; межі — із запису рук користувача. Кроки притримуються, доки не ясно
+  (крок одразу — Rotate з delta 0: лише вібро й пробудження; повільний крок — за 70 мс; довгий рух — усе притримане одним Rotate). Гра, що керує
+  енкодером, вимикає: `App::spinGestures()`, Lua `nilka.spin_gestures = false` (asteroids, cat). Користувач — Параметри -> Система -> Жести кільця (особисте "input"/"spin", `ui::spinGestures()`, Lua `ui.spin_gestures()`).
+  На lilka_enc (є кнопка, інший енкодер) межі НЕ перевірено.
 - Структура `src/` як у Keira: `system/` — ядро ОС (аналог `src/keira`: app, appmanager, ui, screen,
   `widgets/`), `apps/<name>/` — кожен застосунок у своїй папці (`launcher/`, `demos/<name>/`, `tests/<name>/`),
   `services/` — фонові сервіси (з'являться пізніше). Include від кореня `src`: `"system/app.h"`, `"apps/..."`.
@@ -68,7 +73,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   нього `ScaledView` (`widgets/scaledview.*`) — маски A8 міток (картинка — ARGB), зняті раз (`changed()` — лише коли вміст
   справді змінився), стиснуті своїм білінійним кодом під масштаб кадру; LVGL лише накладає їх кольором мітки. `ui::Title`
   на круглому — так само готова маска. Прокрутка Settings на Knob: 124 -> 61 мс/кадр (темна), 169 -> 82 («Воно», Lua-шпалери). setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; «< Back» на обох);
-  енкодер на ньому: пауза 400 мс і ще крок далі — як тап (`turnedAt`);
+  енкодер на ньому: швидкий рух далі (5 кроків, перерви < 300 мс, початий на «назад») — як тап, решту руху ковтає `ui::ignoreSpin`; лише коли жести енкодера увімкнено;
   публічні індекси його не враховують (selected() == -1 на «назад»), вибір за замовчуванням — перший власний пункт.
   Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
   видаляє анімацію (LVGL-об'єкти видаляє екран).
@@ -704,7 +709,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Аргументи: `luart::splitArgs/splitCommand/joinArgs` (лапки; рядок-наявний-файл — шлях з пробілами). `.link`: рядок 1 — ціль,
   рядок 2 — аргументи (`fs::readLinkArgs`, `makeLink(dir, target, args)`); Files -> LuaRunnerApp(path, args).
   Сервіс: `exec=скрипт арг...` (Unit::args), `svc::add(..., AddOptions{args, restart, desc, enabled, start, replace})`.
-- Заставка (`system/splash.*`): `/flash/boot.gif` (data/boot.gif — своя, `tools/gen_boot.py`; більшою за 1:1 не робиться) на чорному екрані від ui::begin до лаунчера
+- Заставка (`system/splash.*`): `/flash/boot.gif` (data/boot.gif — своя, `tools/gen_boot.py`; більшою за 1:1 не робиться; `splash::wait` — рівно один цикл, не менше 1 с) на чорному екрані від ui::begin до лаунчера
   (statusbar схований; hide — lv_obj_delete_delayed 600 мс).
 - Пакети (`system/pkg/`): `zip.*` — центральний каталог, stored/deflate (lodepng_inflate зі складу LVGL, `LODEPNG_NO_COMPILE_CPP`),
   CRC, файл цілком у PSRAM (до 8 МБ). `pkg.*` — поля install.lua в пісочниці (base без load/dofile + string/table/math,

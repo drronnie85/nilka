@@ -1,5 +1,5 @@
 # Заставка завантаження data/boot.gif (на пристрої — /flash/boot.gif): слово «nilka», літери з'являються по черзі, крапка
-# над «i» падає на місце й дихає, поки система стартує. Чорне тло — як екран заставки (src/system/splash.cpp).
+# над «i» падає на місце і раз спалахує. Чорне тло — як екран заставки (src/system/splash.cpp).
 #   python tools/gen_boot.py      потрібен Pillow; шрифт — зі складу LVGL (після першої збірки)
 import math
 import os
@@ -55,9 +55,8 @@ for i in range(29):
     times.append(50)
 pulse = [0.5 - 0.5 * math.cos(2 * math.pi * i / 14) for i in range(14)]
 still = [frame(9, g) for g in pulse]
-for _ in range(6):  # ~8 с, потім усе спочатку
-    frames += still
-    times += [90] * len(still)
+frames += still  # один спалах — і кінець: ОС показує рівно один цикл (splash::wait)
+times += [70] * len(still)
 # Палітра — саме потрібні відтінки: сірі, синя крапка на чорному, її сяйво
 mix = lambda c, d, k: tuple(int(u + (v - u) * k) for u, v in zip(c, d))
 colors = [mix((0, 0, 0), TEXT, i / 19) for i in range(20)] + [mix((0, 0, 0), DOT, i / 12) for i in range(1, 13)]

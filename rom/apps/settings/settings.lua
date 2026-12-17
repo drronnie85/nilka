@@ -474,6 +474,13 @@ local function system_menu(open_language)
   for _i, l in ipairs(ui.languages()) do short[l.code] = l.short end
   m:add("list", _("Language"), short[ui.language()], function() language_menu() end)
   m:add("keyboard", _("Keyboard"), keyboard_menu)
+  if sys.has("encoder") then
+    local function on_text() return ui.spin_gestures() and _("on") or _("off") end
+    m:add("refresh", _("Knob gestures"), on_text(), function(m, i)
+      ui.set_spin_gestures(not ui.spin_gestures())
+      m:set_value(i, on_text())
+    end)
+  end
   m:add("bell", _("Date & time"), admin(datetime_menu))
   m:add("edit", _("Name"), wifi.hostname(), admin(edit_name))
   m:add("sd", _("Storage"), storage_value(), admin(storage_menu))

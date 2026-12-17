@@ -10,6 +10,7 @@
 #include "system/icons.h"
 #include "title.h"
 #include "system/theme.h"
+#include "system/ui.h"
 
 namespace ui {
 
@@ -1114,7 +1115,9 @@ void Menu::activate(int index) {
         cb();
 }
 
-constexpr uint32_t BACK_PAUSE_MS = 400;
+constexpr uint32_t SPIN_GAP_MS = 300; // довша перерва між кроками — новий рух
+constexpr int BACK_TURNS = 5;
+constexpr uint32_t SPIN_FLICK_MS = 800; // ривок (nilka::input): сам рух і тиша після нього
 
 bool Menu::handle(const nilka::Event& e) {
     if (e.type >= nilka::EventType::KbdDown && e.type <= nilka::EventType::KbdRepeat)
@@ -1163,14 +1166,28 @@ bool Menu::handle(const nilka::Event& e) {
         }
         return e.action == nilka::Action::Next || e.action == nilka::Action::Prev;
     }
-    // Енкодер далі за «назад» — як тап по ньому, якщо перед тим зупинились
-    if (e.type == nilka::EventType::Rotate) {
-        const uint32_t now = nilka::os::millis();
-        const bool rested = now - turnedAt >= BACK_PAUSE_MS;
-        turnedAt = now;
-        if (hasBack && sel == 0 && e.delta < 0) {
-            if (rested)
+    // Ривок з повільним першим кроком: той крок уже прокрутив меню — натискаємо пункт, з якого почали
+    if (e.spin && e.type == nilka::EventType::Rotate) {
+        if (int32_t(e.time - spunAt) >= int32_t(SPIN_GAP_MS))
+            spunFrom = sel;
+        spunAt = e.time;
+    } else if (e.spin && e.action == nilka::Action::Activate && spunFrom >= 0 && spunFrom < int(items.size()) &&
+               int32_t(e.time - spunAt) < int32_t(SPIN_FLICK_MS))
+        selectAt(spunFrom);
+    // Швидкий рух енкодера далі за «назад», початий на ньому, — як тап. Час — з події: вона могла чекати кадру
+    if (spinGestures() && e.type == nilka::EventType::Rotate) {
+        const bool onBack = hasBack && sel == 0;
+        if (int32_t(e.time - turnedAt) >= int32_t(SPIN_GAP_MS))
+            backTurns = onBack ? 0 : -1;
+        turnedAt = e.time;
+        if (e.delta > 0)
+            backTurns = -1;
+        if (onBack && e.delta < 0) {
+            if (backTurns >= 0 && (backTurns += e.count()) >= BACK_TURNS) {
+                backTurns = -1;
+                ignoreSpin(e.time);
                 activate(0);
+            }
             return true;
         }
     }

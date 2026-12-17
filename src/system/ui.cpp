@@ -18,6 +18,7 @@
 #include "statusbar.h"
 #include "theme.h"
 #include "system/screensaver.h"
+#include "system/users.h"
 #include "system/wallpaper.h"
 
 #include "src/core/lv_obj_draw_private.h"
@@ -182,9 +183,18 @@ bool fromKeyboard(nilka::Event& e) {
     return false;
 }
 
+constexpr uint32_t SPIN_END_MS = 400; // наприкінці руху кроки рідшають
+bool spinIgnored = false;
+std::atomic<bool> spinOn{true}; // жести енкодера (налаштування користувача)
+uint32_t spinAt = 0;
+
 // Події вводу -> верхній застосунок; необроблене -> LVGL encoder-indev (фокус). Під Lock.
 void dispatchInput() {
     nilka::Event e;
+    {
+        App* top = AppManager::top();
+        nilka::input.setSpinGestures(spinOn && (!top || top->spinGestures()));
+    }
     while (nilka::input.poll(e)) {
         const bool kbdEvent = e.type >= nilka::EventType::KbdDown && e.type <= nilka::EventType::KbdRepeat;
         if (screensaver::onInput(e)) { // ввід, що будить із заставки, далі не йде — і LVGL його не бачить
@@ -192,11 +202,24 @@ void dispatchInput() {
             encEnter = false;
             if (touchDev)
                 lv_indev_wait_release(touchDev);
+            if (e.type == nilka::EventType::Rotate)
+                ignoreSpin(e.time); // решта того самого руху — теж (і ривок, яким він скінчиться)
             continue;
         }
         if (kbdEvent && !fromKeyboard(e))
             continue;
-        feedback::onInput(e);
+        if (spinIgnored && e.type == nilka::EventType::Rotate) {
+            spinIgnored = int32_t(e.time - spinAt) < int32_t(SPIN_END_MS);
+            spinAt = e.time;
+            if (spinIgnored)
+                continue;
+        }
+        if (spinIgnored && e.spin && e.type == nilka::EventType::KeyDown)
+            continue;
+        if (!(e.spin && e.type == nilka::EventType::Rotate && e.delta)) // притримані кроки вже відгукнулись
+            feedback::onInput(e);
+        if (e.type == nilka::EventType::Rotate && !e.delta)
+            continue;
         if (e.type == nilka::EventType::KeyUp && e.key == nilka::Key::A)
             encEnter = false;
         if (e.key == nilka::Key::Select && (e.type == nilka::EventType::KeyDown || e.type == nilka::EventType::KeyUp))
@@ -1005,6 +1028,24 @@ bool captureScreen(uint16_t* buf) {
     lv_refr_now(d);
     captureBuf = nullptr;
     return true;
+}
+
+bool spinGestures() {
+    return spinOn;
+}
+
+void setSpinGestures(bool on) {
+    spinOn = on;
+    users::putPrefInt("input", "spin", on ? 1 : 0);
+}
+
+void loadSpinGestures() {
+    spinOn = users::prefInt("input", "spin", 1) != 0;
+}
+
+void ignoreSpin(uint32_t time) {
+    spinIgnored = true;
+    spinAt = time;
 }
 
 void post(std::function<void()> fn) {

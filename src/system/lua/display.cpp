@@ -195,6 +195,7 @@ struct Canvas {
     lv_area_t pushArea{}; // що передати
     std::atomic<bool> forceFull{true}; // наступна передача — повний кадр (перша, або після невдалої)
     std::atomic<bool> captureBack{false}; // nilka.capture_back
+    std::atomic<bool> spinGestures{true}; // nilka.spin_gestures
     InputState input; // накопичується в CanvasApp::onEvent — лише під ui::Lock
     // Поля нижче — лише під ui::Lock
     bool kbdRead = false; // скрипт читає клавіатуру сам
@@ -230,6 +231,10 @@ public:
     CanvasApp(std::shared_ptr<Canvas> c, bool fullscreen) : App("lua display"), c(std::move(c)) {
         setFullscreen(fullscreen);
         setWallpaper(false); // полотно непрозоре — шпалери під ним лише гальмували б
+    }
+
+    bool spinGestures() const override {
+        return c->spinGestures;
     }
 
 protected:
@@ -1099,16 +1104,20 @@ int d_render(lua_State* L) {
     return 0;
 }
 
-// nilka.capture_back -> прапорець для CanvasApp (Lua-стан читаємо лише з потоку скрипта)
+// nilka.capture_back, nilka.spin_gestures -> прапорці для CanvasApp (Lua-стан читаємо лише з потоку скрипта)
 void syncCapture(lua_State* L, Canvas* c) {
-    bool v = false;
+    bool v = false, spin = true;
     if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
         lua_getfield(L, -1, "capture_back");
         v = lua_toboolean(L, -1);
         lua_pop(L, 1);
+        if (lua_getfield(L, -1, "spin_gestures") != LUA_TNIL)
+            spin = lua_toboolean(L, -1);
+        lua_pop(L, 1);
     }
     lua_pop(L, 1);
     c->captureBack = v;
+    c->spinGestures = spin;
 }
 
 void pushButton(lua_State* L, const Button& b) {

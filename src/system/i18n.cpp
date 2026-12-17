@@ -220,6 +220,7 @@ const Pair UK[] = {
     {"never", "ніколи"},
     {"%d min", "%d хв"},
     {"Keyboard", "Клавіатура"},
+    {"Knob gestures", "Жести кільця"},
     {"More layouts", "Ще розкладки"},
     {"At least one layout is needed", "Потрібна хоч одна розкладка"},
     {"Type", "Тип"},

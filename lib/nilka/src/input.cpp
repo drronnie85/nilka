@@ -7,6 +7,7 @@
 #include "touch.h"
 #include "nilka.h" // display: поворот тачу
 
+#include <atomic>
 #include <stdlib.h>
 
 namespace nilka {
@@ -34,12 +35,13 @@ constexpr uint32_t KEY_REPEAT_DELAY_MS = 400;
 constexpr uint32_t KEY_REPEAT_RATE_MS = 80;
 
 os::Queue* queue = nullptr;
+std::atomic<bool> spinGestures{true};
 volatile uint32_t touchPacked = 0; // bit31 = pressed, [30:16] = x, [15:0] = y
 
 Action actionFor(const Event& e) {
     switch (e.type) {
         case EventType::Rotate:
-            return e.delta > 0 ? Action::Next : Action::Prev;
+            return e.delta > 0 ? Action::Next : e.delta < 0 ? Action::Prev : Action::None;
         case EventType::KeyDown:
         case EventType::KeyRepeat:
             switch (e.key) {
@@ -95,45 +97,57 @@ Event make(EventType t) {
 }
 
 #if NILKA_HAS_ENCODER
+// Кнопка, яку натискає енкодер (своєю кнопкою або ривком). Відпускання — трохи згодом: LVGL і Lua мають побачити
+// натиснуту.
+constexpr uint32_t ENC_KEY_UP_MS = 40;
+
+struct {
+    bool held = false;
+    Key key = Key::A;
+    uint32_t upAt = 0;
+} ek;
+
+void encKeyUp() {
+    if (!ek.held)
+        return;
+    ek.held = false;
+    Event e = make(EventType::KeyUp);
+    e.key = ek.key;
+    push(e);
+}
+
+void encKey(Key k, bool flick = false) {
+    encKeyUp();
+    Event e = make(EventType::KeyDown);
+    e.key = k;
+    e.spin = flick;
+    push(e);
+    ek.held = true;
+    ek.key = k;
+    ek.upAt = os::millis() + ENC_KEY_UP_MS;
+}
+
+void sendRotate(int32_t d, bool spin) {
+    Event e = make(EventType::Rotate);
+    e.delta = int16_t(d);
+    e.spin = spin;
+    push(e);
+}
+
 #if NILKA_ENC_BTN >= 0
 // Одна кнопка в осі енкодера -> події кнопок Лілки (як LILKA_ENCODER у Keira): клік — A, утримання — B,
-// натиснути й крутити — стрілки ← →. Відпускання — трохи згодом: LVGL і Lua мають побачити натиснуту кнопку.
+// натиснути й крутити — стрілки ← →.
 constexpr uint32_t ENC_HOLD_MS = 500;
-constexpr uint32_t ENC_KEY_UP_MS = 40;
 
 struct {
     bool raw = false;
     bool down = false;
     bool used = false; // це натискання вже щось означало (утримання або поворот)
     uint32_t changedAt = 0, downAt = 0;
-    bool keyHeld = false;
-    Key key = Key::A; // натиснута зараз «кнопка»
-    uint32_t upAt = 0;
 } eb;
-
-void encKeyUp() {
-    if (!eb.keyHeld)
-        return;
-    eb.keyHeld = false;
-    Event e = make(EventType::KeyUp);
-    e.key = eb.key;
-    push(e);
-}
-
-void encKey(Key k) {
-    encKeyUp();
-    Event e = make(EventType::KeyDown);
-    e.key = k;
-    push(e);
-    eb.keyHeld = true;
-    eb.key = k;
-    eb.upAt = os::millis() + ENC_KEY_UP_MS;
-}
 
 void pollEncButton() {
     const uint32_t now = os::millis();
-    if (eb.keyHeld && int32_t(now - eb.upAt) >= 0)
-        encKeyUp();
     const bool raw = encoder.buttonPressed();
     if (raw != eb.raw) {
         eb.raw = raw;
@@ -155,7 +169,78 @@ void pollEncButton() {
 }
 #endif
 
+// Жест енкодера — ривок (різко крутнути й зупинитись) праворуч — A, ліворуч — B. Увесь рух — один короткий сплеск,
+// за ним тиша. Межі — із запису рук на Knob: ривок — 5-10 кроків за 80-305 мс; звичайне гортання теж іде сплесками, але
+// довшими, або за 230-300 мс — наступний. Поки рух схожий на ривок, кроки притримуються; повільний крок або довгий рух —
+// віддати притримане одним Rotate, далі — наживо.
+constexpr uint32_t FLICK_PAUSE_MS = 500; // тиша перед ривком
+constexpr int FLICK_TURNS = 5;
+constexpr uint32_t FLICK_GAP_MS = 250;
+constexpr uint32_t FLICK_LEN_MS = 350;
+constexpr uint32_t FLICK_QUIET_MS = 350; // тиша після
+constexpr uint32_t FLICK_SLOW_MS = 70; // кроків ще мало, а наступного нема — повільний рух
+
+struct {
+    uint32_t startAt = 0, lastAt = 0;
+    int dir = 0; // напрямок; 0 — це вже не ривок
+    int turns = 0;
+    int32_t held = 0; // притримані кроки
+} fl;
+
+void pollFlick(int32_t d) {
+    const uint32_t now = os::millis();
+    bool touching = touchPacked & 0x80000000u; // палець + обертання — знімок екрана, а не ривок
+#if NILKA_ENC_BTN >= 0
+    touching |= eb.down; // натиснута кнопка — так само
+#endif
+    if (!d) {
+        if (!fl.dir)
+            return;
+        if (touching) {
+            fl.dir = 0;
+            fl.held = 0;
+            return;
+        }
+        const uint32_t quiet = now - fl.lastAt;
+        if (fl.turns >= FLICK_TURNS) {
+            if (quiet >= FLICK_QUIET_MS) {
+                const Key k = fl.dir > 0 ? Key::A : Key::B;
+                fl.dir = 0;
+                fl.held = 0;
+                encKey(k, true);
+            }
+        } else if (fl.held && quiet >= FLICK_SLOW_MS) {
+            sendRotate(fl.held, true);
+            fl.held = 0;
+        }
+        return;
+    }
+    const uint32_t gap = now - fl.lastAt;
+    fl.lastAt = now;
+    const int dir = d > 0 ? 1 : -1;
+    if (!spinGestures || touching)
+        fl.dir = 0;
+    else if (gap >= FLICK_PAUSE_MS) {
+        fl.startAt = now;
+        fl.dir = dir;
+        fl.turns = 0;
+    } else if (gap >= FLICK_GAP_MS || now - fl.startAt > FLICK_LEN_MS || dir != fl.dir)
+        fl.dir = 0;
+    if (fl.dir) {
+        fl.turns += abs(d);
+        fl.held += d;
+        sendRotate(0, true); // відгук (вібро) і «хтось тут» — одразу, самі кроки — згодом
+        return;
+    }
+    d += fl.held;
+    fl.held = 0;
+    if (d)
+        sendRotate(d, false);
+}
+
 void pollEncoder() {
+    if (ek.held && int32_t(os::millis() - ek.upAt) >= 0)
+        encKeyUp();
     const int32_t d = encoder.takeDelta();
 #if NILKA_ENC_BTN >= 0
     pollEncButton();
@@ -166,11 +251,7 @@ void pollEncoder() {
         return;
     }
 #endif
-    if (!d)
-        return;
-    Event e = make(EventType::Rotate);
-    e.delta = int16_t(d);
-    push(e);
+    pollFlick(d);
 }
 #endif
 
@@ -363,6 +444,10 @@ uint8_t Input::caps() const {
 
 bool Input::poll(Event& e) {
     return queue && queue->receive(&e);
+}
+
+void Input::setSpinGestures(bool on) {
+    spinGestures = on;
 }
 
 void Input::inject(const Event& e) {

@@ -65,6 +65,9 @@ void startOs() {
 
     ui::loadLanguage();
 #if NILKA_HAS_DISPLAY
+#ifndef NILKA_SIM
+    ui::splash::wait(); // у симуляторі вікно оживає лише після startOs — чекати нічого
+#endif
     ui::Lock l;
     login::start(); // автовхід (лаунчер) або екран входу
     ui::splash::hide();

@@ -7,6 +7,7 @@ namespace splash {
 constexpr const char* PATH = "/flash/boot.gif";
 
 void show();
+void wait(); // дограти цикл GIF; коротший за секунду — ще цілі цикли. Чекає — викликати БЕЗ Lock, не з LVGL-таску
 void hide(); // після AppManager::start: екран заставки видаляється, коли лаунчер уже на екрані
 
 } // namespace splash

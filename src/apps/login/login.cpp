@@ -32,6 +32,7 @@ void applyPersonal() {
     ui::statusbar::reload();
     ui::feedback::reload();
     ui::keyboard::reload();
+    ui::loadSpinGestures();
 }
 
 void switchTo(const std::string& name, bool toLauncher) {

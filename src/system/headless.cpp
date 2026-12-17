@@ -39,6 +39,12 @@ int rotation() {
 
 void setRotation(int) {}
 
+bool spinGestures() {
+    return false;
+}
+
+void setSpinGestures(bool) {}
+
 bool brightnessSupported() {
     return false;
 }

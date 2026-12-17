@@ -32,6 +32,12 @@ lv_indev_t* encoderIndev(); // ENCODER-indev для lv_group (Rotate / кноп�
 // Виконати fn у LVGL-таску наступним циклом. Для дій, що видаляють поточний екран
 // (відкрити/закрити застосунок) з колбеків його ж віджетів. Викликати з LVGL-таску або під Lock.
 void post(std::function<void()> fn);
+// Решту поточного руху енкодера (до перерви) не віддавати нікому: рух уже спрацював, time — його остання подія. Під Lock.
+void ignoreSpin(uint32_t time);
+// Жести енкодера: різкий поворот праворуч — A, ліворуч — B (nilka::input). Особисте "input"/"spin"; load — при вході
+bool spinGestures();
+void setSpinGestures(bool on);
+void loadSpinGestures();
 
 // Поворот екрана 0..3 (x90°), зберігається (prefs "display"/"rot"), наживо (прямокутний — з новими розмірами LVGL).
 int rotation();

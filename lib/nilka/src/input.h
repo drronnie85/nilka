@@ -78,6 +78,9 @@ struct Event {
     struct {
         int16_t x, y;
     } pt;
+    // Жест енкодера «ривок»: KeyDown A/B — це ривок; Rotate — кроки, притримані, доки не ясно, чи це ривок
+    // (delta 0 — крок щойно був, сама прокрутка — згодом)
+    bool spin;
     // Для Next/Prev — кількість кроків (>=1), інакше 1
     int16_t count() const {
         return (type == EventType::Rotate) ? (delta < 0 ? -delta : delta) : 1;
@@ -100,6 +103,8 @@ public:
     bool poll(Event& e);
     // Поточний стан тачу (для LVGL pointer-indev)
     bool touchState(int16_t& x, int16_t& y) const;
+    // Ривок енкодером = A / B. false — кожен крок одразу (ігри, що ним керують)
+    void setSpinGestures(bool on);
     // Подія ззовні (тести, віддалене керування): у ту саму чергу, Action — як у справжньої
     void inject(const Event& e);
 };
