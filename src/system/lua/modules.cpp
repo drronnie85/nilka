@@ -397,6 +397,15 @@ int fs_data_dir(lua_State* L) {
     return 1;
 }
 
+// fs.cache_dir([script]) -> ~/appdata/<шлях скрипта>/cache — те, що можна завантажити знову; у резервну копію не йде
+int fs_cache_dir(lua_State* L) {
+    const char* s = scriptArg(L, 1);
+    char b[256];
+    snprintf(b, sizeof(b), "%s", luart::cacheDir(s).c_str());
+    lua_pushstring(L, b);
+    return 1;
+}
+
 // fs.app_dir([script]) -> ~/appdata/<шлях скрипта> (state, config, data/)
 int fs_app_dir(lua_State* L) {
     const char* s = scriptArg(L, 1);
@@ -2611,6 +2620,7 @@ void openModules(lua_State* L) {
         {"path", fs_path},
         {"cwd", fs_cwd},
         {"data_dir", fs_data_dir},
+        {"cache_dir", fs_cache_dir},
         {"app_dir", fs_app_dir},
         {"temp_path", fs_temp_path},
         {"temp_file", fs_temp_file},

@@ -11,6 +11,7 @@
 #include "system/dialogs/textinput.h"
 #include "system/feedback.h"
 #include "system/i18n.h"
+#include "system/keyboard.h"
 #include "system/menuapp.h"
 #include "system/notify.h"
 #include "system/statusbar.h"
@@ -30,6 +31,7 @@ void applyPersonal() {
     ui::theme::load();
     ui::statusbar::reload();
     ui::feedback::reload();
+    ui::keyboard::reload();
 }
 
 void switchTo(const std::string& name, bool toLauncher) {

@@ -27,7 +27,9 @@
 //     s.swipe    — напрямок свайпу: "up"/"down"/"left"/"right" або nil
 //     s.next/prev — кроки «далі/назад» (енкодер; стрілки з автоповтором), s.activate/back/menu — true, якщо були:
 //                   семантика ОС — та сама гра на Knob і Лілці
-//   controller.caps() -> {keys, encoder, touch, round}
+//   controller.caps() -> {keys, encoder, touch, round, keyboard}
+//   keyboard.read() -> {key, text, down, repeat, ctrl, shift, alt, code} | nil — подія фізичної клавіатури (черга). Відколи скрипт
+//     його кличе, клавіші не вдають кнопок controller (крім Esc = Back без capture_back)
 //   nilka.capture_back = true     — Back (B на Лілці, свайп від верху на Knob) іде грі, а не закриває полотно;
 //                                   тоді гра виходить сама (os.exit())
 //
@@ -54,6 +56,7 @@
 #include <string.h>
 
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <new>
@@ -64,6 +67,7 @@
 
 #include "runtime.h"
 #include "system/appmanager.h"
+#include "system/keyboard.h"
 #include "system/statusbar.h"
 #include "system/theme.h"
 #include "system/ui.h"
@@ -167,6 +171,12 @@ lv_area_t clip(lv_area_t a, int32_t w, int32_t h) {
     return a;
 }
 
+struct KbdEvent {
+    nilka::EventType type;
+    uint8_t code, mods;
+    char text[8];
+};
+
 struct Canvas {
     int32_t w = 0, h = 0;
     uint16_t* backMem = nullptr; // сюди малює скрипт
@@ -187,6 +197,8 @@ struct Canvas {
     std::atomic<bool> captureBack{false}; // nilka.capture_back
     InputState input; // накопичується в CanvasApp::onEvent — лише під ui::Lock
     // Поля нижче — лише під ui::Lock
+    bool kbdRead = false; // скрипт читає клавіатуру сам
+    std::deque<KbdEvent> kbd;
     lv_obj_t* back = nullptr;
     lv_obj_t* front = nullptr;
     lv_obj_t* scr = nullptr;
@@ -248,6 +260,16 @@ protected:
     bool onEvent(const nilka::Event& e) override {
         // Кнопки C і D (Home / Settings на Лілці) — грі: багато ігор і застосунків Keira ними керують. Вихід з
         // полотна — B (без capture_back) або Select+C / Select+D (ui.cpp); жести Home/Settings лишаються ОС.
+        if (e.type >= nilka::EventType::KbdDown && e.type <= nilka::EventType::KbdRepeat) {
+            if (!c->kbdRead || (e.kbd.code == nilka::kbd::Esc && !c->captureBack))
+                return false; // ui перетворить клавішу на кнопку
+            if (c->kbd.size() < 64) {
+                KbdEvent k{e.type, e.kbd.code, e.kbd.mods, {}};
+                snprintf(k.text, sizeof(k.text), "%s", ui::keyboard::text(e).c_str());
+                c->kbd.push_back(k);
+            }
+            return true;
+        }
         const bool osKey = (e.type == nilka::EventType::KeyDown || e.type == nilka::EventType::KeyRepeat) &&
                            (e.key == nilka::Key::C || e.key == nilka::Key::D);
         if (!osKey &&
@@ -516,7 +538,7 @@ lv_color_t color(lua_State* L, int i) {
     return lv_color_hex(uint32_t(luaL_checkinteger(L, i)) & 0xFFFFFF);
 }
 
-// Застосунки — завжди Montserrat (розкладка під нього), віджети статусбару — шрифт теми
+// Застосунки — завжди Montserrat (розкладка під нього), віджети — шрифт теми
 const lv_font_t* font(lua_State* L, int size) {
     const bool widget = bool(context(L)->widget);
     if (size <= 17)
@@ -524,8 +546,8 @@ const lv_font_t* font(lua_State* L, int size) {
     if (size <= 24)
         return widget ? ui::theme::font(20) : &lv_font_montserrat_20;
     if (size <= 38)
-        return &lv_font_montserrat_28;
-    return &lv_font_montserrat_48;
+        return widget ? ui::theme::font(28) : &lv_font_montserrat_28;
+    return widget ? ui::theme::font(48) : &lv_font_montserrat_48;
 }
 
 // Малювання через LVGL у задній буфер: fn(layer) під Lock (fn не має кидати Lua-помилок)
@@ -1153,10 +1175,90 @@ int c_caps(lua_State* L) {
     lua_setfield(L, -2, "touch");
     lua_pushboolean(L, caps & nilka::CapRoundDisplay);
     lua_setfield(L, -2, "round");
+    lua_pushboolean(L, caps & nilka::CapKeyboard);
+    lua_setfield(L, -2, "keyboard");
     return 1;
 }
 
+// Назва клавіші: літера / цифра / знак розкладки US або "enter", "f1"...
+const char* keyName(uint8_t c, char (&tmp)[4]) {
+    namespace kbd = nilka::kbd;
+    static const char PLAIN[] = "abcdefghijklmnopqrstuvwxyz1234567890"; // 0x04..0x27
+    static const char SIGNS[] = "-=[]\\\\;'`,./"; // 0x2D..0x38
+    static const char PAD[] = "/*-+ 1234567890."; // 0x54..0x63
+    tmp[1] = 0;
+    if (c >= kbd::A && c <= kbd::D0) {
+        tmp[0] = PLAIN[c - kbd::A];
+        return tmp;
+    }
+    if (c >= kbd::Minus && c <= kbd::Slash) {
+        tmp[0] = SIGNS[c - kbd::Minus];
+        return tmp;
+    }
+    if (c >= kbd::F1 && c <= kbd::F12) {
+        snprintf(tmp, sizeof(tmp), "f%d", (c - kbd::F1 + 1) % 100);
+        return tmp;
+    }
+    if (c >= kbd::PadSlash && c <= kbd::PadDot && c != kbd::PadEnter) {
+        tmp[0] = PAD[c - kbd::PadSlash];
+        return tmp;
+    }
+    static constexpr struct {
+        uint8_t code;
+        const char* name;
+    } NAMES[] = {
+        {kbd::Enter, "enter"}, {kbd::PadEnter, "enter"}, {kbd::Esc, "esc"}, {kbd::Backspace, "backspace"}, {kbd::Tab, "tab"},
+        {kbd::Space, "space"}, {kbd::Insert, "insert"}, {kbd::Delete, "delete"}, {kbd::Home, "home"}, {kbd::End, "end"},
+        {kbd::PageUp, "pgup"}, {kbd::PageDown, "pgdn"}, {kbd::Up, "up"}, {kbd::Down, "down"}, {kbd::Left, "left"},
+        {kbd::Right, "right"}, {kbd::Menu, "menu"}, {kbd::LCtrl, "ctrl"}, {kbd::RCtrl, "ctrl"}, {kbd::LShift, "shift"},
+        {kbd::RShift, "shift"}, {kbd::LAlt, "alt"}, {kbd::RAlt, "alt"},
+    };
+    for (const auto& n : NAMES)
+        if (n.code == c)
+            return n.name;
+    return "";
+}
+
 } // namespace
+
+int keyboardRead(lua_State* L) {
+    Canvas* c = canvas(L);
+    syncCapture(L, c);
+    KbdEvent ev = {};
+    bool got = false;
+    {
+        ui::Lock lock;
+        c->kbdRead = true;
+        if (!c->kbd.empty()) {
+            ev = c->kbd.front();
+            c->kbd.pop_front();
+            got = true;
+        }
+    }
+    if (!got) {
+        lua_pushnil(L);
+        return 1;
+    }
+    char tmp[4];
+    lua_createtable(L, 0, 8);
+    lua_pushstring(L, keyName(ev.code, tmp));
+    lua_setfield(L, -2, "key");
+    lua_pushstring(L, ev.text);
+    lua_setfield(L, -2, "text");
+    lua_pushinteger(L, ev.code);
+    lua_setfield(L, -2, "code");
+    lua_pushboolean(L, ev.type != nilka::EventType::KbdUp);
+    lua_setfield(L, -2, "down");
+    lua_pushboolean(L, ev.type == nilka::EventType::KbdRepeat);
+    lua_setfield(L, -2, "repeat");
+    lua_pushboolean(L, ev.mods & nilka::kbd::Ctrl);
+    lua_setfield(L, -2, "ctrl");
+    lua_pushboolean(L, ev.mods & nilka::kbd::Shift);
+    lua_setfield(L, -2, "shift");
+    lua_pushboolean(L, ev.mods & nilka::kbd::Alt);
+    lua_setfield(L, -2, "alt");
+    return 1;
+}
 
 // ---------------------------------------------------------------- зображення (спрайти)
 //

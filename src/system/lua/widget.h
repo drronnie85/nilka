@@ -1,0 +1,74 @@
+#pragma once
+// Lua-віджет — маленький застосунок, що малює себе сам (display.* на прозорому полотні w x h, nilka.init/update/draw,
+// nilka.fps), а цикл веде хост: статусбар (system/statusbar) або робочий стіл (apps/desktop). Один об'єкт — один Lua-стан;
+// усі методи — з таску хоста. Кадр, довший за ліміт, зупиняє віджет; за 30 с — ще одна спроба.
+#include <stdint.h>
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "manifest.h"
+#include "runtime.h"
+
+namespace luart {
+
+struct WidgetInfo {
+    std::string id, path, name, icon, desc;
+};
+// Наявні віджети (без повторів, за назвою) з папок share/KIND: ~/.local > /usr > /rom. kind — "statusbar", "widgets"
+std::vector<WidgetInfo> listWidgets(const std::string& kind);
+
+// "a, b,c" <-> список без повторів (налаштування хостів)
+std::vector<std::string> splitIds(const std::string& s);
+std::string joinIds(const std::vector<std::string>& v);
+
+class Widget {
+public:
+    struct Spec {
+        std::string tag; // у журналі: "[tag] id: ..."
+        std::string id, path;
+        int w, h;
+        std::function<bool()> stale; // хост завершується: перервати й мовчати
+        std::function<void(const void* drawBuf)> frame; // під ui::Lock; nullptr — полотно знищено
+    };
+    explicit Widget(Spec spec);
+    ~Widget();
+    Widget(const Widget&) = delete;
+    Widget& operator=(const Widget&) = delete;
+
+    const std::string& id() const {
+        return s.id;
+    }
+    const std::string& path() const {
+        return s.path;
+    }
+    bool failed() const {
+        return fail;
+    }
+    void start();
+    void stop();
+    uint32_t step(); // кадр, якщо час; -> скільки мс до наступного
+    void checkConfig(); // @config змінився (luart::configSerial) — перезапустити
+    bool tap(); // nilka.tap() скрипта; false — такої функції немає
+
+private:
+    class Log;
+    bool limited(uint32_t ms, const std::function<bool()>& fn); // виклик Lua з лімітом часу
+
+    Spec s;
+    std::unique_ptr<Log> out;
+    std::unique_ptr<Context> ctx; // новий на кожен запуск
+    lua_State* L = nullptr;
+    std::atomic<uint32_t> busy{0}; // millis() початку виклику (0 — не виконується)
+    std::atomic<uint32_t> limit{0};
+    uint32_t due = 0, last = 0;
+    bool first = true;
+    bool fail = false;
+    uint32_t retryAt = 0;
+    ConfigValues cfg;
+};
+
+} // namespace luart

@@ -548,12 +548,12 @@ int result(lua_State* L, bool ok, Installer* in) {
     return 2;
 }
 
-// pkg.dirs() -> {apps, bin, lib, themes, statusbar, keyboards} — куди ставиться вміст архіву
+// pkg.dirs() -> {apps, bin, lib, themes, statusbar, widgets, keyboards} — куди ставиться вміст архіву
 int l_dirs(lua_State* L) {
     static const struct {
         const char* key;
         std::string (*dir)();
-    } DIRS[] = {{"apps", appsRoot}, {"bin", binDir}, {"lib", libDir}, {"themes", themesDir}, {"statusbar", statusbarDir}, {"keyboards", keyboardsDir}};
+    } DIRS[] = {{"apps", appsRoot}, {"bin", binDir}, {"lib", libDir}, {"themes", themesDir}, {"statusbar", statusbarDir}, {"widgets", widgetsDir}, {"keyboards", keyboardsDir}};
     lua_createtable(L, 0, 6);
     for (const auto& k : DIRS) {
         {
@@ -910,6 +910,10 @@ std::string themesDir() {
     return std::string(fs::USR) + "/share/themes";
 }
 
+std::string widgetsDir() {
+    return std::string(fs::USR) + "/share/widgets";
+}
+
 std::string statusbarDir() {
     return std::string(fs::USR) + "/share/statusbar";
 }
@@ -1045,6 +1049,11 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
                 return e.name.rfind("statusbar/", 0) == 0;
             }))
             ok = in.copy("statusbar", statusbarDir());
+        // widgets/ -> віджети робочого столу (apps/desktop/deskwidgets.h): /usr/share/widgets/<віджет>.lua
+        if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
+                return e.name.rfind("widgets/", 0) == 0;
+            }))
+            ok = in.copy("widgets", widgetsDir());
         // keyboards/ -> розкладки клавіатури (system/keyboard.h): /usr/share/keyboards/<мова>.lua
         if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
                 return e.name.rfind("keyboards/", 0) == 0;

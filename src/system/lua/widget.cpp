@@ -1,0 +1,222 @@
+#include "widget.h"
+
+#include <algorithm>
+#include <map>
+
+#include <lua.hpp>
+#include <nilka.h>
+
+#include "system/shell/shell.h"
+#include "system/users.h"
+
+namespace os = nilka::os;
+namespace fs = nilka::fs;
+
+namespace luart {
+
+namespace {
+
+constexpr uint32_t INIT_LIMIT_MS = 5000, FRAME_LIMIT_MS = 3000; // render чекає ui::Lock — LVGL тримає його весь рендер
+constexpr uint32_t RETRY_MS = 30000;
+
+ConfigValues configOf(const std::string& path) {
+    Manifest m;
+    readManifest(path, m);
+    return loadConfig(m);
+}
+
+} // namespace
+
+std::vector<std::string> splitIds(const std::string& s) {
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i <= s.size()) {
+        size_t j = s.find(',', i);
+        if (j == std::string::npos)
+            j = s.size();
+        std::string id = s.substr(i, j - i);
+        while (!id.empty() && id.back() == ' ')
+            id.pop_back();
+        while (!id.empty() && id.front() == ' ')
+            id.erase(id.begin());
+        if (!id.empty() && std::find(out.begin(), out.end(), id) == out.end())
+            out.push_back(id);
+        i = j + 1;
+    }
+    return out;
+}
+
+std::string joinIds(const std::vector<std::string>& v) {
+    std::string s;
+    for (const std::string& id : v)
+        s += (s.empty() ? "" : ",") + id;
+    return s;
+}
+
+std::vector<WidgetInfo> listWidgets(const std::string& kind) {
+    std::map<std::string, WidgetInfo> byId; // пізніша папка перекриває: свій > пакет > вбудований
+    users::User u;
+    const std::string home = users::find(users::session(), u) ? u.home : std::string();
+    const std::string dirs[] = {"/rom/share/" + kind, std::string(fs::USR) + "/share/" + kind,
+                                home.empty() ? "" : home + "/.local/share/" + kind};
+    for (const std::string& dir : dirs) {
+        std::vector<fs::Entry> list;
+        if (dir.empty() || !fs::list(dir, list))
+            continue;
+        for (const fs::Entry& e : list) {
+            std::string path, id;
+            if (e.dir) { // віджет-папка: NAME/NAME.lua
+                id = e.name;
+                path = dir + "/" + e.name + "/" + e.name + ".lua";
+                fs::Entry st;
+                if (!fs::stat(path, st))
+                    continue;
+            } else if (e.name.size() > 4 && e.name.compare(e.name.size() - 4, 4, ".lua") == 0) {
+                id = e.name.substr(0, e.name.size() - 4);
+                path = dir + "/" + e.name;
+            } else {
+                continue;
+            }
+            Manifest m;
+            readManifest(path, m);
+            byId[id] = {id, path, m.title(), m.icon, m.desc};
+        }
+    }
+    std::vector<WidgetInfo> out;
+    for (auto& kv : byId)
+        out.push_back(kv.second);
+    std::sort(out.begin(), out.end(), [](const WidgetInfo& a, const WidgetInfo& b) { return a.name < b.name; });
+    return out;
+}
+
+// Вивід — у журнал; застарілого хоста — ні: «interrupted» там нормальне завершення
+class Widget::Log : public shell::Output {
+public:
+    explicit Log(const Spec& s) : s(s) {
+    }
+    void write(const char* p, size_t n) override {
+        if (s.stale())
+            return;
+        for (size_t i = 0; i < n; i++) {
+            if (p[i] == '\n') {
+                os::log("[%s] %s: %s\n", s.tag.c_str(), s.id.c_str(), line.c_str());
+                line.clear();
+            } else {
+                line += p[i];
+            }
+        }
+    }
+
+private:
+    const Spec& s;
+    std::string line;
+};
+
+Widget::Widget(Spec spec) : s(std::move(spec)) {
+}
+
+Widget::~Widget() {
+    stop();
+}
+
+void Widget::stop() {
+    if (L) {
+        close(L); // полотно (__gc) ховає кадр
+        L = nullptr;
+    }
+}
+
+bool Widget::limited(uint32_t ms, const std::function<bool()>& fn) {
+    const uint32_t t = os::millis();
+    limit = ms;
+    busy = t | 1;
+    const bool ok = fn();
+    const uint32_t spent = os::millis() - t;
+    busy = 0;
+    if (!ok && spent >= ms && !s.stale())
+        os::log("[%s] %s: took longer than %u ms, stopped\n", s.tag.c_str(), s.id.c_str(), unsigned(ms));
+    return ok;
+}
+
+void Widget::start() {
+    stop();
+    fail = false;
+    out = std::make_unique<Log>(s);
+    ctx = std::make_unique<Context>();
+    ctx->out = out.get();
+    ctx->cwd = fs::parent(s.path);
+    ctx->aborted = [this] {
+        const uint32_t b = busy.load();
+        // Різниця — знакова: busy = millis() | 1 може бути на 1 мс попереду
+        return s.stale() || (b && int32_t(os::millis() - b) > int32_t(limit.load()));
+    };
+    ctx->widget = [this](const void* buf) { // під ui::Lock (render / __gc полотна)
+        if (!s.stale())
+            s.frame(buf);
+    };
+    ctx->widgetW = s.w;
+    ctx->widgetH = s.h;
+    cfg = configOf(s.path);
+    first = true;
+    due = os::millis();
+    L = open(ctx.get());
+    if (L) {
+        runString(L, "nilka.fps = 1", "=widget");
+        if (limited(INIT_LIMIT_MS, [this] { return runFile(L, s.path); }))
+            return;
+    }
+    stop();
+    fail = true;
+    retryAt = os::millis() + RETRY_MS;
+}
+
+uint32_t Widget::step() {
+    uint32_t now = os::millis();
+    if (!L) {
+        if (!fail || int32_t(now - retryAt) < 0)
+            return fail ? retryAt - now : RETRY_MS;
+        start();
+        if (!L)
+            return RETRY_MS;
+        now = os::millis();
+    }
+    if (int32_t(now - due) < 0)
+        return due - now;
+    uint32_t period = 1000;
+    const bool ok = limited(first ? INIT_LIMIT_MS : FRAME_LIMIT_MS, [&] { return frame(L, first, first ? 0 : now - last, period); });
+    first = false;
+    last = now;
+    due = now + period;
+    if (!ok) {
+        stop();
+        fail = true;
+        retryAt = os::millis() + RETRY_MS;
+        return RETRY_MS;
+    }
+    const int32_t left = int32_t(due - os::millis());
+    return left > 0 ? uint32_t(left) : 0;
+}
+
+void Widget::checkConfig() {
+    if (configOf(s.path) != cfg)
+        start();
+}
+
+bool Widget::tap() {
+    if (!L)
+        return false;
+    bool has = false;
+    if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
+        lua_pushstring(L, "tap");
+        has = lua_rawget(L, -2) == LUA_TFUNCTION;
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    if (has) {
+        limited(FRAME_LIMIT_MS, [this] { return runString(L, "nilka.tap()", "=tap"); });
+        due = os::millis(); // натискання могло щось змінити — одразу кадр
+    }
+    return has;
+}
+
+} // namespace luart

@@ -34,6 +34,7 @@ public:
     bool read(const Entry& e, std::string& out, std::string* err = nullptr);
     // Розпакувати у файл (папки створює)
     bool extract(const Entry& e, const std::string& dst, std::string* err = nullptr);
+    bool test(const Entry& e, std::string* err = nullptr); // прочитати й звірити CRC, нічого не писати
 
 private:
     bool readRaw(const Entry& e, uint8_t*& data, size_t& n, std::string* err);

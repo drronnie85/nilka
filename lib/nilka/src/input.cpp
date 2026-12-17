@@ -1,6 +1,7 @@
 #include "input.h"
 #include "config.h"
 #include "encoder.h"
+#include "kbd.h"
 #include "keys.h"
 #include "os.h"
 #include "touch.h"
@@ -343,6 +344,7 @@ void inputTask(void*) {
 #if NILKA_HAS_TOUCH
         pollTouch();
 #endif
+        kbd::tick();
         const uint32_t spent = os::millis() - start;
         os::sleepMs(spent < POLL_MS ? POLL_MS - spent : 1);
     }
@@ -356,7 +358,7 @@ void Input::begin() {
 }
 
 uint8_t Input::caps() const {
-    return (NILKA_HAS_KEYS ? CapKeys : 0) | (NILKA_HAS_ENCODER ? CapEncoder : 0) | (NILKA_HAS_TOUCH ? CapTouch : 0) | (NILKA_DISPLAY_ROUND ? CapRoundDisplay : 0);
+    return (NILKA_HAS_KEYS ? CapKeys : 0) | (NILKA_HAS_ENCODER ? CapEncoder : 0) | (NILKA_HAS_TOUCH ? CapTouch : 0) | (NILKA_DISPLAY_ROUND ? CapRoundDisplay : 0) | (kbd::connected() ? CapKeyboard : 0);
 }
 
 bool Input::poll(Event& e) {
@@ -375,8 +377,16 @@ bool Input::touchState(int16_t& x, int16_t& y) const {
     return v & 0x80000000u;
 }
 
+Event keyEvent(EventType t, Key k) {
+    Event e = make(t);
+    e.key = k;
+    e.time = os::millis();
+    e.action = actionFor(e);
+    return e;
+}
+
 const char* toString(EventType t) {
-    static const char* n[] = {"KeyDown", "KeyUp", "KeyRepeat", "Rotate", "TouchDown", "TouchMove", "TouchUp", "Gesture"};
+    static const char* n[] = {"KeyDown", "KeyUp", "KeyRepeat", "Rotate", "TouchDown", "TouchMove", "TouchUp", "Gesture", "KbdDown", "KbdUp", "KbdRepeat"};
     return n[int(t)];
 }
 

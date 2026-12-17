@@ -34,10 +34,17 @@ sdmmc_card_t* card = nullptr;
 sdmmc_card_t rawCard; // режим USB-флешки
 bool raw = false;
 
+// Буфери файлів лежать у PSRAM, а такі драйвер картки передає через тимчасовий DMA-буфер — типово по ОДНОМУ сектору
+// (запис ~200 КБ/с). Секторів за раз (8 КБ внутрішньої RAM на час передачі):
+constexpr size_t SD_CHUNK = 16;
+// Буфер stdio: типовий — сотні байтів, кожне скидання — окремий запис на картку
+constexpr size_t FILE_BUF = 8192;
+
 #if NILKA_SD_MMC
 sdmmc_host_t sdHost() {
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
+    host.unaligned_multi_block_rw_max_chunk_size = SD_CHUNK;
     return host;
 }
 
@@ -58,6 +65,7 @@ sdmmc_slot_config_t sdSlot() {
 sdmmc_host_t sdHost() {
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
     host.slot = SPI2_HOST;
+    host.unaligned_multi_block_rw_max_chunk_size = SD_CHUNK;
     return host;
 }
 
@@ -710,7 +718,10 @@ FILE* open(const std::string& path, const char* mode) {
     }
     if (!writable(path, mode))
         return nullptr; // ro
-    return fopen(real(path).c_str(), mode);
+    FILE* f = fopen(real(path).c_str(), mode);
+    if (f)
+        setvbuf(f, nullptr, _IOFBF, FILE_BUF);
+    return f;
 }
 
 bool remove(const std::string& path) {

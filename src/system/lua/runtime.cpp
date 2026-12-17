@@ -369,6 +369,9 @@ int l_ioOpen(lua_State* L) {
         lua_pushvalue(L, lua_upvalueindex(1));
         lua_insert(L, 1);
         lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
+        if (auto* p = static_cast<luaL_Stream*>(luaL_testudata(L, 1, LUA_FILEHANDLE)))
+            if (p->f)
+                setvbuf(p->f, nullptr, _IOFBF, 8192); // як fs::open: дрібні записи на картку дуже повільні
         return lua_gettop(L);
     }
     if (!f) {

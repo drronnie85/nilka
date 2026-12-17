@@ -8,6 +8,8 @@
 // Розкладки — system/keyboard.h; кнопка з короткою назвою поточної («eng», «укр») перемикає по колу (одна — кнопки немає).
 // Починає з останньої вживаної, паролі (masked) — з en.
 //
+// Фізична клавіатура: друк, Backspace, Enter — OK, Esc — скасувати; екранна тоді ховається (дотик, енкодер чи кнопка — знову видно).
+//
 //   ui::AppManager::open(new ui::TextInput("Password", "", true, [](const std::string& s) { ... }));
 // onDone викликається лише після OK (тоді ж діалог закривається).
 #include <functional>
@@ -27,6 +29,7 @@ public:
 
 protected:
     void onCreate() override;
+    void onDestroy() override;
     bool onEvent(const nilka::Event& e) override;
 
 private:
@@ -40,6 +43,8 @@ private:
     }
     std::string pageName(int page) const; // "abc", "ABC" — перші літери розкладки
     void finish();
+    bool onKeyboard(const nilka::Event& e); // фізична клавіатура
+    void showKeys(bool on); // екранна клавіатура: сховати, поки друкують на фізичній
     void updateText();
 
     // круглий
@@ -66,7 +71,10 @@ private:
     int page = 0;
     std::vector<keyboard::Layout> layouts; // увімкнені
     size_t layoutIdx = 0;
+    bool keysShown = true;
+    std::string prevLayout; // masked починає з en — повернути
 
+    lv_obj_t* titleLbl = nullptr; // круглий
     lv_obj_t* field = nullptr; // мітка з текстом
     lv_obj_t* pageBtnLbl = nullptr;
     lv_obj_t* layoutBtnLbl = nullptr;

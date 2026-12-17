@@ -69,7 +69,7 @@ value) -> значення | nil, err` — записати одне (приво
 ## fs
 
 `fs.list(dir) -> {{name, dir, size}, ...}`, `fs.exists(p)`, `fs.is_dir(p)`, `fs.size(p)`, `fs.mkdir(p)`,
-`fs.remove(p)`, `fs.remove_all(p)` (папка з усім вмістом), `fs.rename(a, b)`, `fs.path(p)` (абсолютний), `fs.cwd()`, `fs.data_dir([script])`, `fs.app_dir([script])`
+`fs.remove(p)`, `fs.remove_all(p)` (папка з усім вмістом), `fs.rename(a, b)`, `fs.path(p)` (абсолютний), `fs.cwd()`, `fs.data_dir([script])`, `fs.cache_dir([script])`, `fs.app_dir([script])`
 (див. [Папка застосунку](app.md#папка-застосунку-appdata)), `fs.info(path) -> {total, used, free} | nil` — місце на томі (байти, числа з рухомою комою),
 `fs.home()` — куди вказує `/home`, `fs.set_home(path) -> bool` — лише на /sd чи /flash (root).
 

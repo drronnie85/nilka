@@ -37,6 +37,46 @@ void sha256(const void* data, size_t n, uint8_t out[32]) {
     hash(BCRYPT_SHA256_ALGORITHM, data, n, out, 32);
 }
 
+struct Hash::Impl {
+    BCRYPT_ALG_HANDLE a = nullptr;
+    BCRYPT_HASH_HANDLE h = nullptr;
+};
+
+Hash::Hash(Kind k) : d(new Impl), kind(k) {
+    if (kind != Crc32 && BCryptOpenAlgorithmProvider(&d->a, kind == Md5 ? BCRYPT_MD5_ALGORITHM : BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0)
+        BCryptCreateHash(d->a, &d->h, nullptr, 0, nullptr, 0, 0);
+}
+
+Hash::~Hash() {
+    if (d->h)
+        BCryptDestroyHash(d->h);
+    if (d->a)
+        BCryptCloseAlgorithmProvider(d->a, 0);
+    delete d;
+}
+
+void Hash::update(const void* data, size_t n) {
+    if (!result.empty() || !n)
+        return;
+    if (kind == Crc32)
+        crc = crc32(data, n, crc);
+    else
+        BCryptHashData(d->h, static_cast<PUCHAR>(const_cast<void*>(data)), ULONG(n), 0);
+}
+
+std::string Hash::hex() {
+    if (!result.empty())
+        return result;
+    uint8_t h[32];
+    const size_t n = kind == Md5 ? 16 : kind == Sha256 ? 32 : 4;
+    if (kind == Crc32)
+        for (int i = 0; i < 4; i++)
+            h[i] = uint8_t(crc >> (24 - 8 * i));
+    else
+        BCryptFinishHash(d->h, h, ULONG(n), 0);
+    return result = toHex(h, n);
+}
+
 void random(void* buf, size_t n) {
     BCryptGenRandom(nullptr, static_cast<PUCHAR>(buf), ULONG(n), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
 }

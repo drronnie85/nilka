@@ -45,7 +45,15 @@
 - `s.next`, `s.prev` — кроки «далі/назад» (енкодер або стрілки), `s.activate`, `s.back`, `s.menu`, `s.home`, `s.settings` — bool (home/settings — лише з `capture_back`).
   Семантика однакова на Knob і Лілці.
 
-`controller.caps() -> {keys, encoder, touch, round}`.
+`controller.caps() -> {keys, encoder, touch, round, keyboard}`.
+
+Фізична клавіатура (`keyboard.connected() -> bool`) спершу вдає кнопки: стрілки, Enter / пробіл — A, Esc / Backspace — B, Tab — Select,
+F1 / Menu — Start, Home — C, F2 — D. Застосунку, якому потрібні самі клавіші, — черга подій:
+
+- `keyboard.read() -> e | nil` — `e.key` (`"a"`, `"1"`, `"/"`, `"enter"`, `"esc"`, `"backspace"`, `"tab"`, `"space"`, `"up"`…, `"pgup"`, `"f1"`…,
+  `"shift"`, `"ctrl"`, `"alt"`; за місцем на US-розкладці), `e.text` — символ за поточною розкладкою (`""` — не літера), `e.down` (`false` —
+  відпустили), `e["repeat"]`, `e.ctrl/shift/alt`, `e.code` — код USB HID. Відколи скрипт її кличе, клавіші кнопками більше не
+  стають — крім Esc (Back), якщо немає `nilka.capture_back`. Потрібне полотно (`display.*`).
 
 ## transforms, geometry
 

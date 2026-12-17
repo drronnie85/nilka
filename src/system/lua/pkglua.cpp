@@ -242,11 +242,11 @@ int pkg_needed_by(lua_State* L) {
     return 1;
 }
 
-// pkg.dirs() -> {apps, bin, lib, themes, statusbar, keyboards} — куди ставиться вміст пакетів
+// pkg.dirs() -> {apps, bin, lib, themes, statusbar, widgets, keyboards} — куди ставиться вміст пакетів
 int pkg_dirs(lua_State* L) {
     lua_newtable(L);
-    const std::string d[] = {pkg::appsRoot(), pkg::binDir(), pkg::libDir(), pkg::themesDir(), pkg::statusbarDir(), pkg::keyboardsDir()};
-    const char* k[] = {"apps", "bin", "lib", "themes", "statusbar", "keyboards"};
+    const std::string d[] = {pkg::appsRoot(), pkg::binDir(), pkg::libDir(), pkg::themesDir(), pkg::statusbarDir(), pkg::widgetsDir(), pkg::keyboardsDir()};
+    const char* k[] = {"apps", "bin", "lib", "themes", "statusbar", "widgets", "keyboards"};
     for (int i = 0; i < 6; i++) {
         lua_pushlstring(L, d[i].data(), d[i].size());
         lua_setfield(L, -2, k[i]);

@@ -314,6 +314,19 @@ std::string dataDir(const std::string& script) {
     return d;
 }
 
+std::string cacheDir(const std::string& script) {
+    const std::string d = appDir(script) + "/cache", tag = d + "/CACHEDIR.TAG";
+    fs::mkdir(d);
+    fs::Entry e;
+    if (!fs::stat(tag, e)) { // Cache Directory Tagging: так кеш впізнають і tar, і restic
+        if (FILE* f = fs::open(tag, "wb")) {
+            fputs("Signature: 8a477f597d28d172789f06886806bc55\n# Cache of a nilka app: can be deleted any time\n", f);
+            fs::close(f);
+        }
+    }
+    return d;
+}
+
 std::string dataPath(const std::string& script, const char* ext) {
     // Папка не створюється: її створює той, хто пише (saveConfig, state.save), — порожніх папок в appdata не лишати
     return appDir(script, false) + "/" + (ext[0] == '.' ? ext + 1 : ext); // ".state" -> .../state

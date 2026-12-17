@@ -1,11 +1,16 @@
 #include "keyboard.h"
 
+#include <ctype.h>
+#include <lvgl.h>
+
 #include <algorithm>
+#include <atomic>
 #include <utility>
 
 #include <nilka.h>
 
 #include "system/luadata.h"
+#include "system/notify.h"
 #include "system/users.h"
 
 namespace fs = nilka::fs;
@@ -20,9 +25,19 @@ constexpr size_t MAX_ROWS = 4, MAX_ROW = 14, MAX_RING = 48;
 
 struct Raw {
     std::string name, shortName, ring;
-    std::vector<std::string> rows;
+    std::vector<std::string> rows, keys, shift;
     std::vector<std::pair<std::string, std::string>> upper;
 };
+
+void strings(lua_State* L, const char* name, std::vector<std::string>& out) {
+    if (lua_getfield(L, 1, name) == LUA_TTABLE)
+        for (int i = 1; i <= int(MAX_ROWS); i++) {
+            if (lua_geti(L, -1, i) == LUA_TSTRING)
+                out.emplace_back(lua_tostring(L, -1));
+            lua_pop(L, 1);
+        }
+    lua_pop(L, 1);
+}
 
 int extract(lua_State* L) {
     Raw& r = *static_cast<Raw*>(lua_touserdata(L, lua_upvalueindex(1)));
@@ -30,13 +45,9 @@ int extract(lua_State* L) {
     r.name = luadata::field(L, "name");
     r.shortName = luadata::field(L, "short");
     r.ring = luadata::field(L, "ring");
-    if (lua_getfield(L, 1, "rows") == LUA_TTABLE)
-        for (int i = 1; i <= int(MAX_ROWS); i++) {
-            if (lua_geti(L, -1, i) == LUA_TSTRING)
-                r.rows.emplace_back(lua_tostring(L, -1));
-            lua_pop(L, 1);
-        }
-    lua_pop(L, 1);
+    strings(L, "rows", r.rows);
+    strings(L, "keys", r.keys);
+    strings(L, "shift", r.shift);
     if (lua_getfield(L, 1, "upper") == LUA_TTABLE) {
         lua_pushnil(L);
         while (lua_next(L, -2)) {
@@ -83,6 +94,55 @@ Chars upper(const Chars& v, const Raw& r) {
     return out;
 }
 
+// Місця клавіш (HID) рядами, як у полях keys / shift, і що на них у розкладці US
+constexpr uint8_t POS[4][13] = {
+    {0x35, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E},
+    {0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30, 0x31},
+    {0x04, 0x16, 0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x33, 0x34},
+    {0x1D, 0x1B, 0x06, 0x19, 0x05, 0x11, 0x10, 0x36, 0x37, 0x38},
+};
+constexpr const char* US[2][4] = {
+    {"`1234567890-=", "qwertyuiop[]\\", "asdfghjkl;'", "zxcvbnm,./"},
+    {"~!@#$%^&*()_+", "QWERTYUIOP{}|", "ASDFGHJKL:\"", "ZXCVBNM<>?"},
+};
+
+void physical(const Raw& r, Layout& l) {
+    for (auto& p : l.phys)
+        p.assign(0x65, "");
+    for (size_t row = 0; row < 4; row++) {
+        Chars base, sh;
+        if (row < r.keys.size())
+            base = split(r.keys[row]);
+        else if (r.keys.empty() && row && row - 1 < r.rows.size()) // лише літери: знаки екранної сітки стоять інакше
+            for (const std::string& ch : split(r.rows[row - 1])) {
+                if (ch.size() == 1 && !isalpha(uint8_t(ch[0])))
+                    break;
+                base.push_back(ch);
+            }
+        if (row < r.shift.size())
+            sh = split(r.shift[row]);
+        for (size_t i = 0; US[0][row][i]; i++) {
+            const uint8_t code = POS[row][i];
+            const std::string us(1, US[0][row][i]), usShift(1, US[1][row][i]);
+            const std::string b = i < base.size() ? base[i] : us;
+            std::string s = i < sh.size() ? sh[i] : upper(b, r);
+            if (i >= sh.size() && s == b && b == us)
+                s = usShift;
+            l.phys[0][code] = b;
+            l.phys[1][code] = s;
+        }
+    }
+    // Цифрова частина й пробіл — однакові всюди; ISO-клавіша біля лівого Shift — як зворотна риска
+    static constexpr char PAD[] = "/*-+\0" "1234567890.";
+    for (auto& p : l.phys) {
+        for (size_t i = 0; i < sizeof(PAD) - 1; i++)
+            if (PAD[i])
+                p[0x54 + i] = std::string(1, PAD[i]);
+        p[0x2C] = " ";
+        p[0x64] = p[0x31];
+    }
+}
+
 bool parse(const std::string& path, Layout& l) {
     Raw r;
     std::string err;
@@ -110,6 +170,7 @@ bool parse(const std::string& path, Layout& l) {
     if (l.ring[0].size() > MAX_RING)
         l.ring[0].resize(MAX_RING);
     l.ring[1] = upper(l.ring[0], r);
+    physical(r, l);
     l.name = r.name.empty() ? l.id : r.name;
     l.shortName = r.shortName.empty() ? l.id : r.shortName;
     return true;
@@ -158,7 +219,94 @@ bool has(const std::vector<std::string>& v, const std::string& id) {
     return std::find(v.begin(), v.end(), id) != v.end();
 }
 
+// Фізична клавіатура: стан живе в таску LVGL, перечитування просить будь-який
+std::vector<Layout> cache;
+size_t cur = 0;
+std::atomic<bool> stale{true};
+bool caps = false;
+bool switchArmed = false; // натиснуто Alt і Shift, більше нічого: відпустять — наступна розкладка
+
+void ensure() {
+    if (!stale.exchange(false))
+        return;
+    const std::string want = last();
+    cache = active();
+    cur = 0;
+    for (size_t i = 0; i < cache.size(); i++)
+        if (cache[i].id == want)
+            cur = i;
+}
+
+void next() {
+    ensure();
+    if (cache.size() < 2)
+        return;
+    cur = (cur + 1) % cache.size();
+    setLast(cache[cur].id);
+    notify(LV_SYMBOL_KEYBOARD " " + cache[cur].shortName, 900, NotifyKind::Silent);
+}
+
 } // namespace
+
+void reload() {
+    stale = true;
+}
+
+void setCurrent(const std::string& id) {
+    ensure();
+    for (size_t i = 0; i < cache.size(); i++)
+        if (cache[i].id == id)
+            cur = i;
+}
+
+std::string current() {
+    ensure();
+    return cache.empty() ? "" : cache[cur].id;
+}
+
+bool onKey(const nilka::Event& e) {
+    namespace kbd = nilka::kbd;
+    const uint8_t c = e.kbd.code, m = e.kbd.mods;
+    if (e.type == nilka::EventType::KbdUp) {
+        if (switchArmed && c >= kbd::LCtrl) {
+            switchArmed = false;
+            next();
+            return true;
+        }
+        return false;
+    }
+    if (e.type == nilka::EventType::KbdDown) {
+        switchArmed = c >= kbd::LCtrl && (m & kbd::Alt) && (m & kbd::Shift) && !(m & (kbd::Ctrl | kbd::Gui));
+        if (c == kbd::CapsLock) {
+            caps = !caps;
+            return true;
+        }
+    }
+    if (c == kbd::Space && (m & kbd::Gui)) {
+        if (e.type == nilka::EventType::KbdDown)
+            next();
+        return true;
+    }
+    return false;
+}
+
+std::string text(const nilka::Event& e) {
+    namespace kbd = nilka::kbd;
+    if ((e.type != nilka::EventType::KbdDown && e.type != nilka::EventType::KbdRepeat) || (e.kbd.mods & (kbd::Ctrl | kbd::Gui)))
+        return "";
+    ensure();
+    if (cache.empty())
+        return "";
+    const Layout& l = cache[cur];
+    const uint8_t c = e.kbd.code;
+    if (c >= l.phys[0].size())
+        return "";
+    const std::string& low = l.phys[0][c];
+    bool shift = e.kbd.mods & kbd::Shift;
+    if (caps && upper(low, Raw()) != low) // Caps Lock — лише літери
+        shift = !shift;
+    return shift ? l.phys[1][c] : low;
+}
 
 Chars split(const std::string& s) {
     Chars v;
@@ -195,6 +343,7 @@ bool setEnabled(const std::string& id, bool on) {
     if (!on)
         s += (s.empty() ? "" : ",") + id;
     users::putPrefString(PREFS, "off", s);
+    reload();
     return true;
 }
 

@@ -11,6 +11,7 @@
 
 #include "appmanager.h"
 #include "feedback.h"
+#include "keyboard.h"
 #include "notify.h"
 #include "screen.h"
 #include "screenshot.h"
@@ -148,10 +149,44 @@ void encReadCb(lv_indev_t*, lv_indev_data_t* data) {
     data->state = encEnter ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
+// Клавіатура: спершу — розкладка й застосунок (поля вводу, термінал), що вміє клавіші; решті — кнопки Лілки.
+// true — у e тепер подія кнопки, обробляти далі.
+bool fromKeyboard(nilka::Event& e) {
+    namespace kbd = nilka::kbd;
+    using nilka::EventType;
+    using nilka::Key;
+    if (keyboard::onKey(e))
+        return false;
+    const uint8_t c = e.kbd.code;
+    if (c == kbd::PrintScreen) {
+        if (e.type == EventType::KbdDown)
+            screenshotAsync();
+        return false;
+    }
+    if (AppManager::dispatch(e))
+        return false;
+    static constexpr struct {
+        uint8_t code;
+        Key key;
+    } MAP[] = {
+        {kbd::Up, Key::Up}, {kbd::Down, Key::Down}, {kbd::Left, Key::Left}, {kbd::Right, Key::Right},
+        {kbd::Enter, Key::A}, {kbd::PadEnter, Key::A}, {kbd::Space, Key::A}, {kbd::Esc, Key::B}, {kbd::Backspace, Key::B},
+        {kbd::Home, Key::C}, {kbd::F1 + 1, Key::D}, {kbd::Tab, Key::Select}, {kbd::Menu, Key::Start}, {kbd::F1, Key::Start},
+    };
+    for (const auto& m : MAP)
+        if (m.code == c) {
+            e = nilka::keyEvent(e.type == EventType::KbdDown ? EventType::KeyDown
+                                : e.type == EventType::KbdUp ? EventType::KeyUp : EventType::KeyRepeat, m.key);
+            return true;
+        }
+    return false;
+}
+
 // Події вводу -> верхній застосунок; необроблене -> LVGL encoder-indev (фокус). Під Lock.
 void dispatchInput() {
     nilka::Event e;
     while (nilka::input.poll(e)) {
+        const bool kbdEvent = e.type >= nilka::EventType::KbdDown && e.type <= nilka::EventType::KbdRepeat;
         if (screensaver::onInput(e)) { // ввід, що будить із заставки, далі не йде — і LVGL його не бачить
             touchLatched = false;
             encEnter = false;
@@ -159,6 +194,8 @@ void dispatchInput() {
                 lv_indev_wait_release(touchDev);
             continue;
         }
+        if (kbdEvent && !fromKeyboard(e))
+            continue;
         feedback::onInput(e);
         if (e.type == nilka::EventType::KeyUp && e.key == nilka::Key::A)
             encEnter = false;

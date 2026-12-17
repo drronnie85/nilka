@@ -3,7 +3,7 @@
 //   statusbar.widgets() / layout() / set_layout{left, center, right} / reload();  ui.frames()
 //   feedback.volume() / set_volume(0..100), feedback.vibro() / set_vibro(bool)
 //   wallpaper.get() -> {mode, fit, color, image, script}; wallpaper.set{...} — змінені поля й перемалювати;
-//   screensaver.get() -> {file ("" — немає), minutes, off, screen, inhibited (хто не дає гасити)}; .inhibit(bool); screensaver.set{file, minutes, off}; .screen_off(); screensaver.show() -> bool;
+//   screensaver.get() -> {file ("" — немає), minutes, off, screen, inhibited (хто не дає гасити)}; .inhibit(bool); screensaver.set{file, minutes, off}; .screen_off(); .wake([seconds]); screensaver.show() -> bool;
 //   wallpaper.modes / fits / image_exts — списки значень
 // І BT-колонка (є й без екрана): btaudio.available (поле), status(), devices(), scan(), connect(addr [, name]),
 //   connect_last(), disconnect(), forget() (останні чотири — root)
@@ -125,6 +125,7 @@ void openBtaudio(lua_State* L) {
 #include "system/ui.h"
 #include "system/keepawake.h"
 #include "system/keyboard.h"
+#include "apps/desktop/deskwidgets.h"
 #include "system/screensaver.h"
 #include "system/wallpaper.h"
 
@@ -140,8 +141,8 @@ namespace wp = ui::wallpaper;
 #endif
 
 // statusbar.widgets() -> {{id, path, name, icon, desc}, ...} — доступні віджети (за назвою)
-NOINLINE void pushWidgets(lua_State* L) {
-    const std::vector<sb::Info> ws = sb::widgets();
+NOINLINE void pushWidgets(lua_State* L, const char* kind) {
+    const std::vector<WidgetInfo> ws = listWidgets(kind);
     lua_createtable(L, int(ws.size()), 0);
     for (size_t i = 0; i < ws.size(); i++) {
         lua_createtable(L, 0, 5);
@@ -156,8 +157,46 @@ NOINLINE void pushWidgets(lua_State* L) {
 }
 
 int sb_widgets(lua_State* L) {
-    pushWidgets(L);
+    pushWidgets(L, "statusbar");
     return 1;
+}
+
+// desktop.widgets() — так само, віджети робочого столу; desktop.layout() -> {id...} (увімкнені, по порядку, особисте);
+// desktop.set_layout{id...} — робочий стіл перечитає, коли його знову видно
+int dw_widgets(lua_State* L) {
+    pushWidgets(L, deskwidgets::KIND);
+    return 1;
+}
+
+NOINLINE void pushIds(lua_State* L) {
+    const std::vector<std::string> ids = deskwidgets::layout();
+    lua_createtable(L, int(ids.size()), 0);
+    for (size_t i = 0; i < ids.size(); i++) {
+        lua_pushlstring(L, ids[i].data(), ids[i].size());
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+}
+
+int dw_layout(lua_State* L) {
+    pushIds(L);
+    return 1;
+}
+
+NOINLINE void saveIds(lua_State* L) {
+    std::vector<std::string> ids;
+    const lua_Integer n = lua_Integer(lua_rawlen(L, 1));
+    for (lua_Integer i = 1; i <= n; i++) {
+        if (lua_rawgeti(L, 1, i) == LUA_TSTRING)
+            ids.emplace_back(lua_tostring(L, -1));
+        lua_pop(L, 1);
+    }
+    deskwidgets::setLayout(ids);
+}
+
+int dw_set_layout(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    saveIds(L);
+    return 0;
 }
 
 // statusbar.layout() -> {left = {id...}, center = {...}, right = {...}} (особисте; чого немає — вимкнено)
@@ -428,6 +467,18 @@ int ss_set(lua_State* L) {
     return 0;
 }
 
+// screensaver.wake([seconds]) — екран спить або йде заставка — увімкнути на seconds і повернути, як було (тривога, будильник — і з
+// сервісу); уже світить — нічого. Без seconds або торкнулись — далі звичайний відлік
+int ss_wake(lua_State* L) {
+    if (!context(L)->screen && nilka::os::uid() != 0)
+        needScreen(L, "screensaver.wake");
+    const lua_Number sec = luaL_optnumber(L, 1, 0);
+    luaL_argcheck(L, sec >= 0 && sec <= 3600, 1, "0..3600 seconds");
+    ui::Lock lock;
+    ui::screensaver::interrupt(uint32_t(sec * 1000));
+    return 0;
+}
+
 // Вимкнути екран зараз (увімкне дотик, кнопка чи новий застосунок)
 int ss_off(lua_State* L) {
     needScreen(L, "screensaver.screen_off");
@@ -486,6 +537,12 @@ void pushList(lua_State* L, const char* const* names) {
 } // namespace
 
 void openSystemUi(lua_State* L); // systemui.cpp
+int keyboardRead(lua_State* L); // display.cpp: події клавіатури отримує полотно
+
+static int kb_connected(lua_State* L) {
+    lua_pushboolean(L, nilka::kbd::connected());
+    return 1;
+}
 
 void openSettings(lua_State* L) {
     openBtaudio(L);
@@ -496,6 +553,11 @@ void openSettings(lua_State* L) {
             {nullptr, nullptr},
         };
         luaL_setfuncs(L, sbl, 0);
+    }
+    lua_pop(L, 1);
+    if (lua_getglobal(L, "desktop") == LUA_TTABLE) {
+        static const luaL_Reg dw[] = {{"widgets", dw_widgets}, {"layout", dw_layout}, {"set_layout", dw_set_layout}, {nullptr, nullptr}};
+        luaL_setfuncs(L, dw, 0);
     }
     lua_pop(L, 1);
     if (lua_getglobal(L, "ui") == LUA_TTABLE) {
@@ -510,12 +572,13 @@ void openSettings(lua_State* L) {
     luaL_newlib(L, fb);
     lua_setglobal(L, "feedback");
 
-    static const luaL_Reg ssl[] = {{"get", ss_get}, {"set", ss_set}, {"show", ss_show}, {"screen_off", ss_off},
+    static const luaL_Reg ssl[] = {{"get", ss_get}, {"set", ss_set}, {"show", ss_show}, {"screen_off", ss_off}, {"wake", ss_wake},
                                     {"inhibit", ss_inhibit}, {nullptr, nullptr}};
     luaL_newlib(L, ssl);
     lua_setglobal(L, "screensaver");
 
-    static const luaL_Reg kbl[] = {{"layouts", kb_layouts}, {"set_enabled", kb_set_enabled}, {nullptr, nullptr}};
+    static const luaL_Reg kbl[] = {{"layouts", kb_layouts}, {"set_enabled", kb_set_enabled}, {"read", keyboardRead},
+                                    {"connected", kb_connected}, {nullptr, nullptr}};
     luaL_newlib(L, kbl);
     lua_setglobal(L, "keyboard");
 

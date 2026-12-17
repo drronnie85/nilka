@@ -3,6 +3,7 @@
 #include "apps/desktop/desktop.h"
 #include "apps/filemanager/filemanager.h"
 #include "apps/login/login.h"
+#include "apps/terminal/terminalapp.h"
 #include "system/appmanager.h"
 #include "system/i18n.h"
 #include "system/wallpaper.h"
@@ -28,6 +29,7 @@ void settings() {
 const Entry entries[] = {
     {LV_SYMBOL_HOME, "Desktop", make<DesktopApp>},
     {LV_SYMBOL_DIRECTORY, "Files", make<FileManagerApp>},
+    {LV_SYMBOL_KEYBOARD, "Terminal", make<TerminalApp>},
     {LV_SYMBOL_SETTINGS, "Settings", settings},
 };
 

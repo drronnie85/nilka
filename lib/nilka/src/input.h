@@ -57,6 +57,9 @@ enum class EventType : uint8_t {
     TouchMove, // pt
     TouchUp, // pt (остання точка)
     Gesture, // gesture (+ pt — де почався)
+    KbdDown, // kbd (фізична клавіатура, kbd.h)
+    KbdUp,
+    KbdRepeat,
 };
 
 struct Event {
@@ -67,6 +70,10 @@ struct Event {
         Key key;
         int16_t delta;
         Gesture gesture;
+        struct {
+            uint8_t code; // kbd::Code — USB HID usage
+            uint8_t mods; // біти kbd::Mod на момент події
+        } kbd;
     };
     struct {
         int16_t x, y;
@@ -82,6 +89,7 @@ enum Caps : uint8_t {
     CapEncoder = 1 << 1,
     CapTouch = 1 << 2,
     CapRoundDisplay = 1 << 3,
+    CapKeyboard = 1 << 4, // під'єднано клавіатуру (змінюється під час роботи)
 };
 
 class Input {
@@ -95,6 +103,9 @@ public:
     // Подія ззовні (тести, віддалене керування): у ту саму чергу, Action — як у справжньої
     void inject(const Event& e);
 };
+
+// Подія кнопки з її Action, повз чергу (ui: клавіша, якої застосунок не взяв, -> кнопка)
+Event keyEvent(EventType t, Key k);
 
 const char* toString(EventType t);
 const char* toString(Gesture g);

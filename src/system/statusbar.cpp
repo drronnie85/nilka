@@ -16,6 +16,7 @@
 #include "screen.h"
 #include "shell/shell.h"
 #include "system/lua/manifest.h"
+#include "system/lua/widget.h"
 #include "system/lua/runtime.h"
 #include "system/pkg/pkg.h"
 #include "system/theme.h"
@@ -31,15 +32,11 @@ constexpr int32_t GAP = 4; // між віджетами, px
 constexpr float GROUP_GAP = 0.07f; // круглий: між групами, рад
 constexpr float LIMIT = 1.40f; // круглий: бічна група — не далі за ~80° від верху
 constexpr const char* NS = "statusbar";
-constexpr const char* ROM_DIR = "/rom/share/statusbar";
 constexpr const char* DEF_LEFT = "memory";
 constexpr const char* DEF_CENTER = "clock";
 constexpr const char* DEF_RIGHT = "extension,wifi,bluetooth,battery";
-constexpr uint32_t INIT_LIMIT_MS = 3000; // основний код віджета (читання файлів)
 // Кадр: довше — віджет зупиняється (хук Lua перевіряє раз на 100 мс). З запасом: render() чекає ui::Lock, а LVGL
 // тримає його на весь рендер (на старті — сотні мс); перший кадр — з лімітом ініціалізації.
-constexpr uint32_t FRAME_LIMIT_MS = 3000; // чекання ui::Lock (LVGL тримає його весь рендер) теж рахується
-constexpr uint32_t RETRY_MS = 30000; // зупинений (помилка / ліміт) — ще раз через стільки
 constexpr int APP_ORDER = 100000; // віджети застосунків — після всіх у групі
 
 lv_obj_t* root = nullptr;
@@ -564,143 +561,6 @@ void setFrame(const std::string& id, const lv_draw_buf_t* f) {
 std::atomic<uint32_t> hostGen{0};
 std::atomic<uint32_t> layoutSerial{0};
 
-// Вивід віджета — у журнал; застарілого хоста (після reload) — ні: «interrupted» там нормальне завершення
-class LogOutput : public shell::Output {
-public:
-    LogOutput(uint32_t g, std::string id) : gen(g), prefix("[statusbar] " + id + ": ") {}
-    void write(const char* s, size_t n) override {
-        if (hostGen.load() != gen)
-            return;
-        for (size_t i = 0; i < n; i++) {
-            if (s[i] == '\n') {
-                nilka::os::log("%s%s\n", prefix.c_str(), line.c_str());
-                line.clear();
-            } else {
-                line += s[i];
-            }
-        }
-    }
-
-private:
-    uint32_t gen;
-    std::string prefix;
-    std::string line;
-};
-
-struct Running {
-    std::string id, path;
-    uint32_t gen = 0;
-    std::unique_ptr<LogOutput> out;
-    luart::Context ctx;
-    lua_State* L = nullptr;
-    std::atomic<uint32_t> busy{0}; // millis() початку виклику (0 — не виконується)
-    std::atomic<uint32_t> limit{0};
-    uint32_t due = 0, last = 0;
-    bool first = true;
-    bool failed = false;
-    uint32_t retryAt = 0; // failed: коли пробувати знову
-    luart::ConfigValues cfg;
-};
-
-luart::ConfigValues configOf(const std::string& path) {
-    luart::Manifest m;
-    luart::readManifest(path, m);
-    return luart::loadConfig(m);
-}
-
-void stopWidget(Running& r) {
-    if (r.L) {
-        luart::close(r.L); // полотно (__gc) ховає кадр
-        r.L = nullptr;
-    }
-}
-
-bool startWidget(Running& r) {
-    r.failed = false;
-    r.out = std::make_unique<LogOutput>(r.gen, r.id);
-    r.ctx.out = r.out.get();
-    r.ctx.cwd = nilka::fs::parent(r.path);
-    Running* rp = &r;
-    r.ctx.aborted = [rp] {
-        const uint32_t b = rp->busy.load();
-        return hostGen.load() != rp->gen || 
-               // різниця — знакова: busy = millis() | 1 може бути на 1 мс попереду
-               (b && int32_t(nilka::os::millis() - b) > int32_t(rp->limit.load()));
-    };
-    const std::string id = r.id;
-    const uint32_t gen = r.gen;
-    r.ctx.widget = [id, gen](const void* buf) { // під ui::Lock (render / __gc полотна)
-        if (hostGen.load() == gen)
-            setFrame(id, static_cast<const lv_draw_buf_t*>(buf));
-    };
-    r.ctx.widgetW = WIDGET_W;
-    r.ctx.widgetH = WIDGET_H;
-    r.cfg = configOf(r.path);
-    r.L = luart::open(&r.ctx);
-    if (!r.L)
-        return false;
-    luart::runString(r.L, "nilka.fps = 1", "=statusbar");
-    r.limit = INIT_LIMIT_MS;
-    r.busy = nilka::os::millis() | 1;
-    const bool ok = luart::runFile(r.L, r.path);
-    r.busy = 0;
-    if (!ok) {
-        stopWidget(r);
-        r.failed = true;
-        r.retryAt = nilka::os::millis() + RETRY_MS;
-        return false;
-    }
-    r.first = true;
-    r.due = 0;
-    return true;
-}
-
-void stepWidget(Running& r, uint32_t now) {
-    uint32_t period = 1000;
-    const uint32_t limit = r.first ? INIT_LIMIT_MS : FRAME_LIMIT_MS;
-    r.limit = limit;
-    r.busy = now | 1;
-    const bool ok = luart::frame(r.L, r.first, r.first ? 0 : now - r.last, period);
-    const uint32_t spent = nilka::os::millis() - now;
-    r.busy = 0;
-    r.first = false;
-    r.last = now;
-    r.due = now + period;
-    if (!ok) {
-        if (spent >= limit && hostGen.load() == r.gen)
-            nilka::os::log("[statusbar] %s: frame took longer than %u ms, stopped\n", r.id.c_str(), unsigned(limit));
-        stopWidget(r);
-        r.failed = true;
-        r.retryAt = nilka::os::millis() + RETRY_MS;
-    }
-}
-
-std::vector<std::string> splitIds(const std::string& s) {
-    std::vector<std::string> out;
-    size_t i = 0;
-    while (i <= s.size()) {
-        size_t j = s.find(',', i);
-        if (j == std::string::npos)
-            j = s.size();
-        std::string id = s.substr(i, j - i);
-        while (!id.empty() && id.back() == ' ')
-            id.pop_back();
-        while (!id.empty() && id.front() == ' ')
-            id.erase(id.begin());
-        if (!id.empty() && std::find(out.begin(), out.end(), id) == out.end())
-            out.push_back(id);
-        i = j + 1;
-    }
-    return out;
-}
-
-std::string joinIds(const std::vector<std::string>& v) {
-    std::string s;
-    for (const std::string& id : v)
-        s += (s.empty() ? "" : ",") + id;
-    return s;
-}
-
 // Що має працювати: id -> шлях, група, порядок
 struct Wanted {
     std::string id, path;
@@ -732,14 +592,13 @@ std::vector<Wanted> wanted() {
 }
 
 // Привести набір віджетів до розстановки: зайві — зупинити, нові — запустити, усім — місце
-void reconcile(std::vector<std::unique_ptr<Running>>& run, uint32_t gen) {
+void reconcile(std::vector<std::unique_ptr<luart::Widget>>& run, uint32_t gen) {
     const std::vector<Wanted> want = wanted();
     for (auto it = run.begin(); it != run.end();) {
         bool keep = false;
         for (const Wanted& w : want)
-            keep = keep || (w.id == (*it)->id && w.path == (*it)->path);
-        if (!keep || (*it)->failed) { // невдалі — ще раз (розстановку змінили)
-            stopWidget(**it);
+            keep = keep || (w.id == (*it)->id() && w.path == (*it)->path());
+        if (!keep || (*it)->failed()) { // невдалі — ще раз (розстановку змінили)
             it = run.erase(it);
         } else {
             ++it;
@@ -770,17 +629,16 @@ void reconcile(std::vector<std::unique_ptr<Running>>& run, uint32_t gen) {
     for (const Wanted& w : want) {
         bool have = false;
         for (const auto& r : run)
-            have = have || r->id == w.id;
+            have = have || r->id() == w.id;
         if (have)
             continue;
         if (hostGen.load() != gen)
             return;
-        run.push_back(std::make_unique<Running>());
-        Running& r = *run.back();
-        r.id = w.id;
-        r.path = w.path;
-        r.gen = gen;
-        startWidget(r);
+        const std::string id = w.id;
+        run.push_back(std::make_unique<luart::Widget>(luart::Widget::Spec{
+            "statusbar", id, w.path, WIDGET_W, WIDGET_H, [gen] { return hostGen.load() != gen; },
+            [id](const void* buf) { setFrame(id, static_cast<const lv_draw_buf_t*>(buf)); }}));
+        run.back()->start();
     }
 }
 
@@ -788,7 +646,7 @@ void hostTask(void* arg) {
     const uint32_t gen = uint32_t(uintptr_t(arg));
     // Від імені того, хто на екрані: віджети читають його налаштування (~/appdata, ~/.config)
     users::become(users::session().empty() ? users::DEFAULT_USER : users::session());
-    std::vector<std::unique_ptr<Running>> run;
+    std::vector<std::unique_ptr<luart::Widget>> run;
     uint32_t seenLayout = layoutSerial.load() - 1, seenConfig = luart::configSerial();
     while (hostGen.load() == gen) {
         if (layoutSerial.load() != seenLayout) {
@@ -798,40 +656,14 @@ void hostTask(void* arg) {
         if (luart::configSerial() != seenConfig) { // змінились налаштування — перезапустити ті віджети, чиї змінились
             seenConfig = luart::configSerial();
             for (auto& r : run)
-                if (configOf(r->path) != r->cfg) {
-                    stopWidget(*r);
-                    startWidget(*r);
-                }
+                r->checkConfig();
         }
-        uint32_t now = nilka::os::millis();
         uint32_t wait = 100;
-        for (auto& r : run) {
-            if (hostGen.load() != gen)
-                break;
-            if (!r->L) {
-                if (r->failed && int32_t(now - r->retryAt) >= 0) { // зупинений — ще одна спроба
-                    startWidget(*r);
-                    now = nilka::os::millis();
-                }
-                if (!r->L)
-                    continue;
-            }
-            if (int32_t(now - r->due) >= 0) {
-                stepWidget(*r, now);
-                now = nilka::os::millis();
-            }
-            if (r->L && int32_t(r->due - now) < int32_t(wait))
-                wait = uint32_t(LV_MAX(0, int32_t(r->due - now)));
-        }
+        for (auto& r : run)
+            if (hostGen.load() == gen)
+                wait = std::min(wait, r->step());
         nilka::os::sleepMs(LV_MAX(10u, wait));
     }
-    for (auto& r : run) // новий хост уже веде свої; кадри застарілого не діють (gen)
-        stopWidget(*r);
-}
-
-std::string sessionHome() {
-    users::User u;
-    return users::find(users::session(), u) ? u.home : std::string();
 }
 
 } // namespace
@@ -912,59 +744,21 @@ void covered(std::vector<lv_area_t>& out) {
 }
 
 std::vector<Info> widgets() {
-    std::map<std::string, Info> byId; // пізніша папка перекриває: свій > пакет > вбудований
-    const std::string home = sessionHome();
-    const std::string dirs[] = {ROM_DIR, ::pkg::statusbarDir(), home.empty() ? "" : home + "/.local/share/statusbar"};
-    for (const std::string& dir : dirs) {
-        if (dir.empty())
-            continue;
-        std::vector<nilka::fs::Entry> list;
-        if (!nilka::fs::list(dir, list))
-            continue;
-        for (const nilka::fs::Entry& e : list) {
-            std::string path, id;
-            if (e.dir) { // віджет-папка: NAME/NAME.lua
-                id = e.name;
-                path = dir + "/" + e.name + "/" + e.name + ".lua";
-                nilka::fs::Entry st;
-                if (!nilka::fs::stat(path, st))
-                    continue;
-            } else if (e.name.size() > 4 && e.name.compare(e.name.size() - 4, 4, ".lua") == 0) {
-                id = e.name.substr(0, e.name.size() - 4);
-                path = dir + "/" + e.name;
-            } else {
-                continue;
-            }
-            luart::Manifest m;
-            luart::readManifest(path, m);
-            Info i;
-            i.id = id;
-            i.path = path;
-            i.name = m.title();
-            i.icon = m.icon;
-            i.desc = m.desc;
-            byId[id] = i;
-        }
-    }
-    std::vector<Info> out;
-    for (auto& kv : byId)
-        out.push_back(kv.second);
-    std::sort(out.begin(), out.end(), [](const Info& a, const Info& b) { return a.name < b.name; });
-    return out;
+    return luart::listWidgets("statusbar");
 }
 
 Layout layout() {
     Layout l;
-    l.left = splitIds(users::prefString(NS, "left", DEF_LEFT));
-    l.center = splitIds(users::prefString(NS, "center", DEF_CENTER));
-    l.right = splitIds(users::prefString(NS, "right", DEF_RIGHT));
+    l.left = luart::splitIds(users::prefString(NS, "left", DEF_LEFT));
+    l.center = luart::splitIds(users::prefString(NS, "center", DEF_CENTER));
+    l.right = luart::splitIds(users::prefString(NS, "right", DEF_RIGHT));
     return l;
 }
 
 void setLayout(const Layout& l) {
-    users::putPrefString(NS, "left", joinIds(l.left));
-    users::putPrefString(NS, "center", joinIds(l.center));
-    users::putPrefString(NS, "right", joinIds(l.right));
+    users::putPrefString(NS, "left", luart::joinIds(l.left));
+    users::putPrefString(NS, "center", luart::joinIds(l.center));
+    users::putPrefString(NS, "right", luart::joinIds(l.right));
     layoutSerial++;
 }
 

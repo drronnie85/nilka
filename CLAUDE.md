@@ -197,7 +197,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `nilka/climate/refresh`; міст у HA — автоматизація `ha_automation.yaml`; у HA користувача: climate.livingroom_ac,
   climate.bedroom_ac — SmartIR/Broadlink, Mosquitto). Гра asteroids (пакет; Keira, автор and3rson) — майже без змін + керування Knob
   (енкодер — поворот, тап — постріл/старт, утримання — тяга). craters (пакет) — карта OSM (кеш тайлів —
-  fs.data_dir()/tiles) + вибух за тапом, воронки в state {lat, lon, r у метрах}; capture_back (C/D — масштаб). luarunner закриває консоль після скрипта з полотном.
+  fs.cache_dir()/tiles) + вибух за тапом, воронки в state {lat, lon, r у метрах}; capture_back (C/D — масштаб). luarunner закриває консоль після скрипта з полотном.
   `controller` (теж у display.cpp, бо події отримує CanvasApp::onEvent -> InputState під ui::Lock): лише опитування, як у
   Keira — get_state() (відкриває полотно) -> up..start {pressed, just_pressed, just_released} з попереднього виклику,
   rotate, touch {.., x, y}, gesture ("tap", "from_top"...), swipe (напрямок), next/prev (кроки, числа),
@@ -246,7 +246,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Сумісність з Keira: абсолютні шляхи поза /flash і /sd — від кореня SD ("/gps" -> "/sd/gps"); `state` = nil, якщо файлу стану
   немає (скрипти пишуть `state = state or {...}`); шрифт print за замовч. 20 (10x20). GPS-трекер користувача (автор — він сам) —
   пакет tracker (-> /usr/apps/tracker; маніфест, @config tiles; приймач — пакет `gps`), state і кеш тайлів OSM — ~/appdata/usr/apps/tracker
-  (TILES_DIR = fs.data_dir()/tiles у modules/tracker.lua; без fs.data_dir — як у Keira). require — імена файлів у нижньому регістрі (LittleFS).
+  (TILES_DIR = fs.cache_dir()/tiles у modules/tracker.lua; без fs.cache_dir — як у Keira). require — імена файлів у нижньому регістрі (LittleFS).
   package.path: папка скрипта (runFile), /usr/lib, /rom/lua, ~/lib, cwd (системні — раніше за ті, куди пише не-root).
 - Поворот екрана: `display.setRotation(0..3)` — апаратно (MADCTL; таблиці `NILKA_LCD_MADCTL_ROT`/`XOFF`/`YOFF` у boards/*.h),
   тач — `touchToLogical` у input; width/height міняються на 90/270. `ui::setRotation` (prefs "display"/"rot", читається в
@@ -729,7 +729,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 
 - Архіви й резервні копії: `zip::Writer` (system/pkg/zip.*: deflate lodepng до 1 МБ, крім стиснених; більші — stored потоком з
   дописуванням CRC; Reader розпаковує stored потоком), команди `zip`/`unzip` (`shell/cmd_zip.cpp`, ZIP_COMMANDS; unzip — safeName,
-  без -o не перезаписує). `rom/bin/backup.lua` (root): create/list/restore — /etc /home /usr /var/lib/pkg + prefs (nilka-backup/
+  без -o не перезаписує). `rom/bin/{backup,restore}.lua` (root; спільне — rom/lua/backuplib.lua): список файлів складає Lua (без CACHEDIR.TAG — `fs.cache_dir()`,
+  bind-монтувань, -x) -> `zip -@`; -k N — ротація; `restore FILE PATH` — без скидання; архів з іншого пристрою (mac) — ssh/ext/host свої; /etc /home /usr /var/lib/pkg + prefs (nilka-backup/
   prefs.lua, info.lua — читаються load з порожнім env); restore = `reset -y` + `unzip -d / ARCH etc home usr var` + prefs.set;
   архів у стираних папках — спершу копія в корінь тому. `/sd/backup`, `/flash/backup` — читає й пише лише root (users.cpp
   SECRET/PROTECTED_REAL). Settings -> Система -> Копія (Створити / Відновити). Перевірено в sim і на Knob (12.2026).
@@ -782,6 +783,21 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   services в install.lua пакета: `user`, `screen`. Перевірено на вигаданому сервері (sim) і живому (Knob).
 - luarunner: скрипт, що завершився мовчки (бібліотека, getopt.lua), сам закриває консоль. usbdrive: `sdRawOpen` знімає VFS картки й чекає 500 мс
   перед розмонтуванням (гонка з відкритими файлами).
+- Фізична клавіатура (12.2026): `nilka::kbd` (kbd.h, lib) — драйвер (sim `--kbd`, згодом BLE / USB) подає коди USB HID (`set`/`report`), таск
+  input робить KbdDown/Up/Repeat (`e.kbd.{code,mods}`). `fromKeyboard` в ui.cpp: розкладка -> застосунок (onEvent) -> кнопка (`keyEvent`:
+  стрілки, Enter A, Esc B, Tab Select, F1 Start, F2 D, Home C; PrintScreen — знімок). Текст — `ui::keyboard::text(e)` (поля `keys`/`shift` розкладки;
+  Win+Space, Alt+Shift, Caps Lock). TextInput ховає екранну клавіатуру, поки друкують. Lua `keyboard.read/connected`, `ui.inject("kbd", code, mods)`;
+  сценарій sim: `kbd КОД [МОД]` (hex), `type ТЕКСТ`.
+- Віджети робочого столу (12.2026): `luart::Widget` (system/lua/widget.*) — спільний хост Lua-віджета (кадр, ліміт, повтор, @config, `tap()`) для
+  статусбару й столу; `listWidgets(kind)` — share/{statusbar,widgets}. `apps/desktop/deskwidgets.*` — таск "widgets" (24 КБ PSRAM) живе, поки
+  відкрито робочий стіл, і малює, лише поки той видно. Картка — `Menu::addCard/setCardImage`. Порядок — особисте "desktop"/"widgets". Вибір —
+  `rom/apps/widgets`. Пакети: `widgets/`. Lua `screensaver.wake(sec)` -> `screensaver::interrupt`.
+- `apps/terminal` — «Термінал» (лаунчер, `ui.open("terminal")`): `shell::Terminal` у таску "terminal" (24 КБ PSRAM) від користувача сеансу + `Vt`
+  (vt.* — UTF-8/ANSI -> клітинки, історія 300 рядків, без LVGL) -> свій RGB565-кадр, lv_canvas, таймер 30 мс малює лише змінені рядки.
+  Шрифти — `tools/mkterm.py` (misc-fixed з u8g2 -> termfonts.inc), рамки малюються кодом. Розмір — особисте "terminal"/font.
+- SD: драйвер гнав буфери з PSRAM по сектору — `unaligned_multi_block_rw_max_chunk_size` = 16 + setvbuf 8 КБ (fs::open, Lua io.open): вдвічі швидше.
+  Таск, що вживає float, ESP32-S3 прив'язує до ядра, де він зараз, — знімок екрана поруч з відео голодував на ядрі 1: таск "shot" — на ядрі 0.
+  Хеш файлів — потоковий `crypto.hash` (rom/lua/hashsum.lua).
 
 ## Статус
 - Knob: дисплей, тач, енкодер (1 клац = 1 крок) перевірені на залізі. Жести — не перевірені.
@@ -857,7 +873,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (pkg, reset, service), решту — пакетами; (в) збірка без вмісту /rom (прапорець, напр. `-DNILKA_NO_ROM` або
   env-змінна для romfs.py): системні команди тоді лежать у /flash (data/ -> uploadfs), PATH/package.path
   їх і так знаходять (/flash/bin, /flash/lua).
-- QWERTY-клавіатура (запит 12.2026): Cardputer ADV, USB OTG, BLE. Порядок: (1) nilka::input — повні коди клавіш
+- QWERTY-клавіатура (запит 12.2026): Cardputer ADV, USB OTG, BLE; (1) і (2) зроблено, далі (3). Порядок: (1) nilka::input — повні коди клавіш
   (літери, Enter Esc Tab BS Del стрілки Home/End PgUp/PgDn F1-F12, модифікатори Ctrl/Alt/Shift/Fn), подія Text (UTF-8 з
   розкладкою en/uk, перемикання), caps().keyboard; стрілки/Enter/Esc -> Next/Prev/Activate/Back; LVGL KEYPAD-indev + текст
   у фокусне поле; TextInput без екранної клавіатури, коли є фізична; перевірка в sim (клавіатура ПК). (2) Застосунок

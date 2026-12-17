@@ -174,8 +174,7 @@ local function download(p)
         return nil, p.name .. ": size mismatch"
     end
     if p.sha256 then
-        local data = readFile(dst)
-        if not data or crypto.sha256(data):lower() ~= p.sha256:lower() then
+        if require("hashsum").file(dst, "sha256") ~= p.sha256:lower() then
             os.remove(dst)
             return nil, p.name .. ": checksum mismatch"
         end

@@ -36,6 +36,7 @@ struct Info {
 std::string appsRoot(); // /usr/apps
 std::string binDir(); // команди пакетів (bin/ архіву, pkg.dirs().bin): /usr/bin
 std::string libDir(); // спільні Lua-бібліотеки (lib/ архіву, pkg.dirs().lib; у package.path): /usr/lib
+std::string widgetsDir(); // віджети робочого столу (widgets/ архіву): /usr/share/widgets
 std::string statusbarDir(); // віджети статусбару (statusbar/ архіву, pkg.dirs().statusbar): /usr/share/statusbar
 std::string keyboardsDir(); // розкладки клавіатури (keyboards/ архіву, pkg.dirs().keyboards; system/keyboard.h)
 std::string themesDir(); // теми інтерфейсу (themes/ архіву, pkg.dirs().themes; system/theme.h): /usr/share/themes

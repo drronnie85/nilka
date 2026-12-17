@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include <atomic>
+#include <memory>
 
 #include "notify.h"
 #include "sounds.h"
@@ -19,11 +20,37 @@ namespace ui {
 namespace os = nilka::os;
 namespace fs = nilka::fs;
 
-bool screenshotPng(std::vector<uint8_t>& png) {
+namespace {
+
+// RGB888 -> PNG. Стиснення легке: знімок має бути швидким (типові налаштування lodepng — утричі довше, файл на ~10% менший)
+bool encode(const uint8_t* rgb, int w, int h, std::vector<uint8_t>& png) {
+    LodePNGState st;
+    lodepng_state_init(&st);
+    st.info_raw.colortype = LCT_RGB;
+    st.info_raw.bitdepth = 8;
+    st.info_png.color.colortype = LCT_RGB;
+    st.info_png.color.bitdepth = 8;
+    st.encoder.auto_convert = 0;
+    st.encoder.zlibsettings.windowsize = 1024;
+    st.encoder.zlibsettings.nicematch = 32;
+    st.encoder.zlibsettings.lazymatching = 0;
+    unsigned char* out = nullptr;
+    size_t size = 0;
+    const bool ok = lodepng_encode(&out, &size, rgb, unsigned(w), unsigned(h), &st) == 0 && out;
+    if (ok)
+        png.assign(out, out + size);
+    lv_free(out);
+    lodepng_state_cleanup(&st);
+    return ok;
+}
+
+bool shoot(std::vector<uint8_t>& png) {
     const int w = screen().w, h = screen().h;
     uint16_t* px = static_cast<uint16_t*>(os::reallocLarge(nullptr, size_t(w) * h * 2));
     uint8_t* rgb = static_cast<uint8_t*>(os::reallocLarge(nullptr, size_t(w) * h * 3));
+    const uint32_t t0 = os::millis();
     bool ok = px && rgb && captureScreen(px);
+    const uint32_t t1 = os::millis();
     if (ok) {
         for (size_t i = 0, n = size_t(w) * h; i < n; i++) {
             const uint16_t c = px[i];
@@ -33,16 +60,36 @@ bool screenshotPng(std::vector<uint8_t>& png) {
         }
         os::reallocLarge(px, 0);
         px = nullptr;
-        unsigned char* out = nullptr;
-        size_t size = 0;
-        ok = lodepng_encode_memory(&out, &size, rgb, unsigned(w), unsigned(h), LCT_RGB, 8) == 0 && out;
-        if (ok)
-            png.assign(out, out + size);
-        lv_free(out);
+        ok = encode(rgb, w, h, png);
+        os::log("[screenshot] capture %u ms, png %u ms\n", unsigned(t1 - t0), unsigned(os::millis() - t1));
     }
     os::reallocLarge(px, 0);
     os::reallocLarge(rgb, 0);
     return ok;
+}
+
+struct Shot {
+    std::vector<uint8_t> png;
+    bool ok = false;
+    os::Signal done;
+};
+
+} // namespace
+
+// Завжди на ядрі 0: задача з дробовими числами (Lua) назавжди прив'язується до ядра, де почала, — на ядрі 1 поруч із
+// відео чи полотном кодування тривало хвилину.
+bool screenshotPng(std::vector<uint8_t>& png) {
+    auto s = std::make_shared<Shot>();
+    os::startTask("shot", [](void* p) {
+        std::shared_ptr<Shot> s = std::move(*static_cast<std::shared_ptr<Shot>*>(p));
+        delete static_cast<std::shared_ptr<Shot>*>(p);
+        s->ok = shoot(s->png);
+        s->done.give();
+    }, new std::shared_ptr<Shot>(s), 16 * 1024, 1, 0, true);
+    if (!s->done.wait(60000)) // таск не створився
+        return false;
+    png.swap(s->png);
+    return s->ok;
 }
 
 std::string screenshot(const std::string& path, std::string* err) {

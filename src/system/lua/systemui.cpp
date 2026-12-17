@@ -7,11 +7,11 @@
 //   ui.set_theme(id [, arg...]) — кольори й шпалери теми; перебудування — як у set_language
 //   ui.launch(path [, arg...]) — Lua-застосунок без консолі (як системні з /rom/apps)
 //   ui.open(what [, arg]) -> bool — відкрити екран ОС поверх (не чекає):
-//     "files" path, "folder_ro" path, "volume" path, "text" path, "usbdrive", "icon" user, "switch_user", "logout"
+//     "files" path, "folder_ro" path, "volume" path, "text" path, "usbdrive", "icon" user, "switch_user", "logout", "terminal"
 //   ui.can_open(what) -> bool (напр. "usbdrive" — є лише з TinyUSB MSC)
 //   ui.user_icon(name) -> іконка користувача для пункту меню (символ або шлях картинки)
 //   ui.inject(kind, ...) — подія вводу, як від заліза (root): "rotate" n | "key" name (натиснути й відпустити) |
-//     "gesture" name [x y] (назви — як у controller: "tap", "from_top"...)
+//     "gesture" name [x y] (назви — як у controller: "tap", "from_top"...) | "kbd" code [mods] (USB HID, натиснути й відпустити)
 //   ui.render_stats() -> frames, avg_ms, max_ms — рендер LVGL з попереднього виклику (і скидає)
 #include "runtime.h"
 
@@ -29,6 +29,7 @@
 #include "apps/launcher/launcher.h"
 #include "apps/login/login.h"
 #include "apps/luarunner/luarunner.h"
+#include "apps/terminal/terminalapp.h"
 #include "apps/textviewer/textviewer.h"
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/appmanager.h"
@@ -139,6 +140,19 @@ int u_theme(lua_State* L) {
     return 1;
 }
 
+// ui.colors() -> {text, text_dim, primary, surface, surface2} — кольори теми, числа 0xRRGGBB
+int u_colors(lua_State* L) {
+    const std::pair<const char*, lv_color_t> c[] = {
+        {"text", ui::theme::text()}, {"text_dim", ui::theme::textDim()}, {"primary", lv_theme_get_color_primary(nullptr)},
+        {"surface", ui::theme::surface()}, {"surface2", ui::theme::surface2()}};
+    lua_createtable(L, 0, 5);
+    for (const auto& kv : c) {
+        lua_pushinteger(L, lua_Integer(lv_color_to_u32(kv.second) & 0xFFFFFF));
+        lua_setfield(L, -2, kv.first);
+    }
+    return 1;
+}
+
 void pushThemes(lua_State* L, const std::vector<ui::theme::Info>& ts) {
     lua_createtable(L, int(ts.size()), 0);
     int n = 0;
@@ -204,7 +218,7 @@ int u_set_theme(lua_State* L) {
 // запускав би свої скрипти на екрані від імені того, хто сидить за пристроєм (і його sudo / пароль root у діалозі)
 void needScreenOrRoot(lua_State* L, const char* fn) {
     const Context* ctx = context(L);
-    if (!(ctx && ctx->screen) && nilka::os::uid() != 0)
+    if (!(ctx && (ctx->screen || ctx->widget)) && nilka::os::uid() != 0) // віджет робочого столу: nilka.tap()
         luaL_error(L, "%s: only for apps started from the screen", fn);
 }
 
@@ -221,7 +235,7 @@ int u_launch(lua_State* L) {
 bool canOpen(const std::string& what) {
     if (what == "usbdrive")
         return nilka::usbdrive::available();
-    static const char* const ALL[] = {"files", "folder_ro", "volume", "text", "icon", "switch_user", "logout"};
+    static const char* const ALL[] = {"files", "folder_ro", "volume", "text", "icon", "switch_user", "logout", "terminal"};
     for (const char* a : ALL)
         if (what == a)
             return true;
@@ -241,6 +255,8 @@ void openNow(const std::string& what, const std::string& arg) {
         ui::AppManager::open(new UsbDriveApp());
     else if (what == "icon")
         ui::AppManager::open(login::makeIconPicker(arg, nullptr));
+    else if (what == "terminal")
+        ui::AppManager::open(new TerminalApp());
     else if (what == "switch_user")
         login::changeUser();
     else if (what == "logout")
@@ -328,6 +344,12 @@ int u_inject(lua_State* L) {
             }
         return luaL_error(L, "unknown gesture: %s", name);
     }
+    if (!strcmp(kind, "kbd")) {
+        const uint8_t code = uint8_t(luaL_checkinteger(L, 2)), mods = uint8_t(luaL_optinteger(L, 3, 0));
+        nilka::kbd::report(mods, &code, 1);
+        nilka::kbd::report(0, nullptr, 0);
+        return 0;
+    }
     return luaL_error(L, "unknown event kind: %s", kind);
 }
 
@@ -345,7 +367,7 @@ void openSystemUi(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"brightness", u_brightness}, {"set_brightness", u_set_brightness}, {"rotation", u_rotation},
         {"set_rotation", u_set_rotation}, {"language", u_language}, {"languages", u_languages},
-        {"set_language", u_set_language}, {"theme", u_theme}, {"themes", u_themes}, {"set_theme", u_set_theme}, {"launch", u_launch}, {"open", u_open},
+        {"set_language", u_set_language}, {"theme", u_theme}, {"colors", u_colors}, {"themes", u_themes}, {"set_theme", u_set_theme}, {"launch", u_launch}, {"open", u_open},
         {"can_open", u_can_open}, {"user_icon", u_user_icon}, {"inject", u_inject},
         {"render_stats", u_render_stats}, {nullptr, nullptr},
     };

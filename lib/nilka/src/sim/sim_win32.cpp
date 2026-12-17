@@ -4,6 +4,7 @@
 #include "../config.h"
 #include "../display.h"
 #include "../encoder.h"
+#include "../kbd.h"
 #include "../keys.h"
 #include "../os.h"
 #include "../syslog.h"
@@ -311,6 +312,42 @@ int keyIndex(WPARAM vk) {
     }
 }
 
+bool keyboard = false; // --kbd: клавіатура ПК — фізична клавіатура пристрою, а не кнопки
+
+// Скан-код набору 1 (WM_KEYDOWN, біти 16..23; ext — біт 24) -> USB HID; 0 — немає
+uint8_t hidCode(int scan, bool ext) {
+    static constexpr uint8_t MAP[0x59] = {
+        0,    0x29, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x2A, 0x2B, // Esc 1..0 - = BS Tab
+        0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30, 0x28, 0xE0, 0x04, 0x16, // Q..P [ ] Enter LCtrl A S
+        0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x33, 0x34, 0x35, 0xE1, 0x31, 0x1D, 0x1B, 0x06, 0x19, // D..L ; ' ` LShift \ Z X C V
+        0x05, 0x11, 0x10, 0x36, 0x37, 0x38, 0xE5, 0x55, 0xE2, 0x2C, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, // B N M , . / RShift * LAlt Space Caps F1..F5
+        0x3F, 0x40, 0x41, 0x42, 0x43, 0x53, 0x47, 0x5F, 0x60, 0x61, 0x56, 0x5C, 0x5D, 0x5E, 0x57, 0x59, // F6..F10 Num Scroll 7 8 9 - 4 5 6 + 1
+        0x5A, 0x5B, 0x62, 0x63, 0,    0,    0x64, 0x44, 0x45,                                           // 2 3 0 . ISO\ F11 F12
+    };
+    if (ext)
+        switch (scan) {
+            case 0x1C: return 0x58;
+            case 0x1D: return 0xE4;
+            case 0x35: return 0x54;
+            case 0x38: return 0xE6;
+            case 0x47: return 0x4A;
+            case 0x48: return 0x52;
+            case 0x49: return 0x4B;
+            case 0x4B: return 0x50;
+            case 0x4D: return 0x4F;
+            case 0x4F: return 0x4D;
+            case 0x50: return 0x51;
+            case 0x51: return 0x4E;
+            case 0x52: return 0x49;
+            case 0x53: return 0x4C;
+            case 0x5B: return 0xE3;
+            case 0x5C: return 0xE7;
+            case 0x5D: return 0x65;
+            default: return 0;
+        }
+    return scan >= 0 && scan < int(sizeof(MAP)) ? MAP[scan] : uint8_t(0);
+}
+
 void paint(HDC hdc) {
     const int level = brightness.load();
     {
@@ -417,9 +454,23 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             encoderSteps += GET_WHEEL_DELTA_WPARAM(wp) > 0 ? -1 : 1;
             return 0;
 #endif
+        case WM_KILLFOCUS:
+            if (keyboard)
+                kbd::report(0, nullptr, 0); // відпускання вже не побачимо
+            return 0;
+        case WM_SYSKEYDOWN: // Alt і все разом з ним, F10
+        case WM_SYSKEYUP:
+            if (!keyboard || (wp == VK_F4 && msg == WM_SYSKEYDOWN))
+                return DefWindowProcA(w, msg, wp, lp);
+            // fallthrough
         case WM_KEYDOWN:
         case WM_KEYUP: {
-            const bool down = msg == WM_KEYDOWN;
+            const bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+            if (keyboard) {
+                if (const uint8_t h = hidCode(int(lp >> 16 & 0xFF), lp >> 24 & 1))
+                    kbd::set(h, down);
+                return 0;
+            }
 #if NILKA_HAS_KEYS
             const int k = keyIndex(wp);
             if (k >= 0) {
@@ -647,6 +698,26 @@ void runScript(std::string script) {
             keyBits |= (1u << a);
             std::this_thread::sleep_for(std::chrono::milliseconds(80));
             keyBits &= ~(1u << a);
+        } else if (!strcmp(cmd, "kbd") && sscanf(line.c_str(), " %*s %x %x", &a, &b) >= 1) {
+            kbd::report(uint8_t(b), nullptr, 0); // kbd КОД [МОДИФІКАТОРИ] (hex, USB HID) — натиснути й відпустити
+            const uint8_t k = uint8_t(a);
+            kbd::report(uint8_t(b), &k, 1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            kbd::report(0, nullptr, 0);
+        } else if (!strcmp(cmd, "type") && line.find("type ") != std::string::npos) { // type ТЕКСТ — клавішами US-розкладки
+            static const char PLAIN[] = "abcdefghijklmnopqrstuvwxyz1234567890\n\x1b\b\t -=[]\\\0;'`,./";
+            static const char UPPER[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()\0\0\0\0\0_+{}|\0:\"~<>?";
+            for (const char* p = line.c_str() + line.find("type ") + 5; *p; p++) {
+                const char* q = static_cast<const char*>(memchr(PLAIN, *p, sizeof(PLAIN) - 1));
+                const char* u = q ? nullptr : static_cast<const char*>(memchr(UPPER, *p, sizeof(UPPER) - 1));
+                if (!q && !u)
+                    continue;
+                const uint8_t k = uint8_t(4 + (q ? q - PLAIN : u - UPPER));
+                kbd::report(u ? 2 : 0, &k, 1);
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+                kbd::report(0, nullptr, 0);
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
         } else if (!strcmp(cmd, "shot") && sscanf(line.c_str(), " %*s %259s", arg) == 1) {
             saveBmp(arg);
         } else if (!strcmp(cmd, "quit")) {
@@ -738,6 +809,10 @@ void init(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--zoom") && i + 1 < argc)
             zoom = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--kbd")) {
+            keyboard = true;
+            kbd::attach(true);
+        }
         else if (!strcmp(argv[i], "--script") && i + 1 < argc)
             std::thread(runScript, std::string(argv[++i])).detach();
     }

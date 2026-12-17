@@ -32,24 +32,129 @@ std::string DesktopApp::dir() {
     return users::dataDir("desktop");
 }
 
+DesktopApp::~DesktopApp() {
+    if (host)
+        host->detach();
+}
+
 void DesktopApp::onCreate() {
     menu = std::make_unique<ui::Menu>(screen());
     menu->setTitle(ui::tr("Desktop"));
     menu->setBack([this] {
         close();
     });
+    // Розмір картки: на круглому — на всю ширину кола посередині, на прямокутному — рядок списку
+    const ui::Screen& d = display();
+    host = std::make_shared<deskwidgets::Host>(
+        d.round ? d.w * 72 / 100 : d.w - 32, d.round ? d.h * 34 / 100 : 84,
+        [this](const std::string& id) {
+            const int i = indexOf(id);
+            if (i >= 0)
+                menu->setCardImage(i, host->picture(id));
+        },
+        [this](const std::string& id) { // nilka.tap немає — меню віджета
+            if (ui::AppManager::top() == this)
+                widgetMenu(indexOf(id));
+        });
     rebuild();
+    host->start();
 }
 
 void DesktopApp::onShow() {
-    if (shown++) // повернулись (могли додати/прибрати ярлики)
+    if (shown++) // повернулись (могли додати/прибрати ярлики, віджети)
         rebuild();
+    host->setActive(true);
+}
+
+void DesktopApp::onHide() {
+    host->setActive(false); // не видно — не малюємо
+}
+
+int DesktopApp::indexOf(const std::string& widget) const {
+    for (size_t i = 0; i < items.size(); i++)
+        if (items[i].widget && items[i].target == widget)
+            return int(i);
+    return -1;
+}
+
+void DesktopApp::addWidgets() {
+    std::vector<luart::WidgetInfo> all = luart::listWidgets(deskwidgets::KIND), used;
+    for (const std::string& id : deskwidgets::layout())
+        for (const luart::WidgetInfo& w : all)
+            if (w.id == id)
+                used.push_back(w);
+    for (const luart::WidgetInfo& w : used) {
+        Item it{w.path, w.id, false};
+        it.widget = true;
+        it.label = w.name;
+        items.push_back(it);
+        const std::string id = w.id;
+        const int i = menu->addCard(w.name.c_str(), host->w, host->h, [this, id] { host->tap(id); });
+        menu->setCardImage(i, host->picture(id));
+    }
+    host->setWidgets(used);
+}
+
+void DesktopApp::widgetMenu(int i) {
+    if (i < 0 || i >= int(items.size()))
+        return;
+    const std::string path = items[size_t(i)].file, id = items[size_t(i)].target;
+    luart::Manifest m;
+    luart::readManifest(path, m);
+    auto* a = new ui::MenuApp(m.title());
+    if (!m.config.empty())
+        a->add(LV_SYMBOL_SETTINGS, ui::tr("Settings"), [a, path] {
+            ui::post([a, path] {
+                a->close();
+                LuaRunnerApp::appInfo("settings", path);
+            });
+        });
+    a->add(LV_SYMBOL_SHUFFLE, ui::tr("Move"), [this, a, id] {
+        ui::post([this, a, id] {
+            a->close();
+            moveWidget(indexOf(id));
+        });
+    });
+    a->add(LV_SYMBOL_TRASH, ui::tr("Remove"), [a, id] {
+        std::vector<std::string> l = deskwidgets::layout();
+        l.erase(std::remove(l.begin(), l.end(), id), l.end());
+        deskwidgets::setLayout(l); // робочий стіл перечитає в onShow
+        a->close();
+    });
+    a->separator();
+    a->add(LV_SYMBOL_LIST, ui::tr("Details"), [path] {
+        LuaRunnerApp::appInfo("details", path);
+    });
+    ui::AppManager::open(a);
+}
+
+// Місце — лише серед віджетів: заїхав між ярлики — стане останнім віджетом
+void DesktopApp::moveWidget(int i) {
+    if (i < 0)
+        return;
+    menu->startMove(i, [this](int from, int to) {
+        if (from < int(items.size()) && to < int(items.size()))
+            std::swap(items[size_t(from)], items[size_t(to)]);
+    }, [this] {
+        std::vector<std::string> l;
+        for (const Item& it : items)
+            if (it.widget)
+                l.push_back(it.target);
+        deskwidgets::setLayout(l);
+        ui::post([this] { rebuild(); });
+    });
 }
 
 bool DesktopApp::onEvent(const nilka::Event& e) {
+    if (menu->moving())
+        return menu->handle(e);
     if (e.action == nilka::Action::Menu && menu->selected() >= 0) {
         const int i = menu->selected();
-        if (i < int(items.size()) && items[size_t(i)].lua) {
+        if (i >= int(items.size())) // «Віджети»
+            return true;
+        if (items[size_t(i)].widget) {
+            widgetMenu(i);
+        } else if (i < int(items.size()) && items[size_t(i)].lua) {
             // Lua: Налаштування, Скинути стан, Прибрати; --- ; Деталі (про застосунок, папки)
             const std::string t = items[size_t(i)].target;
             luart::Manifest m;
@@ -95,6 +200,7 @@ void DesktopApp::rebuild() {
     const int sel = menu->selected();
     menu->clear();
     items.clear();
+    addWidgets();
     if (!fs::mounted(fs::HOME)) {
         menu->add(LV_SYMBOL_WARNING, ui::tr("No /home"));
         return;
@@ -156,6 +262,8 @@ void DesktopApp::rebuild() {
                 ui::notify(std::string(ui::tr("Not found")) + ": " + t);
         });
     }
+    menu->addSeparator();
+    menu->add(LV_SYMBOL_PLUS, ui::tr("Widgets"), [] { LuaRunnerApp::launch("/rom/apps/widgets/widgets.lua"); });
     if (sel >= 0 && sel < menu->count())
         menu->select(sel, false);
 }

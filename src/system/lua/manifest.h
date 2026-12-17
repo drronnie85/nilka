@@ -67,6 +67,7 @@ bool readManifest(const std::string& script, Manifest& m);
 // не створювати (порожніх папок в appdata не лишати; state/config створюють папку при записі).
 std::string appDir(const std::string& script, bool create = true, const std::string& homeDir = "");
 std::string dataDir(const std::string& script); // appDir + "/data" (створюється)
+std::string cacheDir(const std::string& script); // appDir + "/cache" з CACHEDIR.TAG (створюється): backup його не зберігає
 // Файл у папці застосунку: ext ".state" -> appDir/state, ".config" -> appDir/config
 std::string dataPath(const std::string& script, const char* ext);
 

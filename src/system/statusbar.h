@@ -18,6 +18,8 @@
 
 #include <lvgl.h>
 
+#include "system/lua/widget.h"
+
 namespace ui {
 namespace statusbar {
 
@@ -42,9 +44,7 @@ uint32_t version();
 void pieces(std::vector<Piece>& out);
 
 // Доступні віджети (без повторів), за назвою. Будь-який таск.
-struct Info {
-    std::string id, path, name, icon, desc;
-};
+using Info = luart::WidgetInfo;
 std::vector<Info> widgets();
 // Розстановка (особиста; що не в групах — вимкнено). setLayout — одразу наживо. Будь-який таск.
 struct Layout {

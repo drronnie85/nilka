@@ -1,0 +1,46 @@
+#pragma once
+// «Термінал» — оболонка прямо на екрані: shell::Terminal (той самий, що в telnet / SSH) у своєму таску + текстовий екран Vt.
+// Від імені користувача сеансу. Закрили застосунок — сеанс завершується (як вікно термінала).
+//   клавіатура — усе як на ПК; Shift+PgUp/PgDn — історія, Ctrl+= / Ctrl+- — розмір шрифту
+//   без неї    — тап / A: рядок з екранної клавіатури (з Enter, якщо чекає оболонка); довгий тап / Start: меню клавіш;
+//                стрілки Лілки — стрілки, Select — Tab; енкодер — історія екрана, а поки працює програма — ↑↓; палець — гортати
+#include <memory>
+#include <string>
+
+#include "system/app.h"
+
+class TerminalApp : public ui::App {
+public:
+    TerminalApp();
+    ~TerminalApp() override;
+
+    struct Session;
+
+protected:
+    void onCreate() override;
+    void onDestroy() override;
+    bool onEvent(const nilka::Event& e) override;
+
+private:
+    void layout(); // розмір сітки під шрифт і екран
+    void setFont(int index);
+    void paint();
+    void drawRow(int y);
+    void send(const std::string& bytes);
+    void typeLine();
+    void keysMenu();
+    bool keyboard(const nilka::Event& e);
+    void arrow(char dir, int mods = 0);
+
+    std::shared_ptr<Session> s;
+    lv_obj_t* view = nullptr;
+    lv_timer_t* timer = nullptr;
+    uint16_t* px = nullptr; // RGB565, сітка клітинок
+    lv_draw_buf_t buf{};
+    int font = 0;
+    int cols = 0, rows = 0;
+    int cursorX = -1, cursorY = -1; // де курсор намальовано
+    bool blinkOn = true;
+    uint32_t blinkAt = 0;
+    int dragY = 0; // палець: звідки рахуємо наступний рядок прокрутки
+};

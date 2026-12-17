@@ -11,6 +11,7 @@
 | Helix MP3 (в ядрі Arduino-ESP32) | декодер MP3 | RPSL / RCSL (RealNetworks) |
 | [TweetNaCl](https://tweetnacl.cr.yp.to) (арифметика Ed25519/X25519 у `lib/nilka/src/ed25519.cpp`) | SSH | Public Domain |
 | Шрифти X11 misc-fixed (7x13, 10x20, 6x13) зі складу U8g2 — тема Lilka (пакет) | піксельний шрифт Лілки | public domain |
+| Шрифти X11 misc-fixed (6x12, 8x13, 10x20) зі складу U8g2 | застосунок «Термінал» | public domain |
 | Шрифти Montserrat (згенеровані `lv_font_conv`) | текст, кирилиця | SIL OFL 1.1 |
 
 Власні реалізації (без чужого коду): MOD- і MIDI-програвачі, мікшер, Lua-сумісність із Keira,

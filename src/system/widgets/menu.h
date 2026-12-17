@@ -63,6 +63,10 @@ public:
     // Роздільник: займає індекс, як пункт, але не вибирається — вибір його перескакує. Без тексту — тонка риска,
     // з текстом — підпис групи (сірий, менший шрифт)
     int addSeparator(const char* text = nullptr);
+    // Картка w x h (віджет робочого столу): картинка ARGB8888 замість тексту; поки її немає — name. Вибір, тап і
+    // перенесення — як у звичайного пункту
+    int addCard(const char* name, int32_t w, int32_t h, Callback onActivate);
+    void setCardImage(int index, const lv_draw_buf_t* buf); // той самий буфер із новим вмістом — теж викликати
     void setText(int index, const char* text);
     void setIcon(int index, const char* icon); // nullptr — без іконки
     void setCallback(int index, Callback onActivate);
@@ -112,6 +116,7 @@ private:
         SliderSpec spec;
         ChangeCallback onChange;
         lv_obj_t* bar = nullptr; // прямокутний: lv_slider у рядку
+        int32_t cardH = 0; // > 0 — картка: textLbl — назва, iconImg — картинка
     };
 
     // Внутрішні індекси (з урахуванням пункту «назад»)
@@ -123,6 +128,7 @@ private:
     lv_obj_t* createItem(Item& it);
     void createItemRound(Item& it);
     void createItemRect(Item& it);
+    void rowEvents(lv_obj_t* o); // тап по рядку списку
     void refreshItem(Item& it);
     void updateMarquee(); // довгий текст прокручується лише на вибраному пункті // тексти, ширина міток (і точка масштабу на круглому)
     void layoutRound(); // розставити пункти каруселі за поточною позицією pos

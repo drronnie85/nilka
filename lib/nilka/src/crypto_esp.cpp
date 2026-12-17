@@ -26,6 +26,54 @@ void sha256(const void* data, size_t n, uint8_t out[32]) {
     psa_hash_compute(PSA_ALG_SHA_256, static_cast<const uint8_t*>(data), n, out, 32, &len);
 }
 
+struct Hash::Impl {
+    md5_context_t md5;
+    psa_hash_operation_t sha;
+};
+
+Hash::Hash(Kind k) : d(new Impl), kind(k) {
+    d->sha = psa_hash_operation_init();
+    if (kind == Md5) {
+        esp_rom_md5_init(&d->md5);
+    } else if (kind == Sha256) {
+        psa_crypto_init();
+        psa_hash_setup(&d->sha, PSA_ALG_SHA_256);
+    }
+}
+
+Hash::~Hash() {
+    psa_hash_abort(&d->sha);
+    delete d;
+}
+
+void Hash::update(const void* data, size_t n) {
+    if (!result.empty() || !n)
+        return;
+    if (kind == Md5)
+        esp_rom_md5_update(&d->md5, data, uint32_t(n));
+    else if (kind == Sha256)
+        psa_hash_update(&d->sha, static_cast<const uint8_t*>(data), n);
+    else
+        crc = crc32(data, n, crc);
+}
+
+std::string Hash::hex() {
+    if (!result.empty())
+        return result;
+    uint8_t h[32];
+    size_t n = 4;
+    if (kind == Md5) {
+        esp_rom_md5_final(h, &d->md5);
+        n = 16;
+    } else if (kind == Sha256) {
+        psa_hash_finish(&d->sha, h, sizeof(h), &n);
+    } else {
+        for (int i = 0; i < 4; i++)
+            h[i] = uint8_t(crc >> (24 - 8 * i));
+    }
+    return result = toHex(h, n);
+}
+
 void random(void* buf, size_t n) {
     esp_fill_random(buf, n);
 }

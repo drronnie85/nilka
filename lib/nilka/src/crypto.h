@@ -11,6 +11,26 @@ namespace crypto {
 void md5(const void* data, size_t n, uint8_t out[16]);
 void sha256(const void* data, size_t n, uint8_t out[32]);
 uint32_t crc32(const void* data, size_t n, uint32_t crc = 0); // як zlib/IEEE
+
+// Хеш частинами: файл будь-якого розміру не тримаємо в пам'яті
+class Hash {
+public:
+    enum Kind { Md5, Sha256, Crc32 };
+    explicit Hash(Kind kind);
+    ~Hash();
+    Hash(const Hash&) = delete;
+    Hash& operator=(const Hash&) = delete;
+    void update(const void* data, size_t n);
+    std::string hex(); // кінець: далі update не діє, повторний виклик — той самий рядок
+
+private:
+    struct Impl;
+    Impl* d;
+    Kind kind;
+    uint32_t crc = 0;
+    std::string result;
+};
+
 void random(void* buf, size_t n); // криптографічно стійкі байти
 
 // AES-CBC без доповнення: n кратне 16, ключ 16/24/32 байти; iv не змінюється. false — неправильний ключ/довжина

@@ -590,6 +590,47 @@ int c_crc32(lua_State* L) {
     return 1;
 }
 
+// crypto.hash("sha256" | "md5" | "crc32") -> h; h:update(s) -> h; h:hex()
+constexpr const char* HASH = "nilka.hash";
+
+nilka::crypto::Hash& hashArg(lua_State* L) {
+    auto** p = static_cast<nilka::crypto::Hash**>(luaL_checkudata(L, 1, HASH));
+    luaL_argcheck(L, *p, 1, "closed hash");
+    return **p;
+}
+
+int c_hash(lua_State* L) {
+    static const char* const KINDS[] = {"md5", "sha256", "crc32", nullptr};
+    const int k = luaL_checkoption(L, 1, nullptr, KINDS);
+    auto** p = static_cast<nilka::crypto::Hash**>(lua_newuserdatauv(L, sizeof(void*), 0));
+    *p = nullptr;
+    luaL_setmetatable(L, HASH);
+    *p = new nilka::crypto::Hash(nilka::crypto::Hash::Kind(k));
+    return 1;
+}
+
+int h_update(lua_State* L) {
+    size_t n;
+    const char* d = luaL_checklstring(L, 2, &n);
+    hashArg(L).update(d, n);
+    lua_settop(L, 1);
+    return 1;
+}
+
+int h_hex(lua_State* L) {
+    nilka::crypto::Hash& h = hashArg(L);
+    h.hex();
+    lua_pushstring(L, h.hex().c_str());
+    return 1;
+}
+
+int h_gc(lua_State* L) {
+    auto** p = static_cast<nilka::crypto::Hash**>(luaL_checkudata(L, 1, HASH));
+    delete *p;
+    *p = nullptr;
+    return 0;
+}
+
 int c_b64enc(lua_State* L) {
     size_t n;
     const char* d = luaL_checklstring(L, 1, &n);
@@ -736,8 +777,14 @@ void openNet(lua_State* L) {
     luaL_newlib(L, mqttFns);
     lua_setglobal(L, "mqtt");
 
+    static const luaL_Reg hashFns[] = {{"update", h_update}, {"hex", h_hex}, {"__gc", h_gc}, {nullptr, nullptr}};
+    luaL_newmetatable(L, HASH);
+    luaL_setfuncs(L, hashFns, 0);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -2, "__index");
+    lua_pop(L, 1);
     static const luaL_Reg cryptoFns[] = {
-        {"encrypt", c_encrypt}, {"decrypt", c_decrypt}, {"md5", c_md5}, {"sha256", c_sha256}, {"crc32", c_crc32},
+        {"encrypt", c_encrypt}, {"decrypt", c_decrypt}, {"md5", c_md5}, {"sha256", c_sha256}, {"crc32", c_crc32}, {"hash", c_hash},
         {"base64_encode", c_b64enc}, {"base64_decode", c_b64dec}, {"random", c_random}, {nullptr, nullptr},
     };
     luaL_newlib(L, cryptoFns);

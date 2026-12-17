@@ -22,6 +22,9 @@ class SaverApp;
 SaverApp* app = nullptr;
 uint32_t lastInput = 0;
 uint32_t wokeAt = 0;
+uint32_t holdFrom = 0, holdMs = 0; // interrupt: стільки ще не гасити
+enum class Return : uint8_t { None, Off, Saver };
+Return back = Return::None; // що було до interrupt — туди й повернутись; ввід скасовує
 bool waking = false;    // ще ковтаємо ввід, яким розбудили
 bool touching = false;
 
@@ -75,7 +78,26 @@ void tickOff() {
         setScreenPower(false);
 }
 
+void endHold() {
+    const App* top = AppManager::top();
+    if (back == Return::Off && soundNeedsPower())
+        return; // сирена ще звучить — погасимо, коли стихне
+    const Return to = top && top->keepAwake() ? Return::None : back;
+    holdMs = 0;
+    back = Return::None;
+    if (to == Return::Off)
+        setScreenPower(false);
+    else if (to == Return::Saver)
+        show();
+}
+
 void tick(lv_timer_t*) {
+    if (holdMs) {
+        if (nilka::os::millis() - holdFrom < holdMs)
+            lastInput = nilka::os::millis();
+        else
+            endHold();
+    }
     if (!screenPowered()) {
         if (soundNeedsPower())
             wake();
@@ -128,6 +150,8 @@ std::string inhibitedBy() {
 }
 
 void screenOff() {
+    holdMs = 0;
+    back = Return::None;
     setScreenPower(false);
 }
 
@@ -137,9 +161,28 @@ void wake() {
         setScreenPower(true);
 }
 
+void interrupt(uint32_t ms) {
+    if (!screenPowered())
+        back = Return::Off;
+    else if (app)
+        back = Return::Saver;
+    if (app)
+        app->close();
+    wake();
+    const uint32_t now = nilka::os::millis();
+    if (!holdMs || int32_t((now + ms) - (holdFrom + holdMs)) > 0) { // довше з двох прохань
+        holdFrom = now;
+        holdMs = ms;
+    }
+    if (!holdMs)
+        back = Return::None; // без часу — далі звичайний відлік
+}
+
 bool show() {
     if (app)
         return true;
+    holdMs = 0; // попросили показати — тримати вже ні до чого
+    back = Return::None;
     const std::string f = file();
     if (!exists(f))
         return false;
@@ -156,6 +199,8 @@ bool active() {
 bool onInput(const nilka::Event& e) {
     const uint32_t now = nilka::os::millis();
     lastInput = now;
+    holdMs = 0; // хтось тут — далі звичайний відлік
+    back = Return::None;
     if (e.type == nilka::EventType::TouchDown)
         touching = true;
     else if (e.type == nilka::EventType::TouchUp)

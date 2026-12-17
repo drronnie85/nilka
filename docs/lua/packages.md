@@ -13,7 +13,7 @@ Settings -> Застосунки -> Пакети — те саме, що ком�
 у `/usr/lib` (ця папка є в `package.path` кожного скрипта, тож `require("NAME")` працює звідусіль). `/usr` — `/sd/usr`,
 без картки `/flash/usr`; пише лише root. `pkg.dirs()` -> `{apps, bin, lib, themes, statusbar, keyboards}` (і в хуках). Теми з `themes/` архіву — у
 `/usr/share/themes`; у `install.lua` такого пакета `kind = "theme"` — «Ще теми» в налаштуваннях
-показують лише їх. Віджети статусбару з `statusbar/` архіву — у `/usr/share/statusbar` (див.
+показують лише їх. Віджети робочого столу з `widgets/` архіву — у `/usr/share/widgets`, статусбару з `statusbar/` — у `/usr/share/statusbar` (див.
 [statusbar](screen.md#statusbar)); після встановлення / видалення статусбар перечитує їх сам.
 
 ### Бібліотеки, залежності, репозиторії

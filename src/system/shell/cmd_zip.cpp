@@ -79,7 +79,8 @@ struct ZipJob {
 
 void cmdZip(Shell& sh, const Args& a) {
     const Opts o = parseOpts(a);
-    if (o.rest.size() < 2) {
+    const bool fromStdin = o.has('@'); // імена — рядками зі stdin (як в Info-ZIP)
+    if (o.rest.size() < (fromStdin ? 1u : 2u) || (fromStdin && !sh.in)) {
         usage(sh, a);
         return;
     }
@@ -97,6 +98,17 @@ void cmdZip(Shell& sh, const Args& a) {
     ZipJob job{sh, w, o.has('r'), o.has('q'), o.has('0'), archive};
     for (size_t i = 1; i < o.rest.size() && !stopped(sh); i++)
         job.add(sh.resolve(o.rest[i]), archiveName(o.rest[i]));
+    for (size_t at = 0; fromStdin && at < sh.in->size() && !stopped(sh);) {
+        size_t e = sh.in->find('\n', at);
+        if (e == std::string::npos)
+            e = sh.in->size();
+        std::string name = sh.in->substr(at, e - at);
+        at = e + 1;
+        if (!name.empty() && name.back() == '\r')
+            name.pop_back();
+        if (!name.empty())
+            job.add(sh.resolve(name), archiveName(name));
+    }
     if (stopped(sh)) {
         w.abort();
         sh.fail("zip: interrupted\n");
@@ -160,6 +172,27 @@ void cmdUnzip(Shell& sh, const Args& a) {
         sh.o().printf("%8llu          %u files\n", (unsigned long long)total, unsigned(n));
         return;
     }
+    if (o.has('t')) {
+        size_t bad = 0, n = 0;
+        for (const zip::Entry& e : r.entries()) {
+            if (stopped(sh)) {
+                sh.fail("unzip: interrupted\n");
+                return;
+            }
+            if (!wanted(e.name, only))
+                continue;
+            n++;
+            if (!r.test(e, &err)) {
+                sh.err().printf("unzip: %s\n", err.c_str());
+                bad++;
+            } else if (!o.has('q') && !e.dir()) {
+                sh.o().printf("    testing: %s  OK\n", e.name.c_str());
+            }
+        }
+        if (bad)
+            sh.fail("unzip: %u of %u files are damaged\n", unsigned(bad), unsigned(n));
+        return;
+    }
     const std::string dir = o.value('d').empty() ? sh.cwd : sh.resolve(o.value('d'));
     size_t errors = 0;
     for (const zip::Entry& e : r.entries()) {
@@ -198,8 +231,8 @@ void cmdUnzip(Shell& sh, const Args& a) {
 } // namespace
 
 extern const Command ZIP_COMMANDS[] = {
-    {"zip", "zip [-r] [-q] [-0] ARCHIVE PATH...  (-r — folders recursively, -0 — no compression)", cmdZip},
-    {"unzip", "unzip [-l] [-o] [-q] [-d DIR] ARCHIVE [NAME...]  (-l — list, -o — overwrite)", cmdUnzip},
+    {"zip", "zip [-r] [-q] [-0] [-@] ARCHIVE PATH...  (-r — folders recursively, -0 — no compression, -@ — names from stdin)", cmdZip},
+    {"unzip", "unzip [-l] [-t] [-o] [-q] [-d DIR] ARCHIVE [NAME...]  (-l — list, -t — test, -o — overwrite)", cmdUnzip},
 };
 extern const size_t ZIP_COMMANDS_COUNT = sizeof(ZIP_COMMANDS) / sizeof(ZIP_COMMANDS[0]);
 

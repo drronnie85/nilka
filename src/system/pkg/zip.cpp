@@ -198,6 +198,34 @@ bool Reader::read(const Entry& e, std::string& out, std::string* err) {
     return true;
 }
 
+bool Reader::test(const Entry& e, std::string* err) {
+    if (e.dir())
+        return true;
+    if (e.method != 0) {
+        uint8_t* d;
+        size_t n;
+        if (!readRaw(e, d, n, err))
+            return false;
+        nilka::os::reallocLarge(d, 0);
+        return true;
+    }
+    uint8_t lh[30];
+    fseek(f, long(e.local), SEEK_SET);
+    if (fread(lh, 1, 30, f) != 30 || u32(lh) != 0x04034b50 || e.csize != e.size)
+        return fail(err, e.name + ": bad local header");
+    fseek(f, long(e.local) + 30 + u16(lh + 26) + u16(lh + 28), SEEK_SET);
+    std::vector<uint8_t> buf(16384);
+    uint32_t left = e.size, crc = 0;
+    while (left) {
+        const size_t n = left < buf.size() ? left : buf.size();
+        if (fread(buf.data(), 1, n, f) != n)
+            return fail(err, e.name + ": read error");
+        crc = nilka::crypto::crc32(buf.data(), n, crc);
+        left -= uint32_t(n);
+    }
+    return crc == e.crc || fail(err, e.name + ": CRC mismatch");
+}
+
 bool Reader::extract(const Entry& e, const std::string& dst, std::string* err) {
     if (e.dir()) {
         mkdirs(dst);

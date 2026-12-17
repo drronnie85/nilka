@@ -1,242 +1,206 @@
 -- @name    backup
--- @desc    Back up the device to one .zip and restore it: users, home folders, apps, services, settings
+-- @desc    Back up the device to one .zip: users, home folders, apps, services, settings
 -- @author  nilka
--- @version 1.0
+-- @version 2.0
 -- @icon    save
 
--- Команда оболонки (вбудована /rom/bin), лише root:
---   backup [create] [FILE]           — архів; за замовчуванням /sd/backup/nilka-<ім'я>-<дата>.zip (без картки — /flash/backup)
---   backup list                      — наявні архіви
---   backup restore [-y] [-r] FILE    — повернути стан з архіву (спершу скидання, як `reset`); -r — перезапуск
--- Що в архіві: /etc (користувачі, паролі, fstab, сервіси, джерела пакетів), /home (усі домашні), /usr (застосунки),
--- /var/lib/pkg (облік пакетів), налаштування prefs (і паролі WiFi) — nilka-backup/prefs.lua, опис — nilka-backup/info.lua.
--- Архів містить хеші паролів і паролі WiFi: папки /sd/backup і /flash/backup читає лише root; копіювати його — обережно.
--- Відновлення пише лише etc/ home/ usr/ var/ з архіву (інші імена ігноруються) і prefs наших просторів.
--- Коди виходу: 0 — готово, 1 — помилка/скасовано, 2 — неправильні аргументи.
+-- Команда оболонки (вбудована /rom/bin), лише root; назад — restore.
+--   backup [-i PATH]... [-x PATTERN]... [-k N] [-n] [-v] [-q] [FILE]      backup -l
+-- В архіві: /etc (користувачі, паролі, fstab, сервіси, розклад), /home (усі домашні: файли, стан і налаштування застосунків),
+-- /usr (застосунки — щоб відновити й без мережі), /var/lib/pkg (облік пакетів), налаштування prefs (з паролями WiFi, ключами SSH).
+-- Немає: кешів (папки з файлом CACHEDIR.TAG — fs.cache_dir(), напр. тайли карт; списки репозиторіїв), журналів, /tmp, /rom,
+-- чужих томів під bind-монтуванням, медіа в корені картки (треба — -i /sd/music).
+-- Коди виходу: 0 — готово, 1 — помилка (зокрема частину файлів пропущено), 2 — неправильні аргументи.
 
-local USAGE = [[
-usage: backup [create] [FILE]
-       backup list
-       backup restore [-y] [-r] FILE   (-y: don't ask, -r: reboot when done)
-]]
+local getopt = require("getopt")
+local B = require("backuplib")
+
+local opts, args = getopt(arg, {
+  usage = "backup [OPTIONS] [FILE]",
+  desc = _("Back up the device to one .zip: users, home folders, apps, services, settings"),
+  {"i", "include", _("also this file or folder"), arg = "PATH", multi = true},
+  {"x", "exclude", _("skip files matching PATTERN (name or full path, * and ?)"), arg = "PATTERN", multi = true},
+  {"k", "keep", _("keep only N newest backups"), arg = "N"},
+  {"l", "list", _("list backups")},
+  {"n", "dry-run", _("only show what would be saved")},
+  {"v", "verbose", _("show every file")},
+  {"q", "quiet", _("print only errors")},
+  max = 1,
+})
 
 local function die(msg, code)
-    io.stderr:write("backup: ", msg, "\n")
-    os.exit(code or 1)
+  io.stderr:write("backup: ", msg, "\n")
+  os.exit(code or 1)
 end
+
+local function say(s) if not opts.quiet then print(s) end end
 
 if not users.is_root() then die(_("must be root (try sudo backup)")) end
 
-local META = "nilka-backup"
-local SOURCES = {"/etc", "/home", "/usr", "/var/lib/pkg"}
+local keep = opts.keep and math.tointeger(tonumber(opts.keep))
+if opts.keep and (not keep or keep < 1) then die(_("-k needs a number from 1"), 2) end
 
--- Простори prefs ОС (як у reset): без системних ESP-IDF (з '.'), phy, misc
-local function ours(ns)
-    return not ns:find(".", 1, true) and ns ~= "phy" and ns ~= "misc"
-end
-
-local function backup_dir()
-    return (fs.is_dir("/sd") and fs.info("/sd")) and "/sd/backup" or "/flash/backup"
-end
-
-local function quote(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
-
-local function sh(cmd)
-    local ok, _w, code = os.execute(cmd)
-    return ok, code
-end
-
-local function write_file(p, s)
-    local f, err = io.open(p, "wb")
-    if not f then return nil, err end
-    f:write(s)
-    return f:close()
-end
-
-local function read_file(p)
-    local f = io.open(p, "rb")
-    if not f then return nil end
-    local s = f:read("a")
-    f:close()
-    return s
-end
-
--- Дані з архіву — лише таблиця, без коду (load з порожнім оточенням)
-local function load_data(p)
-    local s = read_file(p)
-    if not s then return nil end
-    local f = load(s, "=" .. p, "t", {})
-    if not f then return nil end
-    local ok, v = pcall(f)
-    return ok and type(v) == "table" and v or nil
-end
-
--- Тимчасові файли (prefs.lua з паролями WiFi) — у папці копій, яку читає лише root (/tmp — для всіх)
-local function tmpdir()
-    local base = backup_dir()
-    fs.mkdir(base)
-    local d = string.format("%s/.tmp-%d", base, sys.millis())
-    fs.remove_all(d)
-    fs.mkdir(d)
-    return d
-end
-
-local function size_text(n)
-    if n >= 1024 * 1024 then return string.format("%.1f MB", n / 1048576) end
-    return string.format("%d KB", (n + 1023) // 1024)
-end
-
--- ---------------------------------------------------------------- create
-
-local function create(file)
-    if not file then
-        local dir = backup_dir()
-        fs.mkdir(dir)
-        -- Час ще не синхронізовано (1970) — без дати, з номером
-        local stamp = os.time() > 1600000000 and os.date("%Y%m%d-%H%M") or nil
-        if not stamp then
-            local n = 1
-            while fs.exists(string.format("%s/nilka-%s-%d.zip", dir, wifi.hostname(), n)) do n = n + 1 end
-            stamp = tostring(n)
-        end
-        file = string.format("%s/nilka-%s-%s.zip", dir, wifi.hostname(), stamp)
+if opts.list then
+  local any = false
+  for _i, dir in ipairs({"/sd/backup", "/flash/backup"}) do
+    for _j, e in ipairs(fs.list(dir) or {}) do
+      if not e.dir and e.name:lower():match("%.zip$") then
+        print(string.format("%9s  %s", B.size_text(e.size), dir .. "/" .. e.name))
+        any = true
+      end
     end
-    file = fs.path(file)
-    local t = tmpdir()
-    fs.mkdir(t .. "/" .. META)
-    local rows = {}
-    for _i, p in ipairs(prefs.list()) do
-        if ours(p.ns) then rows[#rows + 1] = string.format("{%q, %q, %q},", p.ns, p.key, p.value) end
+  end
+  if not any then print(_("No backups")) end
+  os.exit(0)
+end
+
+-- ---------------------------------------------------------------- що зберігати
+
+local patterns = {}
+for _i, p in ipairs(opts.exclude or {}) do
+  local s = p:gsub("[%^%$%(%)%%%.%[%]%+%-]", "%%%0"):gsub("%*", ".*"):gsub("%?", ".")
+  patterns[#patterns + 1] = "^" .. s .. "$"
+end
+
+-- Ніколи: списки репозиторіїв (pkg update), самі копії; системні папки томів — вони вже є як /etc, /home... (для -i /sd)
+local skip = {["/var/lib/pkg/lists"] = true}
+for _i, vol in ipairs({"/sd", "/flash"}) do
+  for _j, d in ipairs({"etc", "home", "usr", "var", "tmp", "backup"}) do skip[vol .. "/" .. d] = true end
+end
+-- Bind-монтування всередині (як tar --one-file-system): /home/nilka/music -> /sd/music — не домашня папка
+local source = {}
+for _i, s in ipairs(B.SOURCES) do source[s] = true end
+local fstab = io.open("/etc/fstab", "r")
+if fstab then
+  for line in fstab:lines() do
+    local dst = line:match("^%s*[^#%s]%S*%s+(%S+)")
+    if dst and not source[dst] then skip[dst] = true end
+  end
+  fstab:close()
+end
+
+local names, files, bytes, groups = {}, 0, 0.0, {}
+
+local function excluded(path, name)
+  for _i, p in ipairs(patterns) do
+    if path:match(p) or name:match(p) then return true end
+  end
+  return false
+end
+
+local function add_file(path, size, group)
+  names[#names + 1] = path
+  files = files + 1
+  bytes = bytes + size
+  group.files, group.bytes = group.files + 1, group.bytes + size
+end
+
+local function walk(dir, group)
+  names[#names + 1] = dir -- і порожні папки теж
+  local list = fs.list(dir) or {}
+  for _i, e in ipairs(list) do
+    if not e.dir and e.name:upper() == "CACHEDIR.TAG" then -- кеш: лише сама папка з позначкою
+      add_file(dir .. "/" .. e.name, e.size, group)
+      if opts.verbose and not opts.quiet then print(_("cache, skipped: %s", dir)) end
+      return
     end
-    write_file(t .. "/" .. META .. "/prefs.lua", "return {\n" .. table.concat(rows, "\n") .. "\n}\n")
-    local info = sys.info()
-    write_file(t .. "/" .. META .. "/info.lua", string.format(
-        "return {format = 1, version = %q, board = %q, host = %q, date = %q}\n",
-        sys.version(), info.board or "", wifi.hostname(), os.date("%Y-%m-%d %H:%M")))
-    local args = {}
-    for _i, s in ipairs(SOURCES) do
-        if fs.exists(s) then args[#args + 1] = quote(s) end
+  end
+  for _i, e in ipairs(list) do
+    local p = dir .. "/" .. e.name
+    if not skip[p] and not excluded(p, e.name) then
+      if e.dir then walk(p, group) else add_file(p, e.size, group) end
     end
-    print(_("Creating %s ...", file))
-    local ok = sh("cd " .. quote(t) .. " && zip -r -q " .. quote(file) .. " " .. META .. " " .. table.concat(args, " "))
+  end
+end
+
+local function add_source(path)
+  local group = {path = path, files = 0, bytes = 0.0}
+  groups[#groups + 1] = group
+  if fs.is_dir(path) then walk(path, group) else add_file(path, fs.size(path) or 0, group) end
+end
+
+for _i, s in ipairs(B.SOURCES) do
+  if fs.exists(s) then add_source(s) end
+end
+for _i, s in ipairs(opts.include or {}) do
+  local p = fs.path(s)
+  if not fs.exists(p) then die(_("%s: no such file", s)) end
+  local top, ok = p:match("^/([^/]+)"), false
+  for _j, t in ipairs(B.TOPS) do ok = ok or t == top end
+  if not ok then die(_("%s: only files from /sd, /flash and system folders", p), 2) end
+  add_source(p)
+end
+
+if opts.dry_run then
+  if opts.verbose then
+    for _i, n in ipairs(names) do print(n) end
+  end
+  for _i, g in ipairs(groups) do print(string.format("%9s %6d  %s", B.size_text(g.bytes), g.files, g.path)) end
+  print(string.format("%9s %6d  %s", B.size_text(bytes), files, _("total (before compression)")))
+  os.exit(0)
+end
+
+-- ---------------------------------------------------------------- архів
+
+local host = wifi.hostname()
+local PREFIX = (host:match("^nilka") and "" or "nilka-") .. host .. "-" -- типове ім'я вже nilka-xxyyzz
+local file = args[1] and fs.path(args[1])
+if file and fs.is_dir(file) then die(_("%s is a folder", file), 2) end
+if not file then
+  fs.mkdir(B.dir())
+  -- Час ще не синхронізовано (1970) — номер замість дати
+  local stamp = os.time() > 1600000000 and os.date("%Y%m%d-%H%M%S") or nil
+  if not stamp then
+    local n = 1
+    while fs.exists(string.format("%s/%s%d.zip", B.dir(), PREFIX, n)) do n = n + 1 end
+    stamp = tostring(n)
+  end
+  file = B.dir() .. "/" .. PREFIX .. stamp .. ".zip"
+elseif not file:match("%.[^/]*$") then
+  file = file .. ".zip" -- так само зробить zip
+end
+
+local t = B.tmpdir()
+fs.mkdir(t .. "/" .. B.META)
+local function write(p, s)
+  local f = io.open(p, "wb")
+  local ok = f and f:write(s) and f:close()
+  if not ok then
     fs.remove_all(t)
-    if not fs.exists(file) then die(_("can't create %s", file)) end
-    print(_("Done: %s (%s)", file, size_text(fs.size(file) or 0)))
-    if not ok then print(_("Some files were skipped (see above)")) end
+    die(_("can't write %s", p))
+  end
 end
 
--- ---------------------------------------------------------------- list
-
-local function list()
-    local any = false
-    for _i, dir in ipairs({"/sd/backup", "/flash/backup"}) do
-        for _j, e in ipairs(fs.list(dir) or {}) do
-            if not e.dir and e.name:lower():match("%.zip$") then
-                print(string.format("%-48s %10s", dir .. "/" .. e.name, size_text(e.size)))
-                any = true
-            end
-        end
-    end
-    if not any then print(_("No backups")) end
+local rows = {}
+for _i, p in ipairs(prefs.list()) do
+  if B.ours(p.ns) then rows[#rows + 1] = string.format("{%q, %q, %q},", p.ns, p.key, p.value) end
 end
+write(t .. "/" .. B.META .. "/prefs.lua", "return {\n" .. table.concat(rows, "\n") .. "\n}\n")
+write(t .. "/" .. B.META .. "/info.lua", string.format(
+  "return {format = 1, version = %q, board = %q, mac = %q, host = %q, date = %q}\n",
+  sys.version(), sys.info().board or "", wifi.mac(), wifi.hostname(), os.date("%Y-%m-%d %H:%M")))
+write(t .. "/files", B.META .. "/info.lua\n" .. B.META .. "/prefs.lua\n" .. table.concat(names, "\n") .. "\n")
 
--- ---------------------------------------------------------------- restore
+say(_("Creating %s ...", file))
+-- zip пише поруч і перейменовує: невдача не псує наявний архів (тоді він лишається старий — тому дивимось і на код виходу)
+local before = fs.exists(file) and fs.size(file)
+local ok = B.sh("cd " .. B.quote(t) .. " && zip " .. ((opts.verbose and not opts.quiet) and "" or "-q ") ..
+  "-@ " .. B.quote(file) .. " < files")
+fs.remove_all(t)
+if not ok and before and fs.size(file) == before then die(_("can't create %s", file)) end
+if not B.sh("unzip -t -q " .. B.quote(file)) then die(_("can't create %s", file)) end
+say(_("Done: %s (%s)", file, B.size_text(fs.size(file) or 0)))
 
--- Архів усередині того, що стирає скидання (/home, /etc, /var, /usr, /tmp — і їхні справжні папки)? Тоді спершу
--- копія в корінь тому
-local function in_system_dirs(p)
-    for _i, top in ipairs({"home", "etc", "var", "usr", "tmp"}) do
-        for _j, pre in ipairs({"/", "/sd/", "/flash/"}) do
-            local d = pre .. top
-            if p:lower() == d or p:lower():sub(1, #d + 1) == d .. "/" then return true end
-        end
+if keep then
+  local dir, old = file:match("^(.*)/"), {}
+  for _i, e in ipairs(fs.list(dir) or {}) do
+    if not e.dir and e.name:sub(1, #PREFIX) == PREFIX and e.name:sub(#PREFIX + 1):match("^%d%d%d%d%d%d%d%d%-%d%d%d%d%d%d%.zip$") then
+      old[#old + 1] = e.name
     end
-    return false
+  end
+  table.sort(old)
+  for i = 1, #old - keep do
+    if fs.remove(dir .. "/" .. old[i]) then say(_("Removed old: %s", old[i])) end
+  end
 end
-
-local function copy(src, dst)
-    local i = io.open(src, "rb")
-    if not i then return false end
-    local o = io.open(dst, "wb")
-    if not o then i:close() return false end
-    while true do
-        local b = i:read(32768)
-        if not b then break end
-        o:write(b)
-    end
-    i:close()
-    return o:close()
-end
-
-local function restore(file, yes, reboot)
-    file = fs.path(file)
-    if not fs.exists(file) then die(_("%s: no such file", file)) end
-    local t = tmpdir()
-    sh("unzip -q -o -d " .. quote(t) .. " " .. quote(file) .. " " .. META)
-    local info = load_data(t .. "/" .. META .. "/info.lua")
-    local saved = load_data(t .. "/" .. META .. "/prefs.lua")
-    fs.remove_all(t)
-    if not info or not saved then die(_("%s is not a nilka backup", file)) end
-    print(_("Backup: %s, %s, nilka %s", tostring(info.host), tostring(info.date), tostring(info.version)))
-    if not yes then
-        io.write(_("Everything on the device (apps, users, /home) will be replaced. Type yes: "))
-        if io.read("l") ~= "yes" then
-            print(_("Cancelled"))
-            os.exit(1)
-        end
-    end
-    local src, moved = file, false
-    if in_system_dirs(file) then
-        src = (fs.info("/sd") and "/sd" or "/flash") .. "/.nilka-restore.zip"
-        if not copy(file, src) then die(_("can't copy %s", file)) end
-        moved = true
-    end
-    if not sh("reset -y > /dev/null") then
-        if moved then fs.remove(src) end
-        die(_("reset failed"))
-    end
-    -- Лише etc/ home/ usr/ var/ з архіву — нічого поза ними
-    local ok = sh("unzip -q -o -d / " .. quote(src) .. " etc home usr var")
-    for _i, row in ipairs(saved) do
-        if type(row) == "table" and type(row[1]) == "string" and ours(row[1]) then
-            prefs.set(row[1], tostring(row[2]), tostring(row[3]))
-        end
-    end
-    if moved then fs.remove(src) end
-    sys.log("[backup] restored from " .. file)
-    if not ok then print(_("Some files were not restored (see above)")) end
-    if reboot then
-        print(_("Done, rebooting"))
-        sys.sleep(300)
-        sys.reboot()
-    else
-        print(_("Done; reboot to apply"))
-    end
-end
-
--- ---------------------------------------------------------------- аргументи
-
-local cmd = arg[1]
-if cmd == "-h" or cmd == "--help" then
-    io.write(USAGE)
-elseif cmd == nil or cmd == "create" then
-    if arg[3] then die(USAGE, 2) end
-    create(arg[2])
-elseif cmd == "list" then
-    list()
-elseif cmd == "restore" then
-    local yes, reboot, file = false, false, nil
-    for i = 2, #arg do
-        local a = arg[i]
-        if a == "-y" or a == "--yes" then yes = true
-        elseif a == "-r" or a == "--reboot" then reboot = true
-        elseif a:sub(1, 1) == "-" or file then die(USAGE, 2)
-        else file = a end
-    end
-    if not file then die(USAGE, 2) end
-    restore(file, yes, reboot)
-elseif not arg[2] and cmd:sub(1, 1) ~= "-" then
-    create(cmd) -- backup FILE
-else
-    die(USAGE, 2)
-end
+if not ok then die(_("some files were skipped (see above)")) end

@@ -73,7 +73,7 @@ servers, services, sound, statusbar, wallpaper, wifi); запускаються 
 
 - `ui.launch(path [, arg...])` — Lua-застосунок без консолі (той самий, поки працює, вдруге не запускається);
 - `ui.open(what [, arg]) -> bool` — екран ОС поверх, не чекає: `"files"` path, `"folder_ro"` path (лише перегляд),
-  `"volume"` path (властивості тому), `"text"` path, `"usbdrive"`, `"icon"` user (вибір іконки), `"switch_user"`, `"logout"`;
+  `"volume"` path (властивості тому), `"text"` path, `"usbdrive"`, `"icon"` user (вибір іконки), `"switch_user"`, `"logout"`, `"terminal"`;
   `ui.can_open(what) -> bool`;
 - `ui.tr(text)` — переклад словником ОС;
 - модуль `appconfig` (`/rom/lua`, `require("appconfig")`) — екрани Lua-застосунку за маніфестом, блокують скрипт:
@@ -82,7 +82,7 @@ servers, services, sound, statusbar, wallpaper, wifi); запускаються 
 - `ui.user_icon(name)` — іконка користувача для пункту меню;
 - `ui.inject(kind, ...)` (root) — подія вводу, ніби від заліза (тести, віддалене керування): `"rotate", n` (енкодер),
   `"key", name` (натиснути й відпустити: up down left right a b c d select start), `"gesture", name [, x, y]`
-  (назви — як у `controller`: `"tap"`, `"long_press"`, `"from_top"`, `"top_to_bottom"`...);
+  (назви — як у `controller`: `"tap"`, `"long_press"`, `"from_top"`, `"top_to_bottom"`...), `"kbd", code [, mods]` (клавіша фізичної клавіатури, коди USB HID);
 - `ui.render_stats() -> frames, avg_ms, max_ms` — кадри LVGL з попереднього виклику (час рендера разом із передачею)
   і скидає лічильники. Замір прокрутки меню: `ui.render_stats() for i=1,12 do ui.inject("rotate", i%2==0 and 1 or -1)
   sys.sleep(500) end print(ui.render_stats())`;
@@ -91,5 +91,6 @@ servers, services, sound, statusbar, wallpaper, wifi); запускаються 
 - `ui.language() -> "en" | "uk"`, `ui.languages() -> {{code, name, short}, ...}`, `ui.set_language(code [, arg...])` —
   особиста мова сеансу; екрани перебудовуються (лаунчер), скрипт запускається знову з `arg`. Поки він відкриває свої меню,
   на екрані лишається старе; нове з'являється, коли скрипт уже чекає в останньому з них (або за 4 с).
+- `ui.colors() -> {text, text_dim, primary, surface, surface2}` — кольори теми, числа `0xRRGGBB`.
 - `ui.theme() -> id`, `ui.themes() -> {{id, name, light, preview, dir}, ...}`, `ui.set_theme(id [, arg...])` — особиста
   тема сеансу (див. [Теми](themes.md#теми)): кольори й шпалери теми; перебудування — як у `set_language`.

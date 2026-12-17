@@ -72,6 +72,71 @@ void TextInput::onCreate() {
     else
         createRect();
     updateText();
+    if (masked) {
+        prevLayout = keyboard::current();
+        keyboard::setCurrent("en");
+    }
+    showKeys(!nilka::kbd::connected());
+}
+
+void TextInput::onDestroy() {
+    if (masked)
+        keyboard::setCurrent(prevLayout);
+}
+
+bool TextInput::onKeyboard(const nilka::Event& e) {
+    namespace kbd = nilka::kbd;
+    if (e.type == nilka::EventType::KbdUp)
+        return false;
+    const bool first = e.type == nilka::EventType::KbdDown;
+    const uint8_t c = e.kbd.code;
+    if (c == kbd::Enter || c == kbd::PadEnter) {
+        if (first)
+            finish();
+        return true;
+    }
+    if (c == kbd::Esc) {
+        if (first)
+            close(); // скасувати — без колбека
+        return true;
+    }
+    if (c == kbd::Backspace) {
+        if (e.kbd.mods & kbd::Ctrl)
+            text.clear();
+        backspace();
+    } else {
+        const std::string s = keyboard::text(e);
+        if (s.empty())
+            return false; // стрілки — по екранній клавіатурі
+        for (size_t i = 0; i < layouts.size(); i++) // розкладку міг змінити Win+Space
+            if (layouts[i].id == keyboard::current())
+                layoutIdx = i;
+        type(s);
+    }
+    showKeys(false);
+    return true;
+}
+
+void TextInput::showKeys(bool on) {
+    if (on == keysShown)
+        return;
+    keysShown = on;
+    if (on)
+        setPage(page < 2 ? page : 0);
+    if (display().round) {
+        const uint32_t n = lv_obj_get_child_count(screen());
+        for (uint32_t i = 0; i < n; i++) {
+            lv_obj_t* o = lv_obj_get_child(screen(), int32_t(i));
+            if (o != field && o != titleLbl && o != content())
+                lv_obj_set_flag(o, LV_OBJ_FLAG_HIDDEN, !on);
+        }
+        lv_obj_align(titleLbl, LV_ALIGN_CENTER, 0, on ? -98 : -50);
+        lv_obj_align(field, LV_ALIGN_CENTER, 0, on ? -64 : 0);
+        lv_obj_set_width(field, on ? 190 : 300);
+    } else {
+        lv_obj_set_flag(matrix, LV_OBJ_FLAG_HIDDEN, !on);
+    }
+    updateText();
 }
 
 // ---------------------------------------------------------------- спільне
@@ -112,6 +177,7 @@ std::string TextInput::pageName(int p) const {
 // Регістр лишається; зі сторінки символів — на малі
 void TextInput::nextLayout() {
     layoutIdx = (layoutIdx + 1) % layouts.size();
+    keyboard::setCurrent(layout().id);
     setPage(page < 2 ? page : 0);
 }
 
@@ -154,6 +220,12 @@ bool TextInput::onEvent(const nilka::Event& e) {
     using nilka::EventType;
     using nilka::Key;
 
+    if (e.type == EventType::KbdDown || e.type == EventType::KbdRepeat || e.type == EventType::KbdUp)
+        return onKeyboard(e);
+    if (!keysShown && (e.type == EventType::Rotate || e.type == EventType::KeyDown || e.type == EventType::TouchDown)) {
+        showKeys(true); // перший дотик / кнопка — лише показати екранну
+        return e.type != EventType::TouchDown;
+    }
     if (display().round) {
         if (e.type == EventType::Rotate) {
             highlightRing(ringSel + e.delta);
@@ -223,7 +295,7 @@ bool TextInput::onEvent(const nilka::Event& e) {
 void TextInput::createRound() {
     lv_obj_t* scr = screen();
 
-    lv_obj_t* title = lv_label_create(scr);
+    lv_obj_t* title = titleLbl = lv_label_create(scr);
     lv_label_set_text(title, titleText.c_str());
     lv_obj_set_style_text_font(title, ui::theme::font(14), 0);
     lv_obj_set_style_text_color(title, COLOR_DIM, 0);

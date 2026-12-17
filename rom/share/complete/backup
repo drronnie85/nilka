@@ -1,3 +1,2 @@
-: create list restore @files
-create: @files
-restore ...: -y -r @files
+: -i -x -k -l -n -v -q @files
+* ...: @files
