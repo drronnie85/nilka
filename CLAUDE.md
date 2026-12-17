@@ -68,6 +68,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   нього `ScaledView` (`widgets/scaledview.*`) — маски A8 міток (картинка — ARGB), зняті раз (`changed()` — лише коли вміст
   справді змінився), стиснуті своїм білінійним кодом під масштаб кадру; LVGL лише накладає їх кольором мітки. `ui::Title`
   на круглому — так само готова маска. Прокрутка Settings на Knob: 124 -> 61 мс/кадр (темна), 169 -> 82 («Воно», Lua-шпалери). setText/setIcon з тим самим значенням — no-op (інакше скидається прокрутка). `setBack(cb)` — пункт «назад» першим (у всіх меню, крім кореня; «< Back» на обох);
+  енкодер на ньому: пауза 400 мс і ще крок далі — як тап (`turnedAt`);
   публічні індекси його не враховують (selected() == -1 на «назад»), вибір за замовчуванням — перший власний пункт.
   Створювати в App::screen(); App тримає unique_ptr, ~Menu лише
   видаляє анімацію (LVGL-об'єкти видаляє екран).
@@ -237,6 +238,13 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Поки Streaming — мікшер audio шле на колонку (I2S вимкнено, темп — кредити), тишу не шле. Без btbridge `available()` false.
   sim: вигаданий міст (`sim/sim_btaudio.cpp`), PCM грає на колонки ПК. UI: Settings -> Devices -> Bluetooth
   (`rom/apps/bluetooth`, Lua `btaudio.*`; connect/disconnect/forget — root). На залізі НЕ перевірено.
+- Мікрофон (`nilka::mic`, `mic.h`, 12.2026; `NILKA_HAS_MIC`, Knob: PDM CLK45 DATA46, лівий канал): I2S0 (PDM на прийом уміє лише він, тому динамік —
+  I2S1), 16 кГц моно. Таск "mic" живе, поки є слухачі (`Listener`, `Recorder`): зріз постійної складової, підсилення (prefs "mic"/"gain", типово 26 дБ),
+  кільце 4 с у PSRAM; перші 200 мс — викидаються. `level`, `spectrum` (FFT 512, лог. смуги), `record` — WAV таском "mic rec" (заголовок
+  оновлюється раз на 10 с). Вимикач — prefs "mic"/"enabled" (root). Lua `mic.*` (`lua/miclua.cpp`), сервісу треба `mic=yes` (`Context::mic`, як screen).
+  Червоний значок у статусбарі малює сам statusbar.cpp (`watchMic`, "sys:mic") — не віджет. sim — вигаданий голос (`sim/sim_mic.cpp`).
+  Параметри -> Звук -> Мікрофон (`rom/apps/sound`). Перевірено на Knob. Пакет `recorder` (Диктофон, записи — ~/recordings). Не зроблено:
+  `m:pitch()`, `mic.on_sound` (сплеск), шумомір, спектр-шпалери, голос -> Home Assistant.
 - `nilka::uart` (`uart.h`) — порт для застосунків: ESP UART2 (UART1 — міст BT), піни за замовч. `NILKA_EXT_UART_RX/TX`
   (Лілка: P4=47 / P3=48, як у Keira); sim — вигаданий GPS ($GPGGA щосекунди біля Києва). `nilka::http` (`http.h`) — синхронний
   HTTP(S): ESP esp_http_client + esp_crt_bundle (редиректи вручну), sim WinHTTP; file — у файл (папки створює, невдалий видаляє).
@@ -322,11 +330,11 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   `duration`, `setVoiceVolume`, `scope()` (осцилограф). `audio::load` — будь-який формат цілком (до 20 с). AAC/FLAC — немає.
   Lua: `audio.load` (усі формати), `audio.stream(path, opts)`, `audio.pause(v [, bool])`, `audio.position/duration(v)`.
 - `apps/madplayer` — MadPlayer: музика, зображення, відео — один застосунок (fullscreen), гортає всі медіафайли папки підряд
-  (`MadPlayerApp::openFile/kindOf`; Files відкриває все ним). Вид — `MediaView` (mediaview.h: open/busy/activate/tick/volume/ended/
+  (`MadPlayerApp::openFile/kindOf`; Files відкриває все ним). Вид — `MediaView` (mediaview.h: open/busy/activate/tick/showVolume/ended/
   keepAwake) у власному контейнері, міняється за родом файлу: audioview (трек відкриває таск; осцилограф, дуга/смуга прогресу),
-  imageview (декодування в таску зі зменшенням під екран, GIF — lv_gif; тап — інфо), videoview (MJPEG, таск "video"). ←→/свайп — файл; енкодер/↑↓ —
-  гучність музики, для решти — гортання (натрапили на музику, крутячи далі без паузи 0.8 с, — теж гортання); швидке гортання проміжних не
-  відкриває (`pending`); кінець треку — наступний ТРЕК (обкладинки пропускає).
+  imageview (декодування в таску зі зменшенням під екран, GIF — lv_gif; назва й розмір — на місці назви й часу музики, тап — сховати), videoview (MJPEG,
+  таск "video"). Керування однакове для всіх родів: ←→/свайп — файл, енкодер/↑↓ — гучність (`showVolume`);
+  швидке гортання проміжних не відкриває (`pending`); кінець треку — наступний ТРЕК (обкладинки пропускає).
   Демо-файли (згенеровані) — `data/media/`. Скрипт симу: `key N` — номер nilka::Key (Up 0, Down 1, Left 2, Right 3, A 4, B 5).
 - `ui::MenuApp` (`system/menuapp.*`) — застосунок-меню: title + add(icon, text, cb) до відкриття, «назад» автоматично;
   пункти без cb — рядки інформації. `opener<T>()` — колбек «відкрити T». Версія ОС — `system/version.h`.
@@ -640,7 +648,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (dark, light). Особисте "ui"/"theme" = id; `theme::load` при вході — лише кольори (lv_theme_default + `theme::text/textDim/
   surface/surface2` у Menu, Title, ask, textinput, numberinput); `theme::set` — ще й шпалери теми (тема замінює шпалери).
   Lua `ui.theme/themes/set_theme` (rebuild + relaunch, як мова); Settings -> Екран -> Тема (мініатюри, «Ще теми» — лише коли `pkg avail` має невстановлені ->
-  packages.lua themes). Статусбар і notify — темні пігулки в будь-якій темі. Пакети тем — theme-starwars, theme-it (nilka_pkgs; Lua-шпалери).
+  packages.lua themes). Статусбар і notify — темні пігулки в будь-якій темі. Пакети тем — theme-starwars, theme-it, theme-matrix (nilka_pkgs; Lua-шпалери).
   Вибраний пункт меню — однаково на обох екранах (`Menu::setTone`): `highlight` теми — підкладка primary (текст чорний, якщо
   акцент світлий; круглий — нерухомий об'єкт `hl` у центрі, ширина переходить між пунктами), false — текст primary; перенесення —
   `move`/`move_text` (типово secondary і контрастний). Решта й заголовок — без підкладок. Карусель: центри пунктів у px (`calcCenters`), риска 10 px, підпис групи 0.6 пункту.
@@ -696,7 +704,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Аргументи: `luart::splitArgs/splitCommand/joinArgs` (лапки; рядок-наявний-файл — шлях з пробілами). `.link`: рядок 1 — ціль,
   рядок 2 — аргументи (`fs::readLinkArgs`, `makeLink(dir, target, args)`); Files -> LuaRunnerApp(path, args).
   Сервіс: `exec=скрипт арг...` (Unit::args), `svc::add(..., AddOptions{args, restart, desc, enabled, start, replace})`.
-- Заставка (`system/splash.*`): `/flash/boot.gif` (data/boot.gif — поки winxp) на чорному екрані від ui::begin до лаунчера
+- Заставка (`system/splash.*`): `/flash/boot.gif` (data/boot.gif — своя, `tools/gen_boot.py`; більшою за 1:1 не робиться) на чорному екрані від ui::begin до лаунчера
   (statusbar схований; hide — lv_obj_delete_delayed 600 мс).
 - Пакети (`system/pkg/`): `zip.*` — центральний каталог, stored/deflate (lodepng_inflate зі складу LVGL, `LODEPNG_NO_COMPILE_CPP`),
   CRC, файл цілком у PSRAM (до 8 МБ). `pkg.*` — поля install.lua в пісочниці (base без load/dofile + string/table/math,

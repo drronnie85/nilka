@@ -50,6 +50,9 @@
 #ifndef NILKA_HAS_BUZZER
 #define NILKA_HAS_BUZZER 0
 #endif
+#ifndef NILKA_HAS_MIC
+#define NILKA_HAS_MIC 0
+#endif
 #ifndef NILKA_HAS_VIBRO
 #define NILKA_HAS_VIBRO 0
 #endif

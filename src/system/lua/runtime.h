@@ -40,6 +40,7 @@ struct Context {
     // Може показувати на екрані (полотно, ui.Menu, діалоги): gui, сервіс з screen=yes, `lua --screen` від root.
     // Інакше діалоги ui.* — текстом у термінал (немає термінала — nil), полотно — помилка. Lua nilka.screen
     bool screen = false;
+    bool mic = false; // сервіс із mic=yes: може слухати мікрофон (решті скриптів дозвіл не потрібен)
     uint32_t lastYield = 0;
     std::atomic<bool> hookOff{false}; // не взводити хук (збереження state наприкінці)
     // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted
@@ -108,6 +109,7 @@ void openSettings(lua_State* L); // settingslua.cpp — statusbar (хост ві
 void openProcIo(lua_State* L); // procio.cpp — io.stdout/stderr, os.execute, io.popen
 void openDisplay(lua_State* L); // display.cpp
 void openSound(lua_State* L); // sound.cpp — audio, buzzer, vibro, notes
+void openMic(lua_State* L); // miclua.cpp — mic
 void stopSound(Context* ctx); // sound.cpp — зупинити звук, який почав цей скрипт
 bool openKeira(lua_State* L); // keira.cpp — імена Lua API KeiraOS поверх nilka
 void openComm(lua_State* L); // comm.cpp — serial, http

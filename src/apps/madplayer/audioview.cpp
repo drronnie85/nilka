@@ -56,10 +56,10 @@ public:
     }
     void activate() override;
     void tick() override;
-    bool hasVolume() const override {
-        return true;
+    void showVolume() override {
+        volumeShownAt = nilka::os::millis();
+        refresh();
     }
-    void volume(int d) override;
     bool ended() override {
         const bool e = justEnded;
         justEnded = false;
@@ -171,14 +171,6 @@ void AudioView::activate() {
     refresh();
 }
 
-void AudioView::volume(int d) {
-    int v = ui::feedback::volume() + d;
-    v = v < 0 ? 0 : v > 100 ? 100 : v;
-    ui::feedback::setVolume(v);
-    volumeShownAt = nilka::os::millis();
-    refresh();
-}
-
 void AudioView::refresh() {
     // стан
     const char* st = job ? LV_SYMBOL_REFRESH : finished || !voice ? LV_SYMBOL_STOP : audio::paused(voice) ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY;
@@ -191,8 +183,8 @@ void AudioView::refresh() {
         lv_label_set_text(titleLbl, t.c_str());
     // час або гучність
     std::string line;
-    if (nilka::os::millis() - volumeShownAt < 1500 && volumeShownAt) {
-        line = LV_SYMBOL_VOLUME_MAX " " + std::to_string(ui::feedback::volume()) + "%";
+    if (nilka::os::millis() - volumeShownAt < VOLUME_SHOW_MS && volumeShownAt) {
+        line = volumeText();
     } else if (!error.empty()) {
         line = error;
     } else if (job) {

@@ -556,6 +556,44 @@ void setFrame(const std::string& id, const lv_draw_buf_t* f) {
     relayoutSoon(); // ширина могла змінитись — сусіди зсуваються
 }
 
+// Мікрофон слухає — червоний значок біля центру. Малює сама система: віджетом не є, вимкнути чи сховати не можна
+// (лише разом з усім статусбаром — у повноекранному застосунку).
+constexpr const char* MIC_ID = "sys:mic";
+
+void watchMic(lv_timer_t*) {
+    const bool on = nilka::mic::active();
+    if (on == (find(MIC_ID) != nullptr))
+        return;
+    if (!on) {
+        removeView(MIC_ID);
+        relayoutSoon();
+        return;
+    }
+    static const char* const PIXELS[WIDGET_H] = {
+        "           ", "   .###.   ", "   #####   ", "   #####   ", "   #####   ", "   #####   ", "   #####   ", "#  #####  #", "#  #####  #",
+        "#  .###.  #", ".#       #.", " .##. .##. ", "   .###.   ", "     #     ", "     #     ", "   #####   ", "           ", "           ",
+    };
+    const int32_t w = int32_t(strlen(PIXELS[0]));
+    lv_draw_buf_t* b = lv_draw_buf_create(w, WIDGET_H, LV_COLOR_FORMAT_ARGB8888, LV_STRIDE_AUTO);
+    if (!b)
+        return;
+    for (int32_t y = 0; y < WIDGET_H; y++) {
+        auto* row = reinterpret_cast<lv_color32_t*>(b->data + size_t(y) * b->header.stride);
+        for (int32_t x = 0; x < w; x++) {
+            const char c = PIXELS[y][x];
+            row[x] = lv_color32_t{0x40, 0x40, 0xFF, uint8_t(c == '#' ? 255 : c == '.' ? 130 : 0)}; // blue, green, red, alpha
+        }
+    }
+    WidgetView& v = viewOf(MIC_ID);
+    v.align = Align::Right;
+    v.order = -1; // перший від центру — тісно стане іншим
+    ensureBox(v, false);
+    lv_image_set_src(v.image, b);
+    v.content = b;
+    changed(v.box);
+    relayoutSoon();
+}
+
 // ---------------------------------------------------------------- хост (Lua-віджети)
 
 std::atomic<uint32_t> hostGen{0};
@@ -608,7 +646,7 @@ void reconcile(std::vector<std::unique_ptr<luart::Widget>>& run, uint32_t gen) {
         ui::Lock lock;
         for (auto it = views.begin(); it != views.end();) {
             const std::string& id = (*it)->id;
-            bool keep = id.rfind("app:", 0) == 0;
+            bool keep = id.rfind("app:", 0) == 0 || id == MIC_ID;
             for (const Wanted& w : want)
                 keep = keep || w.id == id;
             if (!keep) {
@@ -685,6 +723,8 @@ void begin() {
         lv_label_set_text(l, "...");
         lv_obj_add_flag(e, LV_OBJ_FLAG_HIDDEN);
     }
+    if (nilka::mic::available())
+        lv_timer_create(watchMic, 250, nullptr);
     relayout(); // хост запускає вхід (login::applyPersonal -> reload)
 }
 

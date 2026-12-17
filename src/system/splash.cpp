@@ -49,8 +49,8 @@ void show() {
     const Screen& s = screen();
     const int32_t bw = s.round ? s.safeW() : s.w, bh = s.round ? s.safeH() : s.h;
     int32_t scale = w * bh > h * bw ? bw * 256 / w : bh * 256 / h;
-    if (scale > 2 * 256)
-        scale = 2 * 256;
+    if (scale > 256)
+        scale = 256; // більшою не робимо: 1:1 чіткіше й швидше
     lv_image_set_scale(gif, uint32_t(scale));
     lv_obj_center(gif);
     lv_screen_load(scr);

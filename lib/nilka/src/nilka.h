@@ -16,6 +16,7 @@
 #include "kbd.h"
 #include "keys.h"
 #include "mdns_svc.h"
+#include "mic.h"
 #include "net.h"
 #include "os.h"
 #include "ota.h"

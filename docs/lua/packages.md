@@ -76,7 +76,7 @@ return {
 | `pkg.write(dst, text)` | записати файл |
 | `pkg.mkdir(dst)` | створити папку |
 | `pkg.desktop(target [, args])` | ярлик на спільному робочому столі `/home/public/desktop` — бачать усі (з аргументами запуску) |
-| `pkg.service(name, script [, opts])` | сервіс (як `service.add`; той самий name — перезаписується); `opts` (і записи `services`): `args restart desc enabled user screen` |
+| `pkg.service(name, script [, opts])` | сервіс (як `service.add`; той самий name — перезаписується); `opts` (і записи `services`): `args restart desc enabled user screen mic` |
 | `pkg.read(name)`, `pkg.exists(name)`, `pkg.files()` | читати архів |
 | `pkg.log(...)` | повідомлення (у консоль / лог) |
 

@@ -10,8 +10,8 @@ usage: service [list]
        service NAME status|start|stop|restart|log [N]
        service NAME enable|disable [--now]   (boot autostart; --now: also start/stop)
        service NAME restart-policy no|on-failure|always
-       service add [-u USER] [-s] SCRIPT [NAME]   (Lua service: enabled and started; runs as USER, default root;
-                                                  -s — may show on the screen)
+       service add [-u USER] [-s] [-m] SCRIPT [NAME]   (Lua service: enabled and started; runs as USER, default root;
+                                                  -s — may show on the screen, -m — may use the microphone)
        service remove NAME
        service reload              (re-read /etc/services.d)
 ]]
@@ -67,6 +67,7 @@ local function printFull(i)
     print("   Restart: " .. i.restart)
     print("   User:   " .. i.user)
     print("   Screen: " .. (i.screen and "yes" or "no"))
+    if i.mic then print("   Mic:    yes") end
     local active = "   Active: " .. i.state
     if i.since > 0 then active = active .. " (" .. hms(i.since) .. " ago)" end
     if i.restarts > 0 then active = active .. ", restarts: " .. i.restarts end
@@ -100,12 +101,16 @@ if a1 == "reload" then
     os.exit(0)
 end
 if a1 == "add" then
-    local user, screen, k = nil, false, 2
-    while arg[k] == "-u" or arg[k] == "-s" do
-        if arg[k] == "-u" then user, k = arg[k + 1], k + 2 else screen, k = true, k + 1 end
+    local opts, k = {screen = false, mic = false}, 2
+    while arg[k] == "-u" or arg[k] == "-s" or arg[k] == "-m" do
+        if arg[k] == "-u" then
+            opts.user, k = arg[k + 1], k + 2
+        else
+            opts[arg[k] == "-s" and "screen" or "mic"], k = true, k + 1
+        end
     end
     if not arg[k] then usage() end
-    local name, err = try(service.add, arg[k], arg[k + 1], {user = user, screen = screen})
+    local name, err = try(service.add, arg[k], arg[k + 1], opts)
     if not name then die(err) end
     print(string.format("%s: added (/etc/services.d/%s), started", name, name))
     os.exit(0)

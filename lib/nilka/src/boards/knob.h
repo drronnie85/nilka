@@ -95,4 +95,9 @@
 #define NILKA_BTLINK_RX 48
 #define NILKA_BTLINK_BAUD 3000000
 
-// Мікрофон PDM: CLK 45, DATA 46 (поки не використовується)
+// Мікрофон PDM MSM261D4030H1CPM (схема V2, MIC1; L/R на землі — лівий канал). Вимкнути: -DNILKA_HAS_MIC=0
+#ifndef NILKA_HAS_MIC
+#define NILKA_HAS_MIC 1
+#endif
+#define NILKA_MIC_CLK 45
+#define NILKA_MIC_DATA 46

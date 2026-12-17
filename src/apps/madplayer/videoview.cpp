@@ -34,6 +34,7 @@ struct VideoState {
     lv_obj_t* view = nullptr; // під ui::Lock; nullptr — застосунок закрито
     std::atomic<bool> quit{false};
     std::atomic<bool> paused{false};
+    std::atomic<bool> overlay{false}; // поверх кадру підпис гучності — складає LVGL, а не пряма передача
     std::atomic<bool> stopped{false}; // таск завершився (помилка) — наступний файл починає заново
     std::string next; // під ui::Lock: перейти на інший файл (не порожній)
     ~VideoState() {
@@ -170,8 +171,8 @@ void videoTask(void* arg) {
             scr = s->scr;
             view = s->view;
         }
-        // На паузі поверх кадру значок — його складає LVGL
-        if (s->paused || !ui::pushFrame(scr, view, s->frontMem, area) || s->paused) {
+        // Поверх кадру значок паузи або гучність — їх складає LVGL
+        if (s->paused || s->overlay || !ui::pushFrame(scr, view, s->frontMem, area) || s->paused || s->overlay) {
             ui::Lock l; // поверх щось є / анімація — хай LVGL перемалює сам
             if (s->view)
                 lv_obj_invalidate(s->view);
@@ -199,6 +200,20 @@ public:
         if (st)
             setPaused(!st->paused);
     }
+    void showVolume() override {
+        if (!volLabel)
+            return;
+        volumeShownAt = os::millis();
+        lv_label_set_text(volLabel, volumeText().c_str());
+        st->overlay = true;
+        lv_obj_remove_flag(volLabel, LV_OBJ_FLAG_HIDDEN);
+    }
+    void tick() override {
+        if (volLabel && st->overlay && os::millis() - volumeShownAt >= VOLUME_SHOW_MS) {
+            lv_obj_add_flag(volLabel, LV_OBJ_FLAG_HIDDEN);
+            st->overlay = false;
+        }
+    }
     bool keepAwake() const override {
         return st && !st->paused && !st->stopped;
     }
@@ -217,11 +232,13 @@ private:
 
     std::shared_ptr<VideoState> st;
     lv_obj_t* pauseLabel = nullptr;
+    lv_obj_t* volLabel = nullptr;
+    uint32_t volumeShownAt = 0;
 };
 
 void VideoView::start(const std::string& path) {
     lv_obj_clean(root); // повідомлення про помилку попереднього файлу
-    pauseLabel = nullptr;
+    pauseLabel = volLabel = nullptr;
     st = std::make_shared<VideoState>();
     st->path = path;
     st->w = ui::screen().w;
@@ -253,6 +270,19 @@ void VideoView::start(const std::string& path) {
     lv_obj_set_style_radius(pauseLabel, LV_RADIUS_CIRCLE, 0);
     lv_obj_center(pauseLabel);
     lv_obj_add_flag(pauseLabel, LV_OBJ_FLAG_HIDDEN);
+
+    volLabel = lv_label_create(root); // там, де в музики час (audioview.cpp); safe прибрав lv_obj_clean
+    lv_obj_set_style_bg_color(volLabel, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(volLabel, LV_OPA_60, 0);
+    lv_obj_set_style_pad_hor(volLabel, 10, 0);
+    lv_obj_set_style_pad_ver(volLabel, 3, 0);
+    lv_obj_set_style_radius(volLabel, LV_RADIUS_CIRCLE, 0);
+    const ui::Screen& sc = ui::screen();
+    if (sc.round)
+        lv_obj_align(volLabel, LV_ALIGN_BOTTOM_MID, 0, sc.safe.y2 + 1 - sc.h - 41);
+    else
+        lv_obj_align(volLabel, LV_ALIGN_BOTTOM_LEFT, 0, sc.safe.y2 + 1 - sc.h - 3);
+    lv_obj_add_flag(volLabel, LV_OBJ_FLAG_HIDDEN);
 
     // Стек: pushFrame домальовує смужку під статусбаром у цьому таску (як "lua push")
     os::startTask("video", videoTask, new std::shared_ptr<VideoState>(st), 14 * 1024, 2, 1); // pushFrame може рендерити LVGL (-O2 — більші кадри)

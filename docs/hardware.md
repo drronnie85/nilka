@@ -22,6 +22,7 @@
 | Енкодер | без кнопки, «bidi switch» A8/B7 |
 | SD | SDMMC 4-bit: CLK4 CMD3 D0 5 D1 6 D2 42 D3 2 |
 | Звук | I2S → PCM5100 (BCK39 WS40 DIN41), перемикач джерела CH445P на GPIO0 |
+| Мікрофон | цифровий PDM MSM261D4030H1CPM (CLK45 DATA46) на I2S0; динамік — I2S1 |
 | Вібро | DRV2605 на I2C тачу (0x5A), LRA, open loop 205 Гц |
 | Батарея | GPIO1, дільник 10k/10k; > 4.4 В — живлення від USB |
 | Співпроцесор | ESP32 (UART 3 Мбод, TX38/RX48): міст Bluetooth-колонки (`btbridge/`) |

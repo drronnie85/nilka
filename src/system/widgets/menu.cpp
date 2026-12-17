@@ -1114,6 +1114,8 @@ void Menu::activate(int index) {
         cb();
 }
 
+constexpr uint32_t BACK_PAUSE_MS = 400;
+
 bool Menu::handle(const nilka::Event& e) {
     if (e.type >= nilka::EventType::KbdDown && e.type <= nilka::EventType::KbdRepeat)
         return false; // клавіша повернеться сюди кнопкою (ui.cpp fromKeyboard)
@@ -1160,6 +1162,17 @@ bool Menu::handle(const nilka::Event& e) {
             return true;
         }
         return e.action == nilka::Action::Next || e.action == nilka::Action::Prev;
+    }
+    // Енкодер далі за «назад» — як тап по ньому, якщо перед тим зупинились
+    if (e.type == nilka::EventType::Rotate) {
+        const uint32_t now = nilka::os::millis();
+        const bool rested = now - turnedAt >= BACK_PAUSE_MS;
+        turnedAt = now;
+        if (hasBack && sel == 0 && e.delta < 0) {
+            if (rested)
+                activate(0);
+            return true;
+        }
     }
     // Прямокутний: ←→ на вибраному повзунку — значення (а не сторінка)
     if (key && (e.key == nilka::Key::Left || e.key == nilka::Key::Right) && sel < int(items.size()) && items[sel].slider) {

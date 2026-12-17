@@ -35,7 +35,8 @@ bool begin() {
     gpio_set_direction(gpio_num_t(NILKA_AUDIO_SEL_PIN), GPIO_MODE_OUTPUT);
     route(NILKA_AUDIO_SEL_LEVEL);
 #endif
-    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(NILKA_HAS_MIC ? I2S_NUM_1 : I2S_NUM_AUTO, I2S_ROLE_MASTER);
+    // I2S0 — мікрофону: PDM на прийом уміє лише він
     cc.dma_desc_num = 4;
     cc.dma_frame_num = 256; // ~23 мс у DMA
     cc.auto_clear_after_cb = true; // недогодували — тиша, а не повтор старого буфера

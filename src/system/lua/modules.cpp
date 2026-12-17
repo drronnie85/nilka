@@ -207,7 +207,8 @@ int sys_inputs(lua_State* L) {
 
 int sys_audio(lua_State* L) {
     char b[48];
-    snprintf(b, sizeof b, "%s%s%s", nilka::audio::available() ? "i2s" : "-", nilka::buzzer::hardware() ? ", buzzer" : "",
+    snprintf(b, sizeof b, "%s%s%s%s", nilka::audio::available() ? "i2s" : "-", nilka::mic::available() ? ", mic" : "",
+             nilka::buzzer::hardware() ? ", buzzer" : "",
              nilka::vibro::available() ? ", vibro" : "");
     lua_pushstring(L, b);
     return 1;
@@ -524,6 +525,8 @@ void pushInfo(lua_State* L, const svc::Info& i) {
         setField(L, "user", i.user.c_str());
         lua_pushboolean(L, i.screen);
         lua_setfield(L, -2, "screen");
+        lua_pushboolean(L, i.mic);
+        lua_setfield(L, -2, "mic");
         setField(L, "restarts", lua_Integer(i.restarts));
         setField(L, "uptime", lua_Integer(i.running() ? (nilka::os::millis() - i.since) / 1000 : 0));
         setField(L, "args", i.args.c_str());
@@ -660,7 +663,7 @@ int svc_wait_stopped(lua_State* L) {
 }
 
 // service.add(script [, name]) -> name або nil, помилка (увімкнений і запущений)
-// service.add(script [, name [, {args=, enabled=, restart=, desc=, start=, user=, screen=}]])
+// service.add(script [, name [, {args=, enabled=, restart=, desc=, start=, user=, screen=, mic=}]])
 int svc_add(lua_State* L) {
     const char* script = argPath(L, 1);
     const char* name = luaL_optstring(L, 2, "");
@@ -668,10 +671,13 @@ int svc_add(lua_State* L) {
     const char* desc = "";
     const char* user = "root";
     const char* args = "";
-    bool enabled = true, start = true, screen = false;
+    bool enabled = true, start = true, screen = false, mic = false;
     if (lua_istable(L, 3)) {
         lua_getfield(L, 3, "screen");
         screen = lua_toboolean(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, 3, "mic");
+        mic = lua_toboolean(L, -1);
         lua_pop(L, 1);
         lua_getfield(L, 3, "restart");
         if (lua_isstring(L, -1))
@@ -720,6 +726,7 @@ int svc_add(lua_State* L) {
         o.desc = desc;
         o.user = user;
         o.screen = screen;
+        o.mic = mic;
         o.enabled = enabled;
         o.start = start;
         const std::string n = svc::add(script, name, &err, o);

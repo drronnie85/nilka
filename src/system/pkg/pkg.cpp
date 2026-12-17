@@ -28,7 +28,7 @@ namespace os = nilka::os;
 struct ServiceDef {
     std::string name, script, restart = "no", desc, user = "root";
     std::vector<std::string> args;
-    bool enabled = true, screen = false;
+    bool enabled = true, screen = false, mic = false;
 };
 
 // Поля install.lua (те, що бачить менеджер без виконання хуків)
@@ -247,6 +247,10 @@ int extractMeta(lua_State* L) {
                 lua_pushstring(L, "screen");
                 lua_rawget(L, -2);
                 s.screen = lua_toboolean(L, -1);
+                lua_pop(L, 1);
+                lua_pushstring(L, "mic");
+                lua_rawget(L, -2);
+                s.mic = lua_toboolean(L, -1);
                 lua_pop(L, 1);
                 lua_pushstring(L, "enabled");
                 lua_rawget(L, -2);
@@ -520,6 +524,7 @@ struct Installer {
         o.enabled = d.enabled;
         o.user = d.user;
         o.screen = d.screen;
+        o.mic = d.mic;
         o.replace = true;
         const std::string script = absIn(appDir, d.script);
         const std::string n = svc::add(script, d.name.empty() ? name : d.name, &err, o);
@@ -593,14 +598,14 @@ int l_desktop(lua_State* L) {
     return result(L, in->desktop(t, args), in);
 }
 
-// pkg.service(name, script [, {args=, enabled=, restart=, desc=, user=, screen=}])
+// pkg.service(name, script [, {args=, enabled=, restart=, desc=, user=, screen=, mic=}])
 int l_service(lua_State* L) {
     const char* name = luaL_checkstring(L, 1);
     const char* script = luaL_checkstring(L, 2);
     const char* restart = "no";
     const char* desc = "";
     const char* user = "root";
-    bool screen = false;
+    bool screen = false, mic = false;
     const char* argStr = nullptr;
     bool enabled = true;
     int argTable = 0;
@@ -616,6 +621,8 @@ int l_service(lua_State* L) {
             user = lua_tostring(L, -1);
         lua_getfield(L, 3, "screen");
         screen = lua_toboolean(L, -1);
+        lua_getfield(L, 3, "mic");
+        mic = lua_toboolean(L, -1);
         lua_getfield(L, 3, "enabled");
         if (lua_isboolean(L, -1))
             enabled = lua_toboolean(L, -1);
@@ -658,6 +665,7 @@ int l_service(lua_State* L) {
         d.enabled = enabled;
         d.user = user;
         d.screen = screen;
+        d.mic = mic;
         if (argStr)
             d.args = luart::splitArgs(argStr);
         ok = in->service(d);

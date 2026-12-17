@@ -4,12 +4,11 @@
 
 #include "mediaview.h"
 #include "system/appmanager.h"
+#include "system/feedback.h"
 #include "system/imagecodec.h"
 #include "system/screen.h"
 
 namespace fs = nilka::fs;
-
-constexpr uint32_t SCROLL_HOLD_MS = 800;
 
 // ---------------------------------------------------------------- MediaView
 
@@ -29,6 +28,10 @@ MediaView::MediaView(lv_obj_t* screen) : scr(screen) {
 
 MediaView::~MediaView() {
     lv_obj_delete(root);
+}
+
+std::string volumeText() {
+    return LV_SYMBOL_VOLUME_MAX " " + std::to_string(ui::feedback::volume()) + "%";
 }
 
 // ---------------------------------------------------------------- MadPlayerApp
@@ -106,17 +109,11 @@ void MadPlayerApp::step(int d) {
     pending = true; // покаже tick(): швидке гортання не відкриває проміжні
 }
 
-// Енкодер / ↑↓ : d > 0 — за годинниковою / вгору
+// Енкодер / ↑↓ : d > 0 — гучніше
 void MadPlayerApp::turn(int d) {
-    const uint32_t now = nilka::os::millis();
-    const bool scrolling = scrolled && now - scrolledAt < SCROLL_HOLD_MS;
-    if (view->hasVolume() && !scrolling) {
-        view->volume(d * 5);
-        return;
-    }
-    step(d);
-    scrolled = true;
-    scrolledAt = now;
+    const int v = ui::feedback::volume() + d * 5;
+    ui::feedback::setVolume(v < 0 ? 0 : v > 100 ? 100 : v);
+    view->showVolume();
 }
 
 void MadPlayerApp::nextTrack() {
@@ -149,11 +146,11 @@ bool MadPlayerApp::onEvent(const nilka::Event& e) {
     }
     if (e.type == EventType::KeyDown || e.type == EventType::KeyRepeat) {
         switch (e.key) {
-            case Key::Up: // список: вгору — попередній, гучність: вгору — гучніше
-                turn(view->hasVolume() ? 1 : -1);
+            case Key::Up:
+                turn(1);
                 return true;
             case Key::Down:
-                turn(view->hasVolume() ? -1 : 1);
+                turn(-1);
                 return true;
             case Key::Left:
                 step(-1);

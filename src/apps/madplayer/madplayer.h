@@ -3,8 +3,8 @@
 // Олексій "Alder" Деркач і Андрій "and3rson" Дунай; тут — власна реалізація на LVGL).
 // Гортає всі медіафайли папки підряд; вид (mediaview.h) міняється за родом файлу:
 //   музика (WAV MP3 MOD MIDI) — audioview.cpp, зображення (BMP PNG JPEG GIF) — imageview.cpp, відео (MJPEG) — videoview.cpp.
-// ←→ / свайп — попередній / наступний файл; тап / A — пауза (зображення — назва й розмір); енкодер / ↑↓ — гучність музики,
-// для решти — гортання. Трек дограв — наступний трек папки. Back — вихід.
+// ←→ / свайп — попередній / наступний файл; енкодер / ↑↓ — гучність, для всіх родів однаково;
+// тап / A — пауза (зображення — сховати / показати назву й розмір). Трек дограв — наступний трек папки. Back — вихід.
 #include <memory>
 #include <string>
 #include <vector>
@@ -39,8 +39,6 @@ private:
     Kind kind = Kind::None;
     std::unique_ptr<MediaView> view;
     bool pending = false;       // index змінився, а вид ще відкриває попередній
-    bool scrolled = false;      // гортали енкодером: поки крутять далі — гортання, навіть якщо натрапили на музику
-    uint32_t scrolledAt = 0;
     std::shared_ptr<ui::KeepAwake> keep = std::make_shared<ui::KeepAwake>();
     lv_timer_t* timer = nullptr;
 };

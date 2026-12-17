@@ -1,6 +1,6 @@
 #pragma once
 // Можливості пристрою для вимог пакетів і скриптів (requires = {"screen", "wifi", "uart|ext"}):
-//   screen round touch encoder keys audio buzzer vibro btaudio wifi sd psram uart (= serial) ext
+//   screen round touch encoder keys audio mic buzzer vibro btaudio wifi sd psram uart (= serial) ext
 // "a|b" — досить будь-якої. Невідоме ім'я — немає.
 #include <string>
 #include <vector>

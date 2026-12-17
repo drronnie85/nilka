@@ -6,6 +6,9 @@
 #include <memory>
 #include <string>
 
+constexpr uint32_t VOLUME_SHOW_MS = 1500;
+std::string volumeText(); // "<значок> 70%"
+
 class MediaView {
 public:
     explicit MediaView(lv_obj_t* screen);
@@ -21,11 +24,7 @@ public:
     virtual void activate() = 0; // тап / A
     virtual void tick() { // кожні 33 мс
     }
-    virtual bool hasVolume() const { // енкодер / ↑↓ — гучність (інакше — гортання)
-        return false;
-    }
-    virtual void volume(int) {
-    }
+    virtual void showVolume() = 0; // гучність змінили — показати (VOLUME_SHOW_MS)
     virtual bool ended() { // дограв — true один раз
         return false;
     }

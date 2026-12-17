@@ -3,6 +3,7 @@
 -- @author  nilka
 -- @icon    volume
 -- Системний застосунок (Settings -> Sound). Гучність і вібро — особисті (feedback.*), тест — audio / buzzer,
+-- мікрофон — mic.* (вимикач і підсилення — спільні для пристрою, міняє адміністратор),
 -- системні звуки — sounds.* (особисті: вихід і звук кожної події — з теми / вимк / файл / RTTTL).
 
 nilka.need_gui() -- графічний: з оболонки — помилка
@@ -108,6 +109,64 @@ local function system_sounds()
   m:show()
 end
 
+-- Мікрофон ---------------------------------------------------------------------------------------------------
+local function microphone()
+  local m = ui.Menu(_("Microphone"))
+  local on_i, gain_i, level_i
+  local ear, pending -- слухач перевірки; підсилення, яке ще не збережено
+  m.interval = 250
+
+  local function save()
+    if not pending then return end
+    local v = pending
+    pending = nil
+    if not ui.require_admin(function() mic.set_gain(v) end) then m:set_value(gain_i, mic.gain()) end
+  end
+  local function listen(on)
+    if ear then ear:close() end
+    ear = nil
+    if on then
+      local err
+      ear, err = mic.open()
+      if not ear then ui.notify(_(err), 2500, "error") end
+    end
+    m:set_value(level_i, ear and "…" or "")
+  end
+
+  on_i = m:add("/rom/apps/sound/mic.png", _("Microphone"), mic.enabled() and _("on") or _("off"), function(m)
+    listen(false)
+    ui.require_admin(function() mic.set_enabled(not mic.enabled()) end)
+    m:set_value(on_i, mic.enabled() and _("on") or _("off"))
+  end)
+  gain_i = m:slider("volume", _("Gain"), {min = 0, max = mic.gain_max, step = 2, value = mic.gain(), unit = " dB"},
+    function(m, i, v) pending = v end)
+  m:separator()
+  level_i = m:add("audio", _("Level"), "", function() listen(not ear) end)
+  m:add("play", _("Record 3 s"), function()
+    listen(false)
+    save()
+    local path = os.tmpname() .. ".wav"
+    local r, err = mic.record(path, {max = 3})
+    if not r then return ui.notify(_(err), 2500, "error") end
+    ui.notify(_("Speak…"), 2800, "silent")
+    while r:state() == "recording" do sys.sleep(50) end
+    r:stop()
+    local v = audio.available and audio.stream(path)
+    while v and audio.playing(v) do sys.sleep(50) end
+    os.remove(path)
+  end)
+  m.on_tick = function(m)
+    save()
+    if ear then
+      local rms, peak = ear:level(250)
+      m:set_value(level_i, peak > -0.5 and _("too loud") or string.format("%.0f dB", rms))
+    end
+  end
+  m:show()
+  if ear then ear:close() end
+  save()
+end
+
 local m = ui.Menu(_("Sound"))
 local vol_i, vib_i
 
@@ -143,6 +202,9 @@ if audio.available then
 end
 if sounds.available then
   m:add("bell", _("System sounds"), system_sounds)
+end
+if mic.available then
+  m:add("/rom/apps/sound/mic.png", _("Microphone"), microphone)
 end
 if buzzer.hardware then
   m:add("bell", _("Test buzzer"), function()

@@ -63,7 +63,7 @@
 | `service NAME enable\|disable [--now]` | як systemctl: Lua — лише автозапуск (у Параметрах «Автозапуск»), `--now` — ще й запустити/зупинити; вбудовані — як start/stop |
 | `service NAME log [N]` | останні N (20) рядків логу сервісу |
 | `service NAME restart-policy no\|on-failure\|always` | перезапуск Lua-сервісу після завершення (у Параметрах «Рестарт») |
-| `service add [-u USER] [-s] SCRIPT [NAME]`, `service remove NAME`, `service reload` | Lua-сервіс зі скрипта (від root — лише зі скрипта в `/usr`, `/etc`, `/rom` або домашній root; інакше `-u USER`; `-s` — `screen=yes`: може показувати на екрані) (опис — `/etc/services.d/NAME`, `exec=` може мати аргументи: `exec=/x.lua A "B C"`; див. [Сервіси Lua](../lua/service.md)) / прибрати / перечитати папку |
+| `service add [-u USER] [-s] [-m] SCRIPT [NAME]`, `service remove NAME`, `service reload` | Lua-сервіс зі скрипта (від root — лише зі скрипта в `/usr`, `/etc`, `/rom` або домашній root; інакше `-u USER`; `-s` — `screen=yes`: може показувати на екрані; `-m` — `mic=yes`: може слухати мікрофон) (опис — `/etc/services.d/NAME`, `exec=` може мати аргументи: `exec=/x.lua A "B C"`; див. [Сервіси Lua](../lua/service.md)) / прибрати / перечитати папку |
 
 ## Розклад — cron
 

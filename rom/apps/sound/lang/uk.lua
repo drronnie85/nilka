@@ -27,5 +27,12 @@ return {
   ["From theme"] = "З теми",
   ["File…"] = "Файл…",
   ["Melody (RTTTL)…"] = "Мелодія (RTTTL)…",
+  ["Microphone"] = "Мікрофон",
+  ["Gain"] = "Підсилення",
+  ["Level"] = "Рівень",
+  ["Record 3 s"] = "Запис 3 с",
+  ["Speak…"] = "Говоріть…",
+  ["too loud"] = "заголосно",
+  ["microphone is turned off in settings"] = "Мікрофон вимкнено",
   ["Cannot play"] = "Не вдалося відтворити",
 }

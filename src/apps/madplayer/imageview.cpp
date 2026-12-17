@@ -1,5 +1,5 @@
 // MadPlayer: зображення (BMP, PNG, JPEG — у фоновому таску; GIF — lv_gif, файл цілком у PSRAM), вписані в екран.
-// Тап — назва й розмір.
+// Назва й розмір — там, де в музики назва й час (audioview.cpp); тап — сховати / показати.
 #include "mediaview.h"
 
 #include <atomic>
@@ -107,10 +107,11 @@ public:
     }
     void activate() override {
         infoShown = !infoShown;
-        if (infoShown)
-            lv_obj_remove_flag(info, LV_OBJ_FLAG_HIDDEN);
-        else
-            lv_obj_add_flag(info, LV_OBJ_FLAG_HIDDEN);
+        refresh();
+    }
+    void showVolume() override {
+        volumeShownAt = nilka::os::millis() | 1; // 0 — не показується
+        refresh();
     }
     void tick() override;
 
@@ -121,19 +122,41 @@ private:
         lv_image_set_src(img, b);
         lv_obj_set_flag(img, LV_OBJ_FLAG_HIDDEN, !b);
     }
-    void setInfo(const std::string& path, const std::string& size);
+    lv_obj_t* makePill();
+    void setTitle(const std::string& path);
+    void refresh();
 
     std::string pos;
+    std::string size; // "GIF 240 x 240"; під час декодування — "Loading..."
     std::shared_ptr<ImageJob> job;
     lv_obj_t* img = nullptr;
-    lv_obj_t* info = nullptr;
+    lv_obj_t* titleLbl = nullptr;
+    lv_obj_t* sizeLbl = nullptr;
     lv_obj_t* status = nullptr;
     lv_draw_buf_t* buf = nullptr;
-    bool infoShown = false;
+    uint32_t volumeShownAt = 0;
+    static bool infoShown; // на всі зображення, доки ОС працює
     lv_obj_t* gif = nullptr;
     uint8_t* gifData = nullptr;
     lv_image_dsc_t gifDsc{};
 };
+
+bool ImageView::infoShown = true;
+
+constexpr int32_t PILL_X = 10, PILL_Y = 3; // поля підкладки: текст лишається точно на місці підписів музики
+
+lv_obj_t* ImageView::makePill() {
+    lv_obj_t* l = lv_label_create(safe);
+    lv_label_set_text(l, "");
+    lv_obj_set_style_bg_color(l, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(l, LV_OPA_60, 0);
+    lv_obj_set_style_pad_hor(l, PILL_X, 0);
+    lv_obj_set_style_pad_ver(l, PILL_Y, 0);
+    lv_obj_set_style_radius(l, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
+    return l;
+}
 
 ImageView::ImageView(lv_obj_t* screen) : MediaView(screen) {
     img = lv_image_create(root);
@@ -142,16 +165,15 @@ ImageView::ImageView(lv_obj_t* screen) : MediaView(screen) {
     status = lv_label_create(root);
     lv_obj_center(status);
     lv_obj_set_style_text_color(status, lv_color_hex(0x8A929C), 0);
-    info = lv_label_create(root);
-    lv_obj_set_style_bg_color(info, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(info, LV_OPA_70, 0);
-    lv_obj_set_style_pad_all(info, 6, 0);
-    lv_obj_set_style_radius(info, 8, 0);
-    lv_obj_set_style_text_align(info, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_width(info, ui::screen().safeW());
-    lv_label_set_long_mode(info, LV_LABEL_LONG_WRAP);
-    lv_obj_align(info, LV_ALIGN_BOTTOM_MID, 0, ui::screen().round ? -40 : -8);
-    lv_obj_add_flag(info, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(safe); // підписи — над зображенням
+    const bool round = ui::screen().round;
+    titleLbl = makePill();
+    lv_obj_align(titleLbl, LV_ALIGN_TOP_MID, 0, (round ? 8 : 2) - PILL_Y);
+    sizeLbl = makePill();
+    if (round)
+        lv_obj_align(sizeLbl, LV_ALIGN_BOTTOM_MID, 0, -44 + PILL_Y);
+    else
+        lv_obj_align(sizeLbl, LV_ALIGN_BOTTOM_LEFT, 8 - PILL_X, -6 + PILL_Y);
 }
 
 ImageView::~ImageView() {
@@ -197,18 +219,40 @@ bool ImageView::loadGif(const std::string& path) {
     lv_image_set_scale(gif, uint32_t(scale));
     lv_obj_center(gif);
     lv_obj_move_to_index(gif, 0); // під підписами
-    setInfo(path, "GIF " + std::to_string(w) + " x " + std::to_string(h));
+    size = "GIF " + std::to_string(w) + " x " + std::to_string(h);
     return true;
 }
 
-void ImageView::setInfo(const std::string& path, const std::string& size) {
-    lv_label_set_text(info, (fs::basename(path) + "\n" + size + (pos.empty() ? "" : "   " + pos)).c_str());
+void ImageView::setTitle(const std::string& path) {
+    const std::string t = (pos.empty() ? "" : pos + "  ") + fs::basename(path);
+    lv_point_t sz;
+    lv_text_get_size(&sz, t.c_str(), lv_obj_get_style_text_font(titleLbl, 0), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    const int32_t maxW = ui::screen().safeW() - (ui::screen().round ? 0 : 16);
+    const bool fits = sz.x + 2 * PILL_X <= maxW;
+    lv_label_set_text(titleLbl, t.c_str());
+    lv_label_set_long_mode(titleLbl, fits ? LV_LABEL_LONG_CLIP : LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_set_width(titleLbl, fits ? LV_SIZE_CONTENT : maxW);
+}
+
+// Підписи: назва — якщо не сховали; унизу — гучність (щойно змінили) або розмір
+void ImageView::refresh() {
+    if (volumeShownAt && int32_t(nilka::os::millis() - volumeShownAt) >= int32_t(VOLUME_SHOW_MS))
+        volumeShownAt = 0;
+    const std::string line = volumeShownAt ? volumeText() : infoShown ? size : std::string();
+    if (line != lv_label_get_text(sizeLbl))
+        lv_label_set_text(sizeLbl, line.c_str());
+    if (lv_obj_has_flag(sizeLbl, LV_OBJ_FLAG_HIDDEN) != line.empty())
+        lv_obj_set_flag(sizeLbl, LV_OBJ_FLAG_HIDDEN, line.empty());
+    if (lv_obj_has_flag(titleLbl, LV_OBJ_FLAG_HIDDEN) == infoShown)
+        lv_obj_set_flag(titleLbl, LV_OBJ_FLAG_HIDDEN, !infoShown);
 }
 
 void ImageView::open(const std::string& path, const std::string& where) {
     if (job)
         return; // ще декодує попереднє
     pos = where;
+    size.clear();
+    setTitle(path);
     dropGif();
     if (ui::image::isGifPath(path)) {
         setImage(nullptr);
@@ -222,10 +266,12 @@ void ImageView::open(const std::string& path, const std::string& where) {
             lv_label_set_text(status, ui::tr("Can't read file"));
             lv_obj_remove_flag(status, LV_OBJ_FLAG_HIDDEN);
         }
+        refresh();
         return;
     }
-    lv_label_set_text(status, ui::tr("Loading..."));
-    lv_obj_remove_flag(status, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(status, LV_OBJ_FLAG_HIDDEN);
+    size = ui::tr("Loading...");
+    refresh();
     job = std::make_shared<ImageJob>();
     job->path = path;
     job->maxW = ui::screen().w;
@@ -234,11 +280,14 @@ void ImageView::open(const std::string& path, const std::string& where) {
 }
 
 void ImageView::tick() {
+    if (volumeShownAt)
+        refresh();
     std::shared_ptr<ImageJob> j = job;
     if (!j || !j->done)
         return;
     if (!j->error.empty() && !j->px) {
         lv_label_set_text(status, j->error.c_str());
+        lv_obj_remove_flag(status, LV_OBJ_FLAG_HIDDEN);
         setImage(nullptr);
     } else {
         lv_draw_buf_t* nb = lv_draw_buf_create(uint32_t(j->w), uint32_t(j->h), LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
@@ -257,9 +306,11 @@ void ImageView::tick() {
             }
         } else {
             lv_label_set_text(status, ui::tr("Out of memory"));
+            lv_obj_remove_flag(status, LV_OBJ_FLAG_HIDDEN);
         }
     }
-    setInfo(j->path, std::to_string(j->srcW) + " x " + std::to_string(j->srcH));
+    size = j->srcW > 0 ? std::to_string(j->srcW) + " x " + std::to_string(j->srcH) : std::string();
+    refresh();
     job.reset();
 }
 
