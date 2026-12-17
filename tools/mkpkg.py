@@ -3,7 +3,7 @@
 
 У папці мають бути install.lua (return { name=..., version=..., ... }) і зазвичай app/.
 Результат — NAME-VERSION.zip (за замовчуванням у build/packages). Встановлення на пристрої:
-  pkg install /sd/NAME-VERSION.zip     (або Налаштування -> Пакети -> Встановити з файлу)
+  pkg install /sd/NAME-VERSION.zip     (або Параметри -> Застосунки -> Пакети)
 """
 import argparse
 import os

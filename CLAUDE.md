@@ -432,8 +432,11 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   «no screen on this device»); modules.cpp — ui-діалоги й statusbar під `#if NILKA_HAS_DISPLAY` (ui.notify/alert -> термінал).
   LVGL лишається бібліотекою (lodepng/inflate для pkg). Прошивка 2.1 МБ. Lua controller на headless-платі з кнопками
   поки не працює (живе в display.cpp). На залізі НЕ перевірено.
-- Документація для людей — `README.md`, `docs/lua/*.md` (за темами, README.md — зміст), `docs/shell.md`, `docs/hardware.md`, `docs/credits.md`,
-  `LICENSE` (GPL-3.0-or-later). ПІДТРИМУВАТИ: нова Lua-функція/команда/плата/бібліотека — одразу правити відповідний docs/*.md.
+- Документація для людей (12.2026, для новачка; мова — «Параметри → Екран», без внутрішніх термінів): `README.md` (що це, карта документів), `docs/start.md` (перші
+  кроки), `guide.md` (інтерфейс), `extension.md` (піни, модуль), `build.md` (збірка, симулятор), `development.md` (архітектура), `hardware.md`, `docs/shell/*.md` і `docs/lua/*.md` (за темами;
+  `lua/first-app.md` — навчальний приклад), `ext-protocol.md`, `credits.md`, знімки — `docs/img` (симулятор), `LICENSE` (GPL-3.0-or-later).
+  ПІДТРИМУВАТИ: нова Lua-функція/команда/плата/бібліотека — одразу правити відповідний docs/*.md. Сторінка: для чого -> приклад -> довідник.
+  `man` читає shell/ і lua/ з /rom/share/doc: команда — рядок таблиці, перша комірка якого починається з `` `назва ``; тема — заголовок `##`.
 - Версія: `tools/build_number.py` (pre-script) при справжній збірці (не при індексації IDE) збільшує `tools/build_number.txt`
   і пише `src/system/build_info.h` (у .gitignore) -> `nilkaVersion()` = "РРРР.ММ.ДД.N" (`system/version.cpp`), `nilkaCompiler()`.
   About -> Program, `uname`, банер оболонки, `sys.version()`.
@@ -864,7 +867,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SSH: sshd, ключі, scp, SFTP — зроблено; (5) tar, gzip/gunzip (zip/unzip і backup — зроблено); (7) netstat/ss (хто слухає/підключений),
   traceroute, httpd DIR (віддати папку); (9) screen/tmux-подібне: від'єднатися від команди й підключитися з іншого сеансу;
   (10) cal, bc, sync. Зроблено (12.2026): picocom (rom/bin, Ctrl-A Ctrl-X), man (rom/bin/man.lua; romfs.py і sim/run.ps1
-  копіюють docs/{shell,hardware}.md і docs/lua/*.md у rom/share/doc — не в git; /rom ~296 КБ), Tab для підкоманд
+  копіюють docs/hardware.md, docs/shell/*.md і docs/lua/*.md у rom/share/doc — не в git; /rom ~296 КБ), Tab для підкоманд
   (Terminal::complete: правила rom/share/complete/CMD, /usr/share/complete, ~/.config/complete; "КОНТЕКСТ: СЛОВА",
   * ... @commands @services @packages @avail @users @files @dirs; найточніше правило перемагає; sudo/nohup/time — пропуск),
   df -h (без -h — 1К-блоки), ls -h/--color (`Shell::outTty()`).

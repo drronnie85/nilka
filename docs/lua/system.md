@@ -1,25 +1,36 @@
-# Lua API: Система
+# Система
 
 [Зміст](README.md)
 
+Час, файли, WiFi, батарея, користувачі й відомості про пристрій.
+
+```lua
+local t = time.now()                       -- nil, поки годинник не виставлено
+if t then print(string.format("%02d:%02d", t.hour, t.min)) end
+print(battery.level() .. " %, " .. wifi.state())
+for _i, f in ipairs(fs.list("/sd")) do print(f.name, f.dir and "папка" or f.size) end
+```
+
+Позначка «root» — функцію може викликати лише адміністратор; решті — помилка `permission denied`. Програмі з екрана на один виклик такі права дає
+[`ui.require_admin`](ui.md).
+
 ## sys
 
-`sys.millis()`, `sys.sleep(ms)`, `sys.version()`, `sys.board()`, `sys.log(...)` (у Serial),
-`sys.info() -> {chip, cores, mhz, flash, psram, heap_free, heap_total, psram_free, mac, os, version, compiler, lvgl,
-  reset_reason, width, height, round, sd}`,
-`sys.heap() -> {ram = {total, free, min, block}, psram = {...}}` (min — найменше вільне з початку роботи, block — найбільший блок),
-`sys.tasks() -> {{id, name, core, priority, stack, stack_free, psram, runtime}...}, total_runtime` (таски FreeRTOS; CPU% —
-  різниця `runtime` / різниця `total_runtime` між двома викликами; у симуляторі — порожньо),
-`sys.inputs()` (`"touch, encoder"`), `sys.audio()` (`"i2s, buzzer, vibro"`),
-`sys.reboot()`,
-`sys.syslog()` — текст системного журналу поточного запуску (як `dmesg`),
-`sys.screenshot([path]) -> path | nil, err` — PNG екрана (за замовчуванням `~/screenshots/ДАТА_ЧАС.png`),
-`sys.manifest([path]) -> {name, title, desc, author, version, icon, config, requires, runnable, fields} | nil` — маніфест
-скрипта (перекладений; без path — цей; `config` — кількість полів `@config`, `fields` — самі поля: `{key, type, label,
-default, help, unit, min, max, step, maxlen, options, option_labels}`),
-`sys.app_config([script]) -> {key = "значення"}` — збережені налаштування (рядками), `sys.set_app_config(script | nil, key,
-value) -> значення | nil, err` — записати одне (приводиться до типу поля),
-`sys.factory_reset([keep_wifi]) -> bool` — скидання з перезавантаженням (команда `reset`, лише root).
+| Функція | Опис |
+|---|---|
+| `sys.millis()`, `sys.sleep(ms)` | мілісекунди від старту / зачекати |
+| `sys.log(...)` | рядок у журнал (`dmesg`) |
+| `sys.syslog() -> text` | увесь журнал поточного запуску |
+| `sys.version()`, `sys.board()` | версія nilka / назва плати |
+| `sys.info() -> {...}` | `chip cores mhz flash psram heap_free heap_total psram_free mac os version compiler lvgl reset_reason width height round sd` |
+| `sys.heap() -> {ram = {total, free, min, block}, psram = {...}}` | пам'ять: `min` — найменше вільне з початку роботи, `block` — найбільший суцільний блок |
+| `sys.tasks() -> {{id, name, core, priority, stack, stack_free, psram, runtime}...}, total_runtime` | задачі FreeRTOS; завантаження — приріст `runtime` / приріст `total_runtime`. У симуляторі — порожньо |
+| `sys.inputs()`, `sys.audio()` | рядком: `"touch, encoder"`, `"i2s, buzzer, vibro"` |
+| `sys.screenshot([path]) -> path \| nil, err` | знімок екрана, типово `~/screenshots/ДАТА_ЧАС.png` |
+| `sys.reboot()` | перезапустити (root) |
+| `sys.factory_reset([keep_wifi]) -> bool` | [скинути](../shell/system.md#скидання) й перезапустити (root) |
+| `sys.manifest([path]) -> {...} \| nil` | маніфест скрипта, перекладений: `name title desc author version icon config requires runnable fields`; `config` — кількість полів, `fields` — самі поля (`key type label default help unit min max step maxlen options option_labels`) |
+| `sys.app_config([script]) -> {key = "..."}`, `sys.set_app_config(script \| nil, key, value)` | налаштування скрипта рядками / записати одне |
 
 Змінні середовища: `os.getenv(name) -> string | nil`, `sys.env() -> {NAME = value, ...}` (копія). Скрипт, запущений
 з оболонки (`lua x.lua`, `x.lua`, telnet / COM), бачить її змінні (`export`); інакше — типові `HOME PATH USER SHELL TMPDIR`.
@@ -34,13 +45,7 @@ value) -> значення | nil, err` — записати одне (приво
 
 ## users — користувачі й групи
 
-Див. [shell.md](../shell.md#користувачі): хто що може. Обмеження середовища (щоб скрипт не обійшов права): бібліотеки
-`debug` немає; `load`/`loadfile`/`dofile`/`require` — лише текст (байткод — помилка), C-модулів і `package.loadlib` немає;
-`io.input`/`io.output` з іменем файлу — через ту саму перевірку, що й `io.open`; `ui.launch`/`ui.open` — лише застосунки,
-запущені з екрана (`nilka.gui`), або root; `ui.open("text", path)` — лише файл, який скрипт може прочитати. Скрипт працює від імені того, хто його запустив (оболонка —
-користувач сеансу; застосунок з екрана — `nilka`; сервіс — `user=`). Системні дії (`sys.reboot`, `prefs.set/remove/clear`,
-`wifi.set_enabled/connect/...`, `service.start/stop/add/...`, `pkg.install/remove`, `ext.pair/...`, `users.add/...`) —
-лише root, інакше помилка «permission denied (need root)»; запис у системні папки — `nil, "...: Permission denied"`.
+Хто що може — [Користувачі й права](../shell/users.md).
 
 | | |
 |---|---|
@@ -53,6 +58,16 @@ value) -> значення | nil, err` — записати одне (приво
 | `users.session() -> name \| nil`, `users.auto_login()`, `users.set_auto_login(name \| "")` | хто на екрані / автовхід ("" — вибір при старті; зміна — root) |
 | `users.add(name)`, `users.remove(name)` | (root) новий — без пароля, вхід заблоковано до `set_password` |
 | `users.add_to_group(user, group)`, `users.remove_from_group(user, group)` | (root) |
+
+### Що програмі заборонено
+
+Обмеження середовища (щоб скрипт не обійшов права): бібліотеки
+`debug` немає; `load`/`loadfile`/`dofile`/`require` — лише текст (байткод — помилка), C-модулів і `package.loadlib` немає;
+`io.input`/`io.output` з іменем файлу — через ту саму перевірку, що й `io.open`; `ui.launch`/`ui.open` — лише застосунки,
+запущені з екрана (`nilka.gui`), або root; `ui.open("text", path)` — лише файл, який скрипт може прочитати. Скрипт працює від імені того, хто його запустив (оболонка —
+користувач сеансу; застосунок з екрана — `nilka`; сервіс — `user=`). Системні дії (`sys.reboot`, `prefs.set/remove/clear`,
+`wifi.set_enabled/connect/...`, `service.start/stop/add/...`, `pkg.install/remove`, `ext.pair/...`, `users.add/...`) —
+лише root, інакше помилка «permission denied (need root)»; запис у системні папки — `nil, "...: Permission denied"`.
 
 ## prefs — налаштування (NVS)
 

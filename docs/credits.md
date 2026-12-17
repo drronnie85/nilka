@@ -7,7 +7,7 @@
 | [LVGL](https://lvgl.io) 9.3 | інтерфейс | MIT |
 | ↳ lodepng, TJpgDec (у складі LVGL) | PNG і JPEG | zlib / BSD-подібна |
 | [Lua](https://www.lua.org) 5.4 (`mischief/lua`) | скрипти | MIT |
-| [Arduino-ESP32](https://github.com/espressif/arduino-esp32) 3.x / ESP-IDF 5 ([pioarduino](https://github.com/pioarduino)) | ядро, WiFi, NVS, TinyUSB, esp_http_client, mbedTLS | Apache-2.0 / LGPL-2.1 (ядро Arduino) |
+| [Arduino-ESP32](https://github.com/espressif/arduino-esp32) 4.x / ESP-IDF 6 ([pioarduino](https://github.com/pioarduino)) | ядро, WiFi, NVS, TinyUSB, esp_http_client, mbedTLS | Apache-2.0 / LGPL-2.1 (ядро Arduino) |
 | Helix MP3 (в ядрі Arduino-ESP32) | декодер MP3 | RPSL / RCSL (RealNetworks) |
 | [TweetNaCl](https://tweetnacl.cr.yp.to) (арифметика Ed25519/X25519 у `lib/nilka/src/ed25519.cpp`) | SSH | Public Domain |
 | Шрифти X11 misc-fixed (7x13, 10x20, 6x13) зі складу U8g2 — тема Lilka (пакет) | піксельний шрифт Лілки | public domain |

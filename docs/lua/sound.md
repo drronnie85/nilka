@@ -1,6 +1,15 @@
-# Lua API: Звук
+# Звук
 
 [Зміст](README.md)
+
+```lua
+audio.tone(880, 80)                                 -- короткий писк
+local m = audio.stream("/sd/media/song.mp3", {loop = true, volume = 60})
+audio.pause(m)                                      -- пауза; ще раз audio.pause(m, false) — далі
+if vibro.available then vibro.play("click") end
+```
+
+Не на кожному пристрої є все: перевіряйте `audio.available`, `buzzer.available`, `vibro.available`. Коли програма закінчується, її звуки замовкають самі.
 
 ## audio, buzzer, vibro
 
@@ -23,7 +32,7 @@
   типово d=4, o=6, b=63). `output`: `"auto"` — динамік, якщо є, інакше баззер; `"speaker"` (тон `wave`) / `"buzzer"`.
   Нова мелодія скасовує попередню. `rtttl.stop()`, `rtttl.playing()`,
   `rtttl.parse(text) -> {{freq, ms}, ...}, name | nil, err`.
-- `sounds` — системні звуки (налаштування особисті, Settings -> Звук -> Системні звуки). Події: `notify`, `error`,
+- `sounds` — системні звуки (налаштування особисті, Параметри → Звук → Системні звуки). Події: `notify`, `error`,
   `charge`, `discharge` (USB під'єднали / від'єднали), `battery_low` (15 % і 5 %), `screenshot`, `connect`, `disconnect`
   (BT-колонка, модуль розширення). Звук події: налаштування -> тема (`sounds` у theme.lua) -> вбудований RTTTL ОС.
   Не частіше ніж раз на 2 с на подію; поки грає музика (`audio.stream`) — тиша.

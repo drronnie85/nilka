@@ -1,4 +1,6 @@
-# Модуль розширення (extbridge) — протокол
+# Модуль розширення — протокол
+
+> Для розробників: як модуль і пристрій розмовляють. Зробити модуль і користуватись ним — [Піни й модуль розширення](extension.md).
 
 Модуль розширення дає nilka піни (GPIO, ШІМ, АЦП, I2C, UART) там, де їх немає: у Knob назовні не виведено жодного.
 Модуль — ESP32-C3 (SuperMini) або ESP32-S3 з прошивкою `extbridge/`, зв'язок — ESP-NOW (або USB для перевірки з ПК).
@@ -12,15 +14,14 @@
 
 ## Прошивка модуля
 
-```powershell
-& "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" run -d extbridge -e c3_generic -t upload --upload-port COM7
+```
+pio run -d extbridge -e c3_generic -t upload --upload-port COM7
 ```
 
 Цілі (плати — `extbridge/src/boards/*.h`):
 
 - `c3_generic` — ESP32-C3 SuperMini, універсальний модуль: усі піни плати.
-- `s3_m5` — Waveshare ESP32-S3-Zero для модулів M5Stack: гніздо Cap (Cardputer) і Grove, доступні лише їхні піни
-  (плата й корпус — `hardware/s3-cap-module`).
+- `s3_m5` — Waveshare ESP32-S3-Zero для модулів M5Stack: гніздо Cap (Cardputer) і Grove, доступні лише їхні піни.
 
 Після прошивки модуль без сполучення одразу 60 с чекає хост (світлодіод швидко блимає).
 Консоль модуля — той самий USB-порт, 115200: `help`, `status`, `pair`, `forget`, `channel N`, `dict`, `reboot`,
@@ -172,7 +173,7 @@ S3: RGB GPIO21 — лише стан, у переліку пінів його н
 - Мітки часу: `digitalWrite(pin, v, at)` / `pwm(..., at)` — `at` у `ext::micros()` хоста; переводяться в годинник
   модуля за зсувом із найменшим RTT. Події (`pollEvent`) — теж у `micros()` хоста.
 - prefs `ext`: `enabled`, `mac`, `lmk`, `ch`, `dict` (останній словник модуля — перелік пінів, коли він не на зв'язку).
-- Оболонка — `ext` ([docs/shell.md](shell.md)), Settings -> Пристрої -> Розширення.
+- Оболонка — `ext` ([піни](shell/pins.md)), Параметри → Пристрої → Розширення.
 
 ## Перевірка з ПК
 

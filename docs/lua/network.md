@@ -1,6 +1,21 @@
-# Lua API: Мережа
+# Мережа
 
 [Зміст](README.md)
+
+```lua
+local r = http.execute{url = "https://wttr.in/Kyiv?format=3"}
+if r.code == 200 then print(r.response) else print("помилка", r.code, r.error) end
+```
+
+Спершу має бути WiFi: `wifi.state() == "connected"`. `http.execute` зупиняє програму, поки не прийде відповідь, — у грі чи віджеті беріть `http.request`,
+він працює у фоні.
+
+| Модуль | Для чого |
+|---|---|
+| [`http`](#http) | завантажити сторінку, файл, викликати API |
+| [`mqtt`](#mqtt) | розумний дім |
+| [`net`](#net--tcp-сокети), [`httpserver`](#httpserver) | власний протокол / відповідати браузеру |
+| [`crypto`](#crypto) | хеші, шифрування |
 
 ## http
 

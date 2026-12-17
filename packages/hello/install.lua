@@ -11,7 +11,7 @@ return {
     main = "hello.lua",
 
     install = function(pkg)
-        pkg.copy("app")                         -- app/ -> pkg.app_dir (/home/apps/hello)
+        pkg.copy("app")                         -- app/ -> pkg.app_dir (/usr/apps/hello)
         pkg.desktop("hello.lua")                -- ярлик на робочому столі
         pkg.service("hello-beat", "beat.lua", { enabled = false, restart = "on-failure",
             desc = "Hello package heartbeat" })

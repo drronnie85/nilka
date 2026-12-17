@@ -4,13 +4,15 @@
 -- @version 1.0
 
 -- Команда оболонки (вбудована /rom/bin). Довідка — docs/*.md, які збірка кладе в /rom/share/doc:
---   man NAME     — рядки таблиць команд (shell.md), розділи з NAME у заголовку, згадки NAME( у Lua API
+--   man NAME     — рядки таблиць команд (shell/*.md), розділи з NAME у заголовку, згадки NAME( у Lua API
 --   man -k WORD  — короткий список команд, де трапляється WORD (як apropos)
 -- У термінал — через less, якщо не влазить на екран. Коди: 0, 1 — нічого не знайдено, 2 — аргументи.
 local DOC = "/rom/share/doc"
-local DOCS = {"shell.md"}
-for _i, e in ipairs(fs.list(DOC .. "/lua") or {}) do
-    if e.name ~= "README.md" then DOCS[#DOCS + 1] = "lua/" .. e.name end
+local DOCS = {}
+for _i, dir in ipairs({"shell", "lua"}) do
+    for _j, e in ipairs(fs.list(DOC .. "/" .. dir) or {}) do
+        if e.name ~= "README.md" or dir == "shell" then DOCS[#DOCS + 1] = dir .. "/" .. e.name end
+    end
 end
 DOCS[#DOCS + 1] = "hardware.md"
 
@@ -225,13 +227,18 @@ local function wordIn(text, w)
 end
 for _i, d in ipairs(docs) do
     local lines = d.lines
+    local code, fenced = {}, false -- рядки в ```: «# коментар» там — не заголовок
+    for k, l in ipairs(lines) do
+        if l:match("^```") then fenced = not fenced end
+        code[k] = fenced
+    end
     for k, l in ipairs(lines) do
         local hashes, title = l:match("^(#+)%s+(.*)")
-        if hashes and #hashes > 1 and wordIn(title, name) then
+        if hashes and not code[k] and #hashes > 1 and wordIn(title, name) then
             local e = #lines
             for m = k + 1, #lines do
                 local h2 = lines[m]:match("^(#+)%s")
-                if h2 and #h2 <= #hashes then
+                if h2 and not code[m] and #h2 <= #hashes then
                     e = m - 1
                     break
                 end

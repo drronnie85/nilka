@@ -14,22 +14,20 @@ except NameError:  # запуск руками: python tools/romfs.py
 src = os.path.join(root, "rom")
 header = os.path.join(root, "src", "system", "romfs_data.h")
 
-# Документація для man (rom/share/doc — не в git): docs/*.md без службових (протокол модуля, подяки)
+# Документація для man (rom/share/doc — не в git): docs/shell, docs/lua і те, що корисно на самому пристрої
 doc_out = os.path.join(src, "share", "doc")
-shutil.rmtree(os.path.join(doc_out, "lua"), ignore_errors=True)  # файли могли перейменувати
-os.makedirs(os.path.join(doc_out, "lua"), exist_ok=True)
-DOCS = ["shell.md", "hardware.md"] + sorted("lua/" + n for n in os.listdir(os.path.join(root, "docs", "lua")) if n.endswith(".md"))
+shutil.rmtree(doc_out, ignore_errors=True)  # файли могли перейменувати
+DOCS = ["hardware.md"]
+for d in ("shell", "lua"):
+    os.makedirs(os.path.join(doc_out, d), exist_ok=True)
+    # first-app.md — навчальний, з картинками: на пристрої його не читають
+    DOCS += sorted(d + "/" + n for n in os.listdir(os.path.join(root, "docs", d)) if n.endswith(".md") and n != "first-app.md")
 for name in DOCS:
     with open(os.path.join(root, "docs", name), "rb") as f:
         data = f.read().replace(b"\r\n", b"\n")
     dst = os.path.join(doc_out, name)
-    old_doc = None
-    if os.path.exists(dst):
-        with open(dst, "rb") as f:
-            old_doc = f.read()
-    if old_doc != data:
-        with open(dst, "wb") as f:
-            f.write(data)
+    with open(dst, "wb") as f:
+        f.write(data)
 
 files = []
 for d, dirs, names in os.walk(src):

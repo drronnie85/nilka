@@ -1,11 +1,30 @@
-# Lua API: Графіка й ввід
+# Графіка й ввід
 
 [Зміст](README.md)
 
-## display — полотно
+Намалювати кадр і дізнатись, що натиснув користувач. Мінімальна програма — кружечок, що їздить за пальцем (Knob) або
+стрілками (Лілка):
 
-Без екрана (headless) `display`, `image` і `controller` — таблиці з `available = false` і `width = height = 0`: будь-яка
-функція дає помилку «no screen on this device»; діалоги `ui.*` — текстом у термінал (див. [ui](ui.md)). Яскравість — файл `/sys/class/backlight/lcd/brightness` (`io.open`, docs/shell.md).
+```lua
+local x, y = display.width / 2, display.height / 2
+
+function nilka.update(dt)
+    local s = controller.get_state()
+    if s.touch.pressed then x, y = s.touch.x, s.touch.y end
+    if s.left.pressed then x = x - 100 * dt end
+    if s.right.pressed then x = x + 100 * dt end
+end
+
+function nilka.draw()
+    display.clear(0x101820)
+    display.fill_circle(x, y, 20, 0xFFAA00)
+end
+```
+
+Координати — від лівого верхнього кута; розмір екрана у кожного пристрою свій, тож рахуйте від `display.width` і `display.height`. На круглому
+екрані (`display.round`) кути обрізані: безпечний квадрат — близько 70 % ширини. Колір — `0xRRGGBB`.
+
+## display — полотно
 
 | Функція | Опис |
 |---|---|
@@ -26,6 +45,7 @@
 | `display.render()` | показати кадр |
 
 Координати — цілі або дробові (відкидається дробова частина). Передається лише змінена область кадру.
+На платі без екрана `display.available` — `false`, а функції дають помилку «no screen on this device».
 
 ### image — спрайти
 - `image.load(path [, transparent]) -> img` — BMP (8/16/24/32), PNG, JPEG baseline; альфа < 128 — прозоро;

@@ -1,59 +1,48 @@
-# Lua API: Пакети й робочий стіл
+# Пакети й робочий стіл
 
 [Зміст](README.md)
 
-## pkg — пакети
+Пакет — це zip-архів із застосунком і файлом `install.lua`, що його описує. Найменший:
 
-Пакет — zip-архів: `install.lua` + файли застосунку. Встановлення — з репозиторію `pkg install NAME`, з файлу
-`pkg install FILE.zip`, Settings -> Застосунки -> Пакети -> Встановити з файлу, тап на `.zip` у Files, або `pkg.install(path)`.
-Settings -> Застосунки -> Пакети — те саме, що команда `pkg`: встановлені (зі стрілкою, якщо в репозиторії новіша; сторінка пакета —
-відкрити, налаштування, «Оновити до», залежності, «Потрібен для», видалити з попередженням), «Доступні» (пакети
-репозиторіїв; ⚠ — бракує заліза, встановлення лише після підтвердження), «Оновити все», «Оновити списки».
-Застосунок ставиться в `/usr/apps/NAME`, команди з `bin/` архіву — у `/usr/bin` (це `PATH`), бібліотеки з `lib/` —
-у `/usr/lib` (ця папка є в `package.path` кожного скрипта, тож `require("NAME")` працює звідусіль). `/usr` — `/sd/usr`,
-без картки `/flash/usr`; пише лише root. `pkg.dirs()` -> `{apps, bin, lib, themes, statusbar, keyboards}` (і в хуках). Теми з `themes/` архіву — у
-`/usr/share/themes`; у `install.lua` такого пакета `kind = "theme"` — «Ще теми» в налаштуваннях
-показують лише їх. Віджети робочого столу з `widgets/` архіву — у `/usr/share/widgets`, статусбару з `statusbar/` — у `/usr/share/statusbar` (див.
-[statusbar](screen.md#statusbar)); після встановлення / видалення статусбар перечитує їх сам.
-
-### Бібліотеки, залежності, репозиторії
-
-Бібліотека — пакет лише з `lib/`. Застосунок оголошує `depends = { "mylib>=1.0" }`: `pkg install` ставить/оновлює
-ланцюжок залежностей (напр. застосунок -> бібліотека -> її бібліотека), `pkg remove` відмовляє, поки від пакета хтось залежить (`-f` — все одно), `pkg autoremove`
-прибирає бібліотеки, які більше нікому не потрібні; `pkg info` показує «Needed by».
-
-Залізо: `requires = { "screen", "wifi", "uart|ext" }` (імена — як у `sys.has`, `|` — будь-що). Чого немає —
-`pkg install` відмовляє «NAME needs keys» (`-f` — все одно встановити), `pkg search` позначає такі пакети `[-]`,
-`pkg info` показує «Requires» і чого бракує. `tools/build.py` переносить поле в індекс.
-
-Репозиторії — `/etc/pkg/sources.list` (рядок — базовий URL, `#` — коментар; при першому запуску pkg створює файл
-з https://github.com/drronnie85/nilka_pkgs — `raw.githubusercontent.com/drronnie85/nilka_pkgs/main`; правити руками
-або `pkg source add|rm URL`). У корені репозиторію — `index.lua`, лише дані:
+```
+packages/stop/
+    install.lua
+    app/stop.lua
+    app/lang/stop.uk.lua
+```
 
 ```lua
-return { packages = {
-    { name = "lc", version = "1.1", title = { en = "...", uk = "..." }, desc = ..., author = ..., depends = { ... },
-      requires = { "screen" },
-      file = "pkgs/lc-1.1.zip", size = 8726, sha256 = "..." },   -- пакет: BASE .. "/" .. file
-} }
+-- install.lua
+return {
+    name = "stop", version = "1.0",
+    title = {en = "Stop!", uk = "Стоп!"},
+    main = "stop.lua",
+    desktop = "stop.lua",          -- ярлик на робочому столі
+}
 ```
 
-`pkg update` кладе індекси в `/var/lib/pkg/lists/`; `pkg install NAME` бере найновішу версію з усіх джерел, ставить
-залежності, перевіряє розмір і sha256. Свій репозиторій — та сама структура (`tools/build.py` у nilka_pkgs збирає
-архіви й індекс), додати — `pkg source add URL`.
-
 ```
-hello-1.0.zip
-  install.lua
-  app/hello.lua           -> /usr/apps/hello/hello.lua
-  app/beat.lua
-  app/lang/uk.lua         -- переклади (див. app.md, «Переклади»)
-  bin/hi.lua              -> /usr/bin/hi.lua (команда оболонки `hi`; лише типове встановлення)
-  keyboards/de.lua        -> /usr/share/keyboards/de.lua (розкладка клавіатури)
-  lib/hello_util.lua      -> /usr/lib/hello_util.lua (require("hello_util") з будь-якого скрипта)
+python tools/mkpkg.py packages/stop         # -> build/packages/stop-1.0.zip
 ```
 
-### install.lua
+Скопіюйте архів на пристрій і відкрийте у «Файлах» або `sudo pkg install /sd/stop-1.0.zip`. Щоб його бачили всі —
+додайте до [каталогу](https://github.com/drronnie85/nilka_pkgs#додати-або-оновити-пакет).
+
+## Що може бути в архіві
+
+| В архіві | На пристрої | Що це |
+|---|---|---|
+| `install.lua` | — | опис, обов'язковий |
+| `app/` | `/usr/apps/NAME` | застосунок |
+| `bin/` | `/usr/bin` | команди: `bin/hi.lua` → `hi` |
+| `lib/` | `/usr/lib` | бібліотеки для `require` з будь-якого скрипта |
+| `themes/ID/` | `/usr/share/themes` | теми; додайте `kind = "theme"` |
+| `keyboards/` | `/usr/share/keyboards` | розкладки; `kind = "keyboard"` |
+| `statusbar/`, `widgets/` | `/usr/share/statusbar`, `/usr/share/widgets` | [віджети](screen.md#statusbar) |
+
+Пакети ставить лише root, і всі файли в `/usr` лише для читання: свої дані застосунок зберігає в [`fs.data_dir()`](app.md#папка-застосунку-appdata).
+
+## install.lua
 
 ```lua
 -- install.lua: поля читаються в пісочниці (без ФС), функції — хуки під час дії
@@ -61,7 +50,7 @@ return {
     name = "hello", version = "1.0",                 -- обов'язкові; name: a-z 0-9 - _ .
     title = { en = "Hello", uk = "Привіт" },          -- рядок або за мовами; так само desc
     desc = "Example package", author = "nilka",
-    main = "hello.lua",                              -- головний скрипт (Settings -> Застосунки -> Пакети -> Відкрити)
+    main = "hello.lua",                              -- головний скрипт (Параметри → Застосунки → Пакети → Відкрити)
     depends = { "other>=1.2" },                      -- >= > = <= <; немає — відмова (pkg install --nodeps)
     requires = { "screen", "uart|ext" },             -- залізо (sys.has); немає — відмова (pkg install -f)
     -- Без install() — типова дія: app/ -> app_dir, desktop -> ярлики, services -> сервіси:
@@ -98,7 +87,35 @@ return {
 
 Зібрати пакет на ПК: `python tools/mkpkg.py packages/hello` -> `build/packages/hello-1.0.zip`. Приклад — `packages/hello`.
 
-### Lua API менеджера
+## Залежності й каталоги
+
+Бібліотека — пакет лише з `lib/`. Застосунок оголошує `depends = { "mylib>=1.0" }`: `pkg install` ставить/оновлює
+ланцюжок залежностей (напр. застосунок -> бібліотека -> її бібліотека), `pkg remove` відмовляє, поки від пакета хтось залежить (`-f` — все одно), `pkg autoremove`
+прибирає бібліотеки, які більше нікому не потрібні; `pkg info` показує «Needed by».
+
+Залізо: `requires = { "screen", "wifi", "uart|ext" }` (імена — як у `sys.has`, `|` — будь-що). Чого немає —
+`pkg install` відмовляє «NAME needs keys» (`-f` — все одно встановити), `pkg search` позначає такі пакети `[-]`,
+`pkg info` показує «Requires» і чого бракує. `tools/build.py` переносить поле в індекс.
+
+Репозиторії — `/etc/pkg/sources.list` (рядок — базовий URL, `#` — коментар; при першому запуску pkg створює файл
+з https://github.com/drronnie85/nilka_pkgs — `raw.githubusercontent.com/drronnie85/nilka_pkgs/main`; правити руками
+або `pkg source add|rm URL`). У корені репозиторію — `index.lua`, лише дані:
+
+```lua
+return { packages = {
+    { name = "lc", version = "1.1", title = { en = "...", uk = "..." }, desc = ..., author = ..., depends = { ... },
+      requires = { "screen" },
+      file = "pkgs/lc-1.1.zip", size = 8726, sha256 = "..." },   -- пакет: BASE .. "/" .. file
+} }
+```
+
+`pkg update` кладе індекси в `/var/lib/pkg/lists/`; `pkg install NAME` бере найновішу версію з усіх джерел, ставить
+залежності, перевіряє розмір і sha256. Свій репозиторій — та сама структура (`tools/build.py` у nilka_pkgs збирає
+архіви й індекс), додати — `pkg source add URL`.
+
+## pkg — функції
+
+Ставити й видаляти може лише root. `pkg.dirs()` -> `{apps, bin, lib, themes, statusbar, keyboards}` — системні папки.
 
 | | |
 |---|---|

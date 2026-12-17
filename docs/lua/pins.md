@@ -1,17 +1,25 @@
-# Lua API: Піни й порти
+# Піни й порти
 
 [Зміст](README.md)
 
-## serial
+```lua
+-- кнопка між EXT 4 і GND вмикає світлодіод модуля
+ext.mode("EXT 4", "pullup")
+while true do
+    ext.write("LED", ext.read("EXT 4"))     -- натиснуто — 0; світлодіод модуля C3 світить нулем
+    sys.sleep(20)
+end
+```
 
-`serial.supported` — чи є на платі UART (Knob — ні; не `available` — ця назва зайнята Arduino-функцією).
-`serial.begin([baud [, config [, rx [, tx]]]])`, `serial.available()`, `serial.read([n])`, `serial.peek()`,
-`serial.write(s | byte)`, `serial.print(...)`, `serial.println(...)`, `serial.flush()`, `serial.end()`.
+Звідки беруться піни і як зробити модуль — [Піни й модуль розширення](../extension.md). Щоб пін вибирав користувач, а не код, — поле
+[`@config` типу `pin`](app.md#маніфест-і-налаштування).
+
+Модулів два: **`ext`** — будь-які піни, і плати, і модуля (беріть його); **`serial`** — лише вбудований UART плати, як в Arduino.
 
 ## ext — піни розширення
 
 GPIO, ШІМ, АЦП, I2C, UART — однаково, звідки б не були піни: модуль extbridge по ESP-NOW (Knob) чи роз'єм
-розширення Лілки ([протокол](../ext-protocol.md), Settings -> Пристрої -> Розширення); обидва — одночасно.
+розширення Лілки ([протокол](../ext-protocol.md), Параметри → Пристрої → Розширення); обидва — одночасно.
 
 `pin` — назва: `"EXT 4"` (модуль; годиться й `"ext4"`), `"P3"` (плата), `"LED"` (підпис на модулі) або число — GPIO модуля.
 Перелік дозволених пінів задає сам пристрій: `ext.pins()`.
@@ -39,3 +47,9 @@ GPIO, ШІМ, АЦП, I2C, UART — однаково, звідки б не бу�
 Помилка — `false`/`nil` і текст у `ext.error()`. Шину чи порт обирає ОС за пінами; закриваються вони з кінцем
 скрипта, що відкрив їх останнім. Режими пінів і ШІМ живуть і після скрипта; після обриву зв'язку модуль
 повторює їх сам. Приклад — `data/lua/c3led.lua` (світлодіод на C3: тап — увімк./вимк.).
+
+## serial
+
+`serial.supported` — чи є на платі UART (Knob — ні; не `available` — ця назва зайнята Arduino-функцією).
+`serial.begin([baud [, config [, rx [, tx]]]])`, `serial.available()`, `serial.read([n])`, `serial.peek()`,
+`serial.write(s | byte)`, `serial.print(...)`, `serial.println(...)`, `serial.flush()`, `serial.end()`.
