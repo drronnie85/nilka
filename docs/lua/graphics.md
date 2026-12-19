@@ -75,6 +75,20 @@ F1 / Menu — Start, Home — C, F2 — D. Застосунку, якому по
   відпустили), `e["repeat"]`, `e.ctrl/shift/alt`, `e.code` — код USB HID. Відколи скрипт її кличе, клавіші кнопками більше не
   стають — крім Esc (Back), якщо немає `nilka.capture_back`. Потрібне полотно (`display.*`).
 
+## btkeyboard — Bluetooth-клавіатура
+
+Лише сполучення; натискання приходять у `keyboard.read()`, як з будь-якої фізичної клавіатури. Клавіатура — Bluetooth Low Energy, одна.
+
+| | |
+|---|---|
+| `btkeyboard.available` | чи вміє це пристрій |
+| `btkeyboard.enabled() -> bool`, `btkeyboard.set_enabled(bool)` | увімкнути чи вимкнути; діє після перезапуску (`sys.reboot()`). Увімкнена займає близько 30 КБ внутрішньої RAM |
+| `btkeyboard.status() -> {state, addr, name, battery, passkey, error, revision}` | `state`: off, restart (чекає перезапуску), idle, scanning, waiting (клавіатура спить), connecting, connected; `passkey` — рядок цифр, які треба набрати на ній; `error` — чому не вийшло; `revision` росте з кожною зміною |
+| `btkeyboard.scan()`, `btkeyboard.devices() -> {{addr, name, rssi}, ...}` | пошук, ~8 с |
+| `btkeyboard.connect(addr)`, `btkeyboard.forget()` | сполучити, забути |
+
+`set_enabled`, `scan`, `connect`, `forget` — лише root (з екрана — через `ui.require_admin`).
+
 ## transforms, geometry
 
 - `transforms.new()` — одинична матриця 2x2; `t:scale(x [, y])`, `t:rotate(deg)` (за годинниковою),

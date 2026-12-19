@@ -11,14 +11,6 @@ namespace os = nilka::os;
 
 namespace deskwidgets {
 
-std::vector<std::string> layout() {
-    return luart::splitIds(users::prefString("desktop", "widgets", "clock"));
-}
-
-void setLayout(const std::vector<std::string>& ids) {
-    users::putPrefString("desktop", "widgets", luart::joinIds(ids));
-}
-
 Host::Host(int w, int h, Frame onFrame, NoTap onNoTap)
     : w(w), h(h), onFrame(std::move(onFrame)), onNoTap(std::move(onNoTap)) {
 }

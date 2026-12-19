@@ -31,6 +31,9 @@ protected:
     void onCreate() override;
     void onDestroy() override;
     bool onEvent(const nilka::Event& e) override;
+    bool spinGestures() const override { // енкодер біжить по символах: ривок не мусить ставати A/B
+        return false;
+    }
 
 private:
     // спільне

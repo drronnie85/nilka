@@ -2,7 +2,7 @@
 -- @desc    SSH, telnet, FTP and web server (OTA): on/off and address
 -- @author  nilka
 -- @icon    upload
--- Системний застосунок (Settings -> Network -> Servers). Тап по серверу вмикає / вимикає його (service.start/stop,
+-- Системний застосунок (Параметри -> Зв'язок -> Сервери). Тап по серверу вмикає / вимикає його (service.start/stop,
 -- потрібен root); під рискою — адреса пристрою, спільна для всіх: IP та ім'я mDNS. Стан кожного — Сервіси.
 
 nilka.need_gui() -- графічний: з оболонки — помилка

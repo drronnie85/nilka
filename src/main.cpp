@@ -2,7 +2,6 @@
 #include <nilka.h>
 
 #if NILKA_HAS_DISPLAY
-#include "apps/launcher/launcher.h"
 #include "apps/login/login.h"
 #include "apps/settings/settings.h"
 #include "system/appmanager.h"
@@ -56,6 +55,8 @@ void startOs() {
     memStep("feedback");
     network::begin();
     memStep("network");
+    nilka::blekbd::begin();
+    memStep("blekbd");
     telnet::begin();
     memStep("telnet");
     ssh::begin();
@@ -69,15 +70,15 @@ void startOs() {
     ui::splash::wait(); // у симуляторі вікно оживає лише після startOs — чекати нічого
 #endif
     ui::Lock l;
-    login::start(); // автовхід (лаунчер) або екран входу
+    login::start(); // автовхід (робочий стіл) або екран входу
     ui::splash::hide();
     ui::AppManager::setSettings(launchSettings); // жест / кнопка «налаштування» звідусіль
     ui::wallpaper::apply(); // шпалери під усіма звичайними екранами
     ui::screensaver::begin();
-    memStep("launcher");
+    memStep("desktop");
 #endif
-    syslogd::begin(); // /var/log; звіт про падіння — після лаунчера (ui::notify)
-    svc::begin(); // Lua-сервіси з /etc/services.d (можуть відкрити полотно — лаунчер уже є)
+    syslogd::begin(); // /var/log; звіт про падіння — після робочого столу (ui::notify)
+    svc::begin(); // Lua-сервіси з /etc/services.d (можуть відкрити полотно — робочий стіл уже є)
     procfs::begin(); // /proc
     cron::begin(); // /etc/crontab
 #ifndef NILKA_SIM
@@ -104,14 +105,14 @@ int main(int argc, char** argv) {
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
 
-// startOs (лаунчер, статусбар зі знімками LVGL) іде в loopTask: 8 КБ за замовчуванням не вистачало — з LVGL на -O2
+// startOs (робочий стіл, статусбар зі знімками LVGL) іде в loopTask: 8 КБ за замовчуванням не вистачало — з LVGL на -O2
 // переповнення тихо псувало купу (interrupt wdt на замку купи). Таск видаляється в loop(), тож стек — лише на старті.
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 void setup() {
-    // malloc від 512 Б — спершу в PSRAM (ядро: від 4 КБ, CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL). Внутрішня RAM — для стеків,
-    // DMA і дрібного; кому потрібна саме внутрішня (ISR, DMA, стеки FreeRTOS) — просять її явно через heap_caps.
-    heap_caps_malloc_extmem_enable(512);
+    // malloc від 64 Б — спершу в PSRAM (ядро: від 4 КБ, CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL). Внутрішня RAM — для стеків,
+    // DMA і найдрібнішого; кому потрібна саме внутрішня (ISR, DMA, стеки FreeRTOS) — просять її явно через heap_caps.
+    heap_caps_malloc_extmem_enable(64);
     // Idle-таск ядра 0 під наглядом watchdog (5 с у ядрі Arduino): кілька зайнятих тасків одразу (шпалери, сервіси,
     // встановлення пакета) забирали весь час ядра — і це вважалось зависанням. Справжнє зависання ловимо за 30 с.
     const esp_task_wdt_config_t wdt = {30000, 1, true}; // мс, маска idle-тасків (ядро 0), panic

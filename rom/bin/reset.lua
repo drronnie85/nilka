@@ -46,7 +46,7 @@ end
 for _i, vol in ipairs({"/sd", "/flash"}) do
     for _j, d in ipairs(SYSTEM_DIRS) do add_children(vol .. "/" .. d) end
 end
--- Домашню могли перенести (Settings -> Сховище -> Домашня папка: bind у /etc/fstab) — і її вміст
+-- Домашню могли перенести (Параметри -> Пристрій -> Сховище -> Домашня папка: bind у /etc/fstab) — і її вміст
 local home = fs.home()
 if home and (home:match("^/sd/.") or home:match("^/flash/.")) and home ~= "/sd/home" and home ~= "/flash/home" then
     add_children(home)

@@ -22,7 +22,7 @@ void setTimezone(const std::string& posixTz); // зберігає в prefs і з
 // Потім фонова синхронізація — знову зі звичайних серверів. sim — нічого не змінює (час ПК), offset 0.
 bool syncNow(const std::string& server, uint32_t timeoutMs, double* offsetSec);
 
-// Відомі пояси (Settings -> Дата й час, timedatectl): назва англійською (ключ перекладу) і POSIX TZ
+// Відомі пояси (Параметри -> Пристрій -> Дата й час, timedatectl): назва англійською (ключ перекладу) і POSIX TZ
 struct Zone {
     const char* name;
     const char* tz;

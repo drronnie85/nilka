@@ -2,7 +2,7 @@
 -- @desc    Color, picture or animated script under all screens
 -- @author  nilka
 -- @icon    image
--- Системний застосунок (Settings -> Display -> Wallpaper). Пункти залежать від типу: нема -> колір -> картинка -> скрипт.
+-- Системний застосунок (Параметри -> Вигляд -> Шпалери). Пункти залежать від типу: нема -> колір -> картинка -> скрипт.
 
 nilka.need_gui() -- графічний: з оболонки — помилка
 

@@ -28,6 +28,9 @@ void setMinutes(int m);
 int offMinutes(); // 0 — не вимикати
 void setOffMinutes(int m);
 
+bool keepOn();               // «Не гасити екран» зі швидкої панелі: до вимкнення там або перезапуску
+void setKeepOn(bool on);
+
 std::string inhibitedBy(); // хто зараз не дає погасити екран ("" — ніхто). Під ui::Lock
 
 void begin();                           // стежити за бездіяльністю (під ui::Lock)

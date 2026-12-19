@@ -53,6 +53,14 @@
 #ifndef NILKA_HAS_MIC
 #define NILKA_HAS_MIC 0
 #endif
+// Bluetooth-клавіатура (BLE — у самому ESP32-S3): усім, хто має екран. Пам'ять бере, лише коли ввімкнено в налаштуваннях
+#ifndef NILKA_HAS_BLEKBD
+#ifdef NILKA_HAS_DISPLAY
+#define NILKA_HAS_BLEKBD NILKA_HAS_DISPLAY
+#else
+#define NILKA_HAS_BLEKBD 0
+#endif
+#endif
 #ifndef NILKA_HAS_VIBRO
 #define NILKA_HAS_VIBRO 0
 #endif

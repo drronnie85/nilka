@@ -53,7 +53,7 @@ elseif sub == "disconnect" then
     wifi.disconnect()
 elseif sub == "forget" and arg[2] then
     wifi.forget(arg[2])
-elseif sub == "txpower" then -- сила передавача: 2..19.5 дБм, default — як у ядра (Settings -> Мережа -> WiFi -> Сила)
+elseif sub == "txpower" then -- сила передавача: 2..19.5 дБм, default — як у ядра (Параметри -> Зв'язок -> WiFi -> Сила)
     if not arg[2] then
         local p = wifi.txpower()
         print(p and string.format("%.2f dBm", p) or "default")

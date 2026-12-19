@@ -1,7 +1,7 @@
 #pragma once
-// Lua-віджети робочого столу: картки над ярликами (Menu::addCard). Віджет — як у статусбарі (system/lua/widget.h), лише
-// полотно більше; шукаються в share/widgets (/rom, пакети — /usr, свої — ~/.local). Які й у якому порядку — особисте
-// "desktop"/"widgets". Працюють, лише поки робочий стіл на екрані: один таск від імені користувача сеансу.
+// Lua-віджети робочого столу: картки серед ярликів (Menu::addCard). Віджет — як у статусбарі (system/lua/widget.h), лише
+// полотно більше; шукаються в share/widgets (/rom, пакети — /usr, свої — ~/.local). На столі — ті, на які є
+// ярлик (desktop.h). Працюють, лише поки робочий стіл на екрані: один таск від імені користувача сеансу.
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -16,9 +16,6 @@
 namespace deskwidgets {
 
 constexpr const char* KIND = "widgets";
-
-std::vector<std::string> layout();
-void setLayout(const std::vector<std::string>& ids);
 
 class Host : public std::enable_shared_from_this<Host> {
 public:

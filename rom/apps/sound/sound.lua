@@ -1,8 +1,8 @@
 -- @name    Sound
--- @desc    Volume, vibration, sound test
+-- @desc    Volume, system sounds, microphone
 -- @author  nilka
 -- @icon    volume
--- Системний застосунок (Settings -> Sound). Гучність і вібро — особисті (feedback.*), тест — audio / buzzer,
+-- Системний застосунок (Параметри -> Екран і звук -> Звук). Гучність — особиста (feedback.*), тест — audio / buzzer,
 -- мікрофон — mic.* (вимикач і підсилення — спільні для пристрою, міняє адміністратор),
 -- системні звуки — sounds.* (особисті: вихід і звук кожної події — з теми / вимк / файл / RTTTL).
 
@@ -168,11 +168,10 @@ local function microphone()
 end
 
 local m = ui.Menu(_("Sound"))
-local vol_i, vib_i
+local vol_i
 
 local function refresh(m)
   if vol_i then m:set_value(vol_i, feedback.volume()) end
-  if vib_i then m:set_value(vib_i, feedback.vibro() and _("on") or _("off")) end
 end
 
 if audio.available then
@@ -182,13 +181,6 @@ if audio.available then
       feedback.set_volume(v)
       audio.tone(880, 60, "sine", 60)
     end)
-end
-if vibro.available then
-  vib_i = m:add("bell", _("Vibration"), "", function(m)
-    feedback.set_vibro(not feedback.vibro())
-    if feedback.vibro() then vibro.play("click") end -- увімкнули — один раз; вимкнули — тиша
-    refresh(m)
-  end)
 end
 -- Динамік/навушники (audio) і справжній баззер — окремо; без баззера buzzer емулюється через audio
 if audio.available then

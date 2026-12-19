@@ -2,7 +2,7 @@
 -- @desc    Installed packages, repositories, install from file
 -- @author  nilka
 -- @icon    drive
--- Системний застосунок (Settings -> Apps -> Packages) — фронт до команди pkg (rom/bin/pkg.lua) і Lua pkg.*:
+-- Системний застосунок (Параметри -> Застосунки) — фронт до команди pkg (rom/bin/pkg.lua) і Lua pkg.*:
 -- встановлені (сторінка: налаштування, стан, дані, оновити, видалити), «Доступні» (`pkg avail`), «Оновити все»,
 -- «Оновити списки», «З файлу» (.zip). `packages.lua install FILE.zip` — одразу спитати й встановити (Files).
 -- Зміни — root (ui.require_admin); довгі дії блокують екран до кінця (результат — повідомленням).
@@ -188,7 +188,7 @@ local function page(name)
   m:show()
 end
 
--- kind — лише пакети цього типу ("theme" — з Settings -> Екран -> Тема -> Ще теми)
+-- kind — лише пакети цього типу ("theme" — з Параметри -> Вигляд -> Тема -> Ще теми)
 local MORE = {theme = "More themes", keyboard = "More layouts"}
 local function available(kind)
   local m = ui.Menu(_(MORE[kind] or "Available"))

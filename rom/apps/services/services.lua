@@ -2,7 +2,7 @@
 -- @desc    System and Lua services: state, start, stop, autostart
 -- @author  nilka
 -- @icon    play
--- Системний застосунок (Settings -> Apps -> Services). Вбудовані (wifi, telnet...) — увімк./вимк.; Lua-сервіси
+-- Системний застосунок (Параметри -> Розробнику -> Сервіси). Вбудовані (wifi, telnet...) — увімк./вимк.; Lua-сервіси
 -- (/etc/services.d) — запуск, зупинка, автозапуск, політика перезапуску, налаштування скрипта, прибрати.
 -- Керування — root (ui.require_admin). Екрани оновлюються, коли змінився стан.
 

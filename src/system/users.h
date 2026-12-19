@@ -73,6 +73,9 @@ std::string dataDir(const char* name, bool create = false);
 // Спільний робочий стіл (/home/public/desktop): його бачать усі, пише root (ярлики пакетів). Ім'я "public" і системні
 // (nobody, daemon, bin, sys...) — зарезервовані, такого користувача створити не можна
 std::string publicDesktop(bool create = false);
+// Ярлики змінились (desktop.add/remove, пакети) — робочий стіл на екрані перечитає
+void desktopChanged();
+uint32_t desktopSerial();
 int current(); // uid поточного таску
 std::string currentName();
 bool isRoot();

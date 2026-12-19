@@ -10,7 +10,7 @@ namespace ui {
 
 class AppManager {
 public:
-    static void start(App* root); // корінь стеку (лаунчер); не закривається
+    static void start(App* root); // корінь стеку (робочий стіл); не закривається
     static void open(App* app); // відкрити поверх (бере володіння)
     // Закрити (App::close()). anim — як іде застосунок: за жестом (FromLeft -> OUT_RIGHT), інакше вниз
     static void close(App* app, lv_screen_load_anim_t anim = LV_SCR_LOAD_ANIM_OUT_BOTTOM);

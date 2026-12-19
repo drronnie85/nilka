@@ -25,7 +25,7 @@
 |---|---|
 | `date [+FORMAT]`, `date -s "YYYY-MM-DD HH:MM[:SS]"` | формат як у strftime (`+%H:%M`); без синхронізації часу — попередження |
 | `ntpdate [SERVER]` | синхронізувати годинник зараз (за замовч. pool.ntp.org) і показати зсув |
-| `timedatectl [status\|list-timezones\|set-timezone ZONE]` | час, UTC, пояс і чи синхронізовано; ZONE — назва з `list-timezones`, IANA (`Europe/Kyiv`; без регістру) або POSIX TZ (Параметри → Система → Дата й час) |
+| `timedatectl [status\|list-timezones\|set-timezone ZONE]` | час, UTC, пояс і чи синхронізовано; ZONE — назва з `list-timezones`, IANA (`Europe/Kyiv`; без регістру) або POSIX TZ (Параметри → Пристрій → Дата й час) |
 
 ## Процеси
 

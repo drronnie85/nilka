@@ -382,7 +382,7 @@ bool FileManagerApp::openPath(const std::string& p) {
         }
     } else if (isLua(p))
         runLua(p);
-    else if (isZip(p) && isPackage(p)) // пакет nilka — Settings -> Пакети спитає й встановить (пароль — там)
+    else if (isZip(p) && isPackage(p)) // пакет nilka — Параметри -> Застосунки спитає й встановить (пароль — там)
         LuaRunnerApp::launch("/rom/apps/packages/packages.lua", {"install", p});
     else if (MadPlayerApp::kindOf(p) != MadPlayerApp::Kind::None)
         MadPlayerApp::openFile(p);

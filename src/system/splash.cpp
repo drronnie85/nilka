@@ -91,7 +91,7 @@ void wait() {
 void hide() {
     if (!scr)
         return;
-    lv_obj_delete_delayed(scr, 600); // лаунчер може ще виїжджати анімацією поверх
+    lv_obj_delete_delayed(scr, 600); // робочий стіл може ще виїжджати анімацією поверх
     scr = gifObj = nullptr;
 }
 

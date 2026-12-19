@@ -7,6 +7,8 @@
 
 #include <stdio.h>
 
+#include <algorithm>
+
 #include <esp_crt_bundle.h>
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
@@ -32,6 +34,9 @@ void usePsramForTls() {
 
 // Keep-alive: одне відкрите з'єднання (клієнт разом із TLS-сесією) чекає наступного запиту до того самого
 // scheme://host:port. Хто взяв — той і повертає; два одночасні запити — другий відкриє своє.
+constexpr int32_t REUSED_WAIT_MS = 3000;
+constexpr int32_t TRY_WAIT_MS = 5000;
+constexpr int32_t MIN_WAIT_MS = 1000;
 os::RecursiveMutex idleMutex;
 esp_http_client_handle_t idle = nullptr;
 std::string idleKey;
@@ -119,11 +124,21 @@ Response execute(const Request& r) {
             return res;
         }
     }
-    esp_http_client_set_timeout_ms(h, int(r.timeoutMs));
-    esp_http_client_set_method(h, methodOf(r.method.empty() ? "GET" : r.method));
+    const esp_http_client_method_t method = methodOf(r.method.empty() ? "GET" : r.method);
+    esp_http_client_set_method(h, method);
+    // Слабкий WiFi губить пакети: збережене з'єднання могло померти мовчки, а SYN — загубитись. Тому запит, який можна
+    // повторити, спершу чекає недовго, а далі йде новим з'єднанням — усе в межах timeoutMs.
+    const bool repeatable = method == HTTP_METHOD_GET || method == HTTP_METHOD_HEAD;
+    const uint32_t t0 = os::millis();
+    int retries = repeatable ? 2 : 0;
 
     int64_t length = -1;
     for (int redirects = 0;; redirects++) {
+        const int32_t left = int32_t(r.timeoutMs) - int32_t(os::millis() - t0);
+        int32_t wait = redirects ? int32_t(r.timeoutMs) : left; // перенаправлення — новий запит, свій час
+        if (repeatable && (reused || retries > 0))
+            wait = std::min(wait, reused ? REUSED_WAIT_MS : TRY_WAIT_MS);
+        esp_http_client_set_timeout_ms(h, int(std::max(wait, MIN_WAIT_MS)));
         esp_err_t e = esp_http_client_open(h, int(r.body.size()));
         if (e == ESP_OK && !r.body.empty() && esp_http_client_write(h, r.body.data(), int(r.body.size())) < 0)
             e = ESP_FAIL;
@@ -136,6 +151,13 @@ Response execute(const Request& r) {
         if (e != ESP_OK && reused) {
             // збережене з'єднання сервер уже закрив — відкрити нове і повторити
             reused = false;
+            esp_http_client_close(h);
+            redirects--;
+            continue;
+        }
+        if (e != ESP_OK && retries > 0 && int32_t(r.timeoutMs) - int32_t(os::millis() - t0) > MIN_WAIT_MS &&
+            wifi::state() == wifi::State::Connected) {
+            retries--;
             esp_http_client_close(h);
             redirects--;
             continue;
@@ -154,6 +176,7 @@ Response execute(const Request& r) {
         }
         break;
     }
+    esp_http_client_set_timeout_ms(h, int(r.timeoutMs)); // тіло — без поспіху
 
     FILE* f = nullptr;
     if (!r.file.empty()) {

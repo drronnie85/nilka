@@ -3,5 +3,5 @@
 #include "apps/luarunner/luarunner.h"
 
 void launchSettings() {
-    LuaRunnerApp::launch("/rom/apps/settings/settings.lua");
+    LuaRunnerApp::launch("/rom/apps/quick/quick.lua");
 }

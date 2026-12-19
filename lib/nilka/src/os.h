@@ -4,6 +4,7 @@
 // Реалізації: os_esp.cpp (ESP32: Arduino + FreeRTOS) і sim/sim_win32.cpp (ПК-симулятор: std::thread).
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 namespace nilka {
 namespace os {
@@ -32,6 +33,32 @@ T* permanentLarge(size_t n) {
             p[i] = T();
     return p;
 }
+// Для контейнерів з багатьох невеликих шматків: malloc до 512 Б дає внутрішню RAM, а тут їй не місце
+template <class T>
+struct LargeAllocator {
+    using value_type = T;
+    LargeAllocator() = default;
+    template <class U>
+    LargeAllocator(const LargeAllocator<U>&) {
+    }
+    T* allocate(size_t n) {
+        void* p = reallocLarge(nullptr, n * sizeof(T));
+        if (!p)
+            abort();
+        return static_cast<T*>(p);
+    }
+    void deallocate(T* p, size_t) {
+        reallocLarge(p, 0);
+    }
+    template <class U>
+    bool operator==(const LargeAllocator<U>&) const {
+        return true;
+    }
+    template <class U>
+    bool operator!=(const LargeAllocator<U>&) const {
+        return false;
+    }
+};
 // Буфер кадру для DMA прямо з PSRAM: вирівняний на 64 байти (рядок кешу). Звільняти freeFrame.
 void* allocFrame(size_t n);
 void freeFrame(void* p);

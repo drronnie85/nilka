@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "apps/launcher/launcher.h"
+#include "apps/desktop/desktop.h"
 #include "system/appmanager.h"
 #include "system/dialogs/auth.h"
 #include "system/dialogs/filepicker.h"
@@ -35,12 +35,12 @@ void applyPersonal() {
     ui::loadSpinGestures();
 }
 
-void switchTo(const std::string& name, bool toLauncher) {
+void switchTo(const std::string& name, bool toDesktop) {
     ui::forgetAdmin();
     users::setSession(name);
-    ui::post([toLauncher] {
+    ui::post([toDesktop] {
         applyPersonal();
-        ui::AppManager::rebuild({toLauncher ? static_cast<ui::App*>(new LauncherApp()) : makeLoginApp()});
+        ui::AppManager::rebuild({toDesktop ? static_cast<ui::App*>(new DesktopApp()) : makeLoginApp()});
         ui::wallpaper::apply();
     });
 }
@@ -80,8 +80,8 @@ void start() {
     const std::string a = users::autoLogin();
     if (!a.empty() && users::enabled(a)) {
         users::setSession(a);
-        applyPersonal(); // шпалери застосує main після лаунчера
-        ui::AppManager::start(new LauncherApp());
+        applyPersonal(); // шпалери застосує main після робочий стіла
+        ui::AppManager::start(new DesktopApp());
     } else
         ui::AppManager::start(new LoginApp());
 }

@@ -486,7 +486,7 @@ int svc_stopping(lua_State* L) {
     return 1;
 }
 
-// service.set_status(text) — рядок стану в `service` / Settings -> Apps -> Services
+// service.set_status(text) — рядок стану в `service` / Параметри -> Розробнику -> Сервіси
 int svc_set_status(lua_State* L) {
     const char* s = luaL_optstring(L, 1, "");
     Context* c = context(L);

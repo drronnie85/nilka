@@ -99,7 +99,7 @@ servers, services, sound, statusbar, wallpaper, wifi); запускаються 
   sys.sleep(500) end print(ui.render_stats())`;
 - `ui.brightness() -> %`, `ui.set_brightness(p [, save = true])` — без керованої підсвітки (Лілка) яскравість програмна: темніші пікселі (енергію не економить);
   `ui.rotation() -> 0..3`, `ui.set_rotation(r)`;
-- `ui.spin_gestures() -> bool`, `ui.set_spin_gestures(bool)` — різкий поворот енкодера = A / B (Параметри → Система → Жести кільця);
+- `ui.spin_gestures() -> bool`, `ui.set_spin_gestures(bool)` — різкий поворот енкодера = A / B (Параметри → Керування → Жести кільця);
 - `ui.language() -> "en" | "uk"`, `ui.languages() -> {{code, name, short}, ...}`, `ui.set_language(code [, arg...])` —
   особиста мова сеансу; екрани перебудовуються (лаунчер), скрипт запускається знову з `arg`. Поки він відкриває свої меню,
   на екрані лишається старе; нове з'являється, коли скрипт уже чекає в останньому з них (або за 4 с).

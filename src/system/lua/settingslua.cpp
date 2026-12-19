@@ -7,6 +7,8 @@
 //   wallpaper.modes / fits / image_exts — списки значень
 // І BT-колонка (є й без екрана): btaudio.available (поле), status(), devices(), scan(), connect(addr [, name]),
 //   connect_last(), disconnect(), forget() (останні чотири — root)
+// Bluetooth-клавіатура (BLE, є й без мосту): btkeyboard.available, enabled(), status(), devices();
+//   set_enabled(bool) (діє після перезапуску), scan(), connect(addr), forget() — root
 #include "runtime.h"
 
 #include <lua.hpp>
@@ -20,6 +22,7 @@
 namespace luart {
 namespace {
 namespace bt = nilka::btaudio;
+namespace bk = nilka::blekbd;
 
 // btaudio.available — поле (через __index: міст може озватися вже після старту скрипта)
 int bt_index(lua_State* L) {
@@ -54,7 +57,8 @@ int bt_status(lua_State* L) {
     return 1;
 }
 
-void pushDevices(lua_State* L, const std::vector<bt::Device>& ds) {
+template <class D>
+void pushDevices(lua_State* L, const std::vector<D>& ds) {
     lua_createtable(L, int(ds.size()), 0);
     for (size_t i = 0; i < ds.size(); i++) {
         lua_createtable(L, 0, 3);
@@ -100,6 +104,92 @@ int bt_disconnect(lua_State*) {
 int bt_forget(lua_State*) {
     bt::forget();
     return 0;
+}
+
+int bk_enabled(lua_State* L) {
+    lua_pushboolean(L, bk::enabled());
+    return 1;
+}
+
+int bk_set_enabled(lua_State* L) {
+    bk::setEnabled(lua_toboolean(L, 1));
+    return 0;
+}
+
+// {state, addr, name, battery, passkey ("012345" — набрати на клавіатурі), error, revision}
+int bk_status(lua_State* L) {
+    char addr[24], name[72], err[40];
+    int battery, passkey;
+    uint32_t revision;
+    const char* state;
+    {
+        const bk::Status s = bk::status();
+        snprintf(addr, sizeof(addr), "%s", s.addr.c_str());
+        snprintf(name, sizeof(name), "%s", s.name.c_str());
+        snprintf(err, sizeof(err), "%s", s.error.c_str());
+        battery = s.battery;
+        passkey = s.passkey;
+        revision = s.revision;
+        state = bk::stateName(s.state);
+    }
+    lua_createtable(L, 0, 7);
+    lua_pushstring(L, state);
+    lua_setfield(L, -2, "state");
+    lua_pushstring(L, addr);
+    lua_setfield(L, -2, "addr");
+    lua_pushstring(L, name);
+    lua_setfield(L, -2, "name");
+    if (battery >= 0) {
+        lua_pushinteger(L, battery);
+        lua_setfield(L, -2, "battery");
+    }
+    if (passkey >= 0) {
+        char b[12];
+        snprintf(b, sizeof(b), "%06d", passkey);
+        lua_pushstring(L, b);
+        lua_setfield(L, -2, "passkey");
+    }
+    if (*err) {
+        lua_pushstring(L, err);
+        lua_setfield(L, -2, "error");
+    }
+    lua_pushinteger(L, lua_Integer(revision));
+    lua_setfield(L, -2, "revision");
+    return 1;
+}
+
+int bk_devices(lua_State* L) {
+    auto* ds = new std::vector<bk::Device>(bk::devices());
+    pushDevices(L, *ds);
+    delete ds;
+    return 1;
+}
+
+int bk_scan(lua_State* L) {
+    lua_pushboolean(L, bk::scan());
+    return 1;
+}
+
+int bk_connect(lua_State* L) {
+    const char* addr = luaL_checkstring(L, 1);
+    lua_pushboolean(L, bk::connect(addr));
+    return 1;
+}
+
+int bk_forget(lua_State* L) {
+    lua_pushboolean(L, bk::forget());
+    return 1;
+}
+
+void openBtkeyboard(lua_State* L) {
+    static const luaL_Reg fns[] = {
+        {"enabled", bk_enabled}, {"set_enabled", bk_set_enabled}, {"status", bk_status}, {"devices", bk_devices},
+        {"scan", bk_scan}, {"connect", bk_connect}, {"forget", bk_forget}, {nullptr, nullptr},
+    };
+    luaL_newlib(L, fns);
+    lua_pushboolean(L, bk::available());
+    lua_setfield(L, -2, "available");
+    lua_setglobal(L, "btkeyboard");
 }
 
 void openBtaudio(lua_State* L) {
@@ -161,42 +251,10 @@ int sb_widgets(lua_State* L) {
     return 1;
 }
 
-// desktop.widgets() — так само, віджети робочого столу; desktop.layout() -> {id...} (увімкнені, по порядку, особисте);
-// desktop.set_layout{id...} — робочий стіл перечитає, коли його знову видно
+// desktop.widgets() — так само, віджети робочого столу (на столі віджет — ярлик на його файл: desktop.add/has/remove, pkglua.cpp)
 int dw_widgets(lua_State* L) {
     pushWidgets(L, deskwidgets::KIND);
     return 1;
-}
-
-NOINLINE void pushIds(lua_State* L) {
-    const std::vector<std::string> ids = deskwidgets::layout();
-    lua_createtable(L, int(ids.size()), 0);
-    for (size_t i = 0; i < ids.size(); i++) {
-        lua_pushlstring(L, ids[i].data(), ids[i].size());
-        lua_rawseti(L, -2, lua_Integer(i + 1));
-    }
-}
-
-int dw_layout(lua_State* L) {
-    pushIds(L);
-    return 1;
-}
-
-NOINLINE void saveIds(lua_State* L) {
-    std::vector<std::string> ids;
-    const lua_Integer n = lua_Integer(lua_rawlen(L, 1));
-    for (lua_Integer i = 1; i <= n; i++) {
-        if (lua_rawgeti(L, 1, i) == LUA_TSTRING)
-            ids.emplace_back(lua_tostring(L, -1));
-        lua_pop(L, 1);
-    }
-    deskwidgets::setLayout(ids);
-}
-
-int dw_set_layout(lua_State* L) {
-    luaL_checktype(L, 1, LUA_TTABLE);
-    saveIds(L);
-    return 0;
 }
 
 // statusbar.layout() -> {left = {id...}, center = {...}, right = {...}} (особисте; чого немає — вимкнено)
@@ -487,6 +545,16 @@ int ss_off(lua_State* L) {
     return 0;
 }
 
+// screensaver.keep_on([bool]) -> bool — не гасити екран (швидка панель); без аргументу — як є
+int ss_keep(lua_State* L) {
+    needScreen(L, "screensaver.keep_on");
+    ui::Lock lock;
+    if (!lua_isnoneornil(L, 1))
+        ui::screensaver::setKeepOn(lua_toboolean(L, 1));
+    lua_pushboolean(L, ui::screensaver::keepOn());
+    return 1;
+}
+
 // Показати зараз; false — файлу немає
 int ss_show(lua_State* L) {
     needScreen(L, "screensaver.show");
@@ -546,6 +614,7 @@ static int kb_connected(lua_State* L) {
 
 void openSettings(lua_State* L) {
     openBtaudio(L);
+    openBtkeyboard(L);
     openSystemUi(L);
     if (lua_getglobal(L, "statusbar") == LUA_TTABLE) {
         static const luaL_Reg sbl[] = {
@@ -556,7 +625,7 @@ void openSettings(lua_State* L) {
     }
     lua_pop(L, 1);
     if (lua_getglobal(L, "desktop") == LUA_TTABLE) {
-        static const luaL_Reg dw[] = {{"widgets", dw_widgets}, {"layout", dw_layout}, {"set_layout", dw_set_layout}, {nullptr, nullptr}};
+        static const luaL_Reg dw[] = {{"widgets", dw_widgets}, {nullptr, nullptr}};
         luaL_setfuncs(L, dw, 0);
     }
     lua_pop(L, 1);
@@ -572,7 +641,7 @@ void openSettings(lua_State* L) {
     luaL_newlib(L, fb);
     lua_setglobal(L, "feedback");
 
-    static const luaL_Reg ssl[] = {{"get", ss_get}, {"set", ss_set}, {"show", ss_show}, {"screen_off", ss_off}, {"wake", ss_wake},
+    static const luaL_Reg ssl[] = {{"get", ss_get}, {"set", ss_set}, {"show", ss_show}, {"screen_off", ss_off}, {"wake", ss_wake}, {"keep_on", ss_keep},
                                     {"inhibit", ss_inhibit}, {nullptr, nullptr}};
     luaL_newlib(L, ssl);
     lua_setglobal(L, "screensaver");
@@ -599,6 +668,7 @@ void openSettings(lua_State* L) {
 namespace luart {
 void openSettings(lua_State* L) {
     openBtaudio(L);
+    openBtkeyboard(L);
 }
 } // namespace luart
 

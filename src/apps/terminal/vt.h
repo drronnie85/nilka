@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include <os.h>
+
 class Vt {
 public:
     enum Attr : uint8_t { Bold = 1, Underline = 2, Reverse = 4, Dim = 8 };
@@ -17,7 +19,7 @@ public:
         uint16_t fg, bg; // RGB565
         uint8_t attr;
     };
-    using Row = std::vector<Cell>;
+    using Row = std::vector<Cell, nilka::os::LargeAllocator<Cell>>; // ~400 Б на рядок, з історією — понад 100 КБ
 
     static constexpr uint16_t FG = 0xD6BA, BG = 0x0000;
 

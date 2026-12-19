@@ -2,7 +2,7 @@
 -- @desc    Wireless networks: on/off, scan, connect, forget
 -- @author  nilka
 -- @icon    wifi
--- Системний застосунок (Settings -> Network -> WiFi). Сканування — у фоні (wifi.scan_start / scan_result),
+-- Системний застосунок (Параметри -> Зв'язок -> WiFi). Сканування — у фоні (wifi.scan_start / scan_result),
 -- автопідключення не заважає, поки екран відкритий (wifi.hold). Підключення — сторінка зі станом;
 -- керування — root (ui.require_admin). Довгий тап на мережі — деталі.
 

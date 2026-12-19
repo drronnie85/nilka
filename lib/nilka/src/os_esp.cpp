@@ -223,9 +223,9 @@ void runInternal(const std::function<void()>& fn) {
     portEXIT_CRITICAL(&mux);
     if (start) {
         QueueHandle_t q = xQueueCreate(8, sizeof(FlashJob));
-        // Внутрішній стек: LittleFS, NVS, esp_wifi_init
-        xTaskCreatePinnedToCore(flashWorker, "flashio", 6144, q, 3, nullptr, tskNO_AFFINITY);
-        rememberStack("flashio", 6144);
+        // Внутрішній стек: LittleFS, NVS, esp_wifi_init. Використано ~2.6 КБ (wifi off/on, coredump, prefs)
+        xTaskCreatePinnedToCore(flashWorker, "flashio", 4096, q, 3, nullptr, tskNO_AFFINITY);
+        rememberStack("flashio", 4096);
         flashJobs = q; // інші, хто прийшов одночасно, чекають нижче
     }
     while (!flashJobs) // хтось інший саме створює

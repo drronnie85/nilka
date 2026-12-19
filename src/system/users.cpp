@@ -1,5 +1,6 @@
 #include "users.h"
 
+#include <atomic>
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -583,6 +584,16 @@ bool removeFromGroup(const std::string& user, const std::string& group, std::str
             return save(d, err);
         }
     return fail(err, "no such group: " + group);
+}
+
+static std::atomic<uint32_t> deskSerial{0};
+
+void desktopChanged() {
+    deskSerial++;
+}
+
+uint32_t desktopSerial() {
+    return deskSerial;
 }
 
 std::string publicDesktop(bool create) {

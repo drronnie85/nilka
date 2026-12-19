@@ -1,9 +1,9 @@
 #pragma once
-// Робочий стіл: спільний /home/public/desktop (ярлики пакетів — бачать усі) + свій ~/desktop (ярлики з деталей файлу:
-// «На робочий стіл») — разом, за назвою. Прибрати спільне — адміністратору.
-// Над ярликами — Lua-віджети (deskwidgets.h): тап — nilka.tap() віджета, довгий тап — налаштувати, перенести, прибрати;
-// пункт «Віджети» внизу — вибрати, які показувати.
-// Тап — відкрити ціль (як у файловому менеджері); Menu (довгий тап / Start) — прибрати з робочого столу.
+// Робочий стіл — корінь стеку застосунків (перший екран). Одним списком: Lua-віджети (картки), ярлики і те, що є завжди, —
+// Файли, Термінал, Параметри, Віджети.
+// Усе, крім вбудованого, — файли: спільний /home/public/desktop (ярлики пакетів — бачать усі) + свій ~/desktop. Ярлик на
+// .../share/widgets/NAME.lua — віджет (deskwidgets.h): тап — nilka.tap(). Порядок — ~/desktop/.order (довгий тап -> Перенести).
+// Тап — відкрити ціль (як у файловому менеджері); довгий тап / Start — налаштувати, перенести, прибрати (спільне — адміністратору).
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,26 +27,36 @@ protected:
     bool onEvent(const nilka::Event& e) override;
 
 private:
+    enum class Kind { Widget, Link, Builtin }; // у звичайному порядку показу
     struct Item {
-        std::string file; // у ~/desktop
-        std::string target; // ціль ярлика або сам файл
-        bool dir;
-        std::string label; // як у меню
-        bool lua = false; // довгий тап — про застосунок / налаштування / прибрати
+        Kind kind = Kind::Link;
+        std::string file; // у папці робочого столу
+        std::string key; // ціль ярлика з аргументами, сам файл або ключ вбудованого
+        bool dir = false;
         bool pub = false; // зі спільного робочого столу
+        std::string label; // як у меню
         std::string icon;
-        bool widget = false; // file — шлях скрипта, target — id
+        std::string script; // Lua-застосунок або віджет
+        std::string widget; // id віджета
+        int builtin = -1;
+        std::string target() const {
+            return nilka::fs::isLink(file) ? nilka::fs::readLink(file) : file;
+        }
     };
-    void addWidgets();
-    void widgetMenu(int i);
-    void moveWidget(int i);
+    std::vector<Item> collect() const;
+    void rebuild(bool force = false); // без force — лише коли щось змінилось
     int indexOf(const std::string& widget) const;
-    void rebuild();
-    void askRemove(int i);
-    void removeNow(int i);
+    void activate(int i);
+    void itemMenu(int i);
+    void moveItem(const std::string& key);
+    void askRemove(const Item& it);
+    void removeNow(const Item& it);
 
     std::unique_ptr<ui::Menu> menu;
     std::vector<Item> items;
+    std::string signature;
+    uint32_t seen = 0; // users::desktopSerial()
+    lv_timer_t* timer = nullptr;
     int shown = 0;
     std::shared_ptr<deskwidgets::Host> host;
 };

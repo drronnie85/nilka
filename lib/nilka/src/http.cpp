@@ -56,9 +56,9 @@ std::shared_ptr<Job> submit(Request r) {
     const bool start = !workerRunning;
     workerRunning = true;
     jobsMutex.unlock();
-    // Внутрішній стек: тіло може писатись у /flash. TLS-рукостискання — ~5-6 КБ стеку.
+    // Стек у PSRAM: запис у /flash іде через проксі fs (os::runInternal). TLS-рукостискання — ~6 КБ стеку.
     if (start)
-        os::startTask("http", worker, nullptr, 8192, 2, 0);
+        os::startTask("http", worker, nullptr, 10240, 2, 0, true);
     return j;
 }
 

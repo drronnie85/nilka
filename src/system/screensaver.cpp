@@ -72,6 +72,8 @@ bool soundNeedsPower() {
 #endif
 }
 
+bool stayOn = false;
+
 void tickOff() {
     const int off = offMinutes();
     if (off > 0 && nilka::os::millis() - lastInput >= uint32_t(off) * 60000 && !soundNeedsPower())
@@ -82,7 +84,7 @@ void endHold() {
     const App* top = AppManager::top();
     if (back == Return::Off && soundNeedsPower())
         return; // сирена ще звучить — погасимо, коли стихне
-    const Return to = top && top->keepAwake() ? Return::None : back;
+    const Return to = top && (stayOn || top->keepAwake()) ? Return::None : back;
     holdMs = 0;
     back = Return::None;
     if (to == Return::Off)
@@ -103,12 +105,12 @@ void tick(lv_timer_t*) {
             wake();
         return;
     }
-    if (app && nilka::os::millis() - lastInput >= 60000)
+    if (app && !stayOn && nilka::os::millis() - lastInput >= 60000)
         tickOff();
     if (app || nilka::os::millis() - lastInput < 60000) // менше хвилини не буває — налаштування не читаємо
         return;
     App* top = AppManager::top();
-    if (!top || top->keepAwake() || nilka::usbdrive::state() != nilka::usbdrive::State::Off) {
+    if (!top || stayOn || top->keepAwake() || nilka::usbdrive::state() != nilka::usbdrive::State::Off) {
         lastInput = nilka::os::millis(); // після відео чи карти — відлік спочатку
         return;
     }
@@ -141,6 +143,14 @@ int offMinutes() {
 
 void setOffMinutes(int m) {
     users::putPrefInt(NS, "off", std::max(0, std::min(m, MAX_MINUTES)));
+}
+
+bool keepOn() {
+    return stayOn;
+}
+
+void setKeepOn(bool on) {
+    stayOn = on;
 }
 
 std::string inhibitedBy() {

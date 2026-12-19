@@ -41,7 +41,7 @@ for _i, f in ipairs(fs.list("/sd")) do print(f.name, f.dir and "папка" or f
 ## Залізо
 
 - `sys.has("screen" | "uart|ext") -> bool` — чи є залізо (`|` — будь-що з переліченого); `sys.capabilities() -> {...}` —
-  що є: `screen round touch encoder keys audio mic buzzer vibro btaudio wifi sd psram uart` (= `serial`) `ext`.
+  що є: `screen round touch encoder keys audio mic buzzer vibro btaudio btkeyboard wifi sd psram uart` (= `serial`) `ext`.
 
 ## users — користувачі й групи
 

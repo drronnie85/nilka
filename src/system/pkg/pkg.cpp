@@ -962,7 +962,16 @@ bool readPackage(const std::string& zipPath, Info& out, std::string* err) {
     return true;
 }
 
+namespace {
+struct DesktopUpdate { // чим би не скінчилось — робочий стіл перечитає ярлики й віджети
+    ~DesktopUpdate() {
+        users::desktopChanged();
+    }
+};
+} // namespace
+
 bool install(const std::string& zipPath, shell::Output* out, const Options& o, std::string* err) {
+    DesktopUpdate update;
     if (!nilka::os::requireRoot("pkg"))
         return fail(err, "permission denied");
     Guard g;
@@ -1047,7 +1056,7 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
                 return e.name.rfind("lib/", 0) == 0;
             }))
             ok = in.copy("lib", libDir());
-        // themes/ -> теми інтерфейсу (Settings -> Екран -> Тема): /usr/share/themes/<тема>/theme.lua ...
+        // themes/ -> теми інтерфейсу (Параметри -> Вигляд -> Тема): /usr/share/themes/<тема>/theme.lua ...
         if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
                 return e.name.rfind("themes/", 0) == 0;
             }))
@@ -1123,6 +1132,7 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
 }
 
 bool remove(const std::string& name, bool purge, shell::Output* out, std::string* err) {
+    DesktopUpdate update;
     if (!nilka::os::requireRoot("pkg"))
         return fail(err, "permission denied");
     Guard g;

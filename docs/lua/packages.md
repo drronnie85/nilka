@@ -50,7 +50,7 @@ return {
     name = "hello", version = "1.0",                 -- обов'язкові; name: a-z 0-9 - _ .
     title = { en = "Hello", uk = "Привіт" },          -- рядок або за мовами; так само desc
     desc = "Example package", author = "nilka",
-    main = "hello.lua",                              -- головний скрипт (Параметри → Застосунки → Пакети → Відкрити)
+    main = "hello.lua",                              -- головний скрипт (Параметри → Застосунки → Відкрити)
     depends = { "other>=1.2" },                      -- >= > = <= <; немає — відмова (pkg install --nodeps)
     requires = { "screen", "uart|ext" },             -- залізо (sys.has); немає — відмова (pkg install -f)
     -- Без install() — типова дія: app/ -> app_dir, desktop -> ярлики, services -> сервіси:
@@ -135,7 +135,7 @@ return { packages = {
 
 | | |
 |---|---|
-| `desktop.add(target [, args]) -> шлях .link \| nil, err` | ярлик у `~/desktop` (`/home/nilka/desktop`) (файл `.link`: 1-й рядок — ціль, 2-й — аргументи) |
+| `desktop.add(target [, args]) -> шлях .link \| nil, err` | ярлик (або віджет) у `~/desktop` — `/home/nilka/desktop` (файл `.link`: 1-й рядок — ціль, 2-й — аргументи) |
 | `desktop.remove(target \| ярлик) -> n` | прибрати ярлики на ціль |
 | `desktop.list() -> {{file, target, args}...}` | усе на робочому столі |
 | `desktop.has(target) -> bool` | |

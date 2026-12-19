@@ -2,7 +2,7 @@
 //   ui.brightness() -> % (без керованої підсвітки — програмна);  ui.set_brightness(p [, save = true])
 //   ui.rotation() -> 0..3;  ui.set_rotation(r)
 //   ui.language() -> "en" | "uk";  ui.languages() -> {{code, name, short}, ...}
-//   ui.set_language(code [, arg...]) — змінити мову: екрани перебудовуються (лаунчер), цей скрипт запускається знову з arg
+//   ui.set_language(code [, arg...]) — змінити мову: екрани перебудовуються (робочий стіл), цей скрипт запускається знову з arg
 //   ui.theme() -> id активної теми;  ui.themes() -> {{id, name, light, preview, dir}, ...}
 //   ui.set_theme(id [, arg...]) — кольори й шпалери теми; перебудування — як у set_language
 //   ui.launch(path [, arg...]) — Lua-застосунок без консолі (як системні з /rom/apps)
@@ -26,7 +26,7 @@
 #include <vector>
 
 #include "apps/filemanager/filemanager.h"
-#include "apps/launcher/launcher.h"
+#include "apps/desktop/desktop.h"
 #include "apps/login/login.h"
 #include "apps/luarunner/luarunner.h"
 #include "apps/terminal/terminalapp.h"
@@ -134,9 +134,9 @@ int u_set_language(lua_State* L) {
     std::vector<std::string>* args = argsFrom(L, 2);
     std::string* script = new std::string(context(L)->script);
     ui::setLanguage(l); // особисте налаштування сеансу
-    // Усі екрани — новою мовою: лаунчер заново, цей скрипт (його меню закриються) — знову, коли завершиться
+    // Усі екрани — новою мовою: робочий стіл заново, цей скрипт (його меню закриються) — знову, коли завершиться
     ui::post([script, args] {
-        ui::AppManager::rebuild({new LauncherApp()}, !script->empty()); // показ — menu_wait (modules.cpp)
+        ui::AppManager::rebuild({new DesktopApp()}, !script->empty()); // показ — menu_wait (modules.cpp)
         if (!script->empty())
             LuaRunnerApp::relaunch(*script, *args);
         delete script;
@@ -215,7 +215,7 @@ int u_set_theme(lua_State* L) {
         delete tid;
         if (ui::theme::font(14) != before)
             ui::statusbar::reload(); // віджети намальовані старим шрифтом
-        ui::AppManager::rebuild({new LauncherApp()}, !script->empty()); // показ — menu_wait (modules.cpp)
+        ui::AppManager::rebuild({new DesktopApp()}, !script->empty()); // показ — menu_wait (modules.cpp)
         if (!script->empty())
             LuaRunnerApp::relaunch(*script, *args);
         delete script;

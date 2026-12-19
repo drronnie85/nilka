@@ -1,6 +1,6 @@
 -- Українська для Bluetooth
 return {
-  ["Bluetooth speaker: search, connect, forget"] = "Bluetooth-колонка: пошук, підключення",
+  ["Bluetooth speaker and keyboard: search, connect, forget"] = "Bluetooth-колонка й клавіатура: пошук, підключення",
   ["No BT bridge"] = "Немає моста",
   ["No speaker"] = "Колонку не вибрано",
   ["Connecting"] = "Підключення",
@@ -13,4 +13,19 @@ return {
   ["Scanning..."] = "Пошук...",
   ["Forget"] = "Забути",
   ["Forget speaker?"] = "Забути колонку?",
+  ["Speaker"] = "Колонка",
+  ["Keyboard"] = "Клавіатура",
+  ["Forget keyboard?"] = "Забути клавіатуру?",
+  ["Asleep"] = "Спить",
+  ["Battery"] = "Батарея",
+  ["Type on it"] = "Набери",
+  ["Restart"] = "Перезапуск",
+  ["Restart now?"] = "Перезапустити?",
+  ["Bluetooth keyboard is switched on and off by a restart."] = "Bluetooth-клавіатура вмикається й вимикається з перезапуском.",
+  ["pair it again"] = "Сполучи наново",
+  ["no answer"] = "Не відповідає",
+  ["connection lost"] = "Обірвалось",
+  ["pairing failed"] = "Не сполучилась",
+  ["not a keyboard"] = "Не клавіатура",
+  ["can't start"] = "Не запустився",
 }

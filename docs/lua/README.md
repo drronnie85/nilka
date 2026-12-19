@@ -25,6 +25,7 @@
 | `display`, `image`, `controller`, `keyboard`, `transforms`, `geometry` | [малювання, картинки, дотик і кнопки](graphics.md) |
 | `ui` | [запитання, меню, вибір файлу, повідомлення](ui.md) |
 | `screensaver`, `wallpaper`, `statusbar`, `feedback` | [заставка, шпалери, статусбар](screen.md) |
+| `btkeyboard` | [Bluetooth-клавіатура](graphics.md#btkeyboard--bluetooth-клавіатура) |
 | `audio`, `mic`, `buzzer`, `vibro`, `rtttl`, `sounds`, `btaudio` | [звук і вібрація](sound.md) |
 | `http`, `net`, `httpserver`, `mqtt`, `crypto` | [мережа, хеші, шифрування](network.md) |
 | `sys`, `fs`, `time`, `wifi`, `battery`, `users`, `prefs` | [система, файли, час, WiFi](system.md) |

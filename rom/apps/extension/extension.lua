@@ -2,7 +2,7 @@
 -- @desc    Extension module: pins, pairing, state
 -- @author  nilka
 -- @icon    shuffle
--- Системний застосунок (Settings -> Devices -> Extension). Піни плати (Лілка) або модуль по ESP-NOW (ext.*);
+-- Системний застосунок (Параметри -> Розробнику -> Розширення). Піни плати (Лілка) або модуль по ESP-NOW (ext.*);
 -- керування — root (ui.require_admin). Екран перебудовується, коли змінились ввімкнення / стан / модуль.
 
 nilka.need_gui() -- графічний: з оболонки — помилка

@@ -1,12 +1,12 @@
 -- @name    Settings
--- @desc    Network, devices, display, sound, apps, users, system
+-- @desc    Connections, look, screen and sound, controls, apps, device
 -- @author  nilka
 -- @icon    settings
--- Налаштування ОС (як в Android): розділи зі значеннями праворуч, що оновлюються, коли повертаємось. Окремі
--- екрани — свої застосунки в /rom/apps (wifi, servers, bluetooth, extension, wallpaper, statusbar, sound, packages,
--- services, about) — ui.launch. Системні розділи — адміністратору (ui.require_admin: сеанс із sudo — одразу,
--- інакше пароль root). Корінь позначено (m.settings): жест «налаштування» повертає до нього.
--- Аргумент "language" — одразу System -> Language (після зміни мови екрани перебудовуються, скрипт — заново).
+-- Усі налаштування ОС. Розділи — за наміром: Зв'язок, Вигляд, Екран і звук, Керування, Застосунки, Пристрій, Розробнику
+-- (рідкісне: сервіси, розширення, журнал, скидання). Найчастіше — у швидкій панелі (rom/apps/quick, жест «налаштування»).
+-- Окремі екрани — свої застосунки в /rom/apps, ui.launch. Системне — адміністратору (ui.require_admin: сеанс із sudo —
+-- одразу, інакше пароль root). Корінь позначено (m.settings): жест «налаштування» повертає до нього.
+-- Аргумент "language" / "theme" — одразу Пристрій -> Мова / Вигляд -> Тема (після зміни екрани перебудовуються, скрипт — заново).
 
 nilka.need_gui() -- графічний: з оболонки — помилка
 
@@ -28,34 +28,29 @@ local function size_text(n)
   return string.format("%d KB", n // 1024)
 end
 
--- ---------------------------------------------------------------- мережа, пристрої, застосунки
+local function onoff(b) return b and _("on") or _("off") end
 
-local function network_menu()
-  local m = ui.Menu(_("Network"))
-  m:add("wifi", "WiFi", app("wifi"))
+-- ---------------------------------------------------------------- зв'язок
+
+local function wifi_value()
+  if not wifi.enabled() then return _("off") end
+  if info.round then return _("on") end -- назва мережі на круглому не влазить
+  return wifi.state() == "connected" and wifi.ssid() or _("on")
+end
+
+local function connections_menu()
+  local m = ui.Menu(_("Connections"))
+  local w = m:add("wifi", "WiFi", wifi_value(), app("wifi"))
+  if btaudio.available or btkeyboard.available then m:add("bluetooth", "Bluetooth", app("bluetooth")) end
   m:add("upload", _("Servers"), app("servers"))
+  m.on_show = function(m) m:set_value(w, wifi_value()) end
   m:show()
 end
 
-local function devices_menu()
-  local m = ui.Menu(_("Devices"))
-  if btaudio.available then m:add("bluetooth", "Bluetooth", app("bluetooth")) end
-  m:add("shuffle", _("Extension"), app("extension"))
-  if ui.can_open("usbdrive") then m:add("usb", _("USB drive"), function() ui.open("usbdrive") end) end
-  m:show()
-end
-
-local function apps_menu()
-  local m = ui.Menu(_("Apps"))
-  m:add("drive", _("Packages"), app("packages"))
-  m:add("play", _("Services"), app("services"))
-  m:show()
-end
-
--- ---------------------------------------------------------------- екран
+-- ---------------------------------------------------------------- вигляд
 
 -- Тема: кольори інтерфейсу + її шпалери (system/theme.h). Вбудовані — Темна / Світла, решта — пакети (themes/).
--- Вибір перебудовує екрани; налаштування відкриваються знову на сторінці «Екран»
+-- Вибір перебудовує екрани; налаштування відкриваються знову на сторінці «Вигляд»
 local function theme_name()
   for _i, t in ipairs(ui.themes()) do
     if t.id == ui.theme() then return t.name end
@@ -125,9 +120,26 @@ local function theme_menu()
   m:show()
 end
 
-local function display_menu(open_theme)
-  local m = ui.Menu(_("Display"))
-  local function rot() return (ui.rotation() * 90) .. "\u{B0}" end
+local function look_menu(open_theme)
+  local m = ui.Menu(_("Look"))
+  local th = m:add("tint", _("Theme"), theme_name(), theme_menu)
+  m:add("image", _("Wallpaper"), app("wallpaper"))
+  m:add("list", _("Status bar"), app("statusbar"))
+  m:add("eye_close", _("Screensaver"), app("screensaver"))
+  m.on_show = function(m) -- повернулись з «Ще теми» / вибору
+    m:set_value(th, theme_name())
+    if open_theme then
+      open_theme = nil
+      theme_menu()
+    end
+  end
+  m:show()
+end
+
+-- ---------------------------------------------------------------- екран і звук
+
+local function screen_menu()
+  local m = ui.Menu(_("Screen & sound"))
   local unsaved -- яскравість змінюється наживо, а зберігається раз на секунду / при виході (не на кожен клац)
   if ui.brightness() then
     m:slider("eye", _("Brightness"), {min = 5, max = 100, step = 5, value = ui.brightness(), unit = "%"},
@@ -140,22 +152,6 @@ local function display_menu(open_theme)
       if unsaved then ui.set_brightness(unsaved) unsaved = nil end
     end
   end
-  m:add("refresh", _("Rotation"), rot(), function(m, i) -- тап — наступні 90°
-    local r = (ui.rotation() + 1) % 4
-    ui.set_rotation(r) -- застосується в LVGL-таску
-    m:set_value(i, (r * 90) .. "\u{B0}")
-  end)
-  local th = m:add("tint", _("Theme"), theme_name(), theme_menu)
-  if open_theme then m:select(th) end
-  m.on_show = function(m) -- повернулись з «Ще теми» / вибору
-    m:set_value(th, theme_name())
-    if open_theme then
-      open_theme = nil
-      theme_menu()
-    end
-  end
-  m:add("image", _("Wallpaper"), app("wallpaper"))
-  m:add("eye_close", _("Screensaver"), app("screensaver"))
   local function off_text(v) return v == 0 and _("never") or _("%d min", v) end
   m:add("power", _("Screen off"), off_text(screensaver.get().off), function(m, i)
     local s = ui.Menu(_("Screen off"))
@@ -170,7 +166,11 @@ local function display_menu(open_theme)
     end
     s:show()
   end)
-  m:add("list", _("Status bar"), app("statusbar"))
+  if audio.available or buzzer.available or mic.available then
+    local function volume() return audio.available and (feedback.volume() .. "%") or nil end
+    local snd = m:add("volume", _("Sound"), volume(), app("sound"))
+    m.on_show = function(m) m:set_value(snd, volume()) end
+  end
   m:show()
   if unsaved then ui.set_brightness(unsaved) end
 end
@@ -279,7 +279,7 @@ local function users_menu()
   m:show()
 end
 
--- ---------------------------------------------------------------- система
+-- ---------------------------------------------------------------- пристрій
 
 local function language_menu()
   local m = ui.Menu(_("Language"))
@@ -468,26 +468,42 @@ local function storage_value()
   return inf and size_text(inf.free) or ""
 end
 
-local function system_menu(open_language)
-  local m = ui.Menu(_("System"))
+local function controls_menu()
+  local m = ui.Menu(_("Controls"))
+  m:add("refresh", _("Rotation"), (ui.rotation() * 90) .. "\u{B0}", function(m, i) -- тап — наступні 90°
+    local r = (ui.rotation() + 1) % 4
+    ui.set_rotation(r) -- застосується в LVGL-таску
+    m:set_value(i, (r * 90) .. "\u{B0}")
+  end)
+  if sys.has("encoder") then
+    m:add("loop", _("Knob gestures"), onoff(ui.spin_gestures()), function(m, i)
+      ui.set_spin_gestures(not ui.spin_gestures())
+      m:set_value(i, onoff(ui.spin_gestures()))
+    end)
+  end
+  if vibro.available then
+    m:add("bell", _("Vibration"), onoff(feedback.vibro()), function(m, i)
+      feedback.set_vibro(not feedback.vibro())
+      if feedback.vibro() then vibro.play("click") end -- увімкнули — один раз; вимкнули — тиша
+      m:set_value(i, onoff(feedback.vibro()))
+    end)
+  end
+  m:add("keyboard", _("Keyboard"), keyboard_menu)
+  m:show()
+end
+
+local function device_menu(open_language)
+  local m = ui.Menu(_("Device"))
   local short = {}
   for _i, l in ipairs(ui.languages()) do short[l.code] = l.short end
   m:add("list", _("Language"), short[ui.language()], function() language_menu() end)
-  m:add("keyboard", _("Keyboard"), keyboard_menu)
-  if sys.has("encoder") then
-    local function on_text() return ui.spin_gestures() and _("on") or _("off") end
-    m:add("refresh", _("Knob gestures"), on_text(), function(m, i)
-      ui.set_spin_gestures(not ui.spin_gestures())
-      m:set_value(i, on_text())
-    end)
-  end
   m:add("bell", _("Date & time"), admin(datetime_menu))
+  m:add("eye_close", _("Users"), users_menu)
   m:add("edit", _("Name"), wifi.hostname(), admin(edit_name))
   m:add("sd", _("Storage"), storage_value(), admin(storage_menu))
-  m:add("list", _("Log"), open_log)
-  if fs.exists(CRASH_LOG) then m:add("warning", _("Crash report"), function() ui.open("text", CRASH_LOG) end) end
+  if ui.can_open("usbdrive") then m:add("usb", _("USB drive"), admin(function() ui.open("usbdrive") end)) end
   m:add("save", _("Backup"), admin(backup_menu))
-  m:add("trash", _("Factory reset"), admin(reset_menu))
+  m:add("list", _("About"), app("about"))
   if open_language then
     m.on_show = function(m)
       m.on_show = nil
@@ -497,46 +513,35 @@ local function system_menu(open_language)
   m:show()
 end
 
+local function developer_menu()
+  local m = ui.Menu(_("Developer"))
+  m:add("play", _("Services"), admin(app("services")))
+  m:add("shuffle", _("Extension"), app("extension"))
+  m:add("list", _("Log"), open_log)
+  if fs.exists(CRASH_LOG) then m:add("warning", _("Crash report"), function() ui.open("text", CRASH_LOG) end) end
+  m:add("trash", _("Factory reset"), admin(reset_menu))
+  m:show()
+end
+
 -- ---------------------------------------------------------------- корінь
-
-local function network_value()
-  if not wifi.enabled() then return _("off") end
-  if info.round then return nil end -- назва мережі поруч з «Мережа» на круглому не влазить
-  return wifi.state() == "connected" and wifi.ssid() or nil
-end
-
-local function display_value()
-  local b = ui.brightness()
-  return b and (b .. "%") or nil
-end
-
-local function sound_value()
-  return audio.available and (feedback.volume() .. "%") or nil
-end
 
 local function main(arg)
   local m = ui.Menu(_("Settings"))
   m.settings = true
-  local net = m:add("wifi", _("Network"), network_value(), admin(network_menu))
-  m:add("usb", _("Devices"), admin(devices_menu))
-  local disp = m:add("image", _("Display"), display_value(), function() display_menu() end)
-  local snd
-  if audio.available or vibro.available then snd = m:add("volume", _("Sound"), sound_value(), app("sound")) end
-  m:add("drive", _("Apps"), admin(apps_menu))
-  m:add("eye_close", _("Users"), users_menu)
-  local system = m:add("settings", _("System"), function() system_menu() end)
-  m:add("list", _("About"), app("about"))
+  local net = m:add("wifi", _("Connections"), connections_menu)
+  local look = m:add("tint", _("Look"), function() look_menu() end)
+  m:add("eye", _("Screen & sound"), screen_menu)
+  m:add("refresh", _("Controls"), controls_menu)
+  m:add("drive", _("Apps"), admin(app("packages")))
+  local dev = m:add("home", _("Device"), function() device_menu() end)
+  m:add("edit", _("Developer"), developer_menu)
+  m:select(arg == "language" and dev or arg == "theme" and look or net) -- «назад» — на тому ж пункті
   local first = true
-  if arg == "language" then m:select(system) elseif arg == "theme" then m:select(disp) end -- «назад» — на тому ж пункті
-  m.on_show = function(m)
-    m:set_value(net, network_value())
-    m:set_value(disp, display_value())
-    if snd then m:set_value(snd, sound_value()) end
-    if first then
-      first = false
-      if arg == "language" then system_menu(true) end
-      if arg == "theme" then display_menu(true) end
-    end
+  m.on_show = function()
+    if not first then return end
+    first = false
+    if arg == "language" then device_menu(true) end
+    if arg == "theme" then look_menu(true) end
   end
   m:show()
 end

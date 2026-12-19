@@ -5,7 +5,7 @@
 
 -- Команда оболонки (вбудована /rom/bin), як у systemd: timedatectl [status | list-timezones | set-timezone ZONE].
 -- ZONE — назва з list-timezones (без регістру) або POSIX TZ ("EET-2EEST,M3.5.0/3,M10.5.0/4"). Те саме —
--- Settings -> Система -> Дата й час. Синхронізувати зараз — ntpdate.
+-- Параметри -> Пристрій -> Дата й час. Синхронізувати зараз — ntpdate.
 local USAGE = "usage: timedatectl [status | list-timezones | set-timezone ZONE]\n"
 local sub = arg[1] or "status"
 

@@ -270,6 +270,7 @@ int desk_add(lua_State* L) {
     *s = fs::makeLink(users::dataDir("desktop", true), target, args);
     if (s->empty())
         return failRes(L, "can't create shortcut");
+    users::desktopChanged();
     lua_pushlstring(L, s->data(), s->size());
     return 1;
 }
@@ -318,6 +319,8 @@ int desk_remove(lua_State* L) {
     for (const DeskItem& d : *v)
         if (fs::isLink(d.file) && (d.file == what || d.target == what) && fs::remove(d.file))
             n++;
+    if (n)
+        users::desktopChanged();
     lua_pushinteger(L, n);
     return 1;
 }

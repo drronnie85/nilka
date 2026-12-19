@@ -44,7 +44,7 @@ enum class Action : uint8_t {
     Activate, // Tap / A
     Back, // TopToBottom (повний свайп згори донизу) / B
     Menu, // LongPress / Start
-    Home, // BottomToTop (повний свайп знизу догори) / C — до кореня (лаунчер)
+    Home, // BottomToTop (повний свайп знизу догори) / C — до кореня (робочий стіл)
     Settings, // RightToLeft (повний свайп справа наліво) / D — відкрити налаштування
 };
 
