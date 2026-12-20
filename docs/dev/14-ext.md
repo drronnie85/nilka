@@ -3,7 +3,7 @@
 > Витяг з `CLAUDE.md` -> «Архітектура». Карта всіх тем — [README](README.md). Перехресні
 > посилання «вище/нижче» можуть вести в інший файл теми.
 
-- Модуль розширення (`extbridge/`, окремий PlatformIO-проєкт, envs `c3_generic` (SuperMini, усі піни) і `s3_m5` (S3-Zero: лише Cap + Grove, GPIO 1-13; hardware/s3-cap-module), плати — `extbridge/src/boards/`; протокол — docs/ext-protocol.md): GPIO/ШІМ/АЦП/I2C/SPI/UART
+- Модуль розширення (`extbridge/`, окремий PlatformIO-проєкт, envs `c3_generic` (SuperMini, усі піни) і `s3_cardputeradv` (S3-Zero: лише Cap + Grove, GPIO 1-13; hardware/s3-cap-module), плати — `extbridge/src/boards/`; протокол — docs/ext-protocol.md): GPIO/ШІМ/АЦП/I2C/SPI/UART
   для Knob (пінів назовні немає) і будь-якого хоста, як у Klipper — модуль виконавець з годинником мкс, `M_AT` — команда в момент,
   стеження за пінами/АЦП-потік — на модулі. Спільний код без залежностей — `lib/nilkaext` (extproto.h — повідомлення, Writer/Reader,
   Deframer A5 5A+CRC16; extlink — go-back-N, вікно 8, RTO 40..640 мс; extcrypto — X25519+SHA256 через PSA, бо IDF 6/mbedtls 4

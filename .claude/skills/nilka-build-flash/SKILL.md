@@ -27,7 +27,7 @@ pioarduino не бачить tool-esptoolpy).
 | Knob | `knob` | COM5 |
 | Лілка v2 | `lilka` | COM6 |
 | `lilka_enc` | `lilka_enc` | COM8 |
-| Модуль (S3 Zero) | — | `pio run -d extbridge -e s3_m5 -t upload --upload-port COM14` |
+| Модуль (S3 Zero) | — | `pio run -d extbridge -e s3_cardputeradv -t upload --upload-port COM14` |
 | Модуль (C3 SuperMini) | — | `pio run -d extbridge -e c3_generic -t upload --upload-port COM7` |
 
 ## Правила (важливо)

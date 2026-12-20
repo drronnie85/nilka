@@ -13,7 +13,7 @@
 | Knob | COM5 | 192.168.1.102 | `pio run -e knob -t upload` |
 | Лілка v2 | COM6 | 192.168.1.101 | `pio run -e lilka -t upload` |
 | `lilka_enc` | COM8 | — | `pio run -e lilka_enc -t upload` |
-| Модуль розширення (S3 Zero) | COM14 | — (ESP-NOW) | `pio run -d extbridge -e s3_m5 -t upload --upload-port COM14` |
+| Модуль розширення (S3 Zero) | COM14 | — (ESP-NOW) | `pio run -d extbridge -e s3_cardputeradv -t upload --upload-port COM14` |
 | Модуль розширення (C3 SuperMini) | COM7 | — (ESP-NOW) | `pio run -d extbridge -e c3_generic -t upload --upload-port COM7` |
 
 Порти — на машині розробника; скрипти беруть порт аргументом, нічого не захардкоджено.

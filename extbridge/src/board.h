@@ -14,8 +14,8 @@ constexpr uint8_t IO = extp::CAP_IN | extp::CAP_OUT | extp::CAP_PWM;
 
 #if defined(EXT_BOARD_C3_GENERIC)
 #include "boards/c3_generic.h"
-#elif defined(EXT_BOARD_S3_M5)
-#include "boards/s3_m5.h"
+#elif defined(EXT_BOARD_S3_CARDPUTERADV)
+#include "boards/s3_cardputeradv.h"
 #else
 #error "extbridge: не вибрано плату (EXT_BOARD_*)"
 #endif

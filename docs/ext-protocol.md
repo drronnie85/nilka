@@ -21,7 +21,7 @@ pio run -d extbridge -e c3_generic -t upload --upload-port COM7
 Цілі (плати — `extbridge/src/boards/*.h`):
 
 - `c3_generic` — ESP32-C3 SuperMini, універсальний модуль: усі піни плати.
-- `s3_m5` — Waveshare ESP32-S3-Zero для модулів M5Stack: гніздо Cap (Cardputer) і Grove, доступні лише їхні піни.
+- `s3_cardputeradv` — Waveshare ESP32-S3-Zero для модулів M5Stack: гніздо Cap (Cardputer) і Grove, доступні лише їхні піни.
 
 Після прошивки модуль без сполучення одразу 60 с чекає хост (світлодіод швидко блимає).
 Консоль модуля — той самий USB-порт, 115200: `help`, `status`, `pair`, `forget`, `channel N`, `dict`, `reboot`,
