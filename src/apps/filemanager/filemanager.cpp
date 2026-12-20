@@ -159,7 +159,7 @@ protected:
             const std::string p = path;
             ui::post([this, p] {
                 close();
-                ui::AppManager::open(new ui::TextInput(ui::tr("Rename"), fs::basename(p), false, [p](const std::string& name) {
+                ui::AppManager::open(new ui::TextInput(ui::tr("Rename"), fs::basename(p), ui::TextInput::Plain, [p](const std::string& name) {
                     AsFilesUser as;
                     if (validName(name) && name != fs::basename(p) && !fs::rename(p, fs::join(fs::parent(p), name)))
                         denied();
@@ -314,7 +314,7 @@ void FileManagerApp::buildDir() {
         return;
     menu->add(LV_SYMBOL_PLUS, ui::tr("New folder"), [this] {
         const std::string dir = path;
-        ui::AppManager::open(new ui::TextInput(ui::tr("New folder"), "", false, [dir](const std::string& n) {
+        ui::AppManager::open(new ui::TextInput(ui::tr("New folder"), "", ui::TextInput::Plain, [dir](const std::string& n) {
             AsFilesUser as;
             if (validName(n) && !fs::mkdir(fs::join(dir, n)))
                 denied();

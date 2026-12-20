@@ -200,7 +200,7 @@ function M.edit(script)
       local v = ui.pick_color(f.label, tonumber(cur:sub(2), 16) or 0)
       if v then set(i, string.format("#%06X", v)) end
     else -- text / password
-      local v = ui.input(f.label, cur, f.type == "password")
+      local v = ui.input(f.label, cur, f.type == "password" and "password" or "plain")
       if v then set(i, v) end
     end
   end
@@ -293,7 +293,7 @@ function M.edit_text(script)
         local v = ui.pick_color(f.label, tonumber(cur:sub(2), 16) or 0)
         if v then set(f, string.format("#%06X", v)) end
       else
-        local v = ui.input(f.label, cur, f.type == "password")
+        local v = ui.input(f.label, cur, f.type == "password" and "password" or "plain")
         if v then set(f, v) end
       end
     end

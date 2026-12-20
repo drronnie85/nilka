@@ -21,7 +21,8 @@ end
   на старті (для небезпечних дій — `false`);
 - `ui.menu(title, items [, fn]) -> index | nil`; з `fn` меню не закривається, `fn(i)` викликається на вибір
   (поверне `true` — закрити);
-- `ui.input(title [, default [, masked]]) -> text | nil`;
+- `ui.input(title [, default [, mode]]) -> text | nil` — `mode`: `"text"` (типово; порожнє поле — з великої літери),
+  `"plain"` — без цього (логіни, адреси, імена файлів), `"password"` або `true` — пароль (крапки, розкладка en);
 - `ui.pick_file(title [, dir] [, exts]) -> path | nil` — вибір файлу (корінь — home/, sd/, flash/, etc/...); `dir` — поточний вибір: файл
   відкриває свою папку з ним підсвіченим, папка — відкривається, `nil` — корінь; `exts` —
   `{"png", "jpg"}` або `"png,jpg"`, без — усі файли; `ui.pick_folder(title [, dir]) -> path | nil` — вибір папки;

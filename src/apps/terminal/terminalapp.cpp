@@ -449,7 +449,7 @@ bool TerminalApp::keyboard(const nilka::Event& e) {
 
 void TerminalApp::typeLine() {
     SessionPtr ss = s; // колбек — після закриття діалогу; застосунку вже може не бути
-    ui::AppManager::open(new ui::TextInput(ui::tr("Command"), "", false, [ss](const std::string& t) {
+    ui::AppManager::open(new ui::TextInput(ui::tr("Command"), "", ui::TextInput::Plain, [ss](const std::string& t) {
         ss->send(ss->busy ? t : t + "\r"); // програмі — лише текст: Enter є в меню клавіш
     }));
 }

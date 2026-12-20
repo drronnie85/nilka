@@ -30,7 +30,7 @@ void requireAdmin(std::function<void()> action) {
         action();
         return;
     }
-    AppManager::open(new TextInput(tr("Root password"), "", true, [action](const std::string& p) {
+    AppManager::open(new TextInput(tr("Root password"), "", TextInput::Password, [action](const std::string& p) {
         if (!adminPassword(p)) {
             nilka::os::sleepMs(1000); // перебір — повільніше
             notify(tr("Wrong password"));

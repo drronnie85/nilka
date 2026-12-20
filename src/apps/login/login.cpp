@@ -59,7 +59,7 @@ public:
                 continue;
             const std::string name = u.name;
             add(iconOf(name).c_str(), name, [name] {
-                ui::AppManager::open(new ui::TextInput(name + ": " + ui::tr("Password"), "", true, [name](const std::string& p) {
+                ui::AppManager::open(new ui::TextInput(name + ": " + ui::tr("Password"), "", ui::TextInput::Password, [name](const std::string& p) {
                     if (users::check(name, p))
                         enter(name);
                     else

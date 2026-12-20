@@ -266,7 +266,7 @@ local function users_menu()
       m:add(ui.user_icon(u.name), u.name, admin(function() user_page(u.name) end))
     end
     m:add("plus", _("Add user"), admin(function()
-      local n = ui.input(_("User name"), "", false)
+      local n = ui.input(_("User name"), "", "plain")
       if not n or n == "" then return end
       local ok, err = users.add(n)
       if not ok then return ui.notify(err) end
@@ -387,7 +387,7 @@ end
 
 -- <ім'я>.local у мережі й запрошення оболонки (за замовчуванням — з MAC)
 local function edit_name(m, i)
-  local v = ui.input(_("Device name"), wifi.hostname(), false)
+  local v = ui.input(_("Device name"), wifi.hostname(), "plain")
   if not v then return end
   local h = v:lower():gsub("[^a-z0-9%-]", ""):gsub("^%-+", ""):gsub("%-+$", ""):sub(1, 32)
   if not wifi.set_hostname(h == wifi.default_hostname() and "" or h) then ui.notify(_("Invalid name")) end

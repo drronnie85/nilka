@@ -69,7 +69,7 @@ local function event_menu(e)
     end
     m:add("edit", _("Melody (RTTTL)…"), mark(cur ~= "" and cur ~= "off" and cur:sub(1, 1) ~= "/"), function(m)
       local def = (cur ~= "" and cur ~= "off" and cur:sub(1, 1) ~= "/") and cur or sounds.builtin(ev)
-      local t = ui.input(_("RTTTL"), def)
+      local t = ui.input(_("RTTTL"), def, "plain")
       if t and t ~= "" then
         local ok, err = rtttl.parse(t)
         if not ok then

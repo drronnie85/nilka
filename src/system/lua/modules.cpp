@@ -1648,11 +1648,23 @@ int ui_input(lua_State* L) {
     needScreen(L, "ui.input");
     const char* title = luaL_checkstring(L, 1);
     const char* def = luaL_optstring(L, 2, "");
-    const bool masked = lua_toboolean(L, 3);
+    // 3-й: true / "password" — пароль, "plain" — без великої на початку (логіни, адреси), інше — звичайний текст
+    ui::TextInput::Mode mode = ui::TextInput::Text;
+    if (lua_type(L, 3) == LUA_TSTRING) {
+        const char* m = lua_tostring(L, 3);
+        if (!strcmp(m, "password"))
+            mode = ui::TextInput::Password;
+        else if (!strcmp(m, "plain"))
+            mode = ui::TextInput::Plain;
+        else if (strcmp(m, "text"))
+            return luaL_argerror(L, 3, "text, plain or password");
+    } else if (lua_toboolean(L, 3)) {
+        mode = ui::TextInput::Password;
+    }
     bool ok, entered;
     {
         auto w = std::make_shared<Wait>();
-        auto* app = new ui::TextInput(title, def, masked, [w](const std::string& s) {
+        auto* app = new ui::TextInput(title, def, mode, [w](const std::string& s) {
             w->text = s;
             w->ok = true;
         });
@@ -2198,7 +2210,7 @@ bool askRootPassword(lua_State* L, bool& interrupted) {
     std::string pass;
     {
         auto w = std::make_shared<Wait>();
-        auto* app = new ui::TextInput(ui::tr("Root password"), "", true, [w](const std::string& s) {
+        auto* app = new ui::TextInput(ui::tr("Root password"), "", ui::TextInput::Password, [w](const std::string& s) {
             w->text = s;
             w->ok = true;
         });
