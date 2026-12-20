@@ -306,7 +306,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   невидимого об'єкта на весь екран; задовгий — "..." за MAX_SPAN 110°), прямокутний — смужка (font 20, риска primary знизу).
   Повзунки — `Menu::addSlider(icon, text, SliderSpec{min,max,step,value,unit}, onChange)` / `MenuApp::slider` / Lua `m:slider`:
   круглий — activate вмикає правку (`editIdx`): Rotate/стрілки — значення, lv_arc `gauge` 135..45 (ADV_HITTEST — інакше тап
-  усередині кола крутив шкалу), решта пунктів text_opa/4, тап/A/Back — кінець; прямокутний — lv_slider у рядку (←→ на
+  усередині кола крутив шкалу), решта пунктів text_opa/4, тап/A/Back — кінець; прямокутний — lv_slider окремим рядком під назвою і значенням (←→ на
   вибраному — значення, A — правка з ↑↓). Lua: подія "change" (у черзі лише остання на пункт), `set_slider`.
 - Меню застосунку (сторінка пакета, довгий тап на робочому столі, Files -> .lua): дії — Налаштування, Скинути стан, Стерти дані, (Оновити),
   Видалити/Прибрати; --- ; «Деталі» (appconfig.details; пакет — свої: версія, Needs, Depends, Needed by): Опис —

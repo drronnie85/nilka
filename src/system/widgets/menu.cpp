@@ -753,13 +753,13 @@ void Menu::createItemRect(Item& it) {
     lv_obj_set_style_text_align(it.valueLbl, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_style_text_color(it.valueLbl, theme::textDim(), 0);
     if (it.slider) {
-        // Повзунок у рядку між назвою і значенням; тач — тягнути (клік по ньому до рядка не доходить)
+        // Повзунок — окремим рядком під назвою і значенням (в одному рядку на 280 px назва не влазила);
+        // тач — тягнути (клік по ньому до рядка не доходить)
+        lv_obj_set_flex_flow(it.obj, LV_FLEX_FLOW_ROW_WRAP);
+        lv_obj_set_style_pad_row(it.obj, 10, 0);
         it.bar = lv_slider_create(it.obj);
         lv_group_remove_obj(it.bar);
-        lv_obj_move_to_index(it.bar, lv_obj_get_index(it.valueLbl));
-        lv_obj_set_height(it.bar, 6);
-        lv_obj_set_flex_grow(it.bar, 1);
-        lv_obj_set_style_min_width(it.bar, 50, 0);
+        lv_obj_set_size(it.bar, lv_pct(100), 6);
         lv_obj_set_style_pad_all(it.bar, 4, LV_PART_KNOB);
         lv_obj_set_style_bg_color(it.bar, theme::surface2(), LV_PART_MAIN);
         lv_slider_set_range(it.bar, it.spec.min, it.spec.max);
@@ -891,10 +891,6 @@ void Menu::refreshItem(Item& it) {
                 lv_obj_set_flex_grow(it.valueLbl, round ? 0 : 1); // прямокутний — решта рядка, текст праворуч
             }
             avail -= vw + gap;
-            if (it.bar) { // повзунок: місце під нього, значення — впритул праворуч
-                lv_obj_set_flex_grow(it.valueLbl, 0);
-                avail -= 50 + gap;
-            }
         }
     }
     setLabelText(it.textLbl, name.c_str());
