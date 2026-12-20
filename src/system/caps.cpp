@@ -6,7 +6,7 @@ namespace sys {
 
 namespace {
 const char* const ALL[] = {"screen", "round", "touch", "encoder", "keys",  "audio", "mic", "buzzer", "vibro",
-                           "btaudio", "btkeyboard", "wifi", "sd",   "psram",   "uart", "ext"};
+                           "btaudio", "btkeyboard", "ble", "wifi", "sd",   "psram",   "uart", "ext"};
 } // namespace
 
 bool has(const std::string& cap) {
@@ -32,6 +32,8 @@ bool has(const std::string& cap) {
         return nilka::btaudio::available();
     if (cap == "btkeyboard")
         return nilka::blekbd::available();
+    if (cap == "ble")
+        return nilka::ble::available();
     if (cap == "wifi")
         return true; // ESP32-S3 (і симулятор)
     if (cap == "sd")

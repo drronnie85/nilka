@@ -1,3 +1,4 @@
+#include "ble.h"
 #include "blekbd.h"
 
 #include "config.h"
@@ -50,4 +51,26 @@ Status status() {
 #endif
 
 } // namespace blekbd
+
+#if !NILKA_HAS_BLEKBD
+namespace ble {
+bool available() {
+    return false;
+}
+bool running() {
+    return false;
+}
+bool observe(uint32_t) {
+    return false;
+}
+bool observing() {
+    return false;
+}
+std::vector<Advert> adverts(uint32_t) {
+    return {};
+}
+void clear() {
+}
+} // namespace ble
+#endif
 } // namespace nilka

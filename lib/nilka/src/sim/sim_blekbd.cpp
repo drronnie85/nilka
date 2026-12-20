@@ -1,5 +1,7 @@
 // BLE-клавіатура у симуляторі: дві вигадані; "Keychron K3" просить код. Друкує за неї клавіатура ПК (--kbd).
+// Спостерігач (ble): кілька вигаданих пристроїв — AirTag (відокремлений), Tile, SmartTag, iPhone, Mi Band.
 #ifdef NILKA_SIM
+#include "../ble.h"
 #include "../blekbd.h"
 #include "../config.h"
 #include "../os.h"
@@ -115,6 +117,97 @@ Status status() {
 }
 
 } // namespace blekbd
+
+namespace ble {
+namespace {
+uint32_t simStart = 0, simUntil = 0;
+bool simOn = false;
+
+std::string bytes(std::initializer_list<int> v) {
+    std::string s;
+    for (int b : v)
+        s += char(b);
+    return s;
+}
+
+struct Fake {
+    const char* addr;
+    bool random;
+    int rssi;
+    std::string adv, rsp;
+};
+
+const std::vector<Fake>& fakes() {
+    static const std::vector<Fake> f = {
+        // AirTag далеко від власника: Apple 0x004C, тип 0x12 (Find My), стан, ключ
+        {"F1:22:33:44:55:66", true, -58,
+         bytes({0x1E, 0xFF, 0x4C, 0x00, 0x12, 0x19, 0x10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+                20, 21, 22, 0x01, 0x00}),
+         ""},
+        // Tile: сервіс 0xFEED
+        {"E0:11:22:33:44:55", true, -71, bytes({0x02, 0x01, 0x06, 0x03, 0x03, 0xED, 0xFE, 0x05, 0x16, 0xED, 0xFE, 0x01, 0x02}),
+         bytes({0x05, 0x09, 'T', 'i', 'l', 'e'})},
+        // Galaxy SmartTag: дані сервісу 0xFD5A
+        {"D4:AA:BB:CC:DD:EE", true, -66, bytes({0x02, 0x01, 0x06, 0x07, 0x16, 0x5A, 0xFD, 0x10, 0x20, 0x30, 0x40}), ""},
+        // iPhone: Apple Nearby Info (0x10)
+        {"6A:01:02:03:04:05", true, -49, bytes({0x02, 0x01, 0x1A, 0x0A, 0xFF, 0x4C, 0x00, 0x10, 0x05, 0x01, 0x18, 0x6C, 0x2E, 0x51}),
+         ""},
+        // Браслет з ім'ям
+        {"C8:0F:10:AA:BB:CC", false, -77, bytes({0x02, 0x01, 0x06, 0x08, 0x09, 'M', 'i', ' ', 'B', 'a', 'n', 'd'}), ""},
+    };
+    return f;
+}
+} // namespace
+
+bool available() {
+    return true;
+}
+
+bool running() {
+    return blekbd::enabled();
+}
+
+bool observe(uint32_t ms) {
+    if (!running())
+        return false;
+    if (!simStart)
+        simStart = os::millis();
+    simUntil = os::millis() + ms;
+    simOn = ms != 0;
+    return true;
+}
+
+bool observing() {
+    return simOn && int32_t(simUntil - os::millis()) > 0;
+}
+
+std::vector<Advert> adverts(uint32_t) {
+    std::vector<Advert> out;
+    if (!simStart)
+        return out;
+    const uint32_t now = os::millis();
+    int i = 0;
+    for (const Fake& f : fakes()) {
+        Advert a;
+        a.addr = f.addr;
+        a.random = f.random;
+        a.rssi = f.rssi + int((now / 700 + i * 3) % 7) - 3; // гуляє, як справжній
+        a.first = simStart;
+        a.last = now;
+        a.count = (now - simStart) / 100 + 1;
+        a.adv = f.adv;
+        a.rsp = f.rsp;
+        out.push_back(a);
+        i++;
+    }
+    return out;
+}
+
+void clear() {
+    simStart = os::millis();
+}
+
+} // namespace ble
 } // namespace nilka
 #endif
 #endif

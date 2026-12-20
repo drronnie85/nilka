@@ -9,6 +9,9 @@
 //   connect_last(), disconnect(), forget() (останні чотири — root)
 // Bluetooth-клавіатура (BLE, є й без мосту): btkeyboard.available, enabled(), status(), devices();
 //   set_enabled(bool) (діє після перезапуску), scan(), connect(addr), forget() — root
+// BLE-спостерігач (той самий стек, що й клавіатура): ble.available, running(), enabled(), set_enabled(bool) (root, з
+//   перезапуском), observe(seconds) (0 — стоп), observing(), adverts([within_s]) -> {{addr, random, rssi, age, since,
+//   count, adv, rsp}} (age/since — мс від останнього/першого пакета; adv/rsp — сирі AD-структури), clear()
 #include "runtime.h"
 
 #include <lua.hpp>
@@ -23,6 +26,7 @@ namespace luart {
 namespace {
 namespace bt = nilka::btaudio;
 namespace bk = nilka::blekbd;
+namespace bl = nilka::ble;
 
 // btaudio.available — поле (через __index: міст може озватися вже після старту скрипта)
 int bt_index(lua_State* L) {
@@ -190,6 +194,68 @@ void openBtkeyboard(lua_State* L) {
     lua_pushboolean(L, bk::available());
     lua_setfield(L, -2, "available");
     lua_setglobal(L, "btkeyboard");
+}
+
+int ble_running(lua_State* L) {
+    lua_pushboolean(L, bl::running());
+    return 1;
+}
+
+int ble_observe(lua_State* L) {
+    const lua_Number s = luaL_checknumber(L, 1);
+    lua_pushboolean(L, bl::observe(s <= 0 ? 0 : uint32_t(s * 1000)));
+    return 1;
+}
+
+int ble_observing(lua_State* L) {
+    lua_pushboolean(L, bl::observing());
+    return 1;
+}
+
+int ble_adverts(lua_State* L) {
+    const lua_Number within = luaL_optnumber(L, 1, 0);
+    auto* v = new std::vector<bl::Advert>(bl::adverts(within <= 0 ? 0 : uint32_t(within * 1000))); // як bt_devices
+    const uint32_t now = nilka::os::millis();
+    lua_createtable(L, int(v->size()), 0);
+    for (size_t i = 0; i < v->size(); i++) {
+        const bl::Advert& a = (*v)[i];
+        lua_createtable(L, 0, 8);
+        lua_pushstring(L, a.addr.c_str());
+        lua_setfield(L, -2, "addr");
+        lua_pushboolean(L, a.random);
+        lua_setfield(L, -2, "random");
+        lua_pushinteger(L, a.rssi);
+        lua_setfield(L, -2, "rssi");
+        lua_pushinteger(L, lua_Integer(now - a.last));
+        lua_setfield(L, -2, "age");
+        lua_pushinteger(L, lua_Integer(now - a.first));
+        lua_setfield(L, -2, "since");
+        lua_pushinteger(L, lua_Integer(a.count));
+        lua_setfield(L, -2, "count");
+        lua_pushlstring(L, a.adv.data(), a.adv.size());
+        lua_setfield(L, -2, "adv");
+        lua_pushlstring(L, a.rsp.data(), a.rsp.size());
+        lua_setfield(L, -2, "rsp");
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+    delete v;
+    return 1;
+}
+
+int ble_clear(lua_State*) {
+    bl::clear();
+    return 0;
+}
+
+void openBle(lua_State* L) {
+    static const luaL_Reg fns[] = {
+        {"running", ble_running}, {"enabled", bk_enabled}, {"set_enabled", bk_set_enabled}, {"observe", ble_observe},
+        {"observing", ble_observing}, {"adverts", ble_adverts}, {"clear", ble_clear}, {nullptr, nullptr},
+    };
+    luaL_newlib(L, fns);
+    lua_pushboolean(L, bl::available());
+    lua_setfield(L, -2, "available");
+    lua_setglobal(L, "ble");
 }
 
 void openBtaudio(lua_State* L) {
@@ -615,6 +681,7 @@ static int kb_connected(lua_State* L) {
 void openSettings(lua_State* L) {
     openBtaudio(L);
     openBtkeyboard(L);
+    openBle(L);
     openSystemUi(L);
     if (lua_getglobal(L, "statusbar") == LUA_TTABLE) {
         static const luaL_Reg sbl[] = {
@@ -669,6 +736,7 @@ namespace luart {
 void openSettings(lua_State* L) {
     openBtaudio(L);
     openBtkeyboard(L);
+    openBle(L);
 }
 } // namespace luart
 

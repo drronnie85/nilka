@@ -26,6 +26,7 @@
 | `ui` | [запитання, меню, вибір файлу, повідомлення](ui.md) |
 | `screensaver`, `wallpaper`, `statusbar`, `feedback` | [заставка, шпалери, статусбар](screen.md) |
 | `btkeyboard` | [Bluetooth-клавіатура](graphics.md#btkeyboard--bluetooth-клавіатура) |
+| `ble` | [BLE-спостерігач: реклама пристроїв навколо](graphics.md#ble--ble-спостерігач) |
 | `audio`, `mic`, `buzzer`, `vibro`, `rtttl`, `sounds`, `btaudio` | [звук і вібрація](sound.md) |
 | `http`, `net`, `httpserver`, `mqtt`, `crypto` | [мережа, хеші, шифрування](network.md) |
 | `sys`, `fs`, `time`, `wifi`, `battery`, `users`, `prefs` | [система, файли, час, WiFi](system.md) |

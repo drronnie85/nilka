@@ -4,6 +4,7 @@
 #include "config.h"
 
 #if NILKA_HAS_BLEKBD
+#include "ble.h"
 #include "blekbd.h"
 #include "hidreport.h"
 #include "kbd.h"
@@ -105,6 +106,24 @@ std::atomic<int> encStatus{-1}; // -1 — ще немає
 std::atomic<bool> pairing{false}, repaired{false};
 std::atomic<bool> live{false}; // перевірено — клавіші приймаємо
 
+// BLE-спостерігач (nilka::ble): реклама всіх навколо, під mtx. Таблиця — у PSRAM, виділяється з першим observe
+constexpr int OBS_MAX = 128, AD_MAX = 31;
+struct Obs {
+    ble_addr_t addr;
+    int8_t rssi;
+    uint8_t advLen, rspLen;
+    uint32_t first, last, count;
+    uint8_t adv[AD_MAX], rsp[AD_MAX];
+};
+Obs* obs = nullptr;
+int nObs = 0;
+std::atomic<uint32_t> observeUntil{0};
+std::atomic<bool> observeOn{false};
+
+bool observeWanted() {
+    return observeOn && int32_t(observeUntil.load() - os::millis()) > 0;
+}
+
 // Поточна GATT-операція: одна за раз, буфери — тут, а не в кадрі таску (після тайм-ауту колбек ще може прийти)
 struct Chr {
     uint16_t uuid, val, def;
@@ -147,7 +166,44 @@ std::string text(const ble_addr_t& a) {
 
 // --- колбеки NimBLE
 
-void onAdvert(const ble_addr_t& addr, int rssi, const uint8_t* data, uint8_t len) {
+// Спостерігач: запам'ятати пакет (новий пристрій — на місце найдавнішого, коли таблиця повна)
+void record(const ble_addr_t& addr, int rssi, const uint8_t* data, uint8_t len, bool rsp) {
+    Guard g;
+    if (!obs)
+        return;
+    const uint32_t now = os::millis();
+    Obs* o = nullptr;
+    for (int i = 0; i < nObs && !o; i++)
+        if (ble_addr_cmp(&obs[i].addr, &addr) == 0)
+            o = &obs[i];
+    if (!o) {
+        if (nObs < OBS_MAX) {
+            o = &obs[nObs++];
+        } else {
+            o = &obs[0];
+            for (int i = 1; i < nObs; i++)
+                if (int32_t(obs[i].last - o->last) < 0)
+                    o = &obs[i];
+        }
+        memset(o, 0, sizeof(*o));
+        o->addr = addr;
+        o->first = now;
+    }
+    o->rssi = int8_t(rssi);
+    o->last = now;
+    o->count++;
+    const uint8_t n = len > AD_MAX ? AD_MAX : len;
+    if (rsp) {
+        memcpy(o->rsp, data, n);
+        o->rspLen = n;
+    } else {
+        memcpy(o->adv, data, n);
+        o->advLen = n;
+    }
+}
+
+void onAdvert(const ble_addr_t& addr, int rssi, const uint8_t* data, uint8_t len, bool rsp) {
+    record(addr, rssi, data, len, rsp);
     ble_hs_adv_fields f;
     if (ble_hs_adv_parse_fields(&f, data, len) != 0)
         return;
@@ -175,10 +231,14 @@ void onAdvert(const ble_addr_t& addr, int rssi, const uint8_t* data, uint8_t len
 
 int onGap(ble_gap_event* e, void*) {
     switch (e->type) {
-        case BLE_GAP_EVENT_DISC: onAdvert(e->disc.addr, e->disc.rssi, e->disc.data, e->disc.length_data); return 0;
+        case BLE_GAP_EVENT_DISC:
+            onAdvert(e->disc.addr, e->disc.rssi, e->disc.data, e->disc.length_data,
+                     e->disc.event_type == BLE_HCI_ADV_RPT_EVTYPE_SCAN_RSP);
+            return 0;
 #if MYNEWT_VAL(BLE_EXT_ADV) // ядро Arduino — з розширеною рекламою (BLE 5): усе приходить сюди, і звичайна теж
         case BLE_GAP_EVENT_EXT_DISC:
-            onAdvert(e->ext_disc.addr, e->ext_disc.rssi, e->ext_disc.data, e->ext_disc.length_data);
+            onAdvert(e->ext_disc.addr, e->ext_disc.rssi, e->ext_disc.data, e->ext_disc.length_data,
+                     (e->ext_disc.props & BLE_HCI_ADV_SCAN_RSP_MASK) != 0);
             return 0;
 #endif
         case BLE_GAP_EVENT_DISC_COMPLETE: scanning = false; break;
@@ -289,9 +349,41 @@ int onWrite(uint16_t, const ble_gatt_error* e, ble_gatt_attr*, void*) {
 
 // --- таск
 
-bool interrupted() {
+// Прохання щодо клавіатури
+bool kbdRequest() {
     Guard g;
     return wantScan || wantForget || wantPair;
+}
+
+// Покинути поточний крок: прохання щодо клавіатури або спостерігач (перепідключення й пошук клавіатур чекають)
+bool interrupted() {
+    return kbdRequest() || observeWanted();
+}
+
+// Пошук для спостерігача: активний (імена приходять відповіддю на запит), без фільтра повторів (RSSI наживо);
+// слухаємо половину часу — решту радіо лишаємо WiFi
+bool startObserving() {
+    ble_gap_disc_params p = {};
+    p.itvl = 160;
+    p.window = 80;
+    p.passive = 0;
+    p.filter_duplicates = 0;
+    uint8_t own = 0;
+    ble_hs_id_infer_auto(0, &own);
+    scanning = true;
+    const int rc = ble_gap_disc(own, BLE_HS_FOREVER, &p, onGap, nullptr);
+    if (rc != 0) {
+        os::log("[ble] observe: %d\n", rc);
+        scanning = false;
+    }
+    return rc == 0;
+}
+
+void stopObserving() {
+    if (scanning) {
+        ble_gap_disc_cancel();
+        scanning = false;
+    }
 }
 
 // Чекати, доки done(); false — тайм-аут або (needConn) обрив з'єднання
@@ -568,7 +660,18 @@ void serve() {
         s.error.clear();
     });
     os::log("[blekbd] connected\n");
-    waitFor([] { return conn == NONE || interrupted(); }, UINT32_MAX, false);
+    // Спостерігач не рве з'єднання: пошук іде паралельно (контролер — на 2 дії: пошук + з'єднання)
+    for (;;) {
+        waitFor([] { return conn == NONE || kbdRequest() || observeWanted() != scanning.load(); }, UINT32_MAX, false);
+        if (conn == NONE || kbdRequest())
+            break;
+        if (observeWanted() && !scanning) {
+            if (!startObserving())
+                wake->wait(1000); // не вийшло — не крутитися вхолосту
+        } else if (!observeWanted() && scanning)
+            stopObserving();
+    }
+    stopObserving();
     live = false;
     kbd::attach(false);
 }
@@ -637,6 +740,18 @@ void doReconnect(const ble_addr_t& a) {
         os::sleepMs(3000);
 }
 
+// Слухати, поки просять (і немає прохань щодо клавіатури)
+void doObserve() {
+    while (observeWanted() && !kbdRequest()) {
+        if (!scanning && !startObserving()) {
+            wake->wait(1000);
+            continue;
+        }
+        waitFor([] { return !scanning || !observeWanted() || kbdRequest(); }, UINT32_MAX, false);
+    }
+    stopObserving();
+}
+
 void task(void*) {
     waitFor([] { return synced.load(); }, 5000, false);
     ble_hs_util_ensure_addr(0);
@@ -661,6 +776,8 @@ void task(void*) {
             doPair();
         } else if (scan) {
             doScan();
+        } else if (observeWanted()) {
+            doObserve();
         } else if (savedAddr(&a)) {
             doReconnect(a);
         } else {
@@ -789,6 +906,67 @@ Status status() {
 }
 
 } // namespace blekbd
+
+namespace ble {
+using namespace blekbd;
+
+bool available() {
+    return true;
+}
+
+bool running() {
+    return started && synced;
+}
+
+bool observe(uint32_t ms) {
+    if (!started)
+        return false;
+    {
+        Guard g;
+        if (!obs && ms) {
+            obs = static_cast<Obs*>(heap_caps_calloc(OBS_MAX, sizeof(Obs), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            if (!obs)
+                return false;
+        }
+    }
+    observeUntil = os::millis() + ms;
+    observeOn = ms != 0;
+    wake->give();
+    return true;
+}
+
+bool observing() {
+    return observeWanted() && scanning;
+}
+
+std::vector<Advert> adverts(uint32_t withinMs) {
+    std::vector<Advert> out;
+    Guard g;
+    const uint32_t now = os::millis();
+    for (int i = 0; i < nObs; i++) {
+        const Obs& o = obs[i];
+        if (withinMs && now - o.last > withinMs)
+            continue;
+        Advert a;
+        a.addr = text(o.addr);
+        a.random = o.addr.type != BLE_ADDR_PUBLIC;
+        a.rssi = o.rssi;
+        a.first = o.first;
+        a.last = o.last;
+        a.count = o.count;
+        a.adv.assign(reinterpret_cast<const char*>(o.adv), o.advLen);
+        a.rsp.assign(reinterpret_cast<const char*>(o.rsp), o.rspLen);
+        out.push_back(std::move(a));
+    }
+    return out;
+}
+
+void clear() {
+    Guard g;
+    nObs = 0;
+}
+
+} // namespace ble
 } // namespace nilka
 #endif
 #endif

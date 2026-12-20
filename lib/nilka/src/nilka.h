@@ -13,6 +13,7 @@
 #include "filesystem.h"
 #include "http.h"
 #include "input.h"
+#include "ble.h"
 #include "blekbd.h"
 #include "kbd.h"
 #include "keys.h"
