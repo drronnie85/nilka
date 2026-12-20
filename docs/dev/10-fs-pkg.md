@@ -62,7 +62,8 @@
   title/desc — рядок або {en, uk}), хуки install/upgrade/remove у повному luart-стані з таблицею `pkg` (copy write mkdir desktop
   service read exists files log; upvalue — Installer*). Облік: `/var/lib/pkg/NAME.{info,list,lua}` (list: "f шлях", "d нова
   папка" — лише створені пакетом, при видаленні — якщо порожні, "a app_dir" — removeAll, "s сервіс"). Встановлення —
-  `/usr/apps/NAME` (`fs::USR` — вбудований bind як /tmp: /sd/usr, без картки /flash/usr). Оновлення видаляє старі файли (сервіси зупиняє, повторно оголошені — replace),
+  `/usr/apps/NAME` (`fs::USR` — вбудований bind як /tmp: /sd/usr, без картки /flash/usr). Оновлення видаляє старі файли — крім записаних і іншим встановленим пакетом (`undo(rec, keep, self)`: файл перейшов до
+  нового пакета-залежності) (сервіси зупиняє, повторно оголошені — replace),
   невдале оновлення прибирає пакет повністю. remove — хук, сервіси, файли; purge — `dataDirs` (appDir(script, create=false)).
   Shell `pkg` — Lua `rom/bin/pkg.lua`, Lua `pkg.*`/`desktop.*` (`lua/pkglua.cpp`, C++-об'єкти в userdata з __gc — `box<T>`),
   GUI `rom/apps/packages` (Settings -> Застосунки -> Пакети; Lua, дії блокують екран до кінця; Files: тап на .zip-пакет ->

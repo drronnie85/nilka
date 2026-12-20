@@ -795,13 +795,36 @@ bool runHook(const std::string& code, const char* hook, Installer& in, shell::Ou
     return true;
 }
 
-// Прибрати записане (файли, ярлики, сервіси, порожні папки)
-void undo(const std::vector<std::string>& rec, bool keepServices) {
+// Записи всіх встановлених пакетів, крім self: їхнього не чіпаємо. Файл міг перейти до іншого пакета (напр. бібліотеку
+// винесли в окремий пакет: залежність ставиться першою й перезаписує файл, а потім оновлення старого пакета
+// прибирало б його разом зі своїми старими файлами).
+std::set<std::string> othersRecords(const std::string& self) {
+    std::set<std::string> out;
+    for (const Info& i : installed())
+        if (i.name != self)
+            for (const std::string& r : files(i.name))
+                out.insert(r);
+    return out;
+}
+
+// Прибрати записане пакетом self (файли, ярлики, сервіси, порожні папки); те, що записав і інший пакет, лишається
+void undo(const std::vector<std::string>& rec, bool keepServices, const std::string& self) {
+    const std::set<std::string> others = rec.empty() ? std::set<std::string>() : othersRecords(self);
     std::vector<std::string> dirs;
     for (const std::string& r : rec) {
         if (r.size() < 3)
             continue;
         const std::string p = r.substr(2);
+        if (others.count(r))
+            continue;
+        if (r[0] == 'a') { // папку застосунку цілком — лише якщо всередині немає чужого
+            const std::string in = "f " + p + "/";
+            auto it = others.lower_bound(in);
+            if (it != others.end() && it->compare(0, in.size(), in) == 0) {
+                dirs.push_back("d " + p); // лише порожня
+                continue;
+            }
+        }
         switch (r[0]) {
         case 's':
             if (!keepServices)
@@ -1029,7 +1052,7 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
             }
         for (const std::string& s : oldServices)
             svc::waitStopped(s, 6000);
-        undo(oldRec, true);
+        undo(oldRec, true, m.name);
     }
     mkdirs(in.appDir);
     in.record("a " + in.appDir);
@@ -1084,7 +1107,7 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
             fail(err, in.err);
     }
     if (!ok) {
-        undo(in.rec, false);
+        undo(in.rec, false, m.name);
         if (upgrade) { // старої версії вже немає
             for (const std::string& s : oldServices)
                 svc::remove(s);
@@ -1155,7 +1178,7 @@ bool remove(const std::string& name, bool purge, shell::Output* out, std::string
             if (!runHook(code, "remove", in, o, had, &e))
                 o->print(e + "\n"); // помилка хука не зупиняє видалення
             // Те, що хук створив сам через pkg.* — теж прибрати
-            undo(in.rec, false);
+            undo(in.rec, false, name);
         }
     }
     const std::vector<std::string> rec = files(name);
@@ -1166,7 +1189,7 @@ bool remove(const std::string& name, bool purge, shell::Output* out, std::string
     for (const std::string& r : rec)
         if (r.size() > 2 && r[0] == 's')
             svc::waitStopped(r.substr(2), 6000);
-    undo(rec, false);
+    undo(rec, false, name);
     for (const std::string& d : data) {
         o->print("Removing data " + d + "\n");
         fs::removeAll(d);
