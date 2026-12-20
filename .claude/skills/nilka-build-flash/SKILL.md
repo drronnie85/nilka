@@ -1,0 +1,51 @@
+---
+name: nilka-build-flash
+description: Build and flash the nilka firmware (Knob, Lilka, lilka_enc, headless) or the extension module (extbridge), and build the PC simulator. Use whenever the task is to compile, upload, or re-flash nilka to a board, or to build the simulator. Covers the pio invocation, build-flag clean rules, and the per-board port map.
+---
+
+# Збірка й прошивка nilka
+
+## pio
+
+`pio` не в PATH. Викликати: `%USERPROFILE%\.platformio\penv\Scripts\pio.exe`, **з PowerShell** (під Git Bash
+pioarduino не бачить tool-esptoolpy).
+
+Середовища: `knob` (default), `lilka`, `lilka_enc`, `headless`.
+
+```powershell
+& "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" run -e knob            # зібрати
+& "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" run -e knob -t upload  # прошити
+```
+
+За замовчуванням збираємо лише **knob** (швидко перевірити, що компілюється). Інші цілі — коли
+доцільно або раз на кілька днів.
+
+## Порти
+
+| Ціль | env | Порт |
+|---|---|---|
+| Knob | `knob` | COM5 |
+| Лілка v2 | `lilka` | COM6 |
+| `lilka_enc` | `lilka_enc` | COM8 |
+| Модуль (S3 Zero) | — | `pio run -d extbridge -e s3_m5 -t upload --upload-port COM14` |
+| Модуль (C3 SuperMini) | — | `pio run -d extbridge -e c3_generic -t upload --upload-port COM7` |
+
+## Правила (важливо)
+
+- Після зміни build-прапорців — **clean** (`-t clean`), інакше стара конфігурація лишається.
+- **НЕ редагувати `platformio.ini` під час збірки** — pio чистить build посеред компіляції.
+- **НЕ запускати `-t upload -t uploadfs` разом.** uploadfs (`pio run -e knob -t uploadfs`) перезаписує
+  весь розділ /flash з `data/` — дозволено без питань.
+- pio може перезаписати `.gitignore` (бачили після lib_deps). **Після кожної збірки:** `git checkout -- .gitignore`
+  і перевірити `git status`.
+- Після оновлення LVGL — видалити `build/sim` (старі дати файлів -> MSBuild не перекомпілює -> LNK2019).
+
+## Симулятор (ПК)
+
+```powershell
+powershell -File sim/run.ps1 knob -NoRun          # лише зібрати (CMake + MSVC, VS C++ workload)
+powershell -File sim/run.ps1 knob -Zoom 2         # зібрати й запустити (лише коли користувач просить)
+```
+
+НЕ запускати вікна `nilka_sim` без прохання — звичайно тільки збирати. Сценарій без людини —
+`nilka_sim_knob.exe --script "..."` (див. CLAUDE.md, розділ «Збірка»).

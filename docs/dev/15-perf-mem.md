@@ -1,0 +1,118 @@
+# Пам'ять, продуктивність, збірка, плати, застосунки
+
+> Витяг з `CLAUDE.md` -> «Архітектура». Карта всіх тем — [README](README.md). Перехресні
+> посилання «вище/нижче» можуть вести в інший файл теми.
+
+- Внутрішня RAM (Лілка: старт 241 КБ, ui -77, WiFi -46): LVGL виділяє через `src/system/lvmem.cpp` (LV_STDLIB_CUSTOM ->
+  os::reallocLarge, PSRAM) — з CLIB дрібні (<4 КБ) йшли у внутрішню, меню й полотно з'їдали все (на старті Lua лишалось 1-9 КБ,
+  TLS падав abort). mbedTLS -> PSRAM (`mbedtls_platform_set_calloc_free` у http_esp). `os::startTask(..., psramStack)` —
+  стек у PSRAM (WithCaps), лише для тасків без запису у flash ("lua push"). Лог старту `[mem]` (main.cpp), Lua start/end — RAM/PSRAM. Стеки в PSRAM: input, audio (мікшер), buzzer, "lua push"; btlink — ні (пише NVS). loopTask Arduino видаляється в loop().
+  Після WiFi: Лілка 149 КБ (було 109).
+  Діагностика: shell `free` (total/free/min/найбільший блок), `ps` (таски: стек/використано/запас, RAM чи PSRAM; розміри —
+  з os::startTask або sdkconfig). Knob після WiFi (12.2026): вільно ~136 КБ, блок 86 КБ; lvgl 16К (викор. 8.6К), esp_timer 8К
+  (викор. 0.5К), network/btlink 4К (викор. ~2.3К) — урізати наші стеки нема куди (~2 КБ).
+  Flash-проксі: LittleFS змонтовано в "/lfs", на "/flash" — свій VFS (filesystem_esp.cpp, esp_vfs_t з CONTEXT_PTR, ctx не NULL),
+  кожна операція — `os::runInternal` (стек поточного таску в PSRAM -> виконати таском "flashio", 4 КБ внутр. (використано ~2.6), prio 3; інакше напряму).
+  Так само prefs (NVS), wifi::setEnabled/connect/disconnect/setTxPower (esp_wifi_init читає NVS), fs::info flash, ESP.getFlashChipSize.
+  Тому стеки в PSRAM: telnet, console, lua (luarunner), autorun, wallpaper-Lua, ftp. НЕ в PSRAM: web (OTA пише flash напряму), lvgl,
+  network, btlink. Новий код, що звертається до flash повз fs/prefs/wifi, з таску зі стеком у PSRAM — обгорнути в os::runInternal.
+  Перевірено на Knob: shell/Lua/FTP над /flash, prefs, wifi off/on, HTTPS у файл, полотно; вільно ~105 КБ (було ~63 з консоллю).
+  Резерви на потім (якщо знову впремося в RAM; 12.2026 вільно 112 КБ у спокої, ~103 з telnet):
+  (а) стек LVGL 16 -> 12 КБ (використано ~8.4 з -O2) — +4 КБ, просто. У PSRAM — ризиковано: таск викликає esp_lcd/SPI,
+      ISR передачі під час запису у flash (кеш вимкнено) не дістане до PSRAM; не пробували.
+  (б) своє ядро (`custom_sdkconfig`): ESP_TIMER_TASK_STACK_SIZE 8 -> 4 КБ (використано ~0.5), CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y, буфери WiFi
+      (ESP_WIFI_*_BUFFER_NUM, MGMT_SBUF), стеки sys_evt/ipc — разом ~5-10 КБ. НЕ зроблено (12.2026): pioarduino перезбирає бібліотеки IDF у СПІЛЬНІЙ ~/.platformio/packages, і проєкт без
+      custom_sdkconfig (extbridge) перевстановлює їх назад — збірки б'ються (~11 хв щоразу). Лише з окремим `packages_dir` для nilka. IDLE1 — запас лише ~128 Б (CONFIG_FREERTOS_IDLE_TASK_STACKSIZE). Зараз ядро: TRY_ALLOCATE_WIFI_LWIP=y,
+      FATFS_ALLOC_PREFER_EXTRAM=y, SPIRAM_MALLOC_ALWAYSINTERNAL=4096 (під час роботи — 64, main.cpp), WiFi useStaticBuffers(false).
+  (б2) там само — менше коду в IRAM (у S3 IRAM і DRAM з одного SRAM): CONFIG_ESP_WIFI_IRAM_OPT=n, ESP_WIFI_RX_IRAM_OPT=n,
+      LWIP_IRAM_OPTIMIZATION=n — десятки КБ купи, ціна — пропускна здатність WiFi.
+  (в) рендер LVGL у PSRAM + малі DMA-буфери передачі (~20 КБ на Knob, повільніші анімації).
+  (г) таск "audio feed" (12 КБ внутр., лише поки грає) — стек у PSRAM: декодування MP3 повільніше (перевірити на хрипи).
+- Мови UI (`system/i18n.*`): `ui::tr("English")` — gettext-подібно, таблиця UK у i18n.cpp (нема — англійський рядок);
+  `trPair(name, value)` для "назва\tзначення". prefs "ui"/"lang". Settings -> System -> Language: вибір -> `AppManager::rebuild({...})`
+  (заміна всього стеку без анімації; showNow — lv_screen_load, бо screen_load_anim перемикає із затримкою).
+- Пам'ять: telnet-таск (24 КБ) живе лише коли telnet увімкнено, "audio feed" (12 КБ) — лише поки є потоки (+3 с).
+  Гучність (feedback) зберігається в NVS із затримкою 1 с — запис на кожен клац енкодера рвав звук. Статусбар: пам'ять — «RAM / PSRAM» в одному віджеті (за замовч. mem = value, PSRAM off); Bluetooth (синій — колонка).
+- Зображення: `system/imagecodec.*` — `ui::image::decode(data, n, Sink)` BMP/PNG/JPEG блоками RGBA (Sink::begin/block), `size()`,
+  `readFile()`. PNG/JPEG — lodepng і TJpgDec зі складу LVGL (`LV_USE_LODEPNG/TJPGD` у lv_conf, викликаються напряму):
+  lodepng LVGL повертає `lv_draw_buf_t*` (байти RGBA, stride), TJpgDec LVGL віддає BGR; progressive JPEG — ні; PNG до ~3 Мп.
+  Lua `image.load` і MadPlayer.
+- `nilka::sys::info()` (`sysinfo.h`) — причина скидання (`resetReason()`, у лозі старту і About → Board), чип, ядра/МГц, flash/PSRAM, вільна RAM, MAC; `NILKA_BOARD_TITLE` у boards/*.h.
+- Корінь стеку — робочий стіл (`apps/desktop`, 12.2026; окремого лаунчера немає): одним списком картки-віджети, ярлики і завжди Файли, Термінал,
+  Параметри, Віджети. Усе, крім вбудованого, — файли в `~/desktop` і спільному `/home/public/desktop`; ярлик на `.../share/widgets/NAME.lua` — віджет.
+  Порядок — `~/desktop/.order` (ціль[ аргументи] або `files|terminal|settings|widgets`). Зміни бачить через `users::desktopSerial()`.
+- Жест «налаштування» -> швидка панель (`rom/apps/quick`: яскравість, гучність, WiFi, колонка, «Не гасити» (`screensaver.keep_on`), тема) -> «Усі
+  параметри» (`rom/apps/settings/settings.lua`; `apps/settings` — лише `launchSettings()`). Розділи — за наміром: Зв'язок (WiFi, Bluetooth,
+  Сервери), Вигляд (тема, шпалери, статусбар, заставка), Екран і звук (яскравість, гасити екран, звук), Керування (поворот, жести кільця,
+  вібрація, клавіатура), Застосунки (пакети), Пристрій (мова, дата й час, користувачі, ім'я, сховище, USB-флешка, копія, про пристрій),
+  Розробнику (сервіси, розширення, журнал, звіт про збій, скидання). Шляхи «Settings -> …» нижче в цьому файлі — подекуди старі.
+  Назви пунктів — короткі, щоб на круглому не прокручувались (пункт ≤ ~210 px шрифтом 28, «назва\tзначення» разом ≤ ~185 px
+  шрифтом 20; перевірка — ширини Montserrat-Medium через PIL і кадри симулятора обома мовами); довге (час+дата, ввід) — окремими рядками.
+- Застосунки: `apps/filemanager` (корінь Flash/SD, кожна папка — окремий App у стеку; деталі: розмір/перейменувати/
+  видалити; «New folder»), `rom/apps/wifi` (вкл/викл, скан у фоні, підключення, деталі/забути — довгий тап / Start), 
+  Шрифти Montserrat 14/20/28/48 — свої (`src/system/fonts`, `tools/gen_fonts.sh`, lv_font_conv): латиниця, Latin-1, кирилиця
+  з Ґґ, «»—№€ і символи LVGL; ті самі імена lv_font_montserrat_N, вбудовані вимкнено в lv_conf (LV_FONT_CUSTOM_DECLARE).
+  lv_font_conv 1.5 пише LV_VERSION_CHECK(8,0,0) і cache — скрипт виправляє під LVGL 9; без стиснення.
+- `tools/opt_flags.py` — middleware: Lua і LVGL (будь-який *.c у шляху з `/lua/` або `/lvgl/`; копії бібліотек у
+  .pio/build/<env>/libXXX/) з `-O2 -fjump-tables -ftree-switch-conversion` (ядро — `-Os -fno-jump-tables`, switch у luaV_execute
+  ставав ланцюжком порівнянь). Lua разом з одноразовим хуком: цикл 300k з 208 до 118 мс, 100k викликів з 245 до ~100 мс.
+  LVGL: прокрутка каруселі -17..19% (+10 КБ прошивки). З -O2 кадри стека LVGL більші: startOs (робочий стіл, знімки статусбару)
+  у loopTask переповнював 8 КБ -> зіпсована купа, interrupt wdt на замку купи — `SET_LOOP_TASK_STACK_SIZE(16 КБ)` у main.cpp
+  (loopTask видаляється після старту). `heap_caps_malloc_extmem_enable(64)` на початку setup(): malloc від 64 Б — спершу
+  PSRAM (ядро — від 4 КБ). Поріг 512 -> 64 (12.2026): Knob у спокої з консоллю й «Тривогою» 68 -> 95 КБ; швидкість Lua (A/B на Knob) — у межах шуму.
+  Статичні буфери — НЕ `static T buf[N]` (лежить у внутрішній .bss назавжди), а `static T* const buf = os::permanentLarge<T>(N)`
+  (PSRAM, ліниво) або вектор на час роботи; таблиці — constexpr (rodata). Так перенесено звук (мікшер, feed, MOD, MIDI,
+  осцилограф), буфер OTA у web, CRC32: .bss 122 -> 94 КБ. Разом (12.2026, Knob): у спокої з консоллю 112 КБ вільно, блок 68 КБ;
+  telnet-сеанс -9 КБ (з'єднання ~3, вхід ~6.5 — дрібні рядки історії/оболонки; після закриття повертається) -> ~103 КБ.
+  Перевірка статичних: nm -S --size-sort firmware.elf, адреси 0x3FC88000..0x3FD00000. Таск lvgl з -O2: використано ~8.4 з 16 КБ. Так само всі таски, що рендерять LVGL
+  поза таском lvgl (знімки, накладка шпалер): GIF-шпалери 6 -> 16 КБ (переповнювався), "lua push" 10 -> 16, video 10 -> 14, screenshot 6 -> 16 (PSRAM; Select+Start на Лілці падав).
+- Заміри UI на залізі без рук: Lua `ui.inject` (події в чергу `nilka::input.inject`) + `ui.render_stats` (RENDER_START..READY
+  дисплея LVGL). Прокрутка каруселі робочого столу, мс/кадр (Knob, 12.2026): без шпалер 53 (-Os) -> 43 (-O2); колір/картинка 96 -> 80
+  (-O2) -> 57 колір / 69 JPEG (окремі підкладки, див. Menu); без масштабу пунктів було б ~24 — решта — transform_scale (ARGB-шар
+  і попіксельне перетворення кожного пункту).
+- Watchdog idle-таску ядра 0 — 30 с (main.cpp): 5 с спрацьовували, коли кілька тасків разом (шпалери + сервіс + встановлення пакета) забирали
+  ядро. Віджети статусбару: fill_rect без заокруглення (і напівпрозорий) — напряму в буфер, решта — через ui::Lock (кожен виклик чекає рендер).
+- `tools/asm_flags.py` — middleware, що виключає ARM-асемблер LVGL (`lvgl/**/*.S`, neon/helium) зі збірки:
+  на Xtensa він не потрібен, а асемблер падає на typedef із C-заголовків.
+
+- Яскравість: `ui::brightness/setBrightness(p, save)` (prefs "display"/"bright", 5..100, застосовується з першим кадром замість 100),
+  `brightnessSupported()` = `NILKA_LCD_BL >= 0` (Лілка — ні); Settings -> Display -> Brightness і Sound -> Volume — повзунки
+  меню (`m:slider`; яскравість — set_brightness(v, false) наживо, зберігається раз на секунду в on_tick і при виході).
+- Headless — плата без `NILKA_HAS_DISPLAY` (і лише це; інші NILKA_HAS_* — як у будь-якої плати; config.h: чого плата
+  не задала — 0). Env `headless` (`boards/headless.h`, голий ESP32-S3 N16R8): build_src_filter виключає apps/, widgets/, dialogs/,
+  ui/appmanager/menuapp/statusbar/notify/wallpaper/splash/icons/screenshot/jpegframe/fonts, lua/display.cpp; заглушки —
+  `src/system/headless.cpp` (ui::lock/post/notify -> лог/screenshot/brightness, Lua display/image/controller — помилка
+  «no screen on this device»); modules.cpp — ui-діалоги й statusbar під `#if NILKA_HAS_DISPLAY` (ui.notify/alert -> термінал).
+  LVGL лишається бібліотекою (lodepng/inflate для pkg). Прошивка 2.1 МБ. Lua controller на headless-платі з кнопками
+  поки не працює (живе в display.cpp). На залізі НЕ перевірено.
+- Документація для людей (12.2026, для новачка; мова — «Параметри → Екран», без внутрішніх термінів): `README.md` (що це, карта документів), `docs/start.md` (перші
+  кроки), `guide.md` (інтерфейс), `extension.md` (піни, модуль), `build.md` (збірка, симулятор), `development.md` (архітектура), `hardware.md`, `docs/shell/*.md` і `docs/lua/*.md` (за темами;
+  `lua/first-app.md` — навчальний приклад), `ext-protocol.md`, `credits.md`, знімки — `docs/img` (симулятор), `LICENSE` (GPL-3.0-or-later).
+  ПІДТРИМУВАТИ: нова Lua-функція/команда/плата/бібліотека — одразу правити відповідний docs/*.md. Сторінка: для чого -> приклад -> довідник.
+  `man` читає shell/ і lua/ з /rom/share/doc: команда — рядок таблиці, перша комірка якого починається з `` `назва ``; тема — заголовок `##`.
+- Версія: `tools/build_number.py` (pre-script) при справжній збірці (не при індексації IDE) збільшує `tools/build_number.txt`
+  і пише `src/system/build_info.h` (у .gitignore) -> `nilkaVersion()` = "РРРР.ММ.ДД.N" (`system/version.cpp`), `nilkaCompiler()`.
+  About -> Program, `uname`, банер оболонки, `sys.version()`.
+- Залізо: `sys::has/satisfies/missing/capabilities` (`system/caps.*`; screen round touch encoder keys audio buzzer vibro btaudio
+  wifi sd psram uart|serial ext, "a|b" — будь-що), Lua `sys.has/capabilities`. Пакети: `requires = {...}` в install.lua
+  (`pkg::Info::needs` — слово requires зарезервоване в C++20; .info "requires="), pkg::install відмовляє без force; pkg.lua
+  перевіряє до завантаження, search `[-]`, info «Requires». `nilka.gui` (Context::gui: luarunner і шпалери — true) і `nilka.need_gui()` (прелюдія: не з екрана — stderr + exit 1) — застосунок сам вирішує; rom/apps і графічні пакети кличуть need_gui. Маніфест `-- @requires` (`Manifest::needs/runnable`): робочий
+  стіл ховає, Files (`runLua`) питає «Запустити все одно?», aboutRows — «Треба» / «Немає».
+- Робочий стіл: спільний `/home/public/desktop` (`users::publicDesktop`; ярлики пакетів `pkg.desktop`,
+  бачать усі, прибрати — requireAdmin) + свій `~/desktop` (`users::dataDir("desktop")`), разом за назвою, однакова ціль — раз. Імена
+  public/shared/nobody/daemon/bin/sys/... зарезервовані (validName). ярлики `.link` (`fs::isLink/readLink/makeLink`), Files -> деталі ->
+  «На робочий стіл»; Menu — прибрати (ask). `FileManagerApp::openPath(path)` — спільне відкриття (папка/lua/медіа з сусідами/текст/.link -> ціль).
+- `lilka_enc` (`boards/lilka_encoder.h` поверх lilka_v2.h; без звуку/баззера/вібро, панель без інверсії — `NILKA_LCD_INVERT` 0; LILKA_ENCODER у Keira, ../keira) — Лілка з екраном 320x240 (без зсувів) і
+  енкодером замість кнопок: `NILKA_ENC_QUADRATURE` (A 6, B 5, табличний декодер, крок — повний період), `NILKA_ENC_BTN` 4 ->
+  події кнопок у input.cpp: клік — A (на відпусканні), утримання 500 мс — B, натиснути й крутити — ← →; KeyUp через 40 мс.
+  HAS_KEYS = 0. Sim: `nilka_sim_lilka_enc`, Z/Enter — кнопка, сценарій `btn 1|0`. Menu/Home/Settings з неї поки недосяжні. TextInput:
+  обертання йде по всій клавіатурі підряд. На залізі НЕ перевірено.
+- Шрифти теми (`system/themefont.*`, theme.lua `fonts = {[14] = "x.fnt", ...}`): формат NFNT v1 (bpp 1/4), робить `tools/mkfont.py` (TTF/BDF/
+  u8g2); чого немає — Montserrat. Увесь UI бере `ui::theme::font(N)`, Lua-полотна застосунків — Montserrat, віджети статусбару — шрифт теми.
+- Віджети робочого столу (12.2026): `luart::Widget` (system/lua/widget.*) — спільний хост Lua-віджета (кадр, ліміт, повтор, @config, `tap()`) для
+  статусбару й столу; `listWidgets(kind)` — share/{statusbar,widgets}. `apps/desktop/deskwidgets.*` — таск "widgets" (24 КБ PSRAM) живе, поки
+  відкрито робочий стіл, і малює, лише поки той видно. Картка — `Menu::addCard/setCardImage`. Вибір —
+  `rom/apps/widgets` (додає / прибирає ярлик). Пакети: `widgets/`. Lua `screensaver.wake(sec)` -> `screensaver::interrupt`.
+- SD: драйвер гнав буфери з PSRAM по сектору — `unaligned_multi_block_rw_max_chunk_size` = 16 + setvbuf 8 КБ (fs::open, Lua io.open): вдвічі швидше.
+  Таск, що вживає float, ESP32-S3 прив'язує до ядра, де він зараз, — знімок екрана поруч з відео голодував на ядрі 1: таск "shot" — на ядрі 0.
+  Хеш файлів — потоковий `crypto.hash` (rom/lua/hashsum.lua).
