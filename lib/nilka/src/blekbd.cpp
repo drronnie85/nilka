@@ -71,6 +71,12 @@ std::vector<Advert> adverts(uint32_t) {
 }
 void clear() {
 }
+bool advertise(const std::vector<std::string>&, uint32_t) {
+    return false;
+}
+bool advertising() {
+    return false;
+}
 } // namespace ble
 #endif
 } // namespace nilka

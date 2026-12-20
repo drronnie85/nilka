@@ -12,6 +12,8 @@
 // BLE-спостерігач (той самий стек, що й клавіатура): ble.available, running(), enabled(), set_enabled(bool) (root, з
 //   перезапуском), observe(seconds) (0 — стоп), observing(), adverts([within_s]) -> {{addr, random, rssi, age, since,
 //   count, adv, rsp}} (age/since — мс від останнього/першого пакета; adv/rsp — сирі AD-структури), clear()
+//   advertise(payloads, interval_s) (root; payloads — список рядків байтів, порожній/nil — стоп), advertising() — передавач
+//   для перевірки детектора спаму (крутить випадкову адресу; на другому пристрої)
 #include "runtime.h"
 
 #include <lua.hpp>
@@ -247,10 +249,36 @@ int ble_clear(lua_State*) {
     return 0;
 }
 
+// ble.advertise(payloads, interval_s) — передавач для перевірки детектора спаму; payloads — список рядків байтів
+// (сирі AD-дані), порожній або nil — стоп
+int ble_advertise(lua_State* L) {
+    std::vector<std::string> ads;
+    if (lua_istable(L, 1)) {
+        const int n = int(lua_rawlen(L, 1));
+        for (int i = 1; i <= n; i++) {
+            lua_rawgeti(L, 1, i);
+            size_t len = 0;
+            const char* p = lua_tolstring(L, -1, &len);
+            if (p && len)
+                ads.emplace_back(p, len);
+            lua_pop(L, 1);
+        }
+    }
+    const lua_Number s = luaL_optnumber(L, 2, 0.1);
+    lua_pushboolean(L, bl::advertise(ads, s <= 0 ? 100 : uint32_t(s * 1000)));
+    return 1;
+}
+
+int ble_advertising(lua_State* L) {
+    lua_pushboolean(L, bl::advertising());
+    return 1;
+}
+
 void openBle(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"running", ble_running}, {"enabled", bk_enabled}, {"set_enabled", bk_set_enabled}, {"observe", ble_observe},
-        {"observing", ble_observing}, {"adverts", ble_adverts}, {"clear", ble_clear}, {nullptr, nullptr},
+        {"observing", ble_observing}, {"adverts", ble_adverts}, {"clear", ble_clear},
+        {"advertise", ble_advertise}, {"advertising", ble_advertising}, {nullptr, nullptr},
     };
     luaL_newlib(L, fns);
     lua_pushboolean(L, bl::available());

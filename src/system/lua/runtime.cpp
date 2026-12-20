@@ -467,7 +467,7 @@ void protectSystem(lua_State* L) {
     rootOnly(L, "ext", {"set_enabled", "pair", "pair_stop", "forget"});
     rootOnly(L, "btaudio", {"connect", "connect_last", "disconnect", "forget"});
     rootOnly(L, "btkeyboard", {"set_enabled", "scan", "connect", "forget"});
-    rootOnly(L, "ble", {"set_enabled"});
+    rootOnly(L, "ble", {"set_enabled", "advertise"});
     rootOnly(L, "mic", {"set_enabled", "set_gain"});
     rootOnly(L, "pkg", {"install", "remove"});
     rootOnly(L, "users", {"add", "remove", "add_to_group", "remove_from_group", "set_enabled", "set_auto_login"});

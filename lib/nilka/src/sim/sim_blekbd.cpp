@@ -181,6 +181,9 @@ bool observing() {
     return simOn && int32_t(simUntil - os::millis()) > 0;
 }
 
+std::vector<std::string> simAds;
+bool simAdv = false;
+
 std::vector<Advert> adverts(uint32_t) {
     std::vector<Advert> out;
     if (!simStart)
@@ -200,11 +203,41 @@ std::vector<Advert> adverts(uint32_t) {
         out.push_back(a);
         i++;
     }
+    // Передавач: пачка «спаму» — нова випадкова адреса на кожен пакет (для перевірки детектора в симуляторі)
+    if (simAdv && !simAds.empty()) {
+        const uint32_t seed = now / 300; // нові адреси ~3 рази/с
+        for (int k = 0; k < 18; k++) {
+            uint32_t h = seed * 131 + k * 2654435761u;
+            char b[18];
+            snprintf(b, sizeof(b), "%02X:%02X:%02X:%02X:%02X:%02X", (h >> 24) & 0xFF, (h >> 16) & 0xFF, (h >> 8) & 0xFF,
+                     (h * 7) & 0xFF, (h * 13) & 0xFF, 0xC0 | (k & 0x3F));
+            Advert a;
+            a.addr = b;
+            a.random = true;
+            a.rssi = -40 - (k % 20);
+            a.first = a.last = now;
+            a.count = 1;
+            a.adv = simAds[k % simAds.size()];
+            out.push_back(a);
+        }
+    }
     return out;
 }
 
 void clear() {
     simStart = os::millis();
+}
+
+bool advertise(const std::vector<std::string>& ads, uint32_t) {
+    if (!running())
+        return false;
+    simAds = ads;
+    simAdv = !ads.empty();
+    return true;
+}
+
+bool advertising() {
+    return simAdv;
 }
 
 } // namespace ble

@@ -386,6 +386,70 @@ void stopObserving() {
     }
 }
 
+// --- передавач (детектор спаму перевіряють ним на другому пристрої)
+constexpr uint8_t ADV_INST = 0;
+std::vector<std::string> spamAds; // під mtx
+std::atomic<uint32_t> spamInterval{100};
+std::atomic<bool> spamOn{false};
+bool advConfigured = false;
+
+void randAddr(ble_addr_t* a) {
+    a->type = BLE_ADDR_RANDOM;
+    for (int i = 0; i < 6; i++)
+        a->val[i] = esp_random() & 0xFF;
+    a->val[5] = (a->val[5] & 0x3F) | 0xC0; // валідна статична випадкова адреса (старші біти 11)
+}
+
+bool advConfigure() {
+    ble_gap_ext_adv_params p = {};
+    p.legacy_pdu = 1; // неспрямована, несполучна (NONCONN) — як звичайна реклама-маячок
+    p.own_addr_type = BLE_OWN_ADDR_RANDOM;
+    p.primary_phy = BLE_HCI_LE_PHY_1M;
+    p.secondary_phy = BLE_HCI_LE_PHY_1M;
+    p.itvl_min = p.itvl_max = 32; // 20 мс
+    p.tx_power = 127;
+    return ble_gap_ext_adv_configure(ADV_INST, &p, nullptr, onGap, nullptr) == 0;
+}
+
+bool advEmit(const std::string& data) {
+    if (ble_gap_ext_adv_active(ADV_INST))
+        ble_gap_ext_adv_stop(ADV_INST);
+    ble_addr_t a;
+    randAddr(&a);
+    if (ble_gap_ext_adv_set_addr(ADV_INST, &a) != 0)
+        return false;
+    os_mbuf* m = ble_hs_mbuf_from_flat(data.data(), uint16_t(data.size()));
+    if (!m)
+        return false;
+    if (ble_gap_ext_adv_set_data(ADV_INST, m) != 0) // поглинає m
+        return false;
+    return ble_gap_ext_adv_start(ADV_INST, 0, 0) == 0;
+}
+
+void doSpam() {
+    if (!advConfigured)
+        advConfigured = advConfigure();
+    if (!advConfigured) {
+        os::log("[ble] adv configure failed\n");
+        spamOn = false;
+        return;
+    }
+    size_t idx = 0;
+    while (spamOn && !kbdRequest()) {
+        std::string data;
+        {
+            Guard g;
+            if (!spamAds.empty())
+                data = spamAds[idx++ % spamAds.size()];
+        }
+        if (!data.empty())
+            advEmit(data);
+        wake->wait(std::max<uint32_t>(20, spamInterval));
+    }
+    if (ble_gap_ext_adv_active(ADV_INST))
+        ble_gap_ext_adv_stop(ADV_INST);
+}
+
 // Чекати, доки done(); false — тайм-аут або (needConn) обрив з'єднання
 template <class F>
 bool waitFor(F done, uint32_t ms, bool needConn) {
@@ -742,12 +806,12 @@ void doReconnect(const ble_addr_t& a) {
 
 // Слухати, поки просять (і немає прохань щодо клавіатури)
 void doObserve() {
-    while (observeWanted() && !kbdRequest()) {
+    while (observeWanted() && !kbdRequest() && !spamOn) {
         if (!scanning && !startObserving()) {
             wake->wait(1000);
             continue;
         }
-        waitFor([] { return !scanning || !observeWanted() || kbdRequest(); }, UINT32_MAX, false);
+        waitFor([] { return !scanning || !observeWanted() || kbdRequest() || spamOn; }, UINT32_MAX, false);
     }
     stopObserving();
 }
@@ -776,6 +840,8 @@ void task(void*) {
             doPair();
         } else if (scan) {
             doScan();
+        } else if (spamOn) {
+            doSpam();
         } else if (observeWanted()) {
             doObserve();
         } else if (savedAddr(&a)) {
@@ -798,7 +864,7 @@ esp_err_t startStack() {
     const auto ram = [] { return unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024); };
     const unsigned before = ram();
     esp_bt_controller_config_t c = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
-    c.ble_max_act = 2; // пошук + з'єднання
+    c.ble_max_act = 3; // пошук + з'єднання + передавач (детектор спаму)
     c.normal_adv_size = 20;
     c.ble_adv_dup_filt_max = 10;
     esp_err_t e = esp_bt_controller_init(&c);
@@ -964,6 +1030,23 @@ std::vector<Advert> adverts(uint32_t withinMs) {
 void clear() {
     Guard g;
     nObs = 0;
+}
+
+bool advertise(const std::vector<std::string>& ads, uint32_t intervalMs) {
+    if (!started)
+        return false;
+    {
+        Guard g;
+        spamAds = ads;
+    }
+    spamInterval = intervalMs ? intervalMs : 100;
+    spamOn = !ads.empty();
+    wake->give();
+    return true;
+}
+
+bool advertising() {
+    return spamOn;
 }
 
 } // namespace ble
