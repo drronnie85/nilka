@@ -2232,12 +2232,11 @@ bool askRootPassword(lua_State* L, bool& interrupted) {
 }
 
 // ui.require_admin(fn, ...) -> true, результати fn | false (скасували / не той пароль). Як pkexec: fn виконується
-// від root. Системні застосунки (/rom) — як екран: сеанс із sudo або нещодавній пароль — без питань;
-// решта — завжди пароль root.
+// від root. Як sudo в консолі: сеанс із sudo або нещодавній пароль (5 хв) — без питань, будь-який застосунок;
+// кожен успіх продовжує вікно.
 int ui_require_admin(lua_State* L) {
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    const bool trusted = context(L)->script.compare(0, 5, "/rom/") == 0;
-    if (!(users::isRoot() || (trusted && ui::adminGranted()))) {
+    if (!(users::isRoot() || ui::adminGranted())) {
         bool interrupted;
         const bool ok = askRootPassword(L, interrupted);
         if (interrupted)
@@ -2246,9 +2245,9 @@ int ui_require_admin(lua_State* L) {
             lua_pushboolean(L, 0);
             return 1;
         }
-        if (trusted)
-            ui::grantAdmin();
     }
+    if (!users::isRoot())
+        ui::grantAdmin(); // запам'ятати / продовжити вікно — як sudo
     const int prev = nilka::os::uid();
     const int nargs = lua_gettop(L) - 1;
     nilka::os::setUid(0);
