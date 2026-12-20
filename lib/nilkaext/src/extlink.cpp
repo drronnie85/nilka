@@ -2,6 +2,66 @@
 
 namespace extp {
 
+// ---------------- кроки SPI
+
+bool spiNext(Reader& r, SpiStep& s) {
+    if (!r.ok || !r.left())
+        return false;
+    s = SpiStep{};
+    s.op = r.u8();
+    switch (s.op) {
+    case SO_SELECT:
+        s.pin = r.u8();
+        break;
+    case SO_DESELECT:
+        break;
+    case SO_XFER:
+    case SO_WRITE:
+        s.n = r.u8();
+        if (!s.n || s.n > r.left()) {
+            r.ok = false;
+            break;
+        }
+        s.data = r.p + r.i;
+        r.i += s.n;
+        break;
+    case SO_READ:
+        s.n = r.u8();
+        if (!s.n)
+            r.ok = false;
+        break;
+    case SO_DELAY:
+        s.us = r.u16();
+        break;
+    case SO_PIN:
+        s.pin = r.u8();
+        s.value = r.u8();
+        break;
+    case SO_WAIT:
+        s.pin = r.u8();
+        s.value = r.u8();
+        s.us = r.u16();
+        break;
+    default:
+        r.ok = false;
+    }
+    return r.ok;
+}
+
+bool spiValid(const uint8_t* ops, size_t n, size_t* nread) {
+    Reader r(ops, n);
+    SpiStep s;
+    uint32_t us = 0;
+    size_t in = 0;
+    while (spiNext(r, s)) {
+        us += s.us;
+        if (s.op == SO_XFER || s.op == SO_READ)
+            in += s.n;
+    }
+    *nread = in;
+    return r.ok && n && n <= SPI_MAX_OPS && in <= SPI_MAX_READ && us <= SPI_MAX_WAIT_US;
+}
+
 // ---------------- послідовна лінія
 
 uint16_t crc16(const uint8_t* d, size_t n) {

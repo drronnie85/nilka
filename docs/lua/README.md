@@ -29,7 +29,7 @@
 | `audio`, `mic`, `buzzer`, `vibro`, `rtttl`, `sounds`, `btaudio` | [звук і вібрація](sound.md) |
 | `http`, `net`, `httpserver`, `mqtt`, `crypto` | [мережа, хеші, шифрування](network.md) |
 | `sys`, `fs`, `time`, `wifi`, `battery`, `users`, `prefs` | [система, файли, час, WiFi](system.md) |
-| `ext`, `serial` | [піни, I2C, UART](pins.md) |
+| `ext`, `serial` | [піни, I2C, SPI, UART](pins.md) |
 | `term`, `getopt`, `termui` | [термінал](console.md) |
 | `service` | [сервіси](service.md) |
 | `pkg`, `desktop` | [пакети, ярлики](packages.md) |

@@ -9,6 +9,8 @@ usage: ext [status|on|off|pair|forget|info]   PIN: P3 (board), ext4 (module), LE
   ext mode PIN in|out|pullup|pulldown|od [V] | write PIN V | read PIN | pwm PIN HZ [DUTY%]
   ext adc PIN | watch PIN [MS] | stream PIN [MS] | events [SEC] | blink PIN [N] [MS]
   ext i2c SDA SCL [HZ] (prints BUS) | scan BUS | xfer BUS ADDR NREAD [HEX] | i2c-end BUS
+  ext spi SCK MISO MOSI [HZ] [MODE] (prints BUS; - : no pin) | spi-xfer BUS CS HEX [NREAD] | spi-end BUS
+  ext rx PIN [SEC] (capture OOK 433, prints durations us) | tx PIN D1 D2 ... (replay, us)
   ext uart RX TX BAUD (prints PORT; - : no pin) | send PORT TEXT | recv PORT [SEC] | uart-end PORT | shutdown
 ]]
 
@@ -16,7 +18,7 @@ usage: ext [status|on|off|pair|forget|info]   PIN: P3 (board), ext4 (module), LE
 for i = #arg - 1, 1, -1 do
   if arg[i]:upper() == "EXT" and arg[i + 1]:match("^%d+$") then arg[i] = "EXT " .. table.remove(arg, i + 1) end
 end
-ext.keep_open() -- шини й порти живуть між командами: закривають i2c-end, uart-end, shutdown
+ext.keep_open() -- шини й порти живуть між командами: закривають i2c-end, spi-end, uart-end, shutdown
 
 local function usage()
     io.stderr:write(USAGE)
@@ -47,6 +49,14 @@ local function pin(i)
     return ext.pin(tonumber(s) or s) or fail("unknown pin " .. s)
 end
 
+local function bytes(s)
+    return (s:gsub("%s", ""):gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end))
+end
+
+local function hex(s)
+    return (s:gsub("(.)", function(ch) return string.format("%02X ", ch:byte()) end))
+end
+
 local function status()
     local s = ext.status()
     print("module:  " .. (s.enabled and "on" or "off") .. ", " .. s.state .. (s.paired and (", paired " .. s.mac) or ""))
@@ -56,8 +66,8 @@ local function status()
     end
     local i = ext.info()
     if i then
-        print(string.format("device:  %s, firmware %s, %s; i2c %d, uart %d", i.chip, i.firmware, i.mac, i.i2c,
-            i.uart))
+        print(string.format("device:  %s, firmware %s, %s; i2c %d, spi %d, uart %d", i.chip, i.firmware, i.mac, i.i2c,
+            i.spi, i.uart))
     end
     local e = ext.error()
     if e ~= "" then print("error:   " .. e) end
@@ -97,7 +107,7 @@ elseif c == "forget" then
     ext.forget()
 elseif c == "info" or c == "pins" then
     local i = ext.info()
-    if i then print(string.format("%s, firmware %s, %s; i2c %d, uart %d", i.chip, i.firmware, i.mac, i.i2c, i.uart)) end
+    if i then print(string.format("%s, firmware %s, %s; i2c %d, spi %d, uart %d", i.chip, i.firmware, i.mac, i.i2c, i.spi, i.uart)) end
     for _i, p in ipairs(ext.pins()) do
         print(string.format("  %-10s GPIO%-3d %s%s%s", p.label, p.gpio, caps(p), p.used and " [" .. p.used .. "]" or "",
             p.online and "" or " offline"))
@@ -149,13 +159,31 @@ elseif c == "scan" then
     for _i, x in ipairs(found) do t[#t + 1] = string.format("0x%02X", x) end
     print(#t > 0 and table.concat(t, " ") or "nothing found")
 elseif c == "xfer" then
-    local wr = {}
-    for h in (arg[5] or ""):gmatch("%x%x") do wr[#wr + 1] = string.char(tonumber(h, 16)) end
-    wr = table.concat(wr)
-    local st, data = ext.i2c(num(2), num(3), wr, num(4, 0))
+    local st, data = ext.i2c(num(2), num(3), bytes(arg[5] or ""), num(4, 0))
     if st < 0 then fail(ext.error()) end
     if st ~= 0 then fail("i2c status " .. st) end
-    print((data:gsub(".", function(ch) return string.format("%02X ", ch:byte()) end)))
+    print(hex(data))
+elseif c == "spi" then
+    print(ok(ext.spi_begin(pin(2), arg[3] ~= "-" and pin(3) or nil, arg[4] ~= "-" and pin(4) or nil, num(5, 4000000),
+        num(6, 0))))
+elseif c == "spi-xfer" then
+    print(hex(ok(ext.spi(num(2), pin(3), bytes(arg[4] or usage()), num(5, 0)))))
+elseif c == "spi-end" then
+    ext.spi_end(num(2))
+elseif c == "rx" then
+    local durs, first = ext.pulse_capture(pin(2), {timeout = num(3, 5) * 1000})
+    if not durs then fail(ext.error()) end
+    if #durs == 0 then
+        print("nothing captured")
+    else
+        print("first=" .. first .. "  " .. #durs .. " edges")
+        print(table.concat(durs, " "))
+    end
+elseif c == "tx" then
+    local d = {}
+    for i = 3, #arg do d[#d + 1] = math.tointeger(tonumber(arg[i])) or usage() end
+    if #d == 0 then usage() end
+    ok(ext.pulse_send(pin(2), d))
 elseif c == "uart" then
     print(ok(ext.uart_begin(arg[2] ~= "-" and pin(2) or nil, arg[3] ~= "-" and pin(3) or nil, num(4))))
 elseif c == "uart-end" then

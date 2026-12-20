@@ -1,2 +1,2 @@
-: status on off pair forget info mode write read pwm adc watch stream events blink i2c i2c-end scan xfer uart uart-end send recv shutdown
+: status on off pair forget info mode write read pwm adc watch stream events blink i2c i2c-end scan xfer spi spi-xfer spi-end rx tx uart uart-end send recv shutdown
 mode *: in out pullup pulldown od

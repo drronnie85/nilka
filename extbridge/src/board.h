@@ -1,5 +1,5 @@
 // Вибір плати модуля (прапорець — з env у platformio.ini). Кожна плата — свій файл у boards/:
-//   EXT_CHIP, BOOT_BUTTON, STATUS_LED (+ STATUS_LED_RGB для WS2812), I2C_BUSES, UART_PORTS, PINS.
+//   EXT_CHIP, BOOT_BUTTON, STATUS_LED (+ STATUS_LED_RGB для WS2812), I2C_BUSES, SPI_BUSES, UART_PORTS, PINS.
 // Номер піна в протоколі = номер GPIO. У PINS — лише те, що виведено назовні: без USB, flash/PSRAM і кнопки BOOT.
 #pragma once
 

@@ -2,7 +2,7 @@
 // PIN — назва: "EXT 4" (модуль; "ext4"), "P3" (плата), "LED" (підпис на модулі) або число — GPIO модуля.
 //   ext.available;  ext.ready([pin]) -> bool — модуль на зв'язку (пін плати — завжди);  ext.state() -> "off"|"searching"|"connected"|"pairing"
 //   ext.wait([sec = 5 [, pin]]) -> bool — дочекатися;  ext.error() -> текст останньої помилки
-//   ext.info() -> {chip, firmware, mac, i2c, uart} модуля | nil
+//   ext.info() -> {chip, firmware, mac, i2c, spi, uart} модуля | nil
 //   ext.pins(["in"|"out"|"adc"|"pwm"...]) -> {{name, label, module, gpio, input, output, adc, pwm, strapping, used, online}, ...}
 //   ext.pin(x) -> назва | nil — чи є такий пін
 //   ext.mode(pin, "in"|"out"|"pullup"|"pulldown"|"od" [, рівень]) -> bool
@@ -11,6 +11,12 @@
 //   ext.watch(pin [, ms = 10]) / ext.stream(pin, ms) -> bool (0 — стоп);  ext.event() -> {type="pin"|"adc", pin, value, time} | nil
 //   ext.i2c_begin(sda, scl [, hz]) -> bus | nil;  ext.i2c_end(bus);  ext.i2c_scan(bus) -> {адреси}
 //   ext.i2c(bus, addr, write_str, read_n) -> статус (0 — ок), прочитаний рядок
+//   ext.spi_begin(sck, miso, mosi [, hz = 4000000 [, mode = 0]]) -> bus | nil (miso або mosi nil — не потрібен);  ext.spi_end(bus)
+//   ext.spi(bus, cs, str [, n]) -> прийняте (#str + n байтів; n — ще стільки ж нулів передати) | nil
+//   ext.pulse_send(pin, {d1,d2,...} [, {first_high=true, repeat=1, gap=0}]) -> bool — відтворити OOK (мкс)
+//   ext.pulse_capture(pin [, {gap=5000, min=60, timeout=5000, max=512}]) -> {тривалості мкс}, first_level | nil
+//   ext.spi_run(bus, {{"select", cs}, {"wait", pin, рівень, мкс}, {"xfer", str}, {"write", str}, {"read", n}, {"delay", мкс},
+//       {"pin", pin, рівень}, {"deselect"}}) -> прийняте xfer і read підряд | nil — кроки одним повідомленням, виконує модуль
 //   ext.uart_begin(rx, tx, baud) -> port | nil (rx або tx nil / "" — не потрібен);  ext.uart_end(port);  ext.uart_write(port, str) -> n
 //   ext.uart_available(port) -> n;  ext.uart_read(port [, n]) -> рядок
 // Шини й порти закриваються з кінцем скрипта, що відкрив їх останнім (ext.keep_open() — лишити); режими пінів, ШІМ — живуть.
@@ -25,6 +31,7 @@
 #include <string>
 #include <vector>
 
+#include "extproto.h"
 #include "runtime.h"
 
 namespace luart {
@@ -76,19 +83,21 @@ void pushPin(lua_State* L, int id) {
 }
 
 // Власники шин і портів: хто відкрив останнім, той і закриває з кінцем скрипта. Номер скрипта — у реєстрі.
-std::atomic<uint32_t> owners[2][2][3]; // [uart][плата][номер]
+std::atomic<uint32_t> owners[3][2][3]; // [вид][плата][номер]
 std::atomic<uint32_t> nextOwner{0};
 const char* const OWNER_KEY = "nilka.ext.owner";
 
-std::atomic<uint32_t>& ownerOf(bool uart, int n) {
-    return owners[uart][(n & ext::LOCAL) != 0][(n & 0xFF) % 3];
+enum Kind { K_I2C, K_UART, K_SPI };
+
+std::atomic<uint32_t>& ownerOf(Kind kind, int n) {
+    return owners[kind][(n & ext::LOCAL) != 0][(n & 0xFF) % 3];
 }
 
-int opened(lua_State* L, bool uart, int n) {
+int opened(lua_State* L, Kind kind, int n) {
     if (n < 0)
         return 0;
     lua_getfield(L, LUA_REGISTRYINDEX, OWNER_KEY);
-    ownerOf(uart, n) = uint32_t(lua_tointeger(L, -1));
+    ownerOf(kind, n) = uint32_t(lua_tointeger(L, -1));
     lua_pushinteger(L, n);
     return 1;
 }
@@ -100,11 +109,14 @@ int e_gc(lua_State* L) {
         for (int n = 0; n < 3; n++) {
             const int id = local ? n | ext::LOCAL : n;
             uint32_t mine = me;
-            if (owners[1][local][n].compare_exchange_strong(mine, 0))
+            if (owners[K_UART][local][n].compare_exchange_strong(mine, 0))
                 ext::uartEnd(id);
             mine = me;
-            if (owners[0][local][n].compare_exchange_strong(mine, 0))
+            if (owners[K_I2C][local][n].compare_exchange_strong(mine, 0))
                 ext::i2cEnd(id);
+            mine = me;
+            if (owners[K_SPI][local][n].compare_exchange_strong(mine, 0))
+                ext::spiEnd(id);
         }
     return 0;
 }
@@ -147,7 +159,7 @@ int e_info(lua_State* L) {
     ext::Info i;
     if (!ext::info(i))
         return 0;
-    lua_createtable(L, 0, 6);
+    lua_createtable(L, 0, 7);
     lua_pushstring(L, i.chip.c_str());
     lua_setfield(L, -2, "chip");
     lua_pushstring(L, i.firmware.c_str());
@@ -156,6 +168,8 @@ int e_info(lua_State* L) {
     lua_setfield(L, -2, "mac");
     lua_pushinteger(L, i.i2c);
     lua_setfield(L, -2, "i2c");
+    lua_pushinteger(L, i.spi);
+    lua_setfield(L, -2, "spi");
     lua_pushinteger(L, i.uart);
     lua_setfield(L, -2, "uart");
     return 1;
@@ -280,7 +294,7 @@ int e_event(lua_State* L) {
 
 int e_i2c_begin(lua_State* L) {
     const int sda = pin(L, 1), scl = pin(L, 2);
-    return opened(L, false, ext::i2cOpen(sda, scl, uint32_t(luaL_optinteger(L, 3, 100000))));
+    return opened(L, K_I2C, ext::i2cOpen(sda, scl, uint32_t(luaL_optinteger(L, 3, 100000))));
 }
 
 int e_i2c_end(lua_State* L) {
@@ -314,9 +328,166 @@ int e_i2c(lua_State* L) {
     return 2;
 }
 
+int e_spi_begin(lua_State* L) {
+    const int sck = pin(L, 1), miso = optPin(L, 2), mosi = optPin(L, 3);
+    const lua_Integer hz = luaL_optinteger(L, 4, 4000000);
+    luaL_argcheck(L, hz > 0, 4, "frequency");
+    return opened(L, K_SPI, ext::spiOpen(sck, miso, mosi, uint32_t(hz), int(luaL_optinteger(L, 5, 0))));
+}
+
+int e_spi_end(lua_State* L) {
+    ext::spiEnd(int(luaL_checkinteger(L, 1)));
+    return 0;
+}
+
+// ext.spi(bus, cs, str [, n])
+int e_spi(lua_State* L) {
+    const int bus = int(luaL_checkinteger(L, 1)), cs = pin(L, 2);
+    size_t wn = 0;
+    const char* wr = luaL_optlstring(L, 3, "", &wn);
+    const lua_Integer rn = luaL_optinteger(L, 4, 0);
+    luaL_argcheck(L, rn >= 0 && rn <= 65536, 4, "0..65536");
+    const size_t n = wn + size_t(rn);
+    luaL_argcheck(L, n > 0, 3, "nothing to transfer");
+    luaL_Buffer b;
+    char* p = luaL_buffinitsize(L, &b, n); // передаємо з нього ж
+    memcpy(p, wr, wn);
+    memset(p + wn, 0, size_t(rn));
+    uint8_t* d = reinterpret_cast<uint8_t*>(p);
+    if (!ext::spiTransfer(bus, cs, d, d, n))
+        return 0;
+    luaL_pushresultsize(&b, n);
+    return 1;
+}
+
+// Пін кроку: на тому ж пристрої, що й шина
+uint8_t stepPin(lua_State* L, int i, int bus) {
+    const int p = pin(L, i);
+    if ((p & ext::LOCAL) != (bus & ext::LOCAL))
+        luaL_error(L, "ext.spi_run: pin is on another device");
+    return uint8_t(p);
+}
+
+int e_spi_run(lua_State* L) {
+    const int bus = int(luaL_checkinteger(L, 1));
+    luaL_checktype(L, 2, LUA_TTABLE);
+    uint8_t ops[extp::SPI_MAX_OPS];
+    extp::Writer w(ops, sizeof ops);
+    static const char* const names[] = {"select", "deselect", "xfer", "write", "read", "delay", "pin", "wait", nullptr};
+    static const uint8_t codes[] = {extp::SO_SELECT, extp::SO_DESELECT, extp::SO_XFER, extp::SO_WRITE,
+                                    extp::SO_READ, extp::SO_DELAY, extp::SO_PIN, extp::SO_WAIT};
+    const lua_Integer count = luaL_len(L, 2);
+    for (lua_Integer i = 1; i <= count; i++) {
+        lua_settop(L, 2);
+        lua_rawgeti(L, 2, i);
+        luaL_checktype(L, 3, LUA_TTABLE);
+        for (int k = 1; k <= 4; k++)
+            lua_rawgeti(L, 3, k); // 4 — назва, 5..7 — аргументи
+        const uint8_t op = codes[luaL_checkoption(L, 4, nullptr, names)];
+        w.u8(op);
+        auto level = [L](int idx) { return uint8_t(lua_isboolean(L, idx) ? lua_toboolean(L, idx) : luaL_checkinteger(L, idx) != 0); };
+        auto micros = [L](int idx) {
+            const lua_Integer us = luaL_checkinteger(L, idx);
+            luaL_argcheck(L, us >= 0 && us <= 65535, 2, "0..65535 us");
+            return uint16_t(us);
+        };
+        if (op == extp::SO_SELECT) {
+            w.u8(stepPin(L, 5, bus));
+        } else if (op == extp::SO_XFER || op == extp::SO_WRITE) {
+            size_t n = 0;
+            const char* d = luaL_checklstring(L, 5, &n);
+            luaL_argcheck(L, n > 0 && n <= sizeof ops, 2, "data of a step: 1..240 bytes");
+            w.u8(uint8_t(n));
+            w.bytes(d, n);
+        } else if (op == extp::SO_READ) {
+            const lua_Integer n = luaL_checkinteger(L, 5);
+            luaL_argcheck(L, n > 0 && n <= lua_Integer(extp::SPI_MAX_READ), 2, "read: 1..242 bytes");
+            w.u8(uint8_t(n));
+        } else if (op == extp::SO_DELAY) {
+            w.u16(micros(5));
+        } else if (op == extp::SO_PIN || op == extp::SO_WAIT) {
+            w.u8(stepPin(L, 5, bus));
+            w.u8(level(6));
+            if (op == extp::SO_WAIT)
+                w.u16(micros(7));
+        }
+        luaL_argcheck(L, w.ok, 2, "too many steps for one message");
+    }
+    lua_settop(L, 2);
+    uint8_t rd[extp::SPI_MAX_READ];
+    const int n = ext::spiSequence(bus, ops, w.n, rd, sizeof rd);
+    if (n < 0)
+        return 0;
+    lua_pushlstring(L, reinterpret_cast<const char*>(rd), size_t(n));
+    return 1;
+}
+
+int e_pulse_send(lua_State* L) {
+    const int p = pin(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    bool first = true;
+    int repeat = 1, gap = 0;
+    if (lua_istable(L, 3)) {
+        lua_getfield(L, 3, "first_high");
+        if (!lua_isnil(L, -1))
+            first = lua_toboolean(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, 3, "repeat");
+        repeat = int(luaL_optinteger(L, -1, 1));
+        lua_pop(L, 1);
+        lua_getfield(L, 3, "gap");
+        gap = int(luaL_optinteger(L, -1, 0));
+        lua_pop(L, 1);
+    }
+    const lua_Integer n = luaL_len(L, 2);
+    luaL_argcheck(L, n > 0 && n <= lua_Integer(extp::PULSE_MAX_SEND), 2, "1..119 durations");
+    std::vector<uint16_t> d(size_t(n), uint16_t(0));
+    for (lua_Integer i = 0; i < n; i++) {
+        lua_rawgeti(L, 2, i + 1);
+        const lua_Integer v = luaL_checkinteger(L, -1);
+        lua_pop(L, 1);
+        luaL_argcheck(L, v >= 0 && v <= 65535, 2, "duration 0..65535 us");
+        d[size_t(i)] = uint16_t(v);
+    }
+    return result(L, ext::pulseSend(p, d.data(), d.size(), first, repeat, gap));
+}
+
+int e_pulse_capture(lua_State* L) {
+    const int p = pin(L, 1);
+    int gap = 5000, minv = 60, tmo = 5000, maxe = 512;
+    if (lua_istable(L, 2)) {
+        lua_getfield(L, 2, "gap");
+        gap = int(luaL_optinteger(L, -1, gap));
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "min");
+        minv = int(luaL_optinteger(L, -1, minv));
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "timeout");
+        tmo = int(luaL_optinteger(L, -1, tmo));
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "max");
+        maxe = int(luaL_optinteger(L, -1, maxe));
+        lua_pop(L, 1);
+    }
+    if (maxe > 512)
+        maxe = 512;
+    uint16_t out[512];
+    int first = 0;
+    const int n = ext::pulseCapture(p, out, 512, &first, gap, minv, tmo, maxe);
+    if (n < 0)
+        return 0;
+    lua_createtable(L, n, 0);
+    for (int i = 0; i < n; i++) {
+        lua_pushinteger(L, out[i]);
+        lua_rawseti(L, -2, i + 1);
+    }
+    lua_pushinteger(L, first);
+    return 2;
+}
+
 int e_uart_begin(lua_State* L) {
     const int rx = optPin(L, 1), tx = optPin(L, 2);
-    return opened(L, true, ext::uartOpen(rx, tx, uint32_t(luaL_checkinteger(L, 3)), uint8_t(luaL_optinteger(L, 4, 3))));
+    return opened(L, K_UART, ext::uartOpen(rx, tx, uint32_t(luaL_checkinteger(L, 3)), uint8_t(luaL_optinteger(L, 4, 3))));
 }
 
 int e_uart_end(lua_State* L) {
@@ -438,6 +609,12 @@ void openExt(lua_State* L) {
         {"i2c_end", e_i2c_end},
         {"i2c_scan", e_i2c_scan},
         {"i2c", e_i2c},
+        {"spi_begin", e_spi_begin},
+        {"spi_end", e_spi_end},
+        {"spi", e_spi},
+        {"spi_run", e_spi_run},
+        {"pulse_send", e_pulse_send},
+        {"pulse_capture", e_pulse_capture},
         {"uart_begin", e_uart_begin},
         {"uart_end", e_uart_end},
         {"uart_write", e_uart_write},

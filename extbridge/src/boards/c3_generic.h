@@ -5,6 +5,7 @@
 
 #define EXT_CHIP   "esp32c3"
 #define I2C_BUSES  1
+#define SPI_BUSES  1
 #define UART_PORTS 2 // UART0 (консоль — USB, тож вільний), UART1
 #define STATUS_LED 8
 constexpr int BOOT_BUTTON = 9;

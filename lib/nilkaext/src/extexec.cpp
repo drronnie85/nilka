@@ -4,6 +4,8 @@
 
 #include <Arduino.h>
 #include <HardwareSerial.h>
+#include <SPI.h>
+#include <esp32-hal-rmt.h>
 #include <Wire.h>
 #include <esp_timer.h>
 
@@ -20,7 +22,21 @@ constexpr int MAX_TIMED = 32;
 constexpr int MAX_BUSES = 2;
 constexpr int MAX_UARTS = 3;
 
-enum Use : uint8_t { U_NONE, U_GPIO, U_PWM, U_I2C, U_UART };
+// RX RMT без часткового прийому: кадр мусить влізти в пам'ять каналу (48 символів на блок; символ — 2 краї).
+// RX-каналу можна віддати S3 — 4 блоки (усю RX-пам'ять), C3 — 2. Довше — хвіст кадру губиться.
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+constexpr size_t PULSE_RX_BLOCKS = 4;
+#else
+constexpr size_t PULSE_RX_BLOCKS = 2;
+#endif
+constexpr size_t PULSE_MAX_SYMBOLS = 48 * PULSE_RX_BLOCKS; // S3 — до 384 країв, C3 — 192
+constexpr uint16_t PULSE_HW_FILTER_US = 3;     // апаратний фільтр RMT — до 255 тактів APB 80 МГц (~3.2 мкс); довші — програмно
+
+enum Use : uint8_t { U_NONE, U_GPIO, U_PWM, U_PULSE, U_I2C, U_UART, U_SPI };
+
+inline bool onBus(uint8_t use) {
+    return use >= U_I2C;
+}
 
 inline uint32_t clock32() {
     return uint32_t(esp_timer_get_time());
@@ -52,6 +68,23 @@ struct Bus {
     bool on = false;
 };
 
+struct Spi {
+    int sck = -1, miso = -1, mosi = -1;
+    int cs = -1; // опущений зараз
+    bool on = false;
+};
+
+struct Pulse {
+    int pin = -1;
+    bool capturing = false, sending = false;
+    uint32_t deadline = 0;    // millis: кінець захоплення
+    uint32_t nextAt = 0;      // micros: коли повторити
+    uint16_t maxEdges = 0, repeatLeft = 0, gapUs = 0, minUs = 0;
+    uint8_t firstLevel = 0;
+    size_t sendSym = 0;       // символів у кадрі (для повтору)
+    size_t symNum = 0;        // RMT RX: місткість -> кількість
+};
+
 struct Port {
     int rx = -1, tx = -1;
     bool on = false;
@@ -66,6 +99,9 @@ struct Executor::State {
     PinState pins[MAX_GPIO];
     Timed timed[MAX_TIMED] = {};
     Bus buses[MAX_BUSES];
+    Spi spis[MAX_BUSES];
+    Pulse pulse;
+    rmt_data_t* psym = nullptr;
     Port ports[MAX_UARTS];
 };
 
@@ -73,11 +109,13 @@ Executor::Executor(const Config& c, ReplyFn r, RoomFn rm, void* x)
     : s(new State), cfg(c), replyFn(r), roomFn(rm), ctx(x) {
     if (cfg.i2cBuses > MAX_BUSES)
         cfg.i2cBuses = MAX_BUSES;
+    if (cfg.spiBuses > MAX_BUSES)
+        cfg.spiBuses = MAX_BUSES;
     if (cfg.uartPorts > MAX_UARTS)
         cfg.uartPorts = MAX_UARTS;
     dict = "nilka-ext " + std::to_string(VERSION) + "\nfw=" + cfg.firmware + "\nchip=" + cfg.chip + "\nmac=" + cfg.mac +
            "\nclock=1000000\nmtu=" + std::to_string(MAX_MTU) + "\ni2c=" + std::to_string(cfg.i2cBuses) +
-           "\nuart=" + std::to_string(cfg.uartPorts) + "\npins=";
+           "\nspi=" + std::to_string(cfg.spiBuses) + "\nuart=" + std::to_string(cfg.uartPorts) + "\npins=";
     std::string names;
     for (int i = 0; i < cfg.pinCount; i++) {
         const PinInfo& p = cfg.pins[i];
@@ -140,7 +178,7 @@ int64_t Executor::untilTimerUs() const {
 
 void Executor::applyWrite(uint8_t gpio, uint8_t v) {
     PinState& p = s->pins[gpio];
-    if (p.use == U_PWM)
+    if (p.use == U_PWM || p.use == U_PULSE)
         releasePin(gpio);
     p.use = U_GPIO;
     if (p.mode != PM_OUTPUT && p.mode != PM_OPEN_DRAIN) {
@@ -217,6 +255,8 @@ void Executor::releasePin(uint8_t gpio) {
     PinState& p = s->pins[gpio];
     if (p.use == U_PWM)
         ledcDetach(gpio);
+    if (p.use == U_PULSE && s->pulse.pin == gpio)
+        closePulse(); // інакше RMT лишився б на піні, а closePulse згодом скинув би чужий режим
     p = PinState{};
     pinMode(gpio, INPUT);
     for (auto& t : s->timed)
@@ -235,6 +275,94 @@ void Executor::closeI2c(int b) {
             pinMode(g, INPUT);
         }
     bus = Bus{};
+}
+
+void Executor::closeSpi(int b) {
+    Spi& spi = s->spis[b];
+    if (!spi.on)
+        return;
+    if (spi.cs >= 0)
+        digitalWrite(uint8_t(spi.cs), HIGH);
+    cfg.spis[b]->end();
+    for (int g : {spi.sck, spi.miso, spi.mosi})
+        if (g >= 0) {
+            s->pins[g] = PinState{};
+            pinMode(g, INPUT);
+        }
+    spi = Spi{};
+}
+
+// Кроки вже перевірені (spiValid); прийняте — в out
+uint8_t Executor::runSpi(int b, const uint8_t* ops, size_t n, Writer& out) {
+    Spi& spi = s->spis[b];
+    SPIClass& hw = *cfg.spis[b];
+    uint8_t buf[MAX_MTU];
+    Reader r(ops, n);
+    SpiStep st;
+    uint8_t res = SPI_OK;
+    auto output = [&](uint8_t g) {
+        const PinInfo* pi = g < MAX_GPIO ? pinInfo(g) : nullptr;
+        return pi && (pi->caps & CAP_OUT) && !onBus(s->pins[g].use);
+    };
+    while (res == SPI_OK && spiNext(r, st)) {
+        switch (st.op) {
+        case SO_SELECT:
+            if (!output(st.pin)) {
+                res = SPI_BAD_PIN;
+                break;
+            }
+            if (spi.cs >= 0 && spi.cs != st.pin)
+                digitalWrite(uint8_t(spi.cs), HIGH);
+            applyWrite(st.pin, 0);
+            spi.cs = st.pin;
+            break;
+        case SO_DESELECT:
+            if (spi.cs >= 0)
+                digitalWrite(uint8_t(spi.cs), HIGH);
+            spi.cs = -1;
+            break;
+        case SO_XFER:
+            hw.transferBytes(st.data, buf, st.n);
+            out.bytes(buf, st.n);
+            break;
+        case SO_WRITE:
+            hw.writeBytes(st.data, st.n);
+            break;
+        case SO_READ:
+            memset(buf, 0, st.n);
+            hw.transfer(buf, st.n);
+            out.bytes(buf, st.n);
+            break;
+        case SO_DELAY:
+            delayMicroseconds(st.us);
+            break;
+        case SO_PIN:
+            if (output(st.pin))
+                applyWrite(st.pin, st.value);
+            else
+                res = SPI_BAD_PIN;
+            break;
+        case SO_WAIT: {
+            const PinInfo* pi = st.pin < MAX_GPIO ? pinInfo(st.pin) : nullptr;
+            if (!pi || !(pi->caps & CAP_IN) || (onBus(s->pins[st.pin].use) && st.pin != spi.miso)) {
+                res = SPI_BAD_PIN;
+                break;
+            }
+            const uint32_t t0 = clock32();
+            while (gpio_get_level(gpio_num_t(st.pin)) != (st.value ? 1 : 0))
+                if (clock32() - t0 >= st.us) {
+                    res = SPI_TIMEOUT;
+                    break;
+                }
+            break;
+        }
+        }
+    }
+    if (res != SPI_OK && spi.cs >= 0) {
+        digitalWrite(uint8_t(spi.cs), HIGH);
+        spi.cs = -1;
+    }
+    return res;
 }
 
 void Executor::closeUart(int u) {
@@ -256,8 +384,12 @@ void Executor::shutdown() {
     for (auto& t : s->timed)
         t.used = false;
     havePendingAt = false;
+    if (s->pulse.pin >= 0)
+        closePulse();
     for (int b = 0; b < cfg.i2cBuses; b++)
         closeI2c(b);
+    for (int b = 0; b < cfg.spiBuses; b++)
+        closeSpi(b);
     for (int u = 0; u < cfg.uartPorts; u++)
         closeUart(u);
     for (int i = 0; i < cfg.pinCount; i++) {
@@ -273,7 +405,7 @@ bool Executor::claimable(uint8_t msg, uint8_t gpio, uint8_t need) {
         error(msg, E_BAD_PIN, gpio);
         return false;
     }
-    if (s->pins[gpio].use == U_I2C || s->pins[gpio].use == U_UART) {
+    if (onBus(s->pins[gpio].use)) {
         error(msg, E_BUSY, gpio);
         return false;
     }
@@ -288,13 +420,113 @@ bool Executor::claimBus(uint8_t msg, int gpio, uint8_t use) {
         error(msg, E_BAD_PIN, uint8_t(gpio));
         return false;
     }
-    if (s->pins[gpio].use == U_I2C || s->pins[gpio].use == U_UART) {
+    if (onBus(s->pins[gpio].use)) {
         error(msg, E_BUSY, uint8_t(gpio));
         return false;
     }
     releasePin(uint8_t(gpio));
     s->pins[gpio].use = use;
     return true;
+}
+
+bool Executor::ensurePulseBuf() {
+    if (!s->psym)
+        s->psym = static_cast<rmt_data_t*>(malloc(PULSE_MAX_SYMBOLS * sizeof(rmt_data_t)));
+    return s->psym != nullptr;
+}
+
+void Executor::closePulse() {
+    Pulse& p = s->pulse;
+    if (p.pin >= 0) {
+        rmtDeinit(p.pin);
+        pinMode(p.pin, INPUT);
+        if (p.pin < MAX_GPIO)
+            s->pins[p.pin] = PinState{};
+    }
+    p = Pulse{};
+}
+
+void Executor::pollPulse() {
+    Pulse& p = s->pulse;
+    if (p.capturing) {
+        if (rmtReceiveCompleted(p.pin)) {
+            // Тривалості підряд (на місці: символ — 4 байти, дві тривалості u16 — теж 4)
+            uint16_t* d = reinterpret_cast<uint16_t*>(s->psym);
+            size_t total = 0;
+            const uint8_t first = p.symNum ? uint8_t(s->psym[0].level0) : 0;
+            for (size_t i = 0; i < p.symNum; i++) {
+                const rmt_data_t sym = s->psym[i];
+                if (sym.duration0 == 0)
+                    break;
+                d[total++] = uint16_t(sym.duration0);
+                if (sym.duration1 == 0)
+                    break;
+                d[total++] = uint16_t(sym.duration1);
+            }
+            // Глітч коротший за min (апаратний фільтр — лише ~3 мкс): зливаємо його й наступний з попереднім —
+            // чергування рівнів зберігається
+            if (p.minUs > PULSE_HW_FILTER_US) {
+                size_t o = 0;
+                for (size_t i = 0; i < total; i++) {
+                    if (d[i] < p.minUs && o > 0) {
+                        uint32_t v = uint32_t(d[o - 1]) + d[i] + (i + 1 < total ? d[i + 1] : 0);
+                        d[o - 1] = uint16_t(v > 65535 ? 65535 : v);
+                        i++;
+                        continue;
+                    }
+                    d[o++] = d[i];
+                }
+                total = o;
+            }
+            if (total > p.maxEdges)
+                total = p.maxEdges;
+            const uint8_t pin = uint8_t(p.pin);
+            size_t off = 0;
+            do {
+                const size_t cnt = total - off < PULSE_CHUNK ? total - off : PULSE_CHUNK;
+                uint8_t b[MAX_MTU];
+                Writer w(b, sizeof b);
+                w.u8(pin);
+                w.u16(uint16_t(off));
+                w.u16(uint16_t(total));
+                w.u8(off == 0 ? first : 0);
+                for (size_t j = 0; j < cnt; j++)
+                    w.u16(d[off + j]);
+                reply(M_PULSE_REPORT, b, w.n);
+                off += cnt;
+            } while (off < total);
+            closePulse();
+        } else if (int32_t(millis() - p.deadline) >= 0) {
+            uint8_t b[6];
+            Writer w(b, sizeof b);
+            w.u8(uint8_t(p.pin));
+            w.u16(0);
+            w.u16(0);
+            w.u8(0);
+            reply(M_PULSE_REPORT, b, w.n);
+            closePulse();
+        }
+    } else if (p.sending) {
+        if (!rmtTransmitCompleted(p.pin))
+            return;
+        if (p.repeatLeft == 0) {
+            closePulse();
+            return;
+        }
+        if (p.gapUs) {
+            if (p.nextAt == 0) {
+                p.nextAt = clock32() + p.gapUs;
+                return;
+            }
+            if (int32_t(clock32() - p.nextAt) < 0)
+                return;
+            p.nextAt = 0;
+        }
+        if (rmtWriteAsync(p.pin, s->psym, p.sendSym))
+            p.repeatLeft--;
+        else
+            closePulse();
+    }
 }
 
 void Executor::handle(uint8_t id, const uint8_t* body, size_t len) {
@@ -490,6 +722,57 @@ void Executor::handle(uint8_t id, const uint8_t* body, size_t len) {
         reply(M_I2C_RESULT, out, w.n);
         break;
     }
+    case M_SPI_SETUP: {
+        const uint8_t b = r.u8(), sck = r.u8(), miso = r.u8(), mosi = r.u8();
+        const uint32_t freq = r.u32();
+        const uint8_t mode = r.u8();
+        if (!r.ok || b >= cfg.spiBuses || mode > 3 || (freq && freq < SPI_MIN_HZ)) {
+            error(id, E_BAD_ARG, b);
+            break;
+        }
+        closeSpi(b);
+        if (freq == 0)
+            break;
+        const int pins[3] = {sck, miso == 0xFF ? -1 : miso, mosi == 0xFF ? -1 : mosi};
+        if (sck == 0xFF || (pins[1] < 0 && pins[2] < 0) || pins[0] == pins[1] || pins[0] == pins[2] || pins[1] == pins[2]) {
+            error(id, E_BAD_ARG, b);
+            break;
+        }
+        int got = 0;
+        while (got < 3 && claimBus(id, pins[got], U_SPI))
+            got++;
+        if (got < 3) {
+            while (got-- > 0)
+                if (pins[got] >= 0)
+                    s->pins[pins[got]].use = U_NONE;
+            break;
+        }
+        Spi& spi = s->spis[b];
+        spi.sck = pins[0];
+        spi.miso = pins[1];
+        spi.mosi = pins[2];
+        spi.on = true;
+        if (!cfg.spis[b]->begin(int8_t(pins[0]), int8_t(pins[1]), int8_t(pins[2]))) {
+            closeSpi(b);
+            error(id, E_BAD_ARG, b);
+            break;
+        }
+        static const uint8_t modes[] = {SPI_MODE0, SPI_MODE1, SPI_MODE2, SPI_MODE3};
+        cfg.spis[b]->setFrequency(freq);
+        cfg.spis[b]->setDataMode(modes[mode]);
+        break;
+    }
+    case M_SPI_XFER: {
+        const uint8_t b = r.u8(), tag = r.u8();
+        size_t n = 0, nread = 0;
+        const uint8_t* ops = r.rest(&n);
+        w.u8(tag);
+        w.u8(SPI_NOT_SETUP);
+        if (r.ok && b < cfg.spiBuses && s->spis[b].on)
+            out[1] = spiValid(ops, n, &nread) ? runSpi(b, ops, n, w) : uint8_t(SPI_BAD_OPS);
+        reply(M_SPI_RESULT, out, w.n);
+        break;
+    }
     case M_UART_SETUP: {
         const uint8_t u = r.u8(), rx = r.u8(), tx = r.u8();
         const uint32_t baud = r.u32();
@@ -540,6 +823,114 @@ void Executor::handle(uint8_t id, const uint8_t* body, size_t len) {
             error(id, E_OVERFLOW, u);
         break;
     }
+    case M_PULSE_CAPTURE: {
+        const uint8_t g = r.u8();
+        const uint16_t gap = r.u16(), minv = r.u16(), tmo = r.u16(), maxe = r.u16();
+        if (!r.ok) {
+            error(id, E_BAD_ARG, g);
+            break;
+        }
+        if (!claimable(id, g, CAP_IN))
+            break;
+        if (s->pulse.capturing || s->pulse.sending) {
+            error(id, E_BUSY, g);
+            break;
+        }
+        if (!ensurePulseBuf()) {
+            error(id, E_UNSUPPORTED, g);
+            break;
+        }
+        releasePin(g);
+        if (!rmtInit(g, RMT_RX_MODE, rmt_reserve_memsize_t(PULSE_RX_BLOCKS), 1000000)) {
+            error(id, E_BAD_ARG, g);
+            break;
+        }
+        rmtSetRxMaxThreshold(g, gap ? (gap > PULSE_MAX_US ? PULSE_MAX_US : gap) : 5000);
+        // Апаратний фільтр — до ~3 мкс (більше rmt_receive відкидає); решта — програмно у pollPulse
+        rmtSetRxMinThreshold(g, uint8_t(minv < PULSE_HW_FILTER_US ? minv : PULSE_HW_FILTER_US));
+        s->pins[g].use = U_PULSE;
+        Pulse& p = s->pulse;
+        p.pin = g;
+        p.capturing = true;
+        p.minUs = minv;
+        p.maxEdges = maxe ? (maxe > PULSE_MAX_SYMBOLS * 2 ? uint16_t(PULSE_MAX_SYMBOLS * 2) : maxe)
+                          : uint16_t(PULSE_MAX_SYMBOLS * 2);
+        p.symNum = PULSE_MAX_SYMBOLS;
+        p.deadline = millis() + (tmo ? tmo : 5000);
+        if (!rmtReadAsync(g, s->psym, &p.symNum)) {
+            closePulse();
+            error(id, E_BAD_ARG, g);
+        }
+        break;
+    }
+    case M_PULSE_SEND: {
+        const uint8_t g = r.u8(), first = r.u8();
+        const uint16_t rep = r.u16(), gap = r.u16();
+        if (!r.ok) {
+            error(id, E_BAD_ARG, g);
+            break;
+        }
+        if (!claimable(id, g, CAP_OUT))
+            break;
+        if (s->pulse.capturing || s->pulse.sending) {
+            error(id, E_BUSY, g);
+            break;
+        }
+        if (!ensurePulseBuf()) {
+            error(id, E_UNSUPPORTED, g);
+            break;
+        }
+        size_t ns = 0, edges = 0;
+        while (r.left() >= 2 && ns < PULSE_MAX_SYMBOLS) {
+            const uint16_t a = r.u16();
+            const uint8_t la = (first ^ (edges & 1)) ? 1 : 0;
+            edges++;
+            uint16_t bdur = 0;
+            uint8_t lb = 0;
+            if (r.left() >= 2) {
+                bdur = r.u16();
+                lb = (first ^ (edges & 1)) ? 1 : 0;
+                edges++;
+            }
+            rmt_data_t& d = s->psym[ns++];
+            d.val = 0;
+            d.duration0 = a > PULSE_MAX_US ? PULSE_MAX_US : a;
+            d.level0 = la;
+            d.duration1 = bdur > PULSE_MAX_US ? PULSE_MAX_US : bdur;
+            d.level1 = lb;
+        }
+        if (ns == 0) {
+            error(id, E_BAD_ARG, g);
+            break;
+        }
+        releasePin(g);
+        if (!rmtInit(g, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_2, 1000000)) {
+            error(id, E_BAD_ARG, g);
+            break;
+        }
+        rmtSetEOT(g, 0);
+        s->pins[g].use = U_PULSE;
+        Pulse& p = s->pulse;
+        p.pin = g;
+        p.sending = true;
+        p.sendSym = ns;
+        p.repeatLeft = rep ? rep : 1;
+        p.gapUs = gap;
+        p.nextAt = 0;
+        if (!rmtWriteAsync(g, s->psym, ns)) {
+            closePulse();
+            error(id, E_BAD_ARG, g);
+            break;
+        }
+        p.repeatLeft--;
+        break;
+    }
+    case M_PULSE_STOP: {
+        const uint8_t g = r.u8();
+        if (s->pulse.pin == g)
+            closePulse();
+        break;
+    }
     default:
         error(id, E_UNSUPPORTED, 0);
     }
@@ -547,6 +938,7 @@ void Executor::handle(uint8_t id, const uint8_t* body, size_t len) {
 
 void Executor::poll() {
     runTimed();
+    pollPulse();
     const uint32_t ms = millis();
     const uint32_t us = clock32();
     for (int i = 0; i < cfg.pinCount; i++) {

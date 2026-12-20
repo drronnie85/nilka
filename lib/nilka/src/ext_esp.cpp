@@ -2,6 +2,7 @@
 // nilka::ext на ESP: ESP-NOW (радіо WiFi тримається увімкненим, без сну) і власні піни плати (NILKA_EXT_PINS).
 #include <Arduino.h>
 #include <HardwareSerial.h>
+#include <SPI.h>
 #include <Wire.h>
 #include <esp_mac.h>
 #include <esp_now.h>
@@ -162,6 +163,8 @@ namespace {
 const extp::PinInfo LOCAL_PINS[] = NILKA_EXT_PINS;
 TwoWire localWire(1); // Wire (0) — може бути зайнятий платою
 TwoWire* const LOCAL_WIRES[] = {&localWire};
+SPIClass localSpi(HSPI); // SPI3: SPI2 — екран і картка
+SPIClass* const LOCAL_SPIS[] = {&localSpi};
 #if NILKA_HAS_BTAUDIO
 HardwareSerial* const LOCAL_UARTS[] = {&Serial2}; // UART1 — міст BT; той самий UART2, що й nilka::uart (Lua serial) — разом не можна
 #else
@@ -191,7 +194,7 @@ void localStart(ReplyFn reply) {
     esp_read_mac(m, ESP_MAC_WIFI_STA);
     char mac[18];
     snprintf(mac, sizeof mac, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
-    extp::Executor::Config c{LOCAL_PINS, int(sizeof LOCAL_PINS / sizeof LOCAL_PINS[0]), LOCAL_WIRES, 1, LOCAL_UARTS, 1,
+    extp::Executor::Config c{LOCAL_PINS, int(sizeof LOCAL_PINS / sizeof LOCAL_PINS[0]), LOCAL_WIRES, 1, LOCAL_SPIS, 1, LOCAL_UARTS, 1,
                              NILKA_BOARD_NAME, "nilka", mac};
     exec = new extp::Executor(c, execReply, execRoom, nullptr);
     exec->begin();

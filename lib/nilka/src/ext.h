@@ -1,12 +1,12 @@
 #pragma once
-// Піни розширення: GPIO / ШІМ / АЦП / I2C / UART — однаково для застосунків, звідки б вони не були:
+// Піни розширення: GPIO / ШІМ / АЦП / I2C / SPI / UART — однаково для застосунків, звідки б вони не були:
 //   модуль extbridge (ESP32-C3/S3) по ESP-NOW — на будь-якій платі (Knob: інших пінів немає);
 //   власні піни плати — роз'єм розширення Лілки (NILKA_EXT_PINS у boards/*.h);
 //   симулятор — вигадані модуль і (Лілка) роз'єм (sim/sim_ext.cpp).
 // Обидва джерела працюють одночасно. Протокол модуля — docs/ext-protocol.md. Пін — GPIO модуля або GPIO плати | LOCAL;
 // для людей і налаштувань — назва: "EXT 4" (модуль), "P3" (підпис на платі) — pinByName/pinName. Перелік дозволених
 // задає пристрій: модуль надсилає свій (extbridge/src/board.h), плата — NILKA_EXT_PINS.
-// Усі функції потокобезпечні; запити з відповіддю (digitalRead, adcRead, i2cTransfer) блокують до ~0.5 с.
+// Усі функції потокобезпечні; запити з відповіддю (digitalRead, adcRead, i2cTransfer, spiTransfer) блокують до ~0.5 с.
 // Налаштування (режими пінів, ШІМ, стеження, шини) запам'ятовуються і повторюються після перепідключення модуля.
 #include <stddef.h>
 #include <stdint.h>
@@ -40,7 +40,7 @@ struct PinInfo {
     uint8_t caps;
     std::string name; // "EXT 4", "P3"
     std::string label; // ще й підпис на модулі: "EXT 8 LED"
-    std::string used; // чим зайнятий: "uart", "i2c", "pwm", "gpio" або ""
+    std::string used; // чим зайнятий: "uart", "i2c", "spi", "pwm", "gpio" або ""
     bool online; // зараз доступний (модуль на зв'язку)
 };
 
@@ -48,7 +48,7 @@ struct Info {
     std::string chip; // "esp32c3", "esp32s3", "lilka", "sim"
     std::string firmware;
     std::string mac;
-    int i2c = 0, uart = 0; // кількість шин / портів
+    int i2c = 0, spi = 0, uart = 0; // кількість шин / портів
     std::vector<Pin> pins;
 };
 
@@ -108,6 +108,22 @@ int i2cOpen(int sda, int scl, uint32_t freq = 100000);
 void i2cEnd(int bus);
 int i2cTransfer(int bus, uint8_t addr, const uint8_t* wr, size_t wn, uint8_t* rd, size_t rn);
 std::vector<uint8_t> i2cScan(int bus);
+
+// --- SPI. miso або mosi -1 — не потрібен; CS — окремий пін на кожен пристрій (стає виходом сам, активний нулем).
+// Якщо на шині кілька пристроїв, спершу підняти CS усіх: pinMode(cs, Mode::Output, 1).
+int spiOpen(int sck, int miso, int mosi, uint32_t freq = 4000000, int mode = 0); // -> шина або -1
+void spiEnd(int bus);
+// Обмін n байтів під CS (wr nullptr — нулі, rd nullptr — прийняте не потрібне); будь-яка довжина
+bool spiTransfer(int bus, int cs, const uint8_t* wr, uint8_t* rd, size_t n);
+// Кілька кроків (extp::SpiOp, docs/ext-protocol.md) за один раз, без радіо між ними. -> прийнято байтів або -1 (lastError)
+int spiSequence(int bus, const uint8_t* ops, size_t n, uint8_t* rd, size_t cap);
+
+// --- Імпульси OOK (433 МГц): тривалості у мкс, рівень чергується (перша — firstHigh). Захоплення/
+// відтворення — на модулі (RMT), бо через радіо такі таймінги не передати. Для CC1101 в async OOK: GDO0.
+bool pulseSend(int pin, const uint16_t* durs, size_t n, bool firstHigh = true, int repeat = 1, int gapUs = 0);
+// Захопити один кадр; блокує до timeoutMs. -> кількість тривалостей (0 — тиша) або -1. firstLevel — рівень першої
+int pulseCapture(int pin, uint16_t* out, size_t cap, int* firstLevel = nullptr, int idleGapUs = 5000,
+                 int minUs = 60, int timeoutMs = 5000, int maxEdges = 512);
 
 // --- UART. cfg — біти 0-1: біти даних - 5; 2-3: парність (1 even, 2 odd); 4: 2 стоп-біти (8N1 = 3)
 int uartOpen(int rx, int tx, uint32_t baud, uint8_t cfg = 3); // rx/tx -1 — не потрібен; -> порт або -1

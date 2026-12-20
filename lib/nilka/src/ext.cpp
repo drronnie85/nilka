@@ -70,10 +70,11 @@ std::string localDict;
 // Відкриті шини й порти (0 — модуль, 1 — плата): піни з LOCAL або -1
 struct Port {
     bool used = false;
-    int a = -1, b = -1;
+    int p[3] = {-1, -1, -1};
+    bool on(int id) const { return used && (p[0] == id || p[1] == id || p[2] == id); }
 };
 constexpr int BUSES = 2, UARTS = 3;
-Port i2cs[2][BUSES], uarts[2][UARTS];
+Port i2cs[2][BUSES], spis[2][BUSES], uarts[2][UARTS];
 
 struct Waiter {
     bool used = false;
@@ -104,6 +105,17 @@ uint8_t clockTag = 0;
 uint64_t clockT0 = 0;
 
 os::Queue* events = nullptr;
+
+// Збірач захопленого OOK-кадру (багато частин; одне захоплення за раз)
+struct PulseCap {
+    bool active = false, done = false, failed = false;
+    int pin = -1;
+    uint16_t total = 0, got = 0;
+    uint8_t first = 0;
+    uint16_t* out = nullptr;
+    size_t cap = 0;
+} pcap;
+os::Signal* pulseSig = nullptr;
 
 struct Ring {
     uint8_t b[RING];
@@ -306,6 +318,8 @@ Info parseDictionary(const std::string& dictBuf) {
             i.mac = v;
         else if (k == "i2c")
             i.i2c = atoi(v.c_str());
+        else if (k == "spi")
+            i.spi = atoi(v.c_str());
         else if (k == "uart")
             i.uart = atoi(v.c_str());
         else if (k == "pins" || k == "names") {
@@ -394,7 +408,8 @@ void onMessage(bool local, uint8_t id, const uint8_t* body, size_t len) {
     }
     case M_PIN_VALUE:
     case M_ADC_VALUE:
-    case M_I2C_RESULT: {
+    case M_I2C_RESULT:
+    case M_SPI_RESULT: {
         const uint8_t tag = r.u8();
         for (int i = 0; i < WAITERS; i++) {
             Waiter& w = waiters[i];
@@ -442,6 +457,28 @@ void onMessage(bool local, uint8_t id, const uint8_t* body, size_t len) {
         }
         break;
     }
+    case M_PULSE_REPORT: {
+        const uint8_t pin = r.u8();
+        const uint16_t off = r.u16(), total = r.u16();
+        const uint8_t first = r.u8();
+        if (!r.ok)
+            break;
+        const int id = local ? (pin | LOCAL) : pin;
+        if (pcap.active && !pcap.done && pcap.pin == id && off == pcap.got) {
+            if (off == 0) {
+                pcap.total = total;
+                pcap.first = first;
+                pcap.got = 0;
+            }
+            while (r.left() >= 2 && pcap.got < pcap.cap)
+                pcap.out[pcap.got++] = r.u16();
+            if (total == 0 || pcap.got >= pcap.total || pcap.got >= pcap.cap) {
+                pcap.done = true;
+                pulseSig->give();
+            }
+        }
+        break;
+    }
     case M_ERROR: {
         const uint8_t msg = r.u8(), code = r.u8(), arg = r.u8();
         char buf[64];
@@ -456,6 +493,10 @@ void onMessage(bool local, uint8_t id, const uint8_t* body, size_t len) {
                 waitSig[i]->give();
                 break;
             }
+        }
+        if (pcap.active && !pcap.done && msg == M_PULSE_CAPTURE && (local ? (arg | LOCAL) : arg) == pcap.pin) {
+            pcap.failed = true; // відмова модуля — не чекати тайм-ауту
+            pulseSig->give();
         }
         break;
     }
@@ -664,6 +705,7 @@ void ensureStarted() {
     for (auto& s : waitSig)
         s = new os::Signal;
     events = new os::Queue(sizeof(Event), 64);
+    pulseSig = new os::Signal;
     link = new Link(MAX_MTU, 40, linkSend, linkDeliver, nullptr);
     os::startTask("ext", taskFn, nullptr, 6144, 4, 0, true);
 }
@@ -686,11 +728,14 @@ const Info& side(bool local) {
 // Чим зайнятий пін (під Guard)
 std::string usedBy(int id) {
     for (const Port& p : uarts[(id & LOCAL) != 0])
-        if (p.used && (p.a == id || p.b == id))
+        if (p.on(id))
             return "uart";
     for (const Port& p : i2cs[(id & LOCAL) != 0])
-        if (p.used && (p.a == id || p.b == id))
+        if (p.on(id))
             return "i2c";
+    for (const Port& p : spis[(id & LOCAL) != 0])
+        if (p.on(id))
+            return "spi";
     if ((id & LOCAL) && uart::usesPin(id & 0xFF))
         return "uart"; // Lua serial
     if (journal.count(jkey(M_PWM, id)))
@@ -701,11 +746,18 @@ std::string usedBy(int id) {
     return "";
 }
 
-// Шина/порт для пінів a, b (під Guard): та, що вже на котромусь із них, або перша вільна з limit. -1 — помилка (err)
-int allocate(Port* table, int limit, int a, int b, const char* what) {
-    const bool local = ((a >= 0 ? a : b) & LOCAL) != 0;
-    if ((a < 0 && b < 0) || (a >= 0 && b >= 0 && (a & LOCAL) != (b & LOCAL)) || (a >= 0 && a == b)) {
-        err = "both pins must be on the same device";
+// Шина/порт для пінів a, b, c (-1 — немає; під Guard): та, що вже на котромусь із них, або перша вільна з limit. -1 — помилка (err)
+int allocate(Port* table, int limit, int a, int b, int c, const char* what) {
+    const int want[3] = {a, b, c};
+    const int first = a >= 0 ? a : b >= 0 ? b : c;
+    const bool local = (first & LOCAL) != 0;
+    bool good = first >= 0;
+    for (int i = 0; i < 3; i++)
+        for (int k = i + 1; k < 3; k++)
+            if (want[i] >= 0 && want[k] >= 0 && (want[i] == want[k] || (want[i] & LOCAL) != (want[k] & LOCAL)))
+                good = false;
+    if (!good) {
+        err = "pins must differ and be on the same device";
         return -1;
     }
     if (!local && st != State::Connected) {
@@ -714,14 +766,15 @@ int allocate(Port* table, int limit, int a, int b, const char* what) {
     }
     int n = -1;
     for (int i = 0; i < limit && n < 0; i++)
-        if (table[i].used && ((a >= 0 && table[i].a == a) || (b >= 0 && table[i].b == b)))
-            n = i;
+        for (int k = 0; k < 3; k++)
+            if (table[i].used && want[k] >= 0 && table[i].p[k] == want[k])
+                n = i;
     const Port old = n >= 0 ? table[n] : Port{};
     if (n >= 0)
         table[n].used = false; // свої піни — не «зайняті»
-    for (int id : {a, b}) {
+    for (int id : want) {
         const std::string u = id >= 0 ? usedBy(id) : "";
-        if (u == "uart" || u == "i2c") {
+        if (u == "uart" || u == "i2c" || u == "spi") {
             err = pinName(id) + " is busy (" + u + ")";
             if (n >= 0)
                 table[n] = old;
@@ -736,8 +789,7 @@ int allocate(Port* table, int limit, int a, int b, const char* what) {
         return -1;
     }
     table[n].used = true;
-    table[n].a = a;
-    table[n].b = b;
+    memcpy(table[n].p, want, sizeof want);
     return local ? n | LOCAL : n;
 }
 
@@ -1064,7 +1116,7 @@ bool pollEvent(Event& e) {
 int i2cOpen(int sda, int scl, uint32_t freq) {
     Guard g;
     const bool local = (sda & LOCAL) != 0;
-    const int bus = sda < 0 || scl < 0 ? -1 : allocate(i2cs[local], std::min(BUSES, side(local).i2c), sda, scl, "I2C bus");
+    const int bus = sda < 0 || scl < 0 ? -1 : allocate(i2cs[local], std::min(BUSES, side(local).i2c), sda, scl, -1, "I2C bus");
     if (bus < 0)
         return -1;
     uint8_t body[7];
@@ -1132,10 +1184,188 @@ std::vector<uint8_t> i2cScan(int bus) {
     return found;
 }
 
+int spiOpen(int sck, int miso, int mosi, uint32_t freq, int mode) {
+    Guard g;
+    if (sck < 0 || (miso < 0 && mosi < 0) || freq < SPI_MIN_HZ || mode < 0 || mode > 3) {
+        err = "bad SPI settings";
+        return -1;
+    }
+    const bool local = (sck & LOCAL) != 0;
+    const int bus = allocate(spis[local], std::min(BUSES, side(local).spi), sck, miso, mosi, "SPI bus");
+    if (bus < 0)
+        return -1;
+    uint8_t body[9];
+    Writer w(body, sizeof body);
+    w.u8(uint8_t(bus));
+    w.u8(uint8_t(sck));
+    w.u8(miso < 0 ? 0xFF : uint8_t(miso));
+    w.u8(mosi < 0 ? 0xFF : uint8_t(mosi));
+    w.u32(freq);
+    w.u8(uint8_t(mode));
+    journalPut(M_SPI_SETUP, bus, body, w.n);
+    return post(bus, M_SPI_SETUP, body, w.n) ? bus : -1;
+}
+
+void spiEnd(int bus) {
+    const uint8_t body[9] = {uint8_t(bus)};
+    if (bus < 0 || (bus & 0xFF) >= BUSES)
+        return;
+    Guard g;
+    spis[(bus & LOCAL) != 0][bus & 0xFF] = Port{};
+    journalErase(M_SPI_SETUP, bus);
+    post(bus, M_SPI_SETUP, body, sizeof body);
+}
+
+// Довгий обмін — кілька повідомлень з опущеним CS: чужі не повинні вклинитись
+static os::RecursiveMutex& spiLock() {
+    static os::RecursiveMutex m;
+    return m;
+}
+
+struct SpiGuard {
+    SpiGuard() { spiLock().lock(); }
+    ~SpiGuard() { spiLock().unlock(); }
+};
+
+int spiSequence(int bus, const uint8_t* ops, size_t n, uint8_t* rd, size_t cap) {
+    size_t nread = 0;
+    if (bus < 0 || !spiValid(ops, n, &nread) || nread > cap) {
+        Guard g;
+        err = bus < 0 ? "no SPI bus" : "bad SPI steps or too long";
+        return -1;
+    }
+    SpiGuard lock;
+    Reader r(ops, n);
+    SpiStep s;
+    while (spiNext(r, s)) { // CS після перепідключення модуля — знову вихід з рівнем 1
+        if (s.op != SO_SELECT)
+            continue;
+        const int cs = s.pin | (bus & LOCAL);
+        Guard g;
+        auto it = journal.find(jkey(M_PIN_MODE, cs));
+        if ((it == journal.end() || it->second[1] != uint8_t(Mode::Output)) && !pinMode(cs, Mode::Output, 1))
+            return -1;
+    }
+    const uint8_t pre[1] = {uint8_t(bus)};
+    uint8_t out[MAX_MTU];
+    const int got = request(M_SPI_XFER, pre, 1, ops, n, M_SPI_RESULT, bus, out, sizeof out);
+    if (got < 1)
+        return -1;
+    if (out[0] != SPI_OK) {
+        Guard g;
+        err = out[0] == SPI_NOT_SETUP ? "spi bus not set up"
+              : out[0] == SPI_BAD_PIN ? "spi: bad or busy pin"
+              : out[0] == SPI_TIMEOUT ? "spi: wait timeout"
+                                      : "spi: bad steps";
+        return -1;
+    }
+    if (nread)
+        memcpy(rd, out + 1, nread);
+    return int(nread);
+}
+
+bool spiTransfer(int bus, int cs, const uint8_t* wr, uint8_t* rd, size_t n) {
+    if (bus < 0 || cs < 0 || (cs & LOCAL) != (bus & LOCAL)) {
+        Guard g;
+        err = bus < 0 ? "no SPI bus" : "CS must be on the same device";
+        return false;
+    }
+    SpiGuard lock;
+    for (size_t i = 0; i < n;) {
+        const size_t k = std::min<size_t>(n - i, 200);
+        uint8_t ops[SPI_MAX_OPS];
+        Writer w(ops, sizeof ops);
+        if (i == 0) {
+            w.u8(SO_SELECT);
+            w.u8(uint8_t(cs));
+        }
+        w.u8(!wr ? SO_READ : rd ? SO_XFER : SO_WRITE);
+        w.u8(uint8_t(k));
+        if (wr)
+            w.bytes(wr + i, k);
+        if (i + k == n)
+            w.u8(SO_DESELECT);
+        uint8_t in[200];
+        if (spiSequence(bus, ops, w.n, in, sizeof in) < 0) {
+            const std::string why = lastError();
+            const uint8_t off[1] = {SO_DESELECT};
+            if (i)
+                spiSequence(bus, off, 1, nullptr, 0);
+            Guard g;
+            err = why;
+            return false;
+        }
+        if (rd)
+            memcpy(rd + i, in, k);
+        i += k;
+    }
+    return true;
+}
+
+bool pulseSend(int pin, const uint16_t* durs, size_t n, bool firstHigh, int repeat, int gapUs) {
+    Guard g;
+    if (n == 0 || n > PULSE_MAX_SEND) {
+        err = n == 0 ? "no pulses" : "too many pulses for one frame";
+        return false;
+    }
+    uint8_t body[MAX_MTU];
+    Writer w(body, sizeof body);
+    w.u8(uint8_t(pin));
+    w.u8(firstHigh ? 1 : 0);
+    w.u16(uint16_t(repeat < 1 ? 1 : repeat > 65535 ? 65535 : repeat));
+    w.u16(uint16_t(gapUs < 0 ? 0 : gapUs > 65535 ? 65535 : gapUs));
+    for (size_t i = 0; i < n; i++)
+        w.u16(durs[i]);
+    return post(pin, M_PULSE_SEND, body, w.n);
+}
+
+int pulseCapture(int pin, uint16_t* out, size_t cap, int* firstLevel, int idleGapUs, int minUs, int timeoutMs,
+                 int maxEdges) {
+    {
+        Guard g;
+        if (!started) {
+            err = "ext::begin() not called";
+            return -1;
+        }
+        pcap = PulseCap{};
+        pcap.active = true;
+        pcap.pin = pin;
+        pcap.out = out;
+        pcap.cap = cap;
+        while (pulseSig->wait(0)) {
+        }
+        uint8_t body[9];
+        Writer w(body, sizeof body);
+        w.u8(uint8_t(pin));
+        w.u16(uint16_t(idleGapUs <= 0 ? 5000 : idleGapUs > 65535 ? 65535 : idleGapUs));
+        w.u16(uint16_t(minUs < 0 ? 0 : minUs > 65535 ? 65535 : minUs));
+        w.u16(uint16_t(timeoutMs <= 0 ? 5000 : timeoutMs > 65535 ? 65535 : timeoutMs));
+        w.u16(uint16_t(maxEdges <= 0 ? 512 : maxEdges > 65535 ? 65535 : maxEdges));
+        if (!post(pin, M_PULSE_CAPTURE, body, w.n)) {
+            pcap.active = false;
+            return -1;
+        }
+    }
+    const bool got = pulseSig->wait(uint32_t(timeoutMs <= 0 ? 5000 : timeoutMs) + 2000);
+    Guard g;
+    int r = -1;
+    if (got && pcap.done) {
+        if (firstLevel)
+            *firstLevel = pcap.first;
+        r = int(pcap.got);
+    } else if (!pcap.failed) { // при відмові err уже — текст помилки модуля
+        err = "no reply";
+        const uint8_t b[1] = {uint8_t(pin)};
+        post(pin, M_PULSE_STOP, b, 1);
+    }
+    pcap.active = false;
+    return r;
+}
+
 int uartOpen(int rx, int tx, uint32_t baud, uint8_t cfg) {
     Guard g;
     const bool local = ((rx >= 0 ? rx : tx) & LOCAL) != 0;
-    const int port = allocate(uarts[local], std::min(UARTS, side(local).uart), rx, tx, "UART");
+    const int port = allocate(uarts[local], std::min(UARTS, side(local).uart), rx, tx, -1, "UART");
     if (port < 0)
         return -1;
     uint8_t body[8];
@@ -1204,6 +1434,9 @@ void shutdown() {
     Guard g;
     journal.clear();
     for (auto& t : i2cs)
+        for (Port& p : t)
+            p = Port{};
+    for (auto& t : spis)
         for (Port& p : t)
             p = Port{};
     for (auto& t : uarts)

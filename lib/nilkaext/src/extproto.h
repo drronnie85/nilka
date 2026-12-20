@@ -43,6 +43,11 @@ enum Msg : uint8_t {
     M_I2C_XFER = 0x31,    // u8 bus, u8 tag, u8 addr, u8 nread, байти запису...  -> M_I2C_RESULT
     M_UART_SETUP = 0x40,  // u8 port, u8 rx, u8 tx, u32 baud (0 — закрити), u8 cfg (UartCfg)
     M_UART_WRITE = 0x41,  // u8 port, байти...
+    M_SPI_SETUP = 0x50,   // u8 bus, u8 sck, u8 miso, u8 mosi (255 — немає), u32 freq (0 — закрити), u8 mode (0..3)
+    M_SPI_XFER = 0x51,    // u8 bus, u8 tag, кроки (SpiOp)...  -> M_SPI_RESULT
+    M_PULSE_SEND = 0x60,  // u8 pin, u8 first_level, u16 repeat, u16 gap_us, u16 durations... (відтворити OOK)
+    M_PULSE_CAPTURE = 0x61, // u8 pin, u16 idle_gap_us, u16 min_us, u16 timeout_ms, u16 max_edges -> M_PULSE_REPORT
+    M_PULSE_STOP = 0x62,  // u8 pin: скасувати захоплення / відтворення
     // модуль -> хост
     M_IDENTIFY_R = 0x81,  // u16 offset, u16 total, текст словника (шматок)
     M_CLOCK_R = 0x82,     // u8 tag, u64 clock_us
@@ -52,6 +57,8 @@ enum Msg : uint8_t {
     M_ADC_REPORT = 0xA1,  // u8 pin, u32 clock, u16 mV
     M_I2C_RESULT = 0xB1,  // u8 tag, u8 status (I2cStatus), прочитані байти...
     M_UART_DATA = 0xC1,   // u8 port, байти...
+    M_SPI_RESULT = 0xD1,  // u8 tag, u8 status (SpiStatus), прийняте кроками XFER і READ підряд
+    M_PULSE_REPORT = 0xC2, // u8 pin, u16 offset, u16 total, u8 first_level, u16 durations... (шматками; total 0 — нічого)
     M_ERROR = 0xF0,       // u8 msg id, u8 code (Err), u8 arg (pin/port/tag)
 };
 
@@ -62,6 +69,42 @@ constexpr uint8_t UART_8N1 = 3;
 
 enum I2cStatus : uint8_t { I2C_OK = 0, I2C_TOO_LONG = 1, I2C_NACK_ADDR = 2, I2C_NACK_DATA = 3, I2C_ERROR = 4,
                            I2C_TIMEOUT = 5, I2C_NOT_SETUP = 6 };
+
+// Кроки M_SPI_XFER: модуль виконує їх підряд, без радіо між ними. CS — будь-який вихід, активний нулем; сам не знімається,
+// тож довгий обмін можна продовжити наступним повідомленням. Помилка — CS угору, решту кроків пропущено.
+enum SpiOp : uint8_t {
+    SO_SELECT = 1,   // u8 cs — опустити
+    SO_DESELECT = 2, // підняти
+    SO_XFER = 3,     // u8 n, n байтів — передати; стільки ж прийнятих — у відповідь
+    SO_WRITE = 4,    // u8 n, n байтів — передати, прийняте відкинути
+    SO_READ = 5,     // u8 n — прийняти n байтів (передаючи 0)
+    SO_DELAY = 6,    // u16 мкс
+    SO_PIN = 7,      // u8 pin, u8 value (CE nRF24)
+    SO_WAIT = 8,     // u8 pin, u8 value, u16 мкс — чекати рівня (MISO шини — теж: готовність CC1101); вийшов час — SPI_TIMEOUT
+};
+
+enum SpiStatus : uint8_t { SPI_OK = 0, SPI_NOT_SETUP = 1, SPI_BAD_OPS = 2, SPI_BAD_PIN = 3, SPI_TIMEOUT = 4 };
+
+// Імпульси OOK (433 МГц): тривалості у мкс, рівень чергується (перша — first_level). Захоплення й відтворення —
+// на модулі (RMT, тик 1 мкс): через радіо такі таймінги не витримати.
+constexpr uint16_t PULSE_MAX_US = 32767;       // межа одного символа RMT (15 біт, тик 1 мкс)
+constexpr size_t PULSE_CHUNK = (MAX_MTU - HDR - 2 - 6) / 2; // тривалостей в одному M_PULSE_REPORT
+constexpr size_t PULSE_MAX_SEND = (MAX_MTU - HDR - 2 - 6) / 2; // країв в одному M_PULSE_SEND
+
+constexpr uint32_t SPI_MAX_WAIT_US = 100000; // сума SO_DELAY і SO_WAIT в одному повідомленні
+constexpr uint32_t SPI_MIN_HZ = 10000; // повільніше — повне повідомлення надовго зайняло б модуль
+constexpr size_t SPI_MAX_OPS = MAX_MTU - HDR - 2 - 2;   // байтів кроків (bus, tag)
+constexpr size_t SPI_MAX_READ = MAX_MTU - HDR - 2 - 2;  // байтів у відповіді (tag, status)
+
+// Один крок послідовності
+struct SpiStep {
+    uint8_t op = 0, pin = 0, value = 0, n = 0;
+    uint16_t us = 0;
+    const uint8_t* data = nullptr;
+};
+struct Reader;
+bool spiNext(Reader& r, SpiStep& s);                        // false — кінець або обірваний крок (r.ok)
+bool spiValid(const uint8_t* ops, size_t n, size_t* nread); // усе ціле, влізе у відповідь і в SPI_MAX_WAIT_US
 
 enum Err : uint8_t {
     E_BAD_PIN = 1,      // немає такого піна / не вміє цього
@@ -75,7 +118,7 @@ enum Err : uint8_t {
 
 // Літери можливостей піна у словнику (рядок "pins=0:ioap 1:ioap 2:io!..."):
 //   i — вхід, o — вихід, a — АЦП, p — ШІМ, ! — strapping (впливає на завантаження).
-// Будь-який пін з i+o годиться для I2C/UART (матриця GPIO). Необов'язковий рядок "names=48:P3 47:P4" — підписи на платі.
+// Будь-який пін з i+o годиться для I2C/SPI/UART (матриця GPIO). Необов'язковий рядок "names=48:P3 47:P4" — підписи на платі.
 enum : uint8_t { CAP_IN = 1, CAP_OUT = 2, CAP_ADC = 4, CAP_PWM = 8, CAP_STRAP = 16 };
 
 struct PinInfo {

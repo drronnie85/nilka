@@ -11,6 +11,7 @@
 // Хост мовчить 2 с — усі піни в безпечний стан (вхід), шини закриваються.
 #include <Arduino.h>
 #include <Preferences.h>
+#include <SPI.h>
 #include <WiFi.h>
 #include <Wire.h>
 #include <esp_mac.h>
@@ -145,6 +146,16 @@ TwoWire* const WIRES[] = {
     &Wire,
 #if I2C_BUSES > 1
     &Wire1,
+#endif
+};
+SPIClass spi0(FSPI);
+#if SPI_BUSES > 1
+SPIClass spi1(HSPI);
+#endif
+SPIClass* const SPIS[] = {
+    &spi0,
+#if SPI_BUSES > 1
+    &spi1,
 #endif
 };
 HardwareSerial* const UARTS[] = {
@@ -568,7 +579,7 @@ void setup() {
     esp_now_register_recv_cb(onNowRecv);
     setPeer(BROADCAST, nullptr);
     loadPairing();
-    Executor::Config ec{PINS, PIN_COUNT, WIRES, I2C_BUSES, UARTS, UART_PORTS, EXT_CHIP,
+    Executor::Config ec{PINS, PIN_COUNT, WIRES, I2C_BUSES, SPIS, SPI_BUSES, UARTS, UART_PORTS, EXT_CHIP,
                         EXTBRIDGE_VERSION " " __DATE__, macStr(myMac).c_str()};
     exec = new Executor(ec, execReply, execRoom, nullptr);
     exec->begin();

@@ -23,7 +23,7 @@ MTU = 250
 
 M = dict(IDENTIFY=0x01, CLOCK=0x02, AT=0x03, SHUTDOWN=0x04, PIN_MODE=0x10, PIN_WRITE=0x11, PIN_READ=0x12,
          PIN_WATCH=0x13, PWM=0x18, ADC_READ=0x20, ADC_STREAM=0x21, I2C_SETUP=0x30, I2C_XFER=0x31,
-         UART_SETUP=0x40, UART_WRITE=0x41, IDENTIFY_R=0x81, CLOCK_R=0x82, PIN_VALUE=0x92, PIN_EVENT=0x93,
+         SPI_SETUP=0x50, SPI_XFER=0x51, SPI_RESULT=0xD1, PULSE_SEND=0x60, PULSE_CAPTURE=0x61, PULSE_STOP=0x62, PULSE_REPORT=0xC2, UART_SETUP=0x40, UART_WRITE=0x41, IDENTIFY_R=0x81, CLOCK_R=0x82, PIN_VALUE=0x92, PIN_EVENT=0x93,
          ADC_VALUE=0xA0, ADC_REPORT=0xA1, I2C_RESULT=0xB1, UART_DATA=0xC1, ERROR=0xF0)
 NAMES = {v: k for k, v in M.items()}
 ERRORS = {1: "bad pin", 2: "bad arg", 3: "busy", 4: "unsupported", 5: "overflow", 6: "late", 7: "not setup"}
@@ -187,7 +187,7 @@ class Module:
 
     def _message(self, mid, b):
         name = NAMES.get(mid, hex(mid))
-        if mid in (M["CLOCK_R"], M["PIN_VALUE"], M["ADC_VALUE"], M["I2C_RESULT"]) and b:
+        if mid in (M["CLOCK_R"], M["PIN_VALUE"], M["ADC_VALUE"], M["I2C_RESULT"], M["SPI_RESULT"]) and b:
             ev = self.waiters.pop((mid, b[0]), None)
             if ev:
                 ev[1] = b[1:]
@@ -211,6 +211,10 @@ class Module:
         elif mid == M["ADC_REPORT"]:
             pin, clk, mv = struct.unpack("<BIH", b)
             print(f"~ adc {pin} = {mv} mV  @{clk}")
+        elif mid == M["PULSE_REPORT"]:
+            pin, off, total, first = struct.unpack("<BHHB", b[:6])
+            durs = struct.unpack("<%dH" % ((len(b) - 6) // 2), b[6:])
+            print(f"~ імпульси pin {pin} off {off}/{total} first {first}: {' '.join(map(str, durs))}")
         elif mid == M["UART_DATA"]:
             print(f"~ uart{b[0]}: {b[1:]!r}")
         else:
@@ -267,8 +271,12 @@ def run(m, line):
   i2c BUS SDA SCL [FREQ]     налаштувати шину (FREQ 0 — закрити)
   scan [BUS]                 пошук пристроїв I2C
   xfer BUS ADDR NREAD [HEX]  транзакція I2C (запис HEX, потім читання NREAD)
+  spi BUS SCK MISO MOSI [FREQ] [MODE]   шина SPI (FREQ 0 — закрити; пін 255 — немає)
+  spix BUS CS HEX [NREAD]    обмін SPI під CS: передати HEX, прийняти ще NREAD
   uart PORT RX TX BAUD       (піни 255 — немає; BAUD 0 — закрити)
   send PORT TEXT             у UART (+\\r\\n)
+  rx PIN [GAP] [MIN] [TMO] [MAX]   захопити OOK (мкс); друк у M_PULSE_REPORT
+  tx PIN D1 D2 ...           відтворити імпульси (мкс, перший рівень високий)
   blink PIN N MS             N перемикань за розкладом (M_AT) — перевірка точних міток часу
   shutdown / sleep S / quit""")
     elif c == "info":
@@ -309,6 +317,18 @@ def run(m, line):
         data = bytes.fromhex(a[3]) if len(a) > 3 else b""
         r = m.request("I2C_XFER", bytes([n(0)]), bytes([n(1), n(2)]) + data, "I2C_RESULT")
         print(f"status {r[0]}, read {r[1:].hex(' ')}")
+    elif c == "spi":
+        m.send("SPI_SETUP", struct.pack("<BBBBIB", n(0), n(1), n(2), n(3), n(4, 4000000), n(5, 0)))
+    elif c == "spix":
+        data = bytes.fromhex(a[2]) + bytes(n(3, 0))
+        r = m.request("SPI_XFER", bytes([n(0)]), bytes([1, n(1), 3, len(data)]) + data + b"\x02", "SPI_RESULT")
+        print(f"status {r[0]}, read {r[1:].hex(' ')}")
+    elif c == "rx":
+        m.send("PULSE_CAPTURE", struct.pack("<BHHHH", n(0), n(1, 5000), n(2, 60), n(3, 5000), n(4, 512)))
+    elif c == "tx":
+        durs = [int(x, 0) for x in a[1:]]
+        body = struct.pack("<BBHH", n(0), 1, 1, 0) + b"".join(struct.pack("<H", d) for d in durs)
+        m.send("PULSE_SEND", body)
     elif c == "uart":
         m.send("UART_SETUP", struct.pack("<BBBIB", n(0), n(1), n(2), n(3), 3))
     elif c == "send":

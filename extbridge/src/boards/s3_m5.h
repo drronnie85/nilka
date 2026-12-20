@@ -5,6 +5,7 @@
 
 #define EXT_CHIP       "esp32s3"
 #define I2C_BUSES      2
+#define SPI_BUSES      2
 #define UART_PORTS     3
 #define STATUS_LED     21
 #define STATUS_LED_RGB 1

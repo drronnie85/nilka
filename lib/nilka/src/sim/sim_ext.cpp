@@ -3,6 +3,7 @@
 // Модуль відповідає на сполучення одразу (наче натиснули BOOT), приймає будь-який сеанс.
 // «Залізо»: піни 0..9; 9 — кнопка (перемикається раз на 3 с); 8 читає те, що записано в 7 (перемичка);
 // АЦП 0..3 — синусоїди; I2C шина 0: 0x76 (BME280: регістр 0xD0 = 0x60, інші — номер регістра) і 0x3C (приймає все);
+// SPI шина 0: CS на 6 — CC1101 (лише PARTNUM/VERSION), інші CS — прийняте = передане; SO_WAIT справджується одразу;
 // UART 0/1 — відлуння великими літерами; RX на піні 5 — вигаданий GPS (NMEA раз на секунду).
 // Власні піни (профіль lilka, NILKA_EXT_PINS) — той самий вигаданий виконавець без ефіру; GPS — на P4 (GPIO47).
 #include <algorithm>
@@ -60,7 +61,13 @@ struct FakeModule {
         uint16_t duty = 0, adcPeriod = 0;
         uint32_t adcNext = 0;
     } pins[64];
-    bool i2cOn = false;
+    bool i2cOn = false, spiOn = false;
+    int spiCs = -1;
+    bool pulseCap = false;
+    uint32_t pulseAt = 0;
+    uint8_t pulsePin = 0;
+    uint8_t spiReg = 0; // CC1101: перший байт під CS
+    bool spiFirst = false;
     bool uartOn[2] = {};
     std::string uartOut[2];
     struct Timed {
@@ -70,7 +77,7 @@ struct FakeModule {
     std::deque<Timed> timed;
     uint32_t pendingAt = 0;
     bool havePendingAt = false;
-    std::string dict = "nilka-ext 1\nfw=sim\nchip=sim\nmac=02:51:4D:00:00:01\nclock=1000000\nmtu=250\ni2c=1\nuart=2\n"
+    std::string dict = "nilka-ext 1\nfw=sim\nchip=sim\nmac=02:51:4D:00:00:01\nclock=1000000\nmtu=250\ni2c=1\nspi=1\nuart=2\n"
                        "pins=0:ioap 1:ioap 2:ioap 3:ioap 4:iop 5:iop 6:iop 7:iop 8:io 9:i\n";
 
     static void sendCb(void*, const uint8_t* f, size_t n) {
@@ -120,6 +127,16 @@ struct FakeModule {
             return false;
         }
         return true;
+    }
+    uint8_t spiByte(uint8_t tx) {
+        if (spiCs != 6)
+            return tx;
+        if (spiFirst) {
+            spiFirst = false;
+            spiReg = tx;
+            return 0x0F; // стан CC1101: IDLE
+        }
+        return spiReg == 0xF1 ? 0x14 : 0x00; // VERSION, решта — нулі
     }
     void write(uint8_t g, uint8_t v) {
         if (pins[g].mode != PM_OPEN_DRAIN)
@@ -261,6 +278,62 @@ struct FakeModule {
             reply(M_I2C_RESULT, w);
             break;
         }
+        case M_SPI_SETUP: {
+            const uint8_t bus = r.u8();
+            r.u8();
+            r.u16();
+            const uint32_t f = r.u32();
+            if (bus != 0) {
+                error(id, E_BAD_ARG, bus);
+                break;
+            }
+            spiOn = f != 0;
+            spiCs = -1;
+            break;
+        }
+        case M_SPI_XFER: {
+            const uint8_t bus = r.u8(), tag = r.u8();
+            size_t n = 0, nread = 0;
+            const uint8_t* ops = r.rest(&n);
+            w.u8(tag);
+            if (bus != 0 || !spiOn) {
+                w.u8(SPI_NOT_SETUP);
+            } else if (!spiValid(ops, n, &nread)) {
+                w.u8(SPI_BAD_OPS);
+            } else {
+                w.u8(SPI_OK);
+                Reader q(ops, n);
+                SpiStep s;
+                while (spiNext(q, s)) {
+                    if (s.op == SO_SELECT) {
+                        spiCs = s.pin;
+                        spiFirst = true;
+                    } else if (s.op == SO_DESELECT) {
+                        spiCs = -1;
+                    } else if (s.op == SO_PIN) {
+                        write(s.pin, s.value);
+                    }
+                    for (int i = 0; i < s.n; i++) {
+                        const uint8_t in = spiByte(s.data ? s.data[i] : 0);
+                        if (s.op != SO_WRITE)
+                            w.u8(in);
+                    }
+                }
+            }
+            reply(M_SPI_RESULT, w);
+            break;
+        }
+        case M_PULSE_CAPTURE: {
+            pulsePin = r.u8();
+            pulseCap = true;
+            pulseAt = ms() + 80; // вдавана затримка до сигналу
+            break;
+        }
+        case M_PULSE_SEND:
+            break; // сим: відтворення нічого не робить
+        case M_PULSE_STOP:
+            pulseCap = false;
+            break;
         case M_UART_SETUP: {
             const uint8_t u = r.u8(), rx = r.u8();
             r.u8();
@@ -293,7 +366,9 @@ struct FakeModule {
     void shutdown() {
         for (auto& p : pins)
             p = P{};
-        i2cOn = false;
+        i2cOn = spiOn = false;
+        spiCs = -1;
+        pulseCap = false;
         uartOn[0] = uartOn[1] = gps[0] = gps[1] = false;
         timed.clear();
     }
@@ -367,6 +442,21 @@ struct FakeModule {
                 w.u16(adc(g));
                 reply(M_ADC_REPORT, w);
             }
+        }
+        if (pulseCap && int32_t(now - pulseAt) >= 0) {
+            pulseCap = false;
+            // вигаданий OOK-кадр (first_level 1)
+            static const uint16_t demo[] = {350, 350, 1050, 350, 350, 1050, 1050, 350,
+                                            350, 1050, 350, 350, 1050, 350, 350, 1050};
+            uint8_t b[MAX_MTU];
+            Writer w(b, MAX_MTU - HDR - 2);
+            w.u8(pulsePin);
+            w.u16(0);
+            w.u16(uint16_t(sizeof demo / sizeof demo[0]));
+            w.u8(1);
+            for (uint16_t d : demo)
+                w.u16(d);
+            send(M_PULSE_REPORT, w.p, w.n);
         }
         if (int32_t(now - gpsNext) >= 0) {
             gpsNext = now + 1000;
@@ -480,7 +570,7 @@ void localStart(ReplyFn reply) {
         pins += g + (p.caps & CAP_ADC ? ":ioap " : ":iop ");
         names += g + ":" + p.name + " ";
     }
-    board->dict = "nilka-ext 1\nfw=sim\nchip=" NILKA_BOARD_NAME "\nmac=-\ni2c=1\nuart=1\n" + pins + "\n" + names + "\n";
+    board->dict = "nilka-ext 1\nfw=sim\nchip=" NILKA_BOARD_NAME "\nmac=-\ni2c=1\nspi=1\nuart=1\n" + pins + "\n" + names + "\n";
 }
 void localHandle(uint8_t id, const uint8_t* body, size_t len) {
     board->handle(id, body, len);

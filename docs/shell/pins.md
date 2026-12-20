@@ -26,7 +26,9 @@
 | `ext watch PIN [MS]`, `ext events [SEC]` | стежити за піном (антидребезг, 0 — стоп) / вивести події |
 | `ext blink PIN [N] [MS]` | N перемикань за розкладом модуля (рівні проміжки, хоч би як ішли кадри) |
 | `ext i2c SDA SCL [HZ]`, `ext scan BUS`, `ext xfer BUS ADDR NREAD [HEX]`, `ext i2c-end BUS` | I2C: відкрити (друкує номер шини), пошук, транзакція (запис HEX, потім читання) |
+| `ext spi SCK MISO MOSI [HZ] [MODE]`, `ext spi-xfer BUS CS HEX [NREAD]`, `ext spi-end BUS` | SPI: відкрити (друкує номер шини; `-` — піна немає), передати HEX і прийняти ще NREAD байтів (друкує все прийняте) |
 | `ext uart RX TX BAUD`, `ext send PORT TEXT`, `ext recv PORT [SEC]`, `ext uart-end PORT` | UART: відкрити (друкує номер порту; `-` — піна немає) |
+| `ext rx PIN [SEC]`, `ext tx PIN D1 D2 ...` | OOK 433: захопити імпульси (друкує тривалості мкс) / відтворити (мкс) |
 | `ext shutdown` | усі піни — входи, шини закрити |
 
 Налаштування пінів запам'ятовуються й повторюються, коли модуль перепідключився.

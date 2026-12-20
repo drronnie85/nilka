@@ -1,4 +1,4 @@
-// Виконавець повідомлень extbridge на ESP (Arduino): піни, ШІМ, АЦП, I2C, UART, M_AT, стеження, потоки АЦП.
+// Виконавець повідомлень extbridge на ESP (Arduino): піни, ШІМ, АЦП, I2C, SPI, UART, M_AT, стеження, потоки АЦП.
 // Спільний для модуля (extbridge) і власних пінів плати nilka (Лілка) — щоб поводились однаково.
 // Не потокобезпечний: handle/poll/shutdown — з одного таску.
 #pragma once
@@ -11,6 +11,7 @@
 
 class TwoWire;
 class HardwareSerial;
+class SPIClass;
 
 namespace extp {
 
@@ -21,6 +22,8 @@ public:
         int pinCount;
         TwoWire* const* wires; // шини I2C
         int i2cBuses;
+        SPIClass* const* spis;
+        int spiBuses;
         HardwareSerial* const* uarts;
         int uartPorts;
         const char* chip;
@@ -58,6 +61,11 @@ private:
     void runTimed();
     void releasePin(uint8_t gpio);
     void closeI2c(int b);
+    void closeSpi(int b);
+    bool ensurePulseBuf();
+    void closePulse();
+    void pollPulse();
+    uint8_t runSpi(int b, const uint8_t* ops, size_t n, Writer& out);
     void closeUart(int u);
     bool claimable(uint8_t msg, uint8_t gpio, uint8_t need);
     bool claimBus(uint8_t msg, int gpio, uint8_t use);

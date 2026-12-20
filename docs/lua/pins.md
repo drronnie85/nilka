@@ -18,8 +18,8 @@ end
 
 ## ext — піни розширення
 
-GPIO, ШІМ, АЦП, I2C, UART — однаково, звідки б не були піни: модуль extbridge по ESP-NOW (Knob) чи роз'єм
-розширення Лілки ([протокол](../ext-protocol.md), Параметри → Пристрої → Розширення); обидва — одночасно.
+GPIO, ШІМ, АЦП, I2C, SPI, UART — однаково, звідки б не були піни: модуль extbridge по ESP-NOW (Knob) чи роз'єм
+розширення Лілки ([протокол](../ext-protocol.md), Параметри → Розробнику → Розширення); обидва — одночасно.
 
 `pin` — назва: `"EXT 4"` (модуль; годиться й `"ext4"`), `"P3"` (плата), `"LED"` (підпис на модулі) або число — GPIO модуля.
 Перелік дозволених пінів задає сам пристрій: `ext.pins()`.
@@ -28,8 +28,8 @@ GPIO, ШІМ, АЦП, I2C, UART — однаково, звідки б не бу�
 |---|---|
 | `ext.available` | є джерело пінів |
 | `ext.ready([pin])`, `ext.state()`, `ext.wait([сек [, pin]])` | модуль на зв'язку (пін плати — завжди); `"off"`/`"searching"`/`"connected"`/`"pairing"`; дочекатися (5 с) |
-| `ext.info()` | модуль: `{chip, firmware, mac, i2c, uart}` або nil |
-| `ext.pins(["in"\|"out"\|"adc"\|"pwm" ...])` | дозволені піни, що це вміють: `{{name, label, module, gpio, input, output, adc, pwm, strapping, used, online}}`; `used` — чим зайнятий (`"uart"`, `"i2c"`, `"pwm"`, `"gpio"`) або nil; модуль не на зв'язку — останній відомий перелік |
+| `ext.info()` | модуль: `{chip, firmware, mac, i2c, spi, uart}` або nil |
+| `ext.pins(["in"\|"out"\|"adc"\|"pwm" ...])` | дозволені піни, що це вміють: `{{name, label, module, gpio, input, output, adc, pwm, strapping, used, online}}`; `used` — чим зайнятий (`"uart"`, `"i2c"`, `"spi"`, `"pwm"`, `"gpio"`) або nil; модуль не на зв'язку — останній відомий перелік |
 | `ext.pin(x)` | повна назва піна (`"ext4"` -> `"EXT 4"`) або nil — такого немає |
 | `ext.mode(pin, "in"\|"out"\|"pullup"\|"pulldown"\|"od" [, рівень])` | режим піна |
 | `ext.write(pin, 0\|1\|bool [, at])`, `ext.read(pin)` | рівень; `at` — `ext.micros()`, коли перемкнути (точно, за годинником модуля) |
@@ -37,6 +37,11 @@ GPIO, ШІМ, АЦП, I2C, UART — однаково, звідки б не бу�
 | `ext.adc(pin)` | мВ |
 | `ext.watch(pin [, ms])`, `ext.stream(pin, ms)`, `ext.event()` | події зміни піна (антидребезг) / потік АЦП; `{type = "pin"\|"adc", pin, value, time}` або nil |
 | `ext.i2c_begin(sda, scl [, hz]) -> bus`, `ext.i2c_end(bus)`, `ext.i2c_scan(bus)`, `ext.i2c(bus, addr, wr, n)` | I2C: транзакція -> статус (0 — ок), прочитане |
+| `ext.spi_begin(sck, miso, mosi [, hz [, mode]]) -> bus`, `ext.spi_end(bus)` | SPI: типово 4 МГц, mode 0; непотрібний `miso` або `mosi` — `nil` |
+| `ext.spi(bus, cs, s [, n])` | обмін під CS: передати `s` і ще `n` нулів -> усе прийняте (`#s + n` байтів) або nil |
+| `ext.spi_run(bus, кроки)` | кілька дій за раз, без радіо між ними ([нижче](#spi)) -> прийняте або nil |
+| `ext.pulse_send(pin, {d1,d2,...} [, {first_high=, repeat=, gap=}])` | відтворити OOK 433 (тривалості мкс; [нижче](#імпульси-433-ook)) -> bool |
+| `ext.pulse_capture(pin [, {gap=, min=, timeout=, max=}])` | захопити OOK 433 -> `{тривалості мкс}`, first_level або nil |
 | `ext.uart_begin(rx, tx, baud) -> port`, `ext.uart_end(port)`, `ext.uart_write(port, s)`, `ext.uart_available(port)`, `ext.uart_read(port [, n])` | UART; непотрібний пін — `nil` або `""` |
 | `ext.keep_open()` | не закривати шини й порти з кінцем скрипта |
 | `ext.error()`, `ext.shutdown()` | остання помилка; усі піни — входи |
@@ -47,6 +52,50 @@ GPIO, ШІМ, АЦП, I2C, UART — однаково, звідки б не бу�
 Помилка — `false`/`nil` і текст у `ext.error()`. Шину чи порт обирає ОС за пінами; закриваються вони з кінцем
 скрипта, що відкрив їх останнім. Режими пінів і ШІМ живуть і після скрипта; після обриву зв'язку модуль
 повторює їх сам. Приклад — `data/lua/c3led.lua` (світлодіод на C3: тап — увімк./вимк.).
+
+### SPI
+
+CS — окремий пін на кожен пристрій, виходом він стає сам. Якщо на шині кілька пристроїв, спершу підніміть CS усіх — інакше
+вони відповідатимуть одночасно:
+
+```lua
+ext.mode("EXT 12", "out", 1)
+ext.mode("EXT 2", "out", 1)
+local bus = ext.spi_begin("EXT 3", "EXT 5", "EXT 4")      -- SCK, MISO, MOSI
+local r = bus and ext.spi(bus, "EXT 12", "\xF1", 1)        -- регістр VERSION у CC1101
+if r then print(r:byte(2)) else print(ext.error()) end
+```
+
+Кожен виклик — це відповідь по радіо, кілька мілісекунд. Коли важить час або дій багато, віддайте їх одним списком —
+модуль виконає все сам:
+
+```lua
+local r = ext.spi_run(bus, {
+    {"select", "EXT 2"}, {"write", "\x25\x28"}, {"deselect"},  -- nRF24: канал 40
+    {"pin", "EXT 1", 1}, {"delay", 170}, {"pin", "EXT 1", 0},  -- CE: послухати
+    {"select", "EXT 2"}, {"xfer", "\x09\x00"}, {"deselect"},   -- чи був сигнал
+})
+```
+
+Кроки: `select cs`, `deselect`, `xfer рядок` (прийняте — в результат), `write рядок` (прийняте не потрібне), `read n`,
+`delay мкс`, `pin пін рівень`, `wait пін рівень мкс` (чекати рівня; вийшов час — nil). В одному списку — приблизно до 240 байтів
+і до 100 мс пауз.
+
+### Імпульси 433 (OOK)
+
+Запис і відтворення сирих імпульсів (пульти 433 МГц, CC1101 в режимі async OOK на GDO0) робить сам модуль (RMT,
+точність 1 мкс): через радіо такі таймінги не передати. Спершу налаштуйте CC1101 через SPI (вище), потім:
+
+```lua
+local durs, first = ext.pulse_capture("EXT 6", {timeout = 5000})  -- GDO0; натисніть пульт
+if durs and #durs > 0 then
+    print(first, #durs, table.concat(durs, " "))                 -- тривалості мкс, рівень чергується
+    ext.pulse_send("EXT 6", durs, {first_high = first == 1, repeat = 5, gap = 10000})  -- повторити
+end
+```
+
+`pulse_capture` блокує до `timeout` мс (тиша -> порожня таблиця); `gap` — пауза, що завершує кадр, `min` — фільтр глітчів,
+`max` — межа країв (кадр — до 384 країв на S3, до 192 на C3; довший обрізається). `pulse_send` — до 119 країв за раз, `gap` — пауза між повторами (мкс). Скан частоти й розбір протоколів — уже на Lua.
 
 ## serial
 
