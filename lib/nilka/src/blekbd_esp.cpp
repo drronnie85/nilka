@@ -421,8 +421,10 @@ bool advEmit(const std::string& data) {
     os_mbuf* m = ble_hs_mbuf_from_flat(data.data(), uint16_t(data.size()));
     if (!m)
         return false;
-    if (ble_gap_ext_adv_set_data(ADV_INST, m) != 0) // поглинає m
+    if (ble_gap_ext_adv_set_data(ADV_INST, m) != 0) { // поглинає m лише за успіху — інакше звільняємо самі
+        os_mbuf_free_chain(m);
         return false;
+    }
     return ble_gap_ext_adv_start(ADV_INST, 0, 0) == 0;
 }
 
@@ -444,7 +446,9 @@ void doSpam() {
         }
         if (!data.empty())
             advEmit(data);
-        wake->wait(std::max<uint32_t>(20, spamInterval));
+        // мінімум 100 мс: чотири HCI-команди на пакет (stop/addr/data/start), швидше — черга команд
+        // контролера переповнюється і стек падає (panic)
+        wake->wait(std::max<uint32_t>(100, spamInterval));
     }
     if (ble_gap_ext_adv_active(ADV_INST))
         ble_gap_ext_adv_stop(ADV_INST);
@@ -1039,7 +1043,7 @@ bool advertise(const std::vector<std::string>& ads, uint32_t intervalMs) {
         Guard g;
         spamAds = ads;
     }
-    spamInterval = intervalMs ? intervalMs : 100;
+    spamInterval = std::max<uint32_t>(100, intervalMs);
     spamOn = !ads.empty();
     wake->give();
     return true;
