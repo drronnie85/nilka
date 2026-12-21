@@ -347,6 +347,15 @@ bool setEnabled(const std::string& id, bool on) {
     return true;
 }
 
+bool find(const std::string& id, Layout& out) {
+    for (Layout& l : loadAll())
+        if (l.id == id) {
+            out = std::move(l);
+            return true;
+        }
+    return false;
+}
+
 std::vector<Layout> active() {
     const std::vector<std::string> off = disabled();
     std::vector<Layout> all = loadAll(), v;

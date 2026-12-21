@@ -1,7 +1,7 @@
-// Порожні драйвери TinyUSB, яких ми не вживаємо (аудіо, відео, HID, MIDI, мережа, DFU, vendor, увесь USB-хост).
+// Порожні драйвери TinyUSB, яких ми не вживаємо (аудіо, відео, MIDI, мережа, DFU, vendor, увесь USB-хост).
 // Таблиця драйверів у бібліотеці (usbd.c) згадує їх усі, і лінкер брав кожен разом зі статичними буферами — ~22 КБ
 // внутрішньої RAM назавжди. Імена визначено тут — модулі бібліотеки не потрібні. Файл включає usbdrive_esp.cpp (той самий
-// об'єкт, що кличе TinyUSB), інакше лінкер знайшов би бібліотечні раніше. open() = 0 — «не мій інтерфейс».
+// об'єкт, що кличе TinyUSB), інакше лінкер знайшов би бібліотечні раніше. HID — справжній: USB-клавіатура (usbkbd). open() = 0 — «не мій інтерфейс».
 #define NILKA_USBD_STUB(P) \
     void P##_init(void) {} \
     bool P##_deinit(void) { return true; } \
@@ -13,7 +13,6 @@
 extern "C" {
 NILKA_USBD_STUB(audiod)
 NILKA_USBD_STUB(videod)
-NILKA_USBD_STUB(hidd)
 NILKA_USBD_STUB(midid)
 NILKA_USBD_STUB(netd)
 NILKA_USBD_STUB(vendord)

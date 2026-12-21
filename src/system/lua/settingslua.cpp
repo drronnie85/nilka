@@ -14,13 +14,22 @@
 //   count, adv, rsp}} (age/since — мс від останнього/першого пакета; adv/rsp — сирі AD-структури), clear()
 //   advertise(payloads, interval_s) (root; payloads — список рядків байтів, порожній/nil — стоп), advertising() — передавач
 //   для перевірки детектора спаму (крутить випадкову адресу; на другому пристрої)
+// BLE-клавіатура для комп'ютера (nilka як HID-пристрій, лише з екраном — розкладки): blekeyboard.available, start([name]),
+//   stop(), status() -> {state, peer, passkey, num, caps, scroll, revision}, forget(), type(text [, layout]) -> typed, missed,
+//   key(spec | code [, layout | mods]), send(mods, {codes}), media(name | usage [, hold]).
+// USB-клавіатура (nilka::usbkbd): usbkeyboard.available, start() (COM-порт зникає до перезапуску), stop() (перезапуск),
+//   status() -> {state, num, caps, scroll, revision}; type/key/send/media — ті самі
 #include "runtime.h"
 
 #include <lua.hpp>
 #include <nilka.h>
 
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -323,6 +332,352 @@ namespace wp = ui::wallpaper;
 #else
 #define NOINLINE __attribute__((noinline))
 #endif
+
+// --- blekeyboard / usbkeyboard: nilka як клавіатура для комп'ютера (nilka::ble::hid / nilka::usbkbd). Друк, назви
+// клавіш і мультимедійні — спільні, звіти йдуть через Transport (upvalue функцій). Помилки Lua — лише поза кадрами з
+// об'єктами C++ (MSVC розкручує longjmp через них), тож робота — в NOINLINE-функціях
+namespace hd = nilka::ble::hid;
+namespace uk = nilka::usbkbd;
+
+struct Transport {
+    bool (*keys)(uint8_t, const uint8_t*, size_t);
+    bool (*consumer)(uint16_t);
+    uint8_t (*leds)();
+};
+const Transport BLE_KBD = {hd::keys, hd::consumer, [] { return hd::status().leds; }};
+const Transport USB_KBD = {uk::keys, uk::consumer, [] { return uk::status().leds; }};
+
+const Transport* transport(lua_State* L) {
+    return static_cast<const Transport*>(lua_touserdata(L, lua_upvalueindex(1)));
+}
+
+NOINLINE void pushHidStatus(lua_State* L) {
+    const hd::Status s = hd::status();
+    lua_createtable(L, 0, 7);
+    lua_pushstring(L, hd::stateName(s.state));
+    lua_setfield(L, -2, "state");
+    lua_pushstring(L, s.peer.c_str());
+    lua_setfield(L, -2, "peer");
+    if (s.passkey >= 0) {
+        char b[8];
+        snprintf(b, sizeof(b), "%06d", s.passkey);
+        lua_pushstring(L, b);
+        lua_setfield(L, -2, "passkey");
+    }
+    lua_pushboolean(L, (s.leds & 1) != 0);
+    lua_setfield(L, -2, "num");
+    lua_pushboolean(L, (s.leds & 2) != 0);
+    lua_setfield(L, -2, "caps");
+    lua_pushboolean(L, (s.leds & 4) != 0);
+    lua_setfield(L, -2, "scroll");
+    lua_pushinteger(L, lua_Integer(s.revision));
+    lua_setfield(L, -2, "revision");
+}
+
+int bh_status(lua_State* L) {
+    pushHidStatus(L);
+    return 1;
+}
+
+NOINLINE bool hidStart(const char* name) {
+    return hd::start(name ? name : "");
+}
+
+int bh_start(lua_State* L) {
+    const char* name = luaL_optstring(L, 1, nullptr);
+    lua_pushboolean(L, hidStart(name));
+    return 1;
+}
+
+int bh_stop(lua_State*) {
+    hd::stop();
+    return 0;
+}
+
+int bh_forget(lua_State* L) {
+    lua_pushboolean(L, hd::forget());
+    return 1;
+}
+
+// Символ -> клавіша й Shift за розкладкою (яка ввімкнена на комп'ютері)
+struct Typer {
+    std::vector<std::pair<std::string, uint16_t>> map; // символ -> код | 0x100 (Shift)
+
+    bool load(const std::string& id) {
+        ui::keyboard::Layout l;
+        if (!ui::keyboard::find(id, l))
+            return false;
+        // Спершу основне поле (без Shift, з ним), тоді цифрова частина — її цифри залежать від Num Lock
+        for (int pass = 0; pass < 2; pass++)
+            for (int shift = 0; shift < 2; shift++)
+                for (size_t code = 0; code < l.phys[shift].size(); code++) {
+                    const std::string& ch = l.phys[shift][code];
+                    if (ch.empty() || (code >= 0x54 && code <= 0x63) != (pass == 1) || find(ch))
+                        continue;
+                    map.push_back({ch, uint16_t(code | (shift ? 0x100 : 0))});
+                }
+        map.push_back({"\n", 0x28});
+        map.push_back({"\t", 0x2B});
+        return true;
+    }
+    const uint16_t* find(const std::string& ch) const {
+        for (const auto& p : map)
+            if (p.first == ch)
+                return &p.second;
+        return nullptr;
+    }
+};
+
+constexpr uint8_t SHIFT_BIT = 0x02, CAPS_LOCK = 0x39;
+
+// Натиснути й відпустити; false — не підключено
+bool click(const Transport* t, uint8_t mods, uint8_t code) {
+    if (!t->keys(mods, &code, code ? 1 : 0))
+        return false;
+    nilka::os::sleepMs(8);
+    const bool ok = t->keys(0, nullptr, 0);
+    nilka::os::sleepMs(8);
+    return ok;
+}
+
+// -1 — немає розкладки; інакше надруковано, у missed — символи, яких у розкладці немає
+NOINLINE int typeText(const Transport* tr, const char* text, const char* layout, int* missed) {
+    Typer t;
+    if (!t.load(layout))
+        return -1;
+    const bool caps = (tr->leds() & 2) != 0; // Caps Lock на комп'ютері перевернув би літери
+    if (caps && !click(tr, 0, CAPS_LOCK))
+        return 0;
+    int typed = 0;
+    *missed = 0;
+    for (const std::string& ch : ui::keyboard::split(text)) {
+        if (ch == "\r") // \r\n — один Enter
+            continue;
+        const uint16_t* k = t.find(ch);
+        if (!k) {
+            (*missed)++;
+            continue;
+        }
+        if (!click(tr, *k & 0x100 ? SHIFT_BIT : 0, uint8_t(*k)))
+            break;
+        typed++;
+    }
+    if (caps)
+        click(tr, 0, CAPS_LOCK);
+    return typed;
+}
+
+int bh_type(lua_State* L) {
+    const char* text = luaL_checkstring(L, 1);
+    const char* layout = luaL_optstring(L, 2, "en");
+    int missed = 0;
+    const int typed = typeText(transport(L), text, layout, &missed);
+    if (typed < 0)
+        return luaL_error(L, "no keyboard layout '%s'", layout);
+    lua_pushinteger(L, typed);
+    lua_pushinteger(L, missed);
+    return 2;
+}
+
+struct Named {
+    const char* name;
+    uint16_t code;
+};
+
+const Named MODS[] = {
+    {"ctrl", 0x01}, {"control", 0x01}, {"shift", 0x02}, {"alt", 0x04}, {"option", 0x04}, {"gui", 0x08}, {"win", 0x08},
+    {"cmd", 0x08}, {"super", 0x08}, {"meta", 0x08}, {"rctrl", 0x10}, {"rshift", 0x20}, {"ralt", 0x40}, {"altgr", 0x40},
+    {"rgui", 0x80},
+};
+
+const Named KEYS[] = {
+    {"enter", 0x28}, {"return", 0x28}, {"esc", 0x29}, {"escape", 0x29}, {"backspace", 0x2A}, {"tab", 0x2B},
+    {"space", 0x2C}, {"capslock", 0x39}, {"printscreen", 0x46}, {"scrolllock", 0x47}, {"pause", 0x48},
+    {"insert", 0x49}, {"home", 0x4A}, {"pageup", 0x4B}, {"delete", 0x4C}, {"del", 0x4C}, {"end", 0x4D},
+    {"pagedown", 0x4E}, {"right", 0x4F}, {"left", 0x50}, {"down", 0x51}, {"up", 0x52}, {"numlock", 0x53},
+    {"menu", 0x65}, {"plus", 0x2E | 0x100}, {"minus", 0x2D},
+};
+
+const Named MEDIA[] = {
+    {"play", 0xCD}, {"pause", 0xCD}, {"play_pause", 0xCD}, {"next", 0xB5}, {"prev", 0xB6}, {"previous", 0xB6},
+    {"stop", 0xB7}, {"mute", 0xE2}, {"volume_up", 0xE9}, {"volume_down", 0xEA}, {"brightness_up", 0x6F},
+    {"brightness_down", 0x70}, {"home", 0x223}, {"back", 0x224}, {"search", 0x221}, {"calculator", 0x192},
+    {"mail", 0x18A}, {"browser", 0x196}, {"eject", 0xB8},
+};
+
+template <size_t N>
+int lookup(const Named (&t)[N], const std::string& s) {
+    for (const Named& n : t)
+        if (s == n.name)
+            return n.code;
+    return -1;
+}
+
+std::string lower(std::string s) {
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = char(c - 'A' + 'a');
+    return s;
+}
+
+// "ctrl+shift+t", "enter", "f5", "ctrl++", "alt+ї" -> модифікатори й код; false — невідома назва (у bad)
+NOINLINE bool parseKey(const char* spec, const char* layout, uint8_t* mods, uint8_t* code, char* bad, size_t badSize) {
+    std::string s = spec, key;
+    if (s.size() >= 2 && s.compare(s.size() - 2, 2, "++") == 0) {
+        key = "+";
+        s.resize(s.size() - 2);
+    } else {
+        const size_t p = s.rfind('+');
+        key = p == std::string::npos ? s : s.substr(p + 1);
+        s = p == std::string::npos ? "" : s.substr(0, p);
+    }
+    *mods = 0;
+    for (size_t p = 0; p < s.size();) {
+        const size_t e = std::min(s.find('+', p), s.size());
+        const int m = lookup(MODS, lower(s.substr(p, e - p)));
+        if (m < 0) {
+            snprintf(bad, badSize, "%s", s.substr(p, e - p).c_str());
+            return false;
+        }
+        *mods |= uint8_t(m);
+        p = e + 1;
+    }
+    const std::string k = lower(key);
+    int c = lookup(KEYS, k);
+    if (c < 0 && k.size() >= 2 && k.size() <= 3 && k[0] == 'f' && isdigit(uint8_t(k[1]))) {
+        const int n = atoi(k.c_str() + 1);
+        if (n >= 1 && n <= 12)
+            c = 0x3A + n - 1;
+        else if (n >= 13 && n <= 24)
+            c = 0x68 + n - 13;
+    }
+    if (c < 0) { // символ — за розкладкою (велика латинська з Shift; "ctrl+C" — те саме, що "ctrl+shift+c")
+        Typer t;
+        const uint16_t* f = t.load(layout) ? t.find(key) : nullptr;
+        if (f)
+            c = *f;
+    }
+    if (c < 0 || key.empty()) {
+        snprintf(bad, badSize, "%s", key.c_str());
+        return false;
+    }
+    if (c & 0x100)
+        *mods |= SHIFT_BIT;
+    *code = uint8_t(c);
+    return true;
+}
+
+// key(spec | code [, layout]) — натиснути й відпустити
+int bh_key(lua_State* L) {
+    uint8_t mods = 0, code = 0;
+    if (lua_type(L, 1) == LUA_TNUMBER) {
+        code = uint8_t(luaL_checkinteger(L, 1));
+        mods = uint8_t(luaL_optinteger(L, 2, 0));
+    } else {
+        const char* spec = luaL_checkstring(L, 1);
+        const char* layout = luaL_optstring(L, 2, "en");
+        char bad[48];
+        if (!parseKey(spec, layout, &mods, &code, bad, sizeof(bad)))
+            return luaL_error(L, "unknown key '%s'", bad);
+    }
+    lua_pushboolean(L, click(transport(L), mods, code));
+    return 1;
+}
+
+// send(mods, {codes}) — звіт як є: що натиснуто, тримається до наступного; send() — усе відпустити
+int bh_send(lua_State* L) {
+    const uint8_t mods = uint8_t(luaL_optinteger(L, 1, 0));
+    uint8_t codes[6];
+    size_t n = 0;
+    if (lua_istable(L, 2))
+        for (lua_Integer i = 1; i <= lua_Integer(lua_rawlen(L, 2)) && n < 6; i++) {
+            lua_rawgeti(L, 2, i);
+            codes[n++] = uint8_t(lua_tointeger(L, -1));
+            lua_pop(L, 1);
+        }
+    lua_pushboolean(L, transport(L)->keys(mods, codes, n));
+    return 1;
+}
+
+NOINLINE int mediaCode(const char* name) {
+    return lookup(MEDIA, lower(name));
+}
+
+// media(name | usage [, hold]) — мультимедійна клавіша: натиснути й відпустити; hold = true — лише натиснути,
+// false — відпустити
+int bh_media(lua_State* L) {
+    int usage;
+    if (lua_type(L, 1) == LUA_TNUMBER) {
+        usage = int(luaL_checkinteger(L, 1));
+    } else {
+        const char* name = luaL_checkstring(L, 1);
+        usage = mediaCode(name);
+        if (usage < 0)
+            return luaL_error(L, "unknown media key '%s'", name);
+    }
+    const Transport* t = transport(L);
+    bool ok;
+    if (lua_isnoneornil(L, 2)) {
+        ok = t->consumer(uint16_t(usage));
+        nilka::os::sleepMs(8);
+        ok = t->consumer(0) && ok;
+    } else {
+        ok = t->consumer(lua_toboolean(L, 2) ? uint16_t(usage) : 0);
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+int uk_start(lua_State* L) {
+    lua_pushboolean(L, uk::start());
+    return 1;
+}
+
+int uk_stop(lua_State*) {
+    uk::stop();
+    return 0;
+}
+
+int uk_status(lua_State* L) {
+    const uk::Status s = uk::status();
+    lua_createtable(L, 0, 5);
+    lua_pushstring(L, uk::stateName(s.state));
+    lua_setfield(L, -2, "state");
+    lua_pushboolean(L, (s.leds & 1) != 0);
+    lua_setfield(L, -2, "num");
+    lua_pushboolean(L, (s.leds & 2) != 0);
+    lua_setfield(L, -2, "caps");
+    lua_pushboolean(L, (s.leds & 4) != 0);
+    lua_setfield(L, -2, "scroll");
+    lua_pushinteger(L, lua_Integer(s.revision));
+    lua_setfield(L, -2, "revision");
+    return 1;
+}
+
+// Таблиця з власними start/stop/status і спільними type/key/send/media поверх транспорту
+void openKeyboard(lua_State* L, const char* global, const Transport* t, const luaL_Reg* own, bool available) {
+    static const luaL_Reg shared[] = {
+        {"type", bh_type}, {"key", bh_key}, {"send", bh_send}, {"media", bh_media}, {nullptr, nullptr},
+    };
+    lua_newtable(L);
+    luaL_setfuncs(L, own, 0);
+    lua_pushlightuserdata(L, const_cast<Transport*>(t));
+    luaL_setfuncs(L, shared, 1);
+    lua_pushboolean(L, available);
+    lua_setfield(L, -2, "available");
+    lua_setglobal(L, global);
+}
+
+void openBlekeyboard(lua_State* L) {
+    static const luaL_Reg ble[] = {
+        {"start", bh_start}, {"stop", bh_stop}, {"status", bh_status}, {"forget", bh_forget}, {nullptr, nullptr},
+    };
+    openKeyboard(L, "blekeyboard", &BLE_KBD, ble, nilka::ble::available());
+    static const luaL_Reg usb[] = {
+        {"start", uk_start}, {"stop", uk_stop}, {"status", uk_status}, {nullptr, nullptr},
+    };
+    openKeyboard(L, "usbkeyboard", &USB_KBD, usb, uk::available());
+}
 
 // statusbar.widgets() -> {{id, path, name, icon, desc}, ...} — доступні віджети (за назвою)
 NOINLINE void pushWidgets(lua_State* L, const char* kind) {
@@ -710,6 +1065,7 @@ void openSettings(lua_State* L) {
     openBtaudio(L);
     openBtkeyboard(L);
     openBle(L);
+    openBlekeyboard(L);
     openSystemUi(L);
     if (lua_getglobal(L, "statusbar") == LUA_TTABLE) {
         static const luaL_Reg sbl[] = {

@@ -106,6 +106,65 @@ Bluetooth LE ввімкнено (`ble.enabled()`, те саме, що `btkeyboar
 | `ble.advertise(payloads [, interval_s]) -> bool` | передавач для перевірки детектора спаму. `payloads` — список рядків байтів (сирі AD-дані, кожен ≤ 31 байт), шле їх по колу що `interval_s` (мінімум 0.1 с, швидше валить контролер), на кожен пакет — нова випадкова адреса. Порожній список або `nil` — стоп. Реклама несполучна: на справжні телефони спливайок не дає — детектор перевіряти на другому пристрої nilka (поки передаємо, спостерігач тут на паузі). Відбитки (Apple, Fast Pair, Swift Pair, Samsung, iBeacon) формує застосунок, не ядро |
 | `ble.advertising() -> bool` | зараз передаємо |
 
+## blekeyboard — nilka як Bluetooth-клавіатура
+
+nilka прикидається BLE-клавіатурою (HID over GATT) для комп'ютера, телефона чи телевізора: друкує текст, натискає
+поєднання клавіш і мультимедійні клавіші (гучність, пауза). Той самий стек, що й у `ble`: потрібні `ble.enabled()` і
+перезапуск.
+
+Поки ввімкнено (`start`) і ніхто не підключений, nilka рекламується як клавіатура — на комп'ютері її видно в «Додати
+Bluetooth-пристрій». Сполучитись може будь-хто поруч, тож вмикайте на час роботи й дивіться `peer`. Комп'ютер з
+клавіатурою попросить код — `status().passkey`, його набирають на комп'ютері; телефон сполучається без коду. Сполучені
+комп'ютери пам'ятаються (до 3 записів разом зі збереженою Bluetooth-клавіатурою; зайвий витісняє найстаріший) і
+підключаються самі, щойно знову `start`. Реклама займає той самий слот, що й `ble.advertise`: разом не працюють.
+
+| | |
+|---|---|
+| `blekeyboard.available` | чи вміє це пристрій |
+| `blekeyboard.start([name]) -> bool` | увімкнути (ім'я в рекламі, типово `nilka`; ще раз — змінити ім'я). Лишається ввімкненою, доки не `stop` — і після закриття застосунку |
+| `blekeyboard.stop()` | вимкнути й розірвати з'єднання |
+| `blekeyboard.status() -> {state, peer, passkey, num, caps, scroll, revision}` | `state`: off, advertising (чекає комп'ютер), connected (сполучаються), ready (можна друкувати); `peer` — адреса комп'ютера; `passkey` — 6 цифр для комп'ютера (лише під час сполучення); `num`/`caps`/`scroll` — світлодіоди Lock від комп'ютера |
+| `blekeyboard.type(text [, layout]) -> typed, missed` | надрукувати текст. `layout` — розкладка, увімкнена на комп'ютері (`en` типово, `uk`, будь-яка з `/rom/share/keyboards` чи пакетів): з неї nilka знає, яку клавішу натиснути для символу. Символи, яких у ній немає, пропускає (`missed`). Блокує, ~16 мс на символ; Caps Lock на комп'ютері враховує сама |
+| `blekeyboard.key(spec [, layout]) -> bool` | натиснути й відпустити: `"enter"`, `"ctrl+c"`, `"ctrl+shift+esc"`, `"alt+f4"`, `"gui+r"`, `"ctrl++"`. Модифікатори: ctrl, shift, alt, gui (win, cmd, super), rctrl, rshift, ralt (altgr), rgui. Клавіші: enter, esc, backspace, tab, space, capslock, printscreen, scrolllock, pause, insert, home, pageup, delete, end, pagedown, left, right, up, down, numlock, menu, f1..f24, або символ за розкладкою (`"ctrl+C"` — те саме, що `"ctrl+shift+c"`). Невідома назва — помилка |
+| `blekeyboard.key(code [, mods]) -> bool` | те саме кодом USB HID (Keyboard Page) і бітами модифікаторів: 1 ctrl, 2 shift, 4 alt, 8 gui, 0x10.. — праві |
+| `blekeyboard.send(mods, {codes}) -> bool` | звіт як є: натиснуті зараз (до 6), тримаються до наступного звіту; `send()` — усе відпустити. Для ігор і утримання |
+| `blekeyboard.media(name [, hold]) -> bool` | мультимедійна клавіша: volume_up, volume_down, mute, play_pause (play, pause), next, prev, stop, eject, brightness_up, brightness_down, home, back, search, browser, mail, calculator — або код Consumer Page. Без `hold` — натиснути й відпустити; `true` — лише натиснути, `false` — відпустити |
+| `blekeyboard.forget() -> bool` | забути всі сполучені комп'ютери (збережену Bluetooth-клавіатуру — ні) |
+
+Усе, що надсилає, повертає `false`, поки стан не `ready`.
+
+```lua
+blekeyboard.start("nilka")
+while blekeyboard.status().state ~= "ready" do sys.sleep(200) end
+blekeyboard.key("gui+r")
+sys.sleep(500)
+blekeyboard.type("notepad\n")
+sys.sleep(1000)
+blekeyboard.type("Привіт з nilka!", "uk") -- на комп'ютері має бути українська розкладка
+blekeyboard.media("volume_up")
+```
+
+## usbkeyboard — nilka як USB-клавіатура
+
+Те саме, але по USB-кабелю: сполучення не треба, працює й у BIOS та на екрані входу. `start()` перемикає USB із
+вбудованого послідовного порту на клавіатуру — COM-порт (консоль, `pio device monitor`, прошивка) зникає до перезапуску:
+`stop()`, перезапуск з меню чи `sys.reboot()` (перевставити кабель не досить — Knob на батареї не перезапуститься). Разом із USB-флешкою не працює (одне до перезапуску).
+`start` і `stop` — лише root (з екрана — через `ui.require_admin`).
+
+| | |
+|---|---|
+| `usbkeyboard.available` | чи вміє це пристрій (і USB не зайнятий флешкою) |
+| `usbkeyboard.start() -> bool` | стати USB-клавіатурою (root) |
+| `usbkeyboard.stop()` | повернути USB і перезапуститись (root) |
+| `usbkeyboard.status() -> {state, num, caps, scroll, revision}` | `state`: off, waiting (комп'ютер ще не прийняв), ready, suspended (комп'ютер спить — перший звіт його будить і повертає `false`) |
+| `usbkeyboard.type`, `key`, `send`, `media` | як у `blekeyboard`. У BIOS (boot protocol) мультимедійні клавіші мовчки ігноруються |
+
+```lua
+ui.require_admin(function() usbkeyboard.start() end)
+while usbkeyboard.status().state ~= "ready" do sys.sleep(200) end
+usbkeyboard.key("ctrl+alt+t")
+```
+
 ## transforms, geometry
 
 - `transforms.new()` — одинична матриця 2x2; `t:scale(x [, y])`, `t:rotate(deg)` (за годинниковою),

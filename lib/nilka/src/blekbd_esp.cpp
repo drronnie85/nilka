@@ -23,6 +23,8 @@
 #include <esp_random.h>
 #include <host/ble_hs.h>
 #include <host/util/util.h>
+#include <services/gap/ble_svc_gap.h>
+#include <services/gatt/ble_svc_gatt.h>
 #include <nimble/nimble_port.h>
 #include <nimble/nimble_port_freertos.h>
 #include <nvs.h>
@@ -391,6 +393,8 @@ constexpr uint8_t ADV_INST = 0;
 std::vector<std::string> spamAds; // під mtx
 std::atomic<uint32_t> spamInterval{100};
 std::atomic<bool> spamOn{false};
+std::atomic<bool> spamming{false}; // doSpam крутиться (слот реклами зайнятий)
+std::atomic<bool> hidOn{false}; // HID-пристрій увімкнено: слот реклами — його
 bool advConfigured = false;
 
 void randAddr(ble_addr_t* a) {
@@ -429,15 +433,23 @@ bool advEmit(const std::string& data) {
 }
 
 void doSpam() {
-    if (!advConfigured)
-        advConfigured = advConfigure();
-    if (!advConfigured) {
-        os::log("[ble] adv configure failed\n");
+    if (hidOn) {
         spamOn = false;
         return;
     }
+    spamming = true;
+    if (!advConfigured) {
+        ble_gap_ext_adv_remove(ADV_INST); // слот міг лишитися налаштованим під HID
+        advConfigured = advConfigure();
+    }
+    if (!advConfigured) {
+        os::log("[ble] adv configure failed\n");
+        spamOn = false;
+        spamming = false;
+        return;
+    }
     size_t idx = 0;
-    while (spamOn && !kbdRequest()) {
+    while (spamOn && !hidOn && !kbdRequest()) {
         std::string data;
         {
             Guard g;
@@ -452,6 +464,7 @@ void doSpam() {
     }
     if (ble_gap_ext_adv_active(ADV_INST))
         ble_gap_ext_adv_stop(ADV_INST);
+    spamming = false;
 }
 
 // Чекати, доки done(); false — тайм-аут або (needConn) обрив з'єднання
@@ -868,7 +881,7 @@ esp_err_t startStack() {
     const auto ram = [] { return unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024); };
     const unsigned before = ram();
     esp_bt_controller_config_t c = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
-    c.ble_max_act = 3; // пошук + з'єднання + передавач (детектор спаму)
+    c.ble_max_act = 4; // пошук + з'єднання з клавіатурою + реклама (передавач чи HID) + з'єднання з комп'ютером
     c.normal_adv_size = 20;
     c.ble_adv_dup_filt_max = 10;
     esp_err_t e = esp_bt_controller_init(&c);
@@ -894,6 +907,309 @@ bool request(const char* what, const std::function<bool()>& fn) {
     wake->give();
     return ok;
 }
+
+// --- HID-пристрій (nilka — клавіатура для комп'ютера). Колбеки GATT і GAP — таск "nimble_host"; звіти шле таск
+// застосунку (ble_gatts_notify_custom бере замок стеку сам)
+namespace hidev {
+using ble::hid::State;
+
+// Опис звітів: 1 — клавіатура (модифікатори, резерв, 6 клавіш; вихід — світлодіоди), 2 — мультимедійні клавіші
+const uint8_t REPORT_MAP_DATA[] = {
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x01,                          // Generic Desktop, Keyboard, id 1
+    0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02, // модифікатори
+    0x95, 0x01, 0x75, 0x08, 0x81, 0x01,                                      // резерв
+    0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x95, 0x05, 0x75, 0x01, 0x91, 0x02, // світлодіоди
+    0x95, 0x01, 0x75, 0x03, 0x91, 0x01,                                      // доповнення
+    0x05, 0x07, 0x19, 0x00, 0x29, 0xFF, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x95, 0x06, 0x75, 0x08, 0x81, 0x00, // клавіші
+    0xC0,
+    0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x02,                          // Consumer Control, id 2
+    0x19, 0x00, 0x2A, 0xFF, 0x03, 0x15, 0x00, 0x26, 0xFF, 0x03, 0x95, 0x01, 0x75, 0x10, 0x81, 0x00,
+    0xC0,
+};
+constexpr uint8_t ID_KEYS = 1, ID_MEDIA = 2;
+
+enum Attr : uintptr_t { INFO, MAP, CONTROL, KEYS_IN, KEYS_OUT, MEDIA_IN, PROTOCOL, REF_KEYS_IN, REF_KEYS_OUT, REF_MEDIA_IN, PNP, MAKER };
+
+uint16_t keysHandle = 0, mediaHandle = 0;
+std::atomic<uint16_t> conn{NONE};
+std::atomic<bool> encrypted{false}, keysSub{false}, mediaSub{false};
+uint8_t lastKeys[8] = {}, lastMedia[2] = {}; // під mtx: читання звіту віддає поточний стан
+std::string name; // під mtx
+ble::hid::Status hst; // під mtx
+
+void change(const std::function<void(ble::hid::Status&)>& fn) {
+    Guard g;
+    fn(hst);
+    hst.revision++;
+}
+
+// Стан з атомарних прапорців
+void refresh() {
+    change([](ble::hid::Status& s) {
+        if (!hidOn)
+            s.state = State::Off;
+        else if (conn == NONE)
+            s.state = State::Advertising;
+        else
+            s.state = encrypted && keysSub ? State::Ready : State::Connected;
+    });
+}
+
+int append(ble_gatt_access_ctxt* c, const void* d, size_t n) {
+    return os_mbuf_append(c->om, d, uint16_t(n)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+int access(uint16_t, uint16_t, ble_gatt_access_ctxt* c, void* arg) {
+    static const uint8_t info[] = {0x11, 0x01, 0x00, 0x02}; // HID 1.11, країна 0, «нормально підключається»
+    static const uint8_t pnp[] = {0x02, 0xE5, 0x02, 0x01, 0x00, 0x00, 0x01}; // USB VID 0x02E5 (Espressif), PID 1, версія 1.0
+    static const uint8_t protocol = 1; // report
+    const Attr a = Attr(uintptr_t(arg));
+    if (c->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
+        if (a == KEYS_OUT) {
+            uint8_t b[2] = {};
+            uint16_t n = 0;
+            ble_hs_mbuf_to_flat(c->om, b, sizeof(b), &n);
+            if (n)
+                change([&](ble::hid::Status& s) { s.leds = b[n - 1] & 0x1F; }); // інколи з id попереду
+        }
+        return 0; // Control Point (сон/пробудження), Protocol Mode — приймаємо мовчки
+    }
+    uint8_t ref[2];
+    switch (a) {
+        case INFO: return append(c, info, sizeof(info));
+        case MAP: return append(c, REPORT_MAP_DATA, sizeof(REPORT_MAP_DATA));
+        case PROTOCOL: return append(c, &protocol, 1);
+        case PNP: return append(c, pnp, sizeof(pnp));
+        case MAKER: return append(c, "nilka", 5);
+        case KEYS_IN: {
+            Guard g;
+            return append(c, lastKeys, sizeof(lastKeys));
+        }
+        case MEDIA_IN: {
+            Guard g;
+            return append(c, lastMedia, sizeof(lastMedia));
+        }
+        case KEYS_OUT: {
+            Guard g;
+            return append(c, &hst.leds, 1);
+        }
+        case REF_KEYS_IN: ref[0] = ID_KEYS, ref[1] = 1; return append(c, ref, 2); // 1 — Input
+        case REF_KEYS_OUT: ref[0] = ID_KEYS, ref[1] = 2; return append(c, ref, 2); // 2 — Output
+        case REF_MEDIA_IN: ref[0] = ID_MEDIA, ref[1] = 1; return append(c, ref, 2);
+        default: return BLE_ATT_ERR_UNLIKELY;
+    }
+}
+
+// Таблиці GATT: NimBLE тримає вказівники, тож статичні; заповнюються в registerServices
+ble_uuid16_t uHid = BLE_UUID16_INIT(HID_SERVICE), uDis = BLE_UUID16_INIT(0x180A), uInfo = BLE_UUID16_INIT(0x2A4A),
+             uMap = BLE_UUID16_INIT(REPORT_MAP), uControl = BLE_UUID16_INIT(0x2A4C), uReport = BLE_UUID16_INIT(REPORT),
+             uProtocol = BLE_UUID16_INIT(PROTOCOL_MODE), uRef = BLE_UUID16_INIT(REPORT_REFERENCE),
+             uPnp = BLE_UUID16_INIT(0x2A50), uMaker = BLE_UUID16_INIT(0x2A29);
+ble_gatt_dsc_def dKeysIn[2], dKeysOut[2], dMediaIn[2];
+ble_gatt_chr_def hidChrs[8], disChrs[3];
+ble_gatt_svc_def svcs[3];
+
+ble_gatt_dsc_def* refDsc(ble_gatt_dsc_def* d, Attr a) {
+    d[0] = {};
+    d[0].uuid = &uRef.u;
+    d[0].att_flags = BLE_ATT_F_READ;
+    d[0].access_cb = access;
+    d[0].arg = reinterpret_cast<void*>(uintptr_t(a));
+    d[1] = {};
+    return d;
+}
+
+ble_gatt_chr_def chr(const ble_uuid16_t& u, Attr a, ble_gatt_chr_flags f, ble_gatt_dsc_def* d = nullptr, uint16_t* h = nullptr) {
+    ble_gatt_chr_def c = {};
+    c.uuid = &u.u;
+    c.access_cb = access;
+    c.arg = reinterpret_cast<void*>(uintptr_t(a));
+    c.descriptors = d;
+    c.flags = f;
+    c.val_handle = h;
+    return c;
+}
+
+// До старту хоста (ble_gatts_count_cfg рахує пам'ять, яку той виділить на синхронізації)
+bool registerServices() {
+    constexpr ble_gatt_chr_flags R = BLE_GATT_CHR_F_READ, RE = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC;
+    hidChrs[0] = chr(uInfo, INFO, R);
+    hidChrs[1] = chr(uMap, MAP, RE); // читає першим — шифрування, а з ним і сполучення, починається тут
+    hidChrs[2] = chr(uControl, CONTROL, BLE_GATT_CHR_F_WRITE_NO_RSP);
+    hidChrs[3] = chr(uReport, KEYS_IN, RE | BLE_GATT_CHR_F_NOTIFY, refDsc(dKeysIn, REF_KEYS_IN), &keysHandle);
+    hidChrs[4] = chr(uReport, KEYS_OUT,
+                     RE | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE_ENC,
+                     refDsc(dKeysOut, REF_KEYS_OUT));
+    hidChrs[5] = chr(uReport, MEDIA_IN, RE | BLE_GATT_CHR_F_NOTIFY, refDsc(dMediaIn, REF_MEDIA_IN), &mediaHandle);
+    hidChrs[6] = chr(uProtocol, PROTOCOL, R | BLE_GATT_CHR_F_WRITE_NO_RSP);
+    hidChrs[7] = {};
+    disChrs[0] = chr(uPnp, PNP, R);
+    disChrs[1] = chr(uMaker, MAKER, R);
+    disChrs[2] = {};
+    svcs[0] = {};
+    svcs[0].type = BLE_GATT_SVC_TYPE_PRIMARY;
+    svcs[0].uuid = &uHid.u;
+    svcs[0].characteristics = hidChrs;
+    svcs[1] = {};
+    svcs[1].type = BLE_GATT_SVC_TYPE_PRIMARY;
+    svcs[1].uuid = &uDis.u;
+    svcs[1].characteristics = disChrs;
+    svcs[2] = {};
+    ble_svc_gap_init();
+    ble_svc_gatt_init();
+    int rc = ble_gatts_count_cfg(svcs);
+    if (rc == 0)
+        rc = ble_gatts_add_svcs(svcs);
+    if (rc != 0)
+        os::log("[blehid] GATT: %d\n", rc);
+    ble_svc_gap_device_name_set("nilka");
+    ble_svc_gap_device_appearance_set(APPEARANCE_KEYBOARD);
+    return rc == 0;
+}
+
+int onGap(ble_gap_event* e, void*);
+
+// Сполучна реклама: прапорці, вигляд «клавіатура», сервіс HID, ім'я (повне — ще й у відповіді на запит)
+bool advertise() {
+    if (ble_gap_ext_adv_active(ADV_INST))
+        ble_gap_ext_adv_stop(ADV_INST);
+    ble_gap_ext_adv_remove(ADV_INST); // слот міг бути налаштований передавачем
+    advConfigured = false;
+    uint8_t own = BLE_OWN_ADDR_PUBLIC;
+    ble_hs_id_infer_auto(0, &own);
+    ble_gap_ext_adv_params p = {};
+    p.connectable = 1;
+    p.scannable = 1;
+    p.legacy_pdu = 1;
+    p.own_addr_type = own;
+    p.primary_phy = BLE_HCI_LE_PHY_1M;
+    p.secondary_phy = BLE_HCI_LE_PHY_1M;
+    p.itvl_min = 48; // 30..50 мс
+    p.itvl_max = 80;
+    p.tx_power = 127;
+    int rc = ble_gap_ext_adv_configure(ADV_INST, &p, nullptr, onGap, nullptr);
+    std::string n;
+    {
+        Guard g;
+        n = name;
+    }
+    std::string adv = {2, 0x01, 0x06, 3, 0x19, char(APPEARANCE_KEYBOARD & 0xFF), char(APPEARANCE_KEYBOARD >> 8), 3, 0x03,
+                       char(HID_SERVICE & 0xFF), char(HID_SERVICE >> 8)};
+    const size_t room = 31 - adv.size() - 2;
+    adv += char((n.size() > room ? room : n.size()) + 1);
+    adv += char(n.size() > room ? 0x08 : 0x09); // скорочене / повне ім'я
+    adv += n.substr(0, room);
+    const std::string rsp = std::string(1, char(std::min<size_t>(n.size(), 29) + 1)) + char(0x09) + n.substr(0, 29);
+    if (rc == 0) {
+        os_mbuf* m = ble_hs_mbuf_from_flat(adv.data(), uint16_t(adv.size()));
+        rc = m ? ble_gap_ext_adv_set_data(ADV_INST, m) : BLE_HS_ENOMEM;
+        if (rc != 0 && m)
+            os_mbuf_free_chain(m);
+    }
+    if (rc == 0) {
+        os_mbuf* m = ble_hs_mbuf_from_flat(rsp.data(), uint16_t(rsp.size()));
+        rc = m ? ble_gap_ext_adv_rsp_set_data(ADV_INST, m) : BLE_HS_ENOMEM;
+        if (rc != 0 && m)
+            os_mbuf_free_chain(m);
+    }
+    if (rc == 0)
+        rc = ble_gap_ext_adv_start(ADV_INST, 0, 0);
+    if (rc != 0)
+        os::log("[blehid] advertise: %d\n", rc);
+    return rc == 0;
+}
+
+int onGap(ble_gap_event* e, void*) {
+    switch (e->type) {
+        case BLE_GAP_EVENT_CONNECT:
+            if (e->connect.status != 0) {
+                if (hidOn)
+                    advertise();
+                break;
+            }
+            conn = e->connect.conn_handle;
+            encrypted = keysSub = mediaSub = false;
+            {
+                ble_gap_conn_desc d;
+                std::string peer;
+                if (ble_gap_conn_find(conn, &d) == 0)
+                    peer = text(d.peer_id_addr);
+                change([&](ble::hid::Status& s) { s.peer = peer; });
+                os::log("[blehid] connected %s\n", peer.c_str());
+            }
+            if (!hidOn) { // вимкнули, поки з'єднувались
+                ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+                break;
+            }
+            ble_gap_security_initiate(conn); // сполучений комп'ютер — одразу шифрування; новий — прохання сполучитись
+            break;
+        case BLE_GAP_EVENT_DISCONNECT:
+            os::log("[blehid] disconnected, reason 0x%x\n", unsigned(e->disconnect.reason));
+            conn = NONE;
+            encrypted = keysSub = mediaSub = false;
+            change([](ble::hid::Status& s) {
+                s.peer.clear();
+                s.passkey = -1;
+                s.leds = 0;
+            });
+            if (hidOn)
+                advertise();
+            break;
+        case BLE_GAP_EVENT_ADV_COMPLETE:
+            if (hidOn && conn == NONE && e->adv_complete.reason != 0)
+                advertise();
+            break;
+        case BLE_GAP_EVENT_ENC_CHANGE:
+            encrypted = e->enc_change.status == 0;
+            change([](ble::hid::Status& s) { s.passkey = -1; });
+            if (!encrypted)
+                os::log("[blehid] encryption failed: 0x%x\n", unsigned(e->enc_change.status));
+            break;
+        case BLE_GAP_EVENT_SUBSCRIBE:
+            if (e->subscribe.attr_handle == keysHandle)
+                keysSub = e->subscribe.cur_notify;
+            else if (e->subscribe.attr_handle == mediaHandle)
+                mediaSub = e->subscribe.cur_notify;
+            break;
+        case BLE_GAP_EVENT_PASSKEY_ACTION:
+            if (e->passkey.params.action == BLE_SM_IOACT_DISP) {
+                ble_sm_io io = {};
+                io.action = BLE_SM_IOACT_DISP;
+                io.passkey = esp_random() % 1000000;
+                change([&](ble::hid::Status& s) { s.passkey = int(io.passkey); });
+                ble_sm_inject_io(e->passkey.conn_handle, &io);
+            }
+            return 0;
+        case BLE_GAP_EVENT_REPEAT_PAIRING: { // комп'ютер нас забув — сполучитись наново (поки ввімкнено, можна будь-кому)
+            ble_gap_conn_desc d;
+            if (ble_gap_conn_find(e->repeat_pairing.conn_handle, &d) == 0)
+                ble_store_util_delete_peer(&d.peer_id_addr);
+            return BLE_GAP_REPEAT_PAIRING_RETRY;
+        }
+        default: return 0;
+    }
+    refresh();
+    return 0;
+}
+
+// Надіслати звіт; черга контролера повна — почекати
+bool notify(uint16_t handle, const std::atomic<bool>& sub, const uint8_t* d, size_t n) {
+    for (int tries = 0; tries < 50; tries++) {
+        const uint16_t c = conn;
+        if (c == NONE || !encrypted || !sub)
+            return false;
+        os_mbuf* om = ble_hs_mbuf_from_flat(d, uint16_t(n));
+        const int rc = om ? ble_gatts_notify_custom(c, handle, om) : BLE_HS_ENOMEM; // om поглинає за будь-якого результату
+        if (rc == 0)
+            return true;
+        if (rc != BLE_HS_ENOMEM && rc != BLE_HS_EBUSY)
+            return false;
+        os::sleepMs(20);
+    }
+    return false;
+}
+
+} // namespace hidev
 } // namespace
 
 bool available() {
@@ -936,6 +1252,7 @@ void begin() {
     ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_store_config_init();
+    hidev::registerServices();
     nimble_port_freertos_init(hostTask);
     started = true;
     os::startTask("blekbd", task, nullptr, 6 * 1024, 2, 0, true);
@@ -1037,7 +1354,7 @@ void clear() {
 }
 
 bool advertise(const std::vector<std::string>& ads, uint32_t intervalMs) {
-    if (!started)
+    if (!started || (hidOn && !ads.empty())) // слот реклами — у HID-пристрою
         return false;
     {
         Guard g;
@@ -1053,6 +1370,91 @@ bool advertising() {
     return spamOn;
 }
 
+namespace hid {
+
+bool start(const std::string& n) {
+    if (!started || !synced)
+        return false;
+    {
+        Guard g;
+        hidev::name = n.empty() ? "nilka" : n.substr(0, 29);
+        ble_svc_gap_device_name_set(hidev::name.c_str());
+    }
+    if (hidOn) { // нове ім'я — у рекламу
+        if (hidev::conn == NONE)
+            hidev::advertise();
+        return true;
+    }
+    spamOn = false; // слот реклами один
+    wake->give();
+    waitFor([] { return !spamming; }, 2000, false);
+    hidOn = true;
+    const bool ok = hidev::conn != NONE || hidev::advertise();
+    if (!ok)
+        hidOn = false;
+    hidev::refresh();
+    return ok;
+}
+
+void stop() {
+    if (!hidOn)
+        return;
+    hidOn = false;
+    if (ble_gap_ext_adv_active(ADV_INST))
+        ble_gap_ext_adv_stop(ADV_INST);
+    const uint16_t c = hidev::conn;
+    if (c != NONE) {
+        uint8_t none[8] = {};
+        hidev::notify(hidev::keysHandle, hidev::keysSub, none, sizeof(none)); // нічого не лишити затиснутим
+        ble_gap_terminate(c, BLE_ERR_REM_USER_CONN_TERM);
+        waitFor([] { return hidev::conn == NONE; }, 2000, false);
+    }
+    hidev::refresh();
+}
+
+Status status() {
+    Guard g;
+    return hidev::hst;
+}
+
+bool keys(uint8_t mods, const uint8_t* codes, size_t n) {
+    uint8_t r[8] = {mods, 0};
+    for (size_t i = 0; i < n && i < 6; i++)
+        r[2 + i] = codes[i];
+    {
+        Guard g;
+        memcpy(hidev::lastKeys, r, sizeof(r));
+    }
+    return hidev::notify(hidev::keysHandle, hidev::keysSub, r, sizeof(r));
+}
+
+bool consumer(uint16_t usage) {
+    const uint8_t r[2] = {uint8_t(usage & 0xFF), uint8_t(usage >> 8)};
+    {
+        Guard g;
+        memcpy(hidev::lastMedia, r, sizeof(r));
+    }
+    return hidev::notify(hidev::mediaHandle, hidev::mediaSub, r, sizeof(r));
+}
+
+bool forget() {
+    if (!started)
+        return false;
+    ble_addr_t peers[MYNEWT_VAL(BLE_STORE_MAX_BONDS)];
+    int n = 0;
+    if (ble_store_util_bonded_peers(peers, &n, MYNEWT_VAL(BLE_STORE_MAX_BONDS)) != 0)
+        return false;
+    ble_addr_t kb;
+    const bool haveKb = savedAddr(&kb);
+    os::runInternal([&] { // пише NVS, а стек таску застосунку може бути в PSRAM
+        for (int i = 0; i < n; i++)
+            if (!haveKb || ble_addr_cmp(&peers[i], &kb) != 0)
+                ble_gap_unpair(&peers[i]); // і розриває з'єднання з ним
+    });
+    return true;
+}
+
+} // namespace hid
 } // namespace ble
 } // namespace nilka
 #endif

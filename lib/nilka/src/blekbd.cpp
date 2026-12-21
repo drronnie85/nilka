@@ -52,6 +52,20 @@ Status status() {
 
 } // namespace blekbd
 
+namespace ble {
+namespace hid {
+const char* stateName(State s) {
+    switch (s) {
+        case State::Off: return "off";
+        case State::Advertising: return "advertising";
+        case State::Connected: return "connected";
+        case State::Ready: return "ready";
+    }
+    return "?";
+}
+} // namespace hid
+} // namespace ble
+
 #if !NILKA_HAS_BLEKBD
 namespace ble {
 bool available() {
@@ -77,6 +91,25 @@ bool advertise(const std::vector<std::string>&, uint32_t) {
 bool advertising() {
     return false;
 }
+namespace hid {
+bool start(const std::string&) {
+    return false;
+}
+void stop() {
+}
+Status status() {
+    return {};
+}
+bool keys(uint8_t, const uint8_t*, size_t) {
+    return false;
+}
+bool consumer(uint16_t) {
+    return false;
+}
+bool forget() {
+    return false;
+}
+} // namespace hid
 } // namespace ble
 #endif
 } // namespace nilka

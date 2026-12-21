@@ -19,6 +19,8 @@ uint32_t lastActivity() {
 }
 void stop() {
 }
+void recover() {
+}
 
 } // namespace usbdrive
 } // namespace nilka

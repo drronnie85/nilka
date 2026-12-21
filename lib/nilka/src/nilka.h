@@ -28,6 +28,7 @@
 #include "timesync.h"
 #include "uart.h"
 #include "usbdrive.h"
+#include "usbkbd.h"
 #include "vibro.h"
 #include "wifi_sta.h"
 

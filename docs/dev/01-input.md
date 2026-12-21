@@ -30,6 +30,19 @@
   BLE-спостерігач (`ble.h`, Lua `ble.*`) — у тому ж blekbd_esp.cpp: `record()` з `onAdvert` пише всі пакети в таблицю (128, PSRAM);
   `ble::observe` — термін, поки слухати (активний пошук без фільтра повторів); таск: при з'єднаній клавіатурі слухає паралельно
   (`serve`), інакше `doObserve` замість перепідключення. sim — вигадані трекери. Пакет `blescan` (nilka_pkgs).
+  HID-пристрій (`ble::hid`, Lua `blekeyboard`, 12.2026; Knob + Windows: сполучення з PIN, Caps Lock туди й назад (LED-вихід), media, друк тексту — перевірено) — теж там: GATT-сервіси HID (звіти 1 —
+  клавіатура з LED-виходом, 2 — Consumer) і DIS реєструються в `begin` до старту хоста (`hidev::registerServices`, разом з
+  ble_svc_gap/gatt — ядро їх само не кличе). Сполучна реклама — на тому ж слоті 0, що й передавач (`hidOn`/`spamming`
+  розводять), публічна адреса; з'єднання з комп'ютером має свій колбек GAP (`hidev::onGap`: код — DISP, повторне сполучення
+  дозволено, обрив — реклама знову). Звіти шле таск застосунку (`notify`, повтор при ENOMEM); `ble_max_act` = 4. Друк тексту —
+  зворотна розкладка `ui::keyboard::find` (settingslua.cpp). sim: комп'ютер «підключається» за 1.5 с, звіти — у журнал.
+  USB-клавіатура (`nilka::usbkbd`, Lua `usbkeyboard`, 12.2026; Knob + Windows: перелік, Caps Lock туди й назад, media, друк (en) — перевірено; кирилиця, BIOS — ні; TinyUSB з BLE — -9 КБ внутрішньої RAM) — у usbdrive_esp.cpp поруч із флешкою:
+  спільні `deviceInit`/`deviceRelease`, `usbMode` — флешка або клавіатура до перезапуску. Лінії USB-Serial/JTAG повертає
+  `restorePhy`: обробник вимкнення (esp_register_shutdown_handler — будь-який esp_restart; перевірено через sys.reboot) і
+  `usbdrive::recover()` першим у `nilka::begin` — лише після падіння/WDT з бітом OTG (не перевірено).
+  Інтерфейс HID з boot protocol (кінцеві точки 1, як у Arduino USBHID — для BIOS), той самий опис звітів, що й у BLE;
+  колбеки tud_hid_* — свої (бібліотеку USB Arduino не тягнемо). Заглушку hidd у usb_stubs_esp.inc прибрано.
+  Lua: транспорт (`Transport` у settingslua.cpp) — upvalue спільних type/key/send/media обох модулів.
   Lua `btkeyboard.*`, UI — `rom/apps/bluetooth`. Перевірено на Knob з клавіатурою-стендом (друга плата): код, неправильний код, забути, перезапуски
   обох, підміна; зі справжньою клавіатурою — НЕ перевірено. `os::LargeAllocator<T>` (PSRAM) — для контейнерів std (рядки `Vt` термінала).
 - Фізична клавіатура (12.2026): `nilka::kbd` (kbd.h, lib) — драйвер (sim `--kbd`, згодом BLE / USB) подає коди USB HID (`set`/`report`), таск

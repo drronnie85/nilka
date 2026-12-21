@@ -36,5 +36,33 @@ void clear();
 bool advertise(const std::vector<std::string>& ads, uint32_t intervalMs);
 bool advertising();
 
+// HID-пристрій: nilka — BLE-клавіатура (і мультимедійні клавіші) для комп'ютера чи телефона. GATT-сервіс HID
+// зареєстровано зі стеком завжди; поки ввімкнено (start) і нікого не підключено — сполучна реклама (з публічною адресою).
+// Сполучитись може будь-хто поруч, поки ввімкнено: комп'ютер з клавіатурою попросить код (passkey), телефон — ні.
+// Ключі — серед тих самих 3 записів NimBLE, що й у Bluetooth-клавіатури (переповнення витісняє найстаріший). Реклама
+// займає той самий слот, що й передавач (advertise): разом не працюють, start спиняє передавач.
+namespace hid {
+
+enum class State { Off, Advertising, Connected, Ready }; // Ready — шифровано й підписано на клавіші: можна друкувати
+const char* stateName(State s);
+
+struct Status {
+    State state = State::Off;
+    std::string peer; // адреса комп'ютера
+    int passkey = -1; // сполучення: ці 6 цифр набрати на комп'ютері
+    uint8_t leds = 0; // від комп'ютера: 1 Num Lock, 2 Caps Lock, 4 Scroll Lock
+    uint32_t revision = 0;
+};
+
+bool start(const std::string& name); // ім'я в рекламі ("" — "nilka"); false — стек не працює
+void stop(); // і розірвати з'єднання
+Status status();
+// Звіт клавіатури: модифікатори (біти як у звіті HID: 1 LCtrl, 2 LShift, 4 LAlt, 8 LGui, 0x10.. — праві) і натиснуті
+// зараз клавіші (коди USB HID, до 6). Що натиснуто — тримається, доки не прийде наступний звіт. false — не Ready
+bool keys(uint8_t mods, const uint8_t* codes, size_t n);
+bool consumer(uint16_t usage); // мультимедійна клавіша (Consumer Page, напр. 0xE9 гучніше); 0 — відпущено
+bool forget(); // забути всі сполучені комп'ютери (збережену Bluetooth-клавіатуру — ні)
+
+} // namespace hid
 } // namespace ble
 } // namespace nilka

@@ -468,6 +468,7 @@ void protectSystem(lua_State* L) {
     rootOnly(L, "btaudio", {"connect", "connect_last", "disconnect", "forget"});
     rootOnly(L, "btkeyboard", {"set_enabled", "scan", "connect", "forget"});
     rootOnly(L, "ble", {"set_enabled"}); // advertise — дія GUI-застосунку з попередженням, не системна операція
+    rootOnly(L, "usbkeyboard", {"start", "stop"}); // забирає USB (консоль, прошивку) до перезапуску; stop — перезапуск
     rootOnly(L, "mic", {"set_enabled", "set_gain"});
     rootOnly(L, "pkg", {"install", "remove"});
     rootOnly(L, "users", {"add", "remove", "add_to_group", "remove_from_group", "set_enabled", "set_auto_login"});

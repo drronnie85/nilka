@@ -7,6 +7,9 @@
 #include "../os.h"
 #include "../prefs.h"
 
+#include <mutex>
+#include <stdio.h>
+
 #if NILKA_HAS_BLEKBD
 namespace nilka {
 namespace blekbd {
@@ -240,6 +243,86 @@ bool advertising() {
     return simAdv;
 }
 
+// HID-пристрій: уявний комп'ютер підключається за 1.5 с (перший раз — з кодом), звіти — у журнал
+namespace hid {
+namespace {
+std::recursive_mutex hmtx;
+Status hst;
+bool hidOn = false, paired = false;
+uint32_t hidSince = 0;
+
+void update() {
+    if (!hidOn || hst.state == State::Ready)
+        return;
+    const uint32_t t = os::millis() - hidSince;
+    if (t > 1500 && hst.state == State::Advertising) {
+        hst.state = State::Connected;
+        hst.peer = "5C:F3:70:12:34:56";
+        if (!paired)
+            hst.passkey = 482915;
+        hst.revision++;
+    } else if (t > (paired ? 1800u : 6000u) && hst.state == State::Connected) {
+        paired = true;
+        hst.passkey = -1;
+        hst.state = State::Ready;
+        hst.revision++;
+    }
+}
+} // namespace
+
+bool start(const std::string&) {
+    if (!running())
+        return false;
+    std::lock_guard<std::recursive_mutex> g(hmtx);
+    if (!hidOn) {
+        hidOn = true;
+        simAdv = false;
+        hidSince = os::millis();
+        hst.state = State::Advertising;
+        hst.revision++;
+    }
+    return true;
+}
+
+void stop() {
+    std::lock_guard<std::recursive_mutex> g(hmtx);
+    hidOn = false;
+    hst = Status{State::Off, "", -1, 0, hst.revision + 1};
+}
+
+Status status() {
+    std::lock_guard<std::recursive_mutex> g(hmtx);
+    update();
+    return hst;
+}
+
+bool keys(uint8_t mods, const uint8_t* codes, size_t n) {
+    if (status().state != State::Ready)
+        return false;
+    std::string s;
+    char b[8];
+    for (size_t i = 0; i < n && i < 6; i++) {
+        snprintf(b, sizeof(b), " %02X", codes[i]);
+        s += b;
+    }
+    os::log("[blehid] keys mods=%02X%s\n", mods, s.c_str());
+    return true;
+}
+
+bool consumer(uint16_t usage) {
+    if (status().state != State::Ready)
+        return false;
+    os::log("[blehid] media %04X\n", usage);
+    return true;
+}
+
+bool forget() {
+    std::lock_guard<std::recursive_mutex> g(hmtx);
+    paired = false;
+    return running();
+}
+
+} // namespace hid
 } // namespace ble
 } // namespace nilka
 #endif

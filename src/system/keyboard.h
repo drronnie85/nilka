@@ -36,6 +36,7 @@ struct Info {
 std::vector<Info> list(); // усі знайдені; вбудовані — першими
 bool setEnabled(const std::string& id, bool on); // false — немає такої або вона остання ввімкнена
 std::vector<Layout> active(); // увімкнені; щонайменше одна
+bool find(const std::string& id, Layout& out); // будь-яка знайдена, і вимкнена (BLE-клавіатура друкує нею)
 std::string last(); // остання вживана (особисте "keyboard"/"last"), типово "en"
 void setLast(const std::string& id);
 Chars split(const std::string& s); // рядок на символи

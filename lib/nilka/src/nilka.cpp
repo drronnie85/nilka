@@ -51,6 +51,7 @@ bool Display::isRound() const {
 
 void begin(size_t maxTransferBytes) {
     auto mem = [](const char* step) { os::log("[mem]   %-10s RAM %u KB free\n", step, unsigned(sys::freeHeap() / 1024)); };
+    usbdrive::recover(); // після падіння з USB на OTG — повернути COM-порт (з перезапуском)
 #if NILKA_HAS_DISPLAY
     backlight.begin();
     display.setRotation(uint8_t(prefs::getInt("display", "rot", 0))); // ui::setRotation
