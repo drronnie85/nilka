@@ -305,6 +305,8 @@ const Pair UK[] = {
     {"Already exists", "Вже є"},
     {"Remove folder?", "Прибрати теку?"},
     {"Its items will return to the desktop", "Її вміст повернеться на робочий стіл"},
+    {"Its items will move up a level", "Її вміст переїде на рівень вище"},
+    {"Add widget", "Додати віджет"},
     {"Some items are already on the desktop", "Дещо вже є на столі — лишилось у теці"},
     {"Power", "Сила"},
     {"default", "типово"},
