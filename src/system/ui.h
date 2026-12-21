@@ -43,6 +43,14 @@ void loadSpinGestures();
 int rotation();
 void setRotation(int r);
 
+// Рядків у буферах рендеру (внутрішня DMA-RAM, виділяються на старті): більше — швидша прокрутка, менше вільної RAM.
+// bufferLines(): {діє зараз, буде після перезапуску}; setBufferLines(20 | 30 | 40) — prefs "display"/"buflines"
+struct BufferLines {
+    int now, saved;
+};
+BufferLines bufferLines();
+bool setBufferLines(int lines);
+
 // Яскравість підсвітки 5..100 % (prefs "display"/"bright"); save=false — лише показати (перегляд у діалозі).
 // Плата без керованої підсвітки (Лілка) — brightnessSupported() false, set нічого не робить.
 bool brightnessSupported();

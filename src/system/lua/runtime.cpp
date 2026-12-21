@@ -459,7 +459,7 @@ void protectSystem(lua_State* L) {
     rootOnly(L, "sys", {"reboot", "factory_reset"});
     rootOnly(L, "time", {"sync", "set_zone"});
     rootOnly(L, "fs", {"set_home"});
-    rootOnly(L, "ui", {"inject"});
+    rootOnly(L, "ui", {"inject", "set_buffer_lines"});
     rootOnly(L, "wifi", {"set_enabled", "connect", "disconnect", "forget", "set_hostname", "set_txpower", "set_setup",
                        "set_fallback", "set_setup_password"});
     rootOnly(L, "prefs", {"set", "remove", "clear"});

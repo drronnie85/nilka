@@ -3,9 +3,37 @@
 #include <nilka.h>
 
 #ifndef NILKA_SIM
+#include <algorithm>
+#include <cstring>
+#include <string>
+
+#include "system/shell/gzstream.h"
+
 namespace {
 using nilka::fs::RomFile;
 #include "system/romfs_data.h"
+
+// Файли, яким стиснення допомагає, romfs.py пише як gzip (packed > 0): розпакувати рівно в size байт
+bool unpack(const RomFile& f, uint8_t* out) {
+    size_t inPos = 0, outPos = 0;
+    std::string err;
+    const bool ok = gz::decompress(
+        [&](uint8_t* b, size_t n) {
+            n = std::min(n, f.packed - inPos);
+            memcpy(b, f.data + inPos, n);
+            inPos += n;
+            return n;
+        },
+        [&](const uint8_t* d, size_t n) {
+            if (n > f.size - outPos)
+                return false;
+            memcpy(out + outPos, d, n);
+            outPos += n;
+            return true;
+        },
+        err);
+    return ok && outPos == f.size;
+}
 } // namespace
 #endif
 
@@ -14,12 +42,14 @@ namespace sys {
 void mountRom() {
 #ifndef NILKA_SIM
     // Окремого VFS немає (у ядрі 8 слотів, дев'ятий ламав сокети lwip): /rom обслуговує проксі /flash
-    const size_t n = sizeof(ROM_FILES) / sizeof(ROM_FILES[0]);
-    nilka::fs::setRom(ROM_FILES, n);
-    size_t bytes = 0;
-    for (size_t i = 0; i < n; i++)
+    const size_t n = ROM_COUNT; // 0 — збірка NILKA_NO_ROM: /rom читається з /flash/.rom
+    nilka::fs::setRom(ROM_FILES, n, unpack);
+    size_t bytes = 0, stored = 0;
+    for (size_t i = 0; i < n; i++) {
         bytes += ROM_FILES[i].size;
-    nilka::os::log("[rom] %u files, %u bytes\n", unsigned(n), unsigned(bytes));
+        stored += ROM_FILES[i].packed ? ROM_FILES[i].packed : ROM_FILES[i].size;
+    }
+    nilka::os::log("[rom] %u files, %u bytes (%u in firmware)\n", unsigned(n), unsigned(bytes), unsigned(stored));
 #endif
 }
 

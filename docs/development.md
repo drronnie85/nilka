@@ -36,7 +36,8 @@
 | `src/system/pkg` | пакети й zip |
 | `src/apps`, `src/services` | застосунки й сервіси на C++ |
 | `rom/` | файли, вбудовані в прошивку (на пристрої — `/rom`): системні екрани `apps`, команди `bin`, бібліотеки `lua` |
-| `data/` | початковий вміст `/flash` (`uploadfs`) |
+| `data/` | початковий вміст `/flash` (`uploadfs`): заставка `boot.gif` |
+| `examples/lua` | демо-скрипти Lua (у прошивку й `/flash` не потрапляють) |
 | `lib/nilkaext`, `extbridge/`, `btbridge/` | протокол і прошивка модуля розширення; міст Bluetooth |
 | `tools/` | скрипти збірки, шрифти, пакети |
 

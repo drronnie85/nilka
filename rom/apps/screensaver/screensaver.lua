@@ -2,7 +2,7 @@
 -- @desc    Picture or animated script on the whole screen when nobody touches the device
 -- @author  nilka
 -- @icon    eye_close
--- Системний застосунок (Параметри -> Вигляд -> Заставка): файл (нема / .lua / картинка / GIF) і час бездіяльності.
+-- Системний застосунок (Параметри -> Екран і звук -> Заставка): файл (нема / .lua / картинка / GIF) і час бездіяльності.
 
 nilka.need_gui() -- графічний: з оболонки — помилка
 

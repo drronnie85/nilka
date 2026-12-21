@@ -25,6 +25,9 @@ namespace {
 namespace fs = nilka::fs;
 namespace os = nilka::os;
 
+// Тека спільного робочого столу для ярликів пакета без folder у install.lua
+constexpr const char* DEFAULT_FOLDER = "Apps";
+
 struct ServiceDef {
     std::string name, script, restart = "no", desc, user = "root";
     std::vector<std::string> args;
@@ -34,6 +37,7 @@ struct ServiceDef {
 // Поля install.lua (те, що бачить менеджер без виконання хуків)
 struct Meta : Info {
     std::vector<std::string> desktop;
+    std::string folder = DEFAULT_FOLDER; // тека спільного робочого столу для ярликів (install.lua folder = "Games")
     std::vector<ServiceDef> services;
     bool hasInstall = false, hasUpgrade = false;
 };
@@ -216,6 +220,9 @@ int extractMeta(lua_State* L) {
     strList(L, "depends", m->depends);
     strList(L, "requires", m->needs);
     strList(L, "desktop", m->desktop);
+    if (const char* v = rawStr(L, "folder"); v && *v && *v != '.' && !strchr(v, '/'))
+        m->folder = v;
+    lua_pop(L, 1);
     m->hasInstall = rawFunc(L, "install");
     m->hasUpgrade = rawFunc(L, "upgrade");
     m->hasRemoveHook = rawFunc(L, "remove");
@@ -410,6 +417,7 @@ std::string absIn(const std::string& base, const std::string& p) {
 struct Installer {
     zip::Reader* z = nullptr;
     std::string name, version, appDir, old;
+    std::string folder = DEFAULT_FOLDER; // тека для ярликів на спільному столі
     std::vector<std::string> rec; // "f шлях", "d шлях", "a app_dir", "s сервіс"
     std::set<std::string> recSet;
     shell::Output* out = nullptr;
@@ -505,9 +513,11 @@ struct Installer {
             err = target + ": not found";
             return false;
         }
-        const std::string desk = users::publicDesktop(); // ярлик застосунку — для всіх
+        // Ярлик застосунку — для всіх, у теці (folder з install.lua; робочий стіл зливає її з однойменною своєю)
+        const std::string desk = fs::join(users::publicDesktop(), folder);
         noteNewDirs(desk);
         users::publicDesktop(true);
+        fs::mkdir(desk);
         const std::string link = fs::makeLink(desk, target, args);
         if (link.empty()) {
             err = "can't create shortcut";
@@ -553,12 +563,12 @@ int result(lua_State* L, bool ok, Installer* in) {
     return 2;
 }
 
-// pkg.dirs() -> {apps, bin, lib, themes, statusbar, widgets, keyboards} — куди ставиться вміст архіву
+// pkg.dirs() -> {apps, bin, lib, themes, statusbar, widgets, keyboards, settings} — куди ставиться вміст архіву
 int l_dirs(lua_State* L) {
     static const struct {
         const char* key;
         std::string (*dir)();
-    } DIRS[] = {{"apps", appsRoot}, {"bin", binDir}, {"lib", libDir}, {"themes", themesDir}, {"statusbar", statusbarDir}, {"widgets", widgetsDir}, {"keyboards", keyboardsDir}};
+    } DIRS[] = {{"apps", appsRoot}, {"bin", binDir}, {"lib", libDir}, {"themes", themesDir}, {"statusbar", statusbarDir}, {"widgets", widgetsDir}, {"keyboards", keyboardsDir}, {"settings", settingsDir}};
     lua_createtable(L, 0, 6);
     for (const auto& k : DIRS) {
         {
@@ -953,6 +963,10 @@ std::string keyboardsDir() {
     return std::string(fs::USR) + "/share/keyboards";
 }
 
+std::string settingsDir() {
+    return std::string(fs::USR) + "/share/settings";
+}
+
 int compareVersions(const std::string& a, const std::string& b) {
     size_t i = 0, j = 0;
     while (i < a.size() || j < b.size()) {
@@ -1031,6 +1045,7 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
     in.name = m.name;
     in.version = m.version;
     in.appDir = fs::join(appsRoot(), m.name);
+    in.folder = m.folder;
     in.out = out;
     LogOut log;
     if (!in.out)
@@ -1079,7 +1094,7 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
                 return e.name.rfind("lib/", 0) == 0;
             }))
             ok = in.copy("lib", libDir());
-        // themes/ -> теми інтерфейсу (Параметри -> Вигляд -> Тема): /usr/share/themes/<тема>/theme.lua ...
+        // themes/ -> теми інтерфейсу (Параметри -> Екран і звук -> Тема): /usr/share/themes/<тема>/theme.lua ...
         if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
                 return e.name.rfind("themes/", 0) == 0;
             }))
@@ -1099,6 +1114,11 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
                 return e.name.rfind("keyboards/", 0) == 0;
             }))
             ok = in.copy("keyboards", keyboardsDir());
+        // settings/ -> пункти Параметрів (rom/apps/settings): /usr/share/settings/<розділ>/<пункт>.lua | .link | тека
+        if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
+                return e.name.rfind("settings/", 0) == 0;
+            }))
+            ok = in.copy("settings", settingsDir());
         for (size_t i = 0; ok && i < m.desktop.size(); i++)
             ok = in.desktop(m.desktop[i], "");
         for (size_t i = 0; ok && i < m.services.size(); i++)

@@ -41,9 +41,12 @@ constexpr const char* ROM = "/rom";
 struct RomFile {
     const char* path; // від кореня /rom: "/bin/lc.lua"
     const uint8_t* data;
-    size_t size;
+    size_t size; // розмір файлу
+    size_t packed; // 0 — data як є; інакше data — gzip цієї довжини (розпаковується при відкритті у PSRAM)
 };
-void setRom(const RomFile* files, size_t count); // ESP; у симуляторі не потрібна
+// Розпакувати f.data (packed байт) рівно в f.size байт out; false — пошкоджено
+using RomUnpack = bool (*)(const RomFile& f, uint8_t* out);
+void setRom(const RomFile* files, size_t count, RomUnpack unpack); // ESP; у симуляторі не потрібна
 struct Mount {
     std::string source; // справжній шлях (/flash/... чи /sd/...)
     std::string target;

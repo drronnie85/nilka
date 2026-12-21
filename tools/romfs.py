@@ -2,14 +2,21 @@
 # Там системні Lua-команди (rom/bin, у кінці PATH) і бібліотеки (rom/lua, у package.path). Файл з тим самим
 # іменем на /flash чи /sd (раніше в PATH) перекриває вбудований. У симуляторі /rom — сама папка rom/ (без заголовка).
 # Заголовок переписується лише при зміні вмісту — інакше перекомпілювався б romfs.cpp на кожній збірці.
+# Файл, якому стиснення допомагає, лежить у прошивці як gzip (packed > 0): прошивка розпаковує його при відкритті.
+# Збірка без вмісту /rom (змінна оточення NILKA_NO_ROM=1 або -DNILKA_NO_ROM у build_flags): заголовок порожній, а rom/
+# копіюється в data/.rom — /rom тоді читається з /flash/.rom (pio run -t uploadfs), правки Lua без перепрошивки.
+import gzip
 import os
 import shutil
 
+flags = ""
 try:
     Import("env")  # noqa: F821 (SCons)
     root = env.subst("$PROJECT_DIR")  # noqa: F821
+    flags = env.subst("$BUILD_FLAGS")  # noqa: F821
 except NameError:  # запуск руками: python tools/romfs.py
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+no_rom = os.environ.get("NILKA_NO_ROM", "") not in ("", "0") or "NILKA_NO_ROM" in flags
 
 src = os.path.join(root, "rom")
 header = os.path.join(root, "src", "system", "romfs_data.h")
@@ -39,18 +46,37 @@ for d, dirs, names in os.walk(src):
             files.append((rel, f.read()))
 files.sort()
 
+# Копія для збірки без вмісту /rom; у звичайній — прибрати (інакше uploadfs возив би її марно)
+rom_copy = os.path.join(root, "data", ".rom")
+shutil.rmtree(rom_copy, ignore_errors=True)
+if no_rom:
+    for rel, data in files:
+        dst = os.path.join(rom_copy, rel.lstrip("/"))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "wb") as f:
+            f.write(data)
+    print("romfs: NILKA_NO_ROM - %d files -> data/.rom (upload with -t uploadfs)" % len(files))
+    files = []
+
 out = ["// Згенеровано tools/romfs.py з rom/ — не редагувати, не комітити", "#pragma once", ""]
+entries = []
+total = stored = 0
 for i, (rel, data) in enumerate(files):
+    packed = gzip.compress(data, 9, mtime=0)
+    body, plen = (packed, len(packed)) if len(packed) + 64 < len(data) else (data, 0)  # дрібне — як є
+    total += len(data)
+    stored += len(body)
     out.append("// %s" % rel)
     out.append("static const uint8_t ROM_%d[] = {" % i)
-    for k in range(0, len(data), 24):
-        out.append("    " + ",".join(str(b) for b in data[k:k + 24]) + ",")
+    for k in range(0, len(body), 24):
+        out.append("    " + ",".join(str(b) for b in body[k:k + 24]) + ",")
     out.append("    0};")  # нуль у кінці — щоб масив не був порожнім
+    entries.append('    {"%s", ROM_%d, %d, %d},' % (rel, i, len(data), plen))
 out.append("")
 out.append("static const RomFile ROM_FILES[] = {")
-for i, (rel, data) in enumerate(files):
-    out.append('    {"%s", ROM_%d, %d},' % (rel, i, len(data)))
+out += entries or ["    {nullptr, nullptr, 0, 0},  // порожній /rom (NILKA_NO_ROM)"]
 out.append("};")
+out.append("static const size_t ROM_COUNT = %d;" % len(entries))
 text = "\n".join(out) + "\n"
 
 old = None
@@ -60,4 +86,4 @@ if os.path.exists(header):
 if old != text:
     with open(header, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    print("romfs: %d files, %d bytes" % (len(files), sum(len(d) for _, d in files)))
+    print("romfs: %d files, %d bytes (%d in firmware)" % (len(files), total, stored))

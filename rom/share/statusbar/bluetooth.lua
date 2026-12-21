@@ -1,6 +1,6 @@
 -- @name Bluetooth
 -- @icon bluetooth
--- @desc Bluetooth speaker: blue — connected, grey — connecting
+-- @desc Bluetooth audio: blue — connected, grey — connecting
 function nilka.draw()
   display.clear()
   if not btaudio or not btaudio.available then return end

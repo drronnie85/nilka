@@ -4,6 +4,11 @@
 // Усе, крім вбудованого, — файли: спільний /home/public/desktop (ярлики пакетів — бачать усі) + свій ~/desktop. Ярлик на
 // .../share/widgets/NAME.lua — віджет (deskwidgets.h): тап — nilka.tap(). Порядок — ~/desktop/.order (довгий тап -> Перенести).
 // Тап — відкрити ціль (як у файловому менеджері); довгий тап / Start — налаштувати, перенести, прибрати (спільне — адміністратору).
+// Теки: справжня папка (не ярлик) у ~/desktop або /home/public/desktop (туди pkg кладе ярлики, install.lua folder); однакові
+// назви — одна тека. Тап відкриває її як окремий стіл (той самий DesktopApp з folder): свої й спільні ярлики та віджети, свій
+// .order (у ~/desktop/ТЕКА), без вбудованого. Пункт -> «У теку» (наявна або нова) / «На робочий стіл»; тека -> Перейменувати /
+// Прибрати (вміст повертається на стіл) — лише своя, без спільної частини; Перенести — будь-яка. Спільний ярлик не переноситься:
+// у теку чи на стіл — свій ярлик на ту ж ціль, а спільний з таким ключем ховається скрізь. Ярлик на папку — Файли.
 #include <memory>
 #include <string>
 #include <vector>
@@ -16,7 +21,7 @@ class DesktopApp : public ui::App {
 public:
     static std::string dir(); // "/home/nilka/desktop" (users::dataDir)
 
-    DesktopApp() : App("desktop") {
+    explicit DesktopApp(std::string folder = "") : App("desktop"), folder(std::move(folder)) { // folder — назва теки
     }
     ~DesktopApp() override;
 
@@ -27,13 +32,14 @@ protected:
     bool onEvent(const nilka::Event& e) override;
 
 private:
-    enum class Kind { Widget, Link, Builtin }; // у звичайному порядку показу
+    enum class Kind { Widget, Folder, Link, Builtin }; // у звичайному порядку показу
     struct Item {
         Kind kind = Kind::Link;
         std::string file; // у папці робочого столу
         std::string key; // ціль ярлика з аргументами, сам файл або ключ вбудованого
         bool dir = false;
-        bool pub = false; // зі спільного робочого столу
+        bool pub = false; // зі спільного робочого столу (тека: лише спільна)
+        bool shared = false; // тека: є спільна частина
         std::string label; // як у меню
         std::string icon;
         std::string script; // Lua-застосунок або віджет
@@ -51,6 +57,16 @@ private:
     void moveItem(const std::string& key);
     void askRemove(const Item& it);
     void removeNow(const Item& it);
+    std::string here() const; // своя папка, яку показуємо: ~/desktop або ~/desktop/ТЕКА (може ще не існувати)
+    std::string pubHere() const; // спільна: /home/public/desktop[/ТЕКА]
+    std::string title() const;
+    void toFolder(const Item& it); // вибрати теку (або нову) і перенести туди
+    void moveInto(const Item& it, const std::string& folderTo); // folderTo — назва теки, "" — стіл
+    void saveOrder();
+    void renameFolder(const Item& it);
+    void removeFolder(const Item& it);
+
+    const std::string folder; // назва теки, "" — корінь стола
 
     std::unique_ptr<ui::Menu> menu;
     std::vector<Item> items;

@@ -23,7 +23,7 @@ service battery_log log                                 # що друкує; п�
 sudo service remove battery_log
 ```
 
-З екрана — Параметри → Розробнику → Сервіси → «Додати».
+З екрана — Параметри → Застосунки → Сервіси → «Додати».
 
 ## Як це працює
 
@@ -31,7 +31,7 @@ sudo service remove battery_log
 стартує при ввімкненні (якщо `enabled`) і перезапускається за політикою. `print` і помилки — у системний лог
 з префіксом `[ім'я]` (`service NAME log`, `dmesg`). Сервіс може відкрити полотно, як звичайний скрипт.
 
-Додати: `service add -u nilka /flash/lua/heartbeat.lua` в оболонці, Параметри → Розробнику → Сервіси → Додати, або
+Додати: `service add -u nilka /flash/lua/heartbeat.lua` в оболонці, Параметри → Застосунки → Сервіси → Додати, або
 `service.add(path, name, {user = "nilka"})`. Сервіс від root запускається лише зі скрипта в папці, куди пише тільки root
 (`/usr`, `/etc`, `/rom`, домашня root; пакети ставлять у `/usr/apps`) — інакше звичайний користувач підмінив би скрипт
 або поклав поруч модуль для `require`. Скрипт з `/flash/lua`, `/sd`, `/home/...` — лише з `user=`.
@@ -67,7 +67,7 @@ function service.on_stop() print("бувай") end
 | `service.interval` | секунди між `nilka.update` (як у Keira) |
 | `service.stopping() -> bool` | сервіс просять зупинитись |
 | `service.on_stop` | функція, що викликається при м'якій зупинці |
-| `service.set_status(text)` | рядок стану (видно в `service`, Параметри → Розробнику → Сервіси) |
+| `service.set_status(text)` | рядок стану (видно в `service`, Параметри → Застосунки → Сервіси) |
 | `service.list() -> {name...}` | працюючі Lua-сервіси (як у Keira) |
 | `service.all() -> {{...}}` | усі сервіси: `name desc status state builtin enabled running can_stop` (+ Lua: `script args restart restarts uptime pid since` — `since` — секунд від зміни стану) |
 | `service.info(name) -> {...} \| nil` | один сервіс |
@@ -79,4 +79,4 @@ function service.on_stop() print("бувай") end
 | `service.wait_stopped(name [, ms]) -> bool` | дочекатися зупинки Lua-сервісу (за замовч. 6000 мс) |
 | `service.reload()` | перечитати `/etc/services.d` |
 
-Приклад — `data/lua/heartbeat.lua` (лог у `fs.data_dir()`, статус, `on_stop`).
+Приклад — `examples/lua/heartbeat.lua` (лог у `fs.data_dir()`, статус, `on_stop`).

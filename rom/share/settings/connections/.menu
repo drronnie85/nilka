@@ -1,0 +1,1 @@
+return {name = _("Connections"), icon = "wifi"}

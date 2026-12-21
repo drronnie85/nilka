@@ -39,8 +39,31 @@ python tools/mkpkg.py packages/stop         # -> build/packages/stop-1.0.zip
 | `themes/ID/` | `/usr/share/themes` | теми; додайте `kind = "theme"` |
 | `keyboards/` | `/usr/share/keyboards` | розкладки; `kind = "keyboard"` |
 | `statusbar/`, `widgets/` | `/usr/share/statusbar`, `/usr/share/widgets` | [віджети](screen.md#statusbar) |
+| `settings/РОЗДІЛ/` | `/usr/share/settings` | пункти Параметрів: `NAME.link` (застосунок) або `NAME.lua` (див. нижче) |
 
 Пакети ставить лише root, і всі файли в `/usr` лише для читання: свої дані застосунок зберігає в [`fs.data_dir()`](app.md#папка-застосунку-appdata).
+
+## Пункт у Параметрах
+
+Параметри — дерево файлів: системне `/rom/share/settings` і пакетне `/usr/share/settings`, однакові теки зливаються.
+Розділи: `connections`, `apps`, `look` (Екран і звук), `controls`, `device`, `developer`. Пакет кладе в `settings/РОЗДІЛ/`:
+
+- `NAME.link` — ярлик застосунку: рядок 1 — шлях скрипта, рядок 2 — аргументи; назва й іконка — з `@name` / `@icon`;
+- `NAME.lua` — пункт, що повертає таблицю:
+
+```lua
+-- settings/controls/clicks.lua
+return {
+  icon = "bell", name = "Clicks",                 -- як у m:add
+  value = function() return "on" end,            -- значення праворуч (оновлюється, коли повертаєшся)
+  open = function(m, i) ui.notify("hi") end,      -- дія; true — закрити меню
+  admin = true,                                    -- open — лише після пароля адміністратора
+  visible = function() return true end,           -- показувати чи ні
+}
+```
+
+Тека з `.menu` (`return {name = "...", icon = "..."}`) — підменю; `.order` — порядок ключів (ім'я файла без розширення),
+решта — за абеткою після них. Шлях у дереві — аргумент Параметрів: `ui.launch("/rom/apps/settings/settings.lua", "device/language")`.
 
 ## install.lua
 
@@ -55,6 +78,7 @@ return {
     requires = { "screen", "uart|ext" },             -- залізо (sys.has); немає — відмова (pkg install -f)
     -- Без install() — типова дія: app/ -> app_dir, desktop -> ярлики, services -> сервіси:
     desktop = "hello.lua",
+    folder = "Tools",                                -- тека ярликів на столі (типово "Apps"; Games, Radio, Tools...)
     services = { { name = "hello-beat", script = "beat.lua", enabled = false, restart = "on-failure" } },
 
     install = function(pkg)                          -- нове встановлення
@@ -75,7 +99,7 @@ return {
 | `pkg.copy(src [, dst])` | файл або папку з архіву (`"app"`, `"extra/x.lua"`; `"."` — увесь архів) |
 | `pkg.write(dst, text)` | записати файл |
 | `pkg.mkdir(dst)` | створити папку |
-| `pkg.desktop(target [, args])` | ярлик на спільному робочому столі `/home/public/desktop` — бачать усі (з аргументами запуску) |
+| `pkg.desktop(target [, args])` | ярлик на спільному робочому столі, у теці `folder` — `/home/public/desktop/Tools`; бачать усі (з аргументами запуску). Однойменна своя тека й спільна — одна тека; назва перекладається словником ОС |
 | `pkg.service(name, script [, opts])` | сервіс (як `service.add`; той самий name — перезаписується); `opts` (і записи `services`): `args restart desc enabled user screen mic` |
 | `pkg.read(name)`, `pkg.exists(name)`, `pkg.files()` | читати архів |
 | `pkg.log(...)` | повідомлення (у консоль / лог) |
@@ -116,7 +140,7 @@ return { packages = {
 
 ## pkg — функції
 
-Ставити й видаляти може лише root. `pkg.dirs()` -> `{apps, bin, lib, themes, statusbar, keyboards}` — системні папки.
+Ставити й видаляти може лише root. `pkg.dirs()` -> `{apps, bin, lib, themes, statusbar, widgets, keyboards, settings}` — системні папки.
 
 | | |
 |---|---|

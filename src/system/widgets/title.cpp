@@ -77,6 +77,22 @@ Title::Title(lv_obj_t* parent) : round(screen().round) {
     }
 }
 
+std::unique_ptr<Title> dialogTitle(lv_obj_t* scr, lv_obj_t* column, const std::string& text) {
+    if (text.empty())
+        return nullptr;
+    std::unique_ptr<Title> t;
+    if (screen().round) {
+        t = std::make_unique<Title>(scr);
+        // Дуга заходить у верх вписаного квадрата (safe) на ~висоту рядка
+        lv_obj_set_style_pad_top(column, lv_obj_get_style_pad_top(column, LV_PART_MAIN) + 24, 0);
+    } else {
+        t = std::make_unique<Title>(column);
+        lv_obj_move_to_index(t->obj(), 0);
+    }
+    t->set(text.c_str());
+    return t;
+}
+
 void Title::set(const char* text) {
     const std::string t = text ? text : "";
     if (t == txt || !box)

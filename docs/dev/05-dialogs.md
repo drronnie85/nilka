@@ -20,4 +20,4 @@
   підглянуте `interrupted` не губиться, а чекає в буфері; `readByte(timeout)` (Enter -> '\r'), `resetInput()` до/після
   команди (Terminal::submit). Lua `Context::readByte` (ставить cmdLua до open) -> `lua/termlua.cpp`: io.read/io.lines()
   з відлунням, модуль term (getkey з розбором ESC-послідовностей, кольори ANSI, alt-екран, size через ESC[6n; __gc
-  відновлює термінал). Без термінала io.read -> ui.input. Демо `data/lua/termdemo.lua`.
+  відновлює термінал). Без термінала io.read -> ui.input. Демо `examples/lua/termdemo.lua`.

@@ -129,12 +129,11 @@ void TextInput::showKeys(bool on) {
         const uint32_t n = lv_obj_get_child_count(screen());
         for (uint32_t i = 0; i < n; i++) {
             lv_obj_t* o = lv_obj_get_child(screen(), int32_t(i));
-            if (o != field && o != titleLbl && o != content())
+            if (o != field && !(titleW && o == titleW->obj()) && o != content())
                 lv_obj_set_flag(o, LV_OBJ_FLAG_HIDDEN, !on);
         }
         if (on)
             setPage(0); // і сховає ⇧ не на літерах
-        lv_obj_align(titleLbl, LV_ALIGN_CENTER, 0, on ? -98 : -50);
         lv_obj_align(field, LV_ALIGN_CENTER, 0, on ? -64 : 0);
         lv_obj_set_width(field, on ? 190 : 300);
     } else {
@@ -334,11 +333,8 @@ bool TextInput::onEvent(const nilka::Event& e) {
 void TextInput::createRound() {
     lv_obj_t* scr = screen();
 
-    lv_obj_t* title = titleLbl = lv_label_create(scr);
-    lv_label_set_text(title, titleText.c_str());
-    lv_obj_set_style_text_font(title, ui::theme::font(14), 0);
-    lv_obj_set_style_text_color(title, COLOR_DIM, 0);
-    lv_obj_align(title, LV_ALIGN_CENTER, 0, -98);
+    // Заголовок дугою вгорі — між кільцем символів і полем (padding content() тут ні на що не впливає)
+    titleW = dialogTitle(scr, content(), titleText);
 
     field = lv_label_create(scr);
     lv_obj_set_width(field, 190);
@@ -504,12 +500,7 @@ void TextInput::createRect() {
     lv_obj_set_style_pad_all(root, 6, 0);
     lv_obj_set_style_pad_row(root, 4, 0);
 
-    if (!titleText.empty()) {
-        lv_obj_t* title = lv_label_create(root);
-        lv_label_set_text(title, titleText.c_str());
-        lv_obj_set_style_text_font(title, ui::theme::font(14), 0);
-        lv_obj_set_style_text_color(title, COLOR_DIM, 0);
-    }
+    titleW = dialogTitle(root, root, titleText); // першим у колонці
 
     field = lv_label_create(root);
     lv_obj_set_width(field, lv_pct(100));

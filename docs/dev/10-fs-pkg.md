@@ -40,7 +40,11 @@
 - `/rom` — вбудовані файли ОС (лише читання): `rom/` -> `tools/romfs.py` (pre-script) -> `src/system/romfs_data.h` (не в git) ->
   `sys::mountRom()` (src/system/romfs.cpp, після nilka::begin) -> `fs::setRom`; ESP: окремий VFS НЕ можна (CONFIG_VFS_MAX_COUNT 8,
   дев'ятий — abort у esp_vfs_lwip_sockets_register, цикл перезапусків), тож real("/rom/x") = "/flash/.rom/x" і проксі /flash
-  віддає з rodata (fd 96..111); sim — папка `rom/` з кореня (hostPath).
+  віддає з rodata (fd 96..111); sim — папка `rom/` з кореня (hostPath). Стиснення: romfs.py пише файл gzip-ом, якщо так менше
+  (`RomFile::packed` > 0; ~482 -> ~202 КБ у прошивці), проксі при open розпаковує його цілком у PSRAM (`RomUnpack` з
+  romfs.cpp — `gz::decompress`), close звільняє. Збірка без вмісту /rom: `NILKA_NO_ROM=1` (оточення) або `-DNILKA_NO_ROM`
+  у build_flags — заголовок порожній (`ROM_COUNT` 0), rom/ копіюється в `data/.rom` (не в git), проксі тоді не перехоплює
+  `/.rom` і /rom читається з LittleFS (`-t uploadfs`; правки Lua без перепрошивки). Звичайна збірка `data/.rom` прибирає.
   `rom/bin` — у кінці PATH (системні Lua-команди: reset pkg service wget curl ping nslookup/host nc hostname wifi ifconfig ext
   top crontab prefs screenshot lscpu lshw neofetch less/more md5sum sha256sum cksum base64 hexdump — C++-версії
   видалено, cmd_ext.cpp теж; `help` дописує програми з PATH), `rom/lua` — у кінці package.path (getopt, termui).

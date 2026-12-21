@@ -50,8 +50,8 @@
   Shell `service` (Lua `rom/bin/service.lua`): list, NAME status|start|stop|restart|enable|disable [--now]|log|restart-policy, add, remove, reload
   (enable/disable — як systemctl: лише автозапуск, `--now` — ще й старт/стоп; Lua `service.enable(name, now)`; у GUI «Автозапуск», «Рестарт»).
   Пояси — `nilka::timesync::zones()` (спільні для Settings і `timedatectl`, Lua time.zone/set_zone/zones); `wifi txpower`.
-  Lua `service.*` — openService у modules.cpp. UI: `rom/apps/services` (Settings -> Застосунки -> Сервіси; сторінка сервісу).
-  Демо — `data/lua/heartbeat.lua`.
+  Lua `service.*` — openService у modules.cpp. UI: `rom/apps/services` (Параметри -> Застосунки -> Сервіси, без wifi/ssh/telnet/ftp/web — вони в Зв'язку; сторінка сервісу).
+  Демо — `examples/lua/heartbeat.lua`.
 - mDNS (`nilka::mdns`, `mdns_svc.h`: ESPmDNS / sim — лог): network при Connected -> `network::announce()` (ім'я + _telnet/_ftp/_http
   для увімкнених; сервіси викликають announce у setEnabled), при втраті — end. Ім'я — prefs "wifi"/"host" ("" — `nilka-xxyyzz` з MAC,
   щоб кілька пристроїв не конфліктували), `wifi::setHostname` до увімкнення радіо. Потужність — prefs "wifi"/"txpower" (чверті дБм, 0 — ядро),

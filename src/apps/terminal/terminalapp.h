@@ -4,6 +4,8 @@
 //   клавіатура — усе як на ПК; Shift+PgUp/PgDn — історія, Ctrl+= / Ctrl+- — розмір шрифту
 //   без неї    — тап / A: рядок з екранної клавіатури (з Enter, якщо чекає оболонка); довгий тап / Start: меню клавіш;
 //                стрілки Лілки — стрілки, Select — Tab; енкодер — історія екрана, а поки працює програма — ↑↓; палець — гортати
+// Модальний (command): одразу виконує команду від імені user, вводу й виходу немає (Back, «додому», налаштування — ні),
+// лише гортати; команда завершилась (не перезавантажила) — далі звичайний термінал. Скидання до заводських — так.
 #include <memory>
 #include <string>
 
@@ -12,6 +14,7 @@
 class TerminalApp : public ui::App {
 public:
     TerminalApp();
+    TerminalApp(std::string command, std::string user); // модальний
     ~TerminalApp() override;
 
     struct Session;
@@ -43,4 +46,6 @@ private:
     bool blinkOn = true;
     uint32_t blinkAt = 0;
     int dragY = 0; // палець: звідки рахуємо наступний рядок прокрутки
+    std::string command, user; // модальний: що виконати й від кого
+    bool modal = false;
 };

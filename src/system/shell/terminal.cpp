@@ -761,7 +761,20 @@ void Terminal::complete() {
         const size_t slash = word.rfind('/');
         const std::string dirPart = slash == std::string::npos ? std::string() : word.substr(0, slash + 1);
         prefix = slash == std::string::npos ? word : word.substr(slash + 1);
-        const std::string dir = dirPart.empty() ? sh->cwd : sh->resolve(dirPart);
+        std::string expanded = dirPart; // ~/ і ~user/ — як розгорне оболонка (у рядку лишається як є)
+        if (!expanded.empty() && expanded[0] == '~') {
+            const size_t e = expanded.find('/');
+            const std::string who = expanded.substr(1, e - 1);
+            std::string home;
+            users::User u;
+            if (who.empty())
+                home = sh->getenv("HOME");
+            else if (users::find(who, u))
+                home = u.home;
+            if (!home.empty())
+                expanded = home + expanded.substr(e);
+        }
+        const std::string dir = expanded.empty() ? sh->cwd : sh->resolve(expanded);
         std::vector<nilka::fs::Entry> entries;
         if (dir == "/") {
             for (const std::string& r : nilka::fs::roots()) {

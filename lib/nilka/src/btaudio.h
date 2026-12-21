@@ -1,7 +1,7 @@
 #pragma once
-// Звук на Bluetooth-колонку через співпроцесор (Knob: ESP32 з прошивкою btbridge/, UART до S3).
-// Плата вмикає NILKA_HAS_BTAUDIO і піни NILKA_BTLINK_*; available() — міст відповів (на співпроцесорі саме btbridge,
-// а не заводська прошивка). Поки state() == Streaming, мікшер audio віддає звук сюди замість I2S.
+// Звук на Bluetooth-аудіопристрій (колонка, навушники) через співпроцесор (Knob: ESP32 з прошивкою btbridge/, UART до S3).
+// Плата вмикає NILKA_HAS_BTAUDIO і піни NILKA_BTLINK_*; supported() — плата з мостом; available() — міст відповів (на
+// співпроцесорі саме btbridge, а не заводська прошивка). Поки state() == Streaming, мікшер audio віддає звук сюди замість I2S.
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -18,12 +18,13 @@ struct Device {
     int rssi;
 };
 
+bool supported(); // плата з мостом (NILKA_HAS_BTAUDIO): пункт у налаштуваннях є, навіть коли міст мовчить
 bool available();
 void begin();
 
 State state();
 const char* stateName(State s);
-std::string peer(); // адреса колонки (поточної або останньої); "" — немає
+std::string peer(); // адреса пристрою (поточного або останньої); "" — немає
 std::string peerName();
 
 void scan(); // ~10 с; результати — devices()

@@ -164,5 +164,5 @@ return {
 - Працювати у фоні без екрана — [Сервіси](service.md).
 - Поділитись з іншими — [Пакети](packages.md).
 
-Готові застосунки, щоб підглянути, — у [nilka_pkgs](https://github.com/drronnie85/nilka_pkgs) і в папці `data/lua` цього
+Готові застосунки, щоб підглянути, — у [nilka_pkgs](https://github.com/drronnie85/nilka_pkgs) і в папці `examples/lua` цього
 репозиторію (`bounce.lua` — м'ячики, `heartbeat.lua` — сервіс, `termdemo.lua` — програма для термінала).

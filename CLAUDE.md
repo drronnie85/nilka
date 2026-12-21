@@ -80,21 +80,37 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - УВАГА: pio може перезаписати `.gitignore` (бачили після додавання lib_deps) — перевіряти `git status`.
 
 ## Далі
-Адаптивні компоненти: заголовок (`ui::Title`) і повзунки в меню зроблено (12.2026); Title поки лише в Menu — діалоги
-(ask/pickNumber/pickColor) і Lua-полотно мають свої заголовки.
+Актуальне (перевірено 21.12.2026):
+- Адаптивний заголовок `ui::Title` — Menu, filepicker, pickNumber, pickColor, TextInput (`ui::dialogTitle`); ask — свідомо ні
+  (заголовок — саме питання). Lua-полотно — свого API заголовка немає. На залізі/в sim не перевірено, не зібрано.
+- Bluetooth: Зв'язок → Bluetooth = Аудіо (BT-міст) + BLE (перемикач стеку, «Клавіатура» — HID-host `blekbd`). Далі — у BLE
+  пункт для nilka як клавіатури (`ble::hid`, Lua `blekeyboard`; поруч USB-варіант `usbkbd`/`usbkeyboard`) — у роботі, без UI.
+  Спостерігач/передавач — застосунки, не налаштування. Аудіо й BLE на залізі після перебудови — не перевірено.
+- Теки на десктопі (12.2026): меню пункту (У теку / Нова папка / На робочий стіл / Перенести; своя тека — Нове ім'я / Прибрати),
+  спільні ярлики — своєю копією. Пакети кладуть ярлики в спільну теку (install.lua `folder`, типово Apps; у nilka_pkgs — Games /
+  Radio / Tools, версії не підняті), однойменні своя й спільна — одна тека. Перетягування на теку — немає.
+- Керування `lilka_enc` (узгодити після тесту на залізі; BOOT не використовувати, подвійного кліку — ні). Є: клік — A, утримання
+  500 мс — B, натиснути й крутити — ← →. Треба: у Menu натиснути й праворуч — дія Menu (контекст пункту), ліворуч — список ОС
+  (додому / налаштування / знімок); TextInput: натиснути й крутити — ряди; ColorPicker: клік — наступна смуга, після останньої OK;
+  Lua `controller` — справжній стан кнопки (ігри; вихід — утримання 2 с): asteroids (клік — старт/постріл, утримання — тяга),
+  craters/tracker (клік — режим енкодера: масштаб / ↔ / ↕), climate (клік — наступне поле).
+- Прокрутка меню: transform_scale прибрано (ScaledView); буфери рендеру — Розробнику → Буфер екрана 20/30/40
+  (типово 40; Knob 12.2026: 64-83 / 55-64 / 48-57 мс/кадр, вільна внутрішня RAM 49 / 38 / 24 КБ). Далі — кеш дуги-індикатора; на Лільці замір не робили.
+- Не перевірено на залізі: Settings на Лілці після перегрупування; вхід / «Увійти як…».
+- Settings — дерево файлів (`rom/share/settings` + `/usr/share/settings`, пакети — `settings/`), аргумент-шлях (`look/theme`);
+  скидання з GUI — модальна консоль (TerminalApp від root). Не зібрано, не перевірено.
+- /rom: (а) gzip у прошивці (~482 -> ~202 КБ) і (в) збірка `NILKA_NO_ROM` (/rom з /flash/.rom через uploadfs) — зроблено
+  (12.2026), не зібрано й не перевірено на залізі. Лишилось (б): у /rom — лише потрібне для відновлення (pkg, reset, service),
+  решту — пакетами.
+- QWERTY-клавіатура: (1) коди клавіш і Text, (2) Термінал на екрані, (3) BLE HID host — зроблено. Лишилось: (4) USB host
+  (IDF usb_host + HID boot): у S3 один USB — у host-режимі немає консолі/прошивки; на VBUS потрібні 5 В (Knob/Лілка, схоже, ні —
+  хаб з живленням / Y-кабель; перевірити схеми). (5) Cardputer як плата: ST7789 240x135, клавіатура ADV — TCA8418 (I2C, Fn),
+  звичайний — матриця через 74HC138. ПЕРЕВІРИТИ: Stamp-S3A, здається, без PSRAM — тоді потрібен легкий режим ОС.
 
-Лінуксове в оболонці (план, 12.2026) зроблено: мова — `shell/script.cpp`, утиліти — `shell/cmd_more.cpp`, /sys /dev, задачі
-(^Z fg bg nohup), кілька telnet-сеансів, who/wall; Lua-команди mosquitto_pub/sub, ntpdate (`timesync::syncNow`, Lua
-`time.sync`), iwlist, ip (`wifi::ipInfo`, Lua `wifi.status`).
-На потом (запит користувача, 12.2026):
-- Керування `lilka_enc` (ідеї узгодити після тесту на залізі; кнопку BOOT не використовувати, подвійний клік — ні, затримує клік):
-  у Menu натиснути й повернути праворуч — дія Menu (контекст пункту), ліворуч — список ОС: додому / налаштування / знімок екрана;
-  TextInput: натиснути й крутити — ряди; ColorPicker: клік — наступна смуга, після останньої OK (зараз зі смуги не вийти);
-  Lua `controller` — справжній стан кнопки (для ігор; вихід — утримання 2 с): asteroids (клік — старт/постріл, утримання — тяга; зараз
-  не стартує), craters/tracker (клік — що робить енкодер: масштаб / ↔ / ↕), climate (клік — наступне поле, живлення — одне з полів).
-- Прокрутка меню: transform_scale прибрано (ScaledView); решта кадру — обхід об'єктів LVGL у кожній з 10-13 смуг, дуга-індикатор
-  і картинка з PSRAM. Далі — більші буфери (RAM тепер є) або кеш індикатора.
-- Settings на прямокутному (Лілка) після перегрупування (12.2026) — не перевірено; вхід/«Увійти як…» на залізі — не перевірено.
+Зроблено (історія, для довідки):
+- Лінуксове в оболонці (12.2026): мова — `shell/script.cpp`, утиліти — `shell/cmd_more.cpp`, /sys /dev, задачі (^Z fg bg
+  nohup), кілька telnet-сеансів, who/wall; Lua-команди mosquitto_pub/sub, ntpdate (`timesync::syncNow`, Lua `time.sync`),
+  iwlist, ip (`wifi::ipInfo`, Lua `wifi.status`).
 - UI-застосунки на Lua (план 12.2026): системні екрани — Lua у /rom/apps (менше C++, правки без прошивки, ті самі
   service/wifi/pkg API, що й командний рядок). Зроблено: крок 0 (ui.Menu — `LMenu` у modules.cpp: пункти живуть у
   скрипті, open() створює MenuApp, черга подій activate/menu/show/closed, обгортка UIMENU на Lua; MenuApp::add після
@@ -104,7 +120,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (2) Status bar, Sound, сервери Telnet/FTP/Web, Wallpaper — `rom/apps/{statusbar,sound,servers,wallpaper}`, C++ видалено;
   API `lua/settingslua.cpp` (statusbar.widgets/set_mode, feedback.*, wallpaper.get/set — особисті prefs сеансу),
   `Menu.on_tick/interval` (wait(timeout) -> "tick"); Settings відкриває їх `romApp(name)`. Усі rom/apps — `nilka.need_gui()`.
-  (3) BT-колонка, Розширення — `rom/apps/{bluetooth,extension}`, C++ видалено; Lua `btaudio.*`, `m:selected()`.
+  (3) BT-аудіо, Розширення — `rom/apps/{bluetooth,extension}`, C++ видалено; Lua `btaudio.*`, `m:selected()`.
   (4-7) Services, WiFi, Packages, корінь Settings з усіма підменю — `rom/apps/{services,wifi,packages,settings}`, C++
   (apps/services, wificonfig, packages, settings.cpp) видалено. API: `lua/systemui.cpp` (ui.launch/open/can_open/user_icon,
   brightness/rotation, language/set_language — rebuild({Desktop}, hold) + `LuaRunnerApp::relaunch` того ж скрипта з аргументом; hold — старий екран видно, доки
@@ -117,25 +133,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   C++), apps/luaconfig видалено; демо dial/list/screeninfo видалено.
   Лишились на C++: login/desktop (старт і відновлення), filemanager (пікери), luarunner, textviewer,
   переглядачі й програвачі (швидкодія), usbdrive.
-- Лінуксове в CLI (запит 12.2026; 2-4 з того списку зроблено): (1) SSH: sshd, ключі, scp, SFTP — зроблено; (5) tar, gzip/gunzip (zip/unzip і backup — зроблено); (7) netstat/ss (хто слухає/підключений),
-  traceroute, httpd DIR (віддати папку); (9) screen/tmux-подібне: від'єднатися від команди й підключитися з іншого сеансу;
-  (10) cal, bc, sync. Зроблено (12.2026): picocom (rom/bin, Ctrl-A Ctrl-X), man (rom/bin/man.lua; romfs.py і sim/run.ps1
+- Лінуксове в CLI (запит 12.2026) — увесь список зроблено: SSH/scp/SFTP, tar/gzip/gunzip/zcat, zip/unzip, backup/restore,
+  netstat, traceroute, httpd DIR, screen, cal, bc, sync (no-op: запис на носій — при закритті файлу). Також (12.2026): picocom (rom/bin, Ctrl-A Ctrl-X), man (rom/bin/man.lua; romfs.py і sim/run.ps1
   копіюють docs/hardware.md, docs/shell/*.md і docs/lua/*.md у rom/share/doc — не в git; /rom ~296 КБ), Tab для підкоманд
   (Terminal::complete: правила rom/share/complete/CMD, /usr/share/complete, ~/.config/complete; "КОНТЕКСТ: СЛОВА",
   * ... @commands @services @packages @avail @users @files @dirs; найточніше правило перемагає; sudo/nohup/time — пропуск),
   df -h (без -h — 1К-блоки), ls -h/--color (`Shell::outTty()`).
-- /rom (12.2026: ~32 КБ сирого Lua у прошивці 3.29 МБ, вільно ~3 МБ у слоті app): (а) стискати deflate у romfs.py,
-  розпаковувати при читанні (lodepng_inflate уже є) — ~-20 КБ; (б) у /rom лишити лише потрібне для відновлення
-  (pkg, reset, service), решту — пакетами; (в) збірка без вмісту /rom (прапорець, напр. `-DNILKA_NO_ROM` або
-  env-змінна для romfs.py): системні команди тоді лежать у /flash (data/ -> uploadfs), PATH/package.path
-  їх і так знаходять (/flash/bin, /flash/lua).
-- QWERTY-клавіатура (запит 12.2026): Cardputer ADV, USB OTG, BLE; (1)-(3) зроблено, далі (4). Порядок: (1) nilka::input — повні коди клавіш
-  (літери, Enter Esc Tab BS Del стрілки Home/End PgUp/PgDn F1-F12, модифікатори Ctrl/Alt/Shift/Fn), подія Text (UTF-8 з
-  розкладкою en/uk, перемикання), caps().keyboard; стрілки/Enter/Esc -> Next/Prev/Activate/Back; LVGL KEYPAD-indev + текст
-  у фокусне поле; TextInput без екранної клавіатури, коли є фізична; перевірка в sim (клавіатура ПК). (2) Застосунок
-  «Термінал» на екрані: shell::Terminal + текстовий екран з ANSI (кольори, курсор, alt-екран) — lc/nano/less/top на
-  пристрої; Lua controller + keyboard.read(), term.getkey. (3) BLE HID host (NimBLE) — Knob і Лілка без нового заліза.
-  (4) USB host (IDF usb_host + HID boot protocol): у S3 один USB — у host-режимі немає USB-консолі/прошивки; плата має
-  давати 5 В на VBUS (Knob/Лілка, схоже, ні — хаб з живленням / Y-кабель; перевірити схеми). (5) Cardputer як плата:
-  ST7789 240x135, клавіатура ADV — TCA8418 (I2C, переривання, шар Fn), звичайний — матриця через 74HC138.
-  ПЕРЕВІРИТИ: Stamp-S3A, здається, без PSRAM — ОС на неї спирається (LVGL, Lua, кадри, syslog), тоді потрібен легкий режим.

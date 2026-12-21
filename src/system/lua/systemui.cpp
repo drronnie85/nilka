@@ -1,6 +1,7 @@
 // Lua: системні екрани ОС для Settings на Lua (rom/apps/settings) — лише плати з екраном.
 //   ui.brightness() -> % (без керованої підсвітки — програмна);  ui.set_brightness(p [, save = true])
 //   ui.rotation() -> 0..3;  ui.set_rotation(r)
+//   ui.buffer_lines() -> зараз, після перезапуску;  ui.set_buffer_lines(20 | 30 | 40) -> bool (root; діє з перезапуску)
 //   ui.language() -> "en" | "uk";  ui.languages() -> {{code, name, short}, ...}
 //   ui.set_language(code [, arg...]) — змінити мову: екрани перебудовуються (робочий стіл), цей скрипт запускається знову з arg
 //   ui.theme() -> id активної теми;  ui.themes() -> {{id, name, light, preview, dir}, ...}
@@ -78,6 +79,18 @@ int u_spin_gestures(lua_State* L) {
 int u_set_spin_gestures(lua_State* L) {
     ui::setSpinGestures(lua_toboolean(L, 1));
     return 0;
+}
+
+int u_buffer_lines(lua_State* L) {
+    const ui::BufferLines b = ui::bufferLines();
+    lua_pushinteger(L, b.now);
+    lua_pushinteger(L, b.saved);
+    return 2;
+}
+
+int u_set_buffer_lines(lua_State* L) {
+    lua_pushboolean(L, ui::setBufferLines(int(luaL_checkinteger(L, 1))));
+    return 1;
 }
 
 int u_rotation(lua_State* L) {
@@ -376,6 +389,7 @@ int u_render_stats(lua_State* L) {
 void openSystemUi(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"brightness", u_brightness}, {"set_brightness", u_set_brightness}, {"rotation", u_rotation},
+        {"buffer_lines", u_buffer_lines}, {"set_buffer_lines", u_set_buffer_lines},
         {"spin_gestures", u_spin_gestures}, {"set_spin_gestures", u_set_spin_gestures},
         {"set_rotation", u_set_rotation}, {"language", u_language}, {"languages", u_languages},
         {"set_language", u_set_language}, {"theme", u_theme}, {"colors", u_colors}, {"themes", u_themes}, {"set_theme", u_set_theme}, {"launch", u_launch}, {"open", u_open},

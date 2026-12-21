@@ -16,11 +16,13 @@
 //   ui::AppManager::open(new ui::TextInput("Password", "", ui::TextInput::Password, [](const std::string& s) { ... }));
 // onDone викликається лише після OK (тоді ж діалог закривається).
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "system/app.h"
 #include "system/keyboard.h"
+#include "system/widgets/title.h"
 
 namespace ui {
 
@@ -90,7 +92,7 @@ private:
     bool keysShown = true;
     std::string prevLayout; // masked починає з en — повернути
 
-    lv_obj_t* titleLbl = nullptr; // круглий
+    std::unique_ptr<Title> titleW; // ui::Title: круглий — дугою вгорі, прямокутний — смужка
     lv_obj_t* field = nullptr; // мітка з текстом
     lv_obj_t* pageBtnLbl = nullptr;
     lv_obj_t* layoutBtnLbl = nullptr;

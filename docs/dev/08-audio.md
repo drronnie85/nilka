@@ -1,4 +1,4 @@
-# Звук: аудіо, баззер, вібро, BT-колонка, формати
+# Звук: аудіо, баззер, вібро, BT-аудіо, формати
 
 > Витяг з `CLAUDE.md` -> «Архітектура». Карта всіх тем — [README](README.md). Перехресні
 > посилання «вище/нижче» можуть вести в інший файл теми.
@@ -11,12 +11,12 @@
   співпроцесорі (IO32). Лілка: BCLK42 LRCK1 DOUT2. `nilka::buzzer` — мелодії як Keira ((60000/tempo)/|size|, <0 — x1.5), вихід LEDC
   (Лілка GPIO11) або емуляція квадратом через audio (Knob, sim). `nilka::vibro` — DRV2605 (0x5A, на I2C тачу, LRA, бібліотека 6;
   play(effect), pulse(ms, сила) через RTP + esp_timer; автокалібрування на Knob не проходить ні як LRA, ні як ERM
-  (0xe8/0xec) -> LRA open loop на `NILKA_VIBRO_LRA_HZ` = 205 (підібрано на дотик скриптом `data/lua/vibro.lua`, `vibro._reg`));
+  (0xe8/0xec) -> LRA open loop на `NILKA_VIBRO_LRA_HZ` = 205 (підібрано на дотик через `vibro._reg`));
   sim — лог. Lua (`lua/sound.cpp`): audio/buzzer/vibro з `.available`,
   `notes.*`, `sys.has()`; кінець скрипта — `stopSound()`. Keira: resources.load_audio -> WAV, audio.set_volume/... .
   `ui.menu(title, items, fn)` — меню не закривається, fn(i) на вибір (true — закрити). 
-  `system/feedback.*` — prefs "sound" (vol, vibro) і віброклац на Rotate/Tap/A; Settings -> Sound. Тест — `data/lua/sound.lua`.
-  BT-колонка (`nilka::btaudio`, `NILKA_HAS_BTAUDIO`): S3 має лише BLE, тож через співпроцесор ESP32 з прошивкою
+  `system/feedback.*` — prefs "sound" (vol, vibro) і віброклац на Rotate/Tap/A; Settings -> Sound.
+  BT-аудіо — колонка чи навушники (`nilka::btaudio`, `NILKA_HAS_BTAUDIO`): S3 має лише BLE, тож через співпроцесор ESP32 з прошивкою
   `btbridge/` (окремий PlatformIO-проєкт: `pio run -d btbridge -t upload --upload-port COMx`; USB-C навиворіт —
   CH340 на співпроцесор). Заводська прошивка співпроцесора (`TAIJI_KNOB_32`, IDF 5.4) — A2DP *sink* + AVRCP (трек/
   обкладинка по UART) + BLE HID, колонку не вміє. btbridge: A2DP source через legacy PCM-колбек
@@ -24,8 +24,9 @@
   адреса в NVS, автопідключення 8 с. Канал UART 3 Мбод (S3 TX38/RX48 <-> ESP32 IO18/IO23), кадри `A5 5A тип len16 дані сума`:
   'C' команда (scan/connect/disconnect/forget/tone/status), 'P' PCM, 'E' подія, 'G' кредит; міст тримає наперед ~6 КБ (~35 мс; решта затримки — SBC і буфер колонки). disconnect вимикає автопідключення (NVS "auto")
   і відхиляє вхідні від колонки до наступного connect. UART до мосту: TX 4 КБ, RX 1 КБ.
-  Поки Streaming — мікшер audio шле на колонку (I2S вимкнено, темп — кредити), тишу не шле. Без btbridge `available()` false.
-  sim: вигаданий міст (`sim/sim_btaudio.cpp`), PCM грає на колонки ПК. UI: Settings -> Devices -> Bluetooth
+  Поки Streaming — мікшер audio шле на колонку (I2S вимкнено, темп — кредити), тишу не шле. Без btbridge `available()` false; `supported()` — плата з мостом
+  (пункт Bluetooth у налаштуваннях і швидкій панелі є завжди, сторінка каже «Немає BT-моста»).
+  sim: вигаданий міст (`sim/sim_btaudio.cpp`), PCM грає на колонки ПК. UI: Параметри -> Зв'язок -> Bluetooth -> Аудіо, швидка панель
   (`rom/apps/bluetooth`, Lua `btaudio.*`; connect/disconnect/forget — root). На залізі НЕ перевірено.
 - Звукові формати й потоки (`audio.h`): `Stream` (rate, read стерео, rewind, duration; назви з метаданих немає — MadPlayer показує ім'я файлу), `openStream(path)` за розширенням:
   WAV (`audio.cpp`), MP3 — ESP: Helix (`audio_mp3_esp.cpp`, бібліотека вже в Arduino-ядрі), sim: Media Foundation

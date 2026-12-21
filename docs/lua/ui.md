@@ -95,6 +95,8 @@ servers, services, sound, statusbar, wallpaper, wifi); запускаються 
 - `ui.inject(kind, ...)` (root) — подія вводу, ніби від заліза (тести, віддалене керування): `"rotate", n` (енкодер),
   `"key", name` (натиснути й відпустити: up down left right a b c d select start), `"gesture", name [, x, y]`
   (назви — як у `controller`: `"tap"`, `"long_press"`, `"from_top"`, `"top_to_bottom"`...), `"kbd", code [, mods]` (клавіша фізичної клавіатури, коди USB HID);
+- `ui.buffer_lines() -> now, saved` — рядків у буферах рендеру зараз і після перезапуску; `ui.set_buffer_lines(20 | 30 | 40)
+  -> bool` (root; діє з перезапуску). Більше — плавніша прокрутка, менше вільної внутрішньої RAM.
 - `ui.render_stats() -> frames, avg_ms, max_ms` — кадри LVGL з попереднього виклику (час рендера разом із передачею)
   і скидає лічильники. Замір прокрутки меню: `ui.render_stats() for i=1,12 do ui.inject("rotate", i%2==0 and 1 or -1)
   sys.sleep(500) end print(ui.render_stats())`;

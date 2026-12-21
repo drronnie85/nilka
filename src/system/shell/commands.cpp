@@ -843,17 +843,18 @@ void cmdExec(Shell& sh, const Args& a) {
     sh.quit = true;
 }
 
-// chmod, umask: прав доступу до файлів у наших ФС немає — лише для сумісності зі скриптами (ssh-copy-id)
+// chmod, chown, umask: прав доступу й власників у наших ФС немає — лише для сумісності зі скриптами (ssh-copy-id)
 void cmdChmod(Shell& sh, const Args& a) {
-    size_t i = 1;
-    while (i < a.size() && a[i] == "-R")
-        i++;
-    if (a.size() < i + 2)
-        return sh.fail("usage: chmod MODE FILE...\n");
-    for (i++; i < a.size(); i++) {
+    Args w; // -R — де завгодно (chown U:G DIR -R)
+    for (size_t i = 1; i < a.size(); i++)
+        if (a[i] != "-R")
+            w.push_back(a[i]);
+    if (w.size() < 2)
+        return sh.fail("usage: %s [-R] %s FILE...\n", a[0].c_str(), a[0] == "chown" ? "OWNER[:GROUP]" : "MODE");
+    for (size_t i = 1; i < w.size(); i++) {
         fs::Entry e;
-        if (!fs::stat(sh.resolve(a[i]), e))
-            sh.fail("chmod: %s: no such file or directory\n", a[i].c_str());
+        if (!fs::stat(sh.resolve(w[i]), e))
+            sh.fail("%s: %s: no such file or directory\n", a[0].c_str(), w[i].c_str());
     }
 }
 
@@ -980,6 +981,7 @@ const Command COMMANDS[] = {
     {"echo", "echo [-n] [-e] TEXT... [> FILE]", cmdEcho},
     {"touch", "touch FILE...", cmdTouch},
     {"chmod", "chmod MODE FILE...  (no effect: the file systems keep no permissions)", cmdChmod},
+    {"chown", "chown [-R] OWNER[:GROUP] FILE...  (no effect: the file systems keep no owners)", cmdChmod},
     {"umask", "umask [MODE]  (no effect)", cmdUmask},
     {"exec", "exec CMD [ARG...]  (run and exit the shell)", cmdExec},
     {"mkdir", "mkdir [-p] DIR...", cmdMkdir},

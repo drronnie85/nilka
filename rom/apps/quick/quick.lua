@@ -47,18 +47,19 @@ end, function()
   ui.require_admin(wifi.set_enabled, not wifi.enabled())
 end)
 
-if btaudio.available then
+if btaudio.supported then -- навіть коли міст мовчить: сторінка скаже чому
   item("bluetooth", "Bluetooth", function()
+    if not btaudio.available then return "—" end
     local st = btaudio.status()
     return st.state == "idle" and _("off") or _(st.state_name)
   end, function()
     local st = btaudio.status()
-    if st.state ~= "idle" then
+    if not btaudio.available or (st.state == "idle" and st.peer == "") then
+      ui.launch("/rom/apps/bluetooth/bluetooth.lua", "audio") -- мосту немає / пристрою ще не вибрано
+    elseif st.state ~= "idle" then
       ui.require_admin(btaudio.disconnect)
-    elseif st.peer ~= "" then
-      ui.require_admin(btaudio.connect_last)
     else
-      ui.launch("/rom/apps/bluetooth/bluetooth.lua", "speaker") -- колонки ще не вибрано
+      ui.require_admin(btaudio.connect_last)
     end
   end)
 end
@@ -68,7 +69,7 @@ item("power", _("Keep screen on"), function() return onoff(screensaver.keep_on()
   screensaver.keep_on(not screensaver.keep_on())
 end)
 
-m:add("tint", _("Theme"), function() ui.launch(SETTINGS, "theme") end)
+m:add("tint", _("Theme"), function() ui.launch(SETTINGS, "look/theme") end)
 m:separator()
 m:add("settings", _("All settings"), function() ui.launch(SETTINGS) end)
 

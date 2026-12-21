@@ -1,14 +1,18 @@
 -- @name    Services
--- @desc    System and Lua services: state, start, stop, autostart
+-- @desc    Scheduler, log and Lua services: state, start, stop, autostart
 -- @author  nilka
 -- @icon    play
--- Системний застосунок (Параметри -> Розробнику -> Сервіси). Вбудовані (wifi, telnet...) — увімк./вимк.; Lua-сервіси
--- (/etc/services.d) — запуск, зупинка, автозапуск, політика перезапуску, налаштування скрипта, прибрати.
+-- Системний застосунок (Параметри -> Застосунки -> Сервіси). Вбудовані, яких немає деінде (cron, syslogd), —
+-- увімк./вимк.; Lua-сервіси (/etc/services.d) — запуск, зупинка, автозапуск, політика перезапуску, налаштування скрипта,
+-- прибрати. WiFi і сервери (ssh telnet ftp web) — у Параметри -> Зв'язок (тут не дублюються); з оболонки `service` — усі.
 -- Керування — root (ui.require_admin). Екрани оновлюються, коли змінився стан.
 
 nilka.need_gui() -- графічний: з оболонки — помилка
 
 local function onoff(b) return b and _("on") or _("off") end
+
+-- Мають свої екрани в Параметри -> Зв'язок
+local ELSEWHERE = {wifi = true, ssh = true, telnet = true, ftp = true, web = true}
 
 local function state_text(i)
   if i.builtin then return onoff(i.enabled) end
@@ -97,7 +101,9 @@ end
 
 local function list_sig()
   local t = {}
-  for _i, i in ipairs(service.all()) do t[#t + 1] = i.name .. tostring(i.enabled) .. i.state end
+  for _i, i in ipairs(service.all()) do
+    if not ELSEWHERE[i.name] then t[#t + 1] = i.name .. tostring(i.enabled) .. i.state end
+  end
   return table.concat(t, "|")
 end
 
@@ -109,7 +115,7 @@ local function main()
     local sel = m:selected()
     m:clear()
     for _i, i in ipairs(service.all()) do
-      m:add(icon_of(i), i.name, state_text(i), function() page(i.name) end)
+      if not ELSEWHERE[i.name] then m:add(icon_of(i), i.name, state_text(i), function() page(i.name) end) end
     end
     m:add("plus", _("Add"), function()
       local p = ui.pick_file(_("Script"), nil, {"lua"})

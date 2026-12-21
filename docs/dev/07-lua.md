@@ -52,7 +52,7 @@
   Keira — get_state() (відкриває полотно) -> up..start {pressed, just_pressed, just_released} з попереднього виклику,
   rotate, touch {.., x, y}, gesture ("tap", "from_top"...), swipe (напрямок), next/prev (кроки, числа),
   activate/back/menu (bool); caps(). Back закриває полотно, якщо не `nilka.capture_back = true` (читається в get_state/render;
-  тоді гра виходить сама). Демо `data/lua/input.lua`.
+  тоді гра виходить сама).
   Прелюдія на Lua (PRELUDE у runtime.cpp): `nilka.init/update(dt)/draw` — якщо визначені, після основного коду цикл кадрів
   (`nilka.fps` = 30; лічильник FPS — у статусбарі, `show_fps` прибрано), після draw — display.render(); `state` — з `<скрипт>.state` (Lua-таблиця
   "return {...}"; немає файлу — nil, як у Keira), зберігається при виході (навіть після помилки, без хука), `state.save([path])/load([path])/reset()` через метатаблицю.
@@ -60,9 +60,9 @@
   Скрипти НЕ в LVGL-таску. Помилки Lua — longjmp: C++-об'єкти в обгортках лише в блоках без викликів, що кидають.
   Shell: `lua` (REPL через `Shell::mode`), `lua -e CODE`, `lua FILE ARGS`; ^C у telnet — `Shell::interrupted` (підгляд у сокет),
   ^D — вийти з REPL; стек telnet 24 КБ. `apps/luarunner` — консоль (таск 24 КБ, Back перериває); файловий менеджер
-  запускає `.lua` тапом (і «Run» у деталях). Скрипти (hello, bounce) — у `data/lua/` -> /flash/lua: `pio run -e knob -t uploadfs`
-  (`board_build.filesystem = littlefs`; перезаписує весь розділ), sim/run.ps1 копіює `data/` у `nilka_fs/flash`
-  і запускає симулятор з кореня репозиторію.
+  запускає `.lua` тапом (і «Run» у деталях). Демо-скрипти — `examples/lua/` (не на пристрої: скопіювати scp у /flash/lua чи ~). `data/` — лише boot.gif ->
+  /flash: `pio run -e knob -t uploadfs` (`board_build.filesystem = littlefs`; перезаписує весь розділ), sim/run.ps1 копіює
+  `data/` у `nilka_fs/flash` і запускає симулятор з кореня репозиторію.
 - Продуктивність Lua-графіки (Knob): примітиви прямі (лінія ~28 мкс, rect/pixel ~5-9 мкс); `canvas()` не бере ui::Lock
   (`closed` атомарний — LVGL тримає Lock на весь рендер). pushCopy копіює шматки на всю ширину `os::dmaCopy` (async memcpy
   GDMA + cache msync; sim — false -> memcpy). waitPending чекає `os::Signal` з колбека DMA (не sleepMs(1): шматок ~0.6 мс,

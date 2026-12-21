@@ -31,8 +31,22 @@ namespace ui {
 
 namespace {
 
-constexpr int BUF_LINES = 20; // 2 буфери у внутрішній DMA-RAM: 40 рядків — 45..56 КБ, 20 — вдвічі менше
-constexpr size_t BUF_BYTES = LV_MAX(NILKA_DISPLAY_WIDTH, NILKA_DISPLAY_HEIGHT) * BUF_LINES * 2; // з поворотом ширина може бути будь-якою
+// 2 буфери у внутрішній DMA-RAM. Більше рядків — менше смуг на кадр (LVGL у кожній заново обходить об'єкти, малює дугу,
+// тягне шпалери з PSRAM). Замір на Knob (прокрутка Settings, мс/кадр середнє / найдовший; вільна внутрішня RAM):
+// 20 — 64-83 / 146, 49 КБ; 30 — 55-64 / 105, 38 КБ; 40 — 48-57 / 88, 24 КБ. Вибір — Параметри -> Розробнику (prefs
+// "display"/"buflines", діє з перезапуску; 40 — межа однієї SPI-транзакції, nilka::begin). Не вистачило RAM — BUF_LINES_MIN.
+#ifndef NILKA_UI_BUF_LINES
+#define NILKA_UI_BUF_LINES 40
+#endif
+constexpr int BUF_LINES_DEFAULT = NILKA_UI_BUF_LINES;
+constexpr int BUF_LINES_MIN = 20;
+constexpr int BUF_LINES_MAX = 40;
+int savedBufLines() {
+    const int n = int(nilka::prefs::getInt("display", "buflines", BUF_LINES_DEFAULT));
+    return n < BUF_LINES_MIN ? BUF_LINES_MIN : n > BUF_LINES_MAX ? BUF_LINES_MAX : n;
+}
+constexpr size_t BUF_LINE_BYTES = LV_MAX(NILKA_DISPLAY_WIDTH, NILKA_DISPLAY_HEIGHT) * 2; // з поворотом ширина може бути будь-якою
+size_t bufBytes = 0; // фактичний розмір кожного з bufs
 
 RecursiveMutex* mtx = nullptr;
 lv_display_t* disp = nullptr;
@@ -658,14 +672,14 @@ void blendScreen(uint16_t* dst, int32_t x1, int32_t w, int32_t sy, int32_t rows)
 }
 
 // Прямокутник a (у межах екрана) шматками через буфери LVGL (внутрішня DMA-RAM; LVGL зараз стоїть): у буфер
-// вміщається BUF_LINES повних рядків — вужчих більше. Копія шматка перекривається з передачею попереднього.
+// вміщається bufBytes / рядок повних рядків — вужчих більше. Копія шматка перекривається з передачею попереднього.
 void pushCopy(const void* px, lv_area_t a, int32_t oy) {
     // Парні межі по x — про всяк випадок для контролера (зайві пікселі беремо з того ж кадру)
     a.x1 &= ~1;
     const int32_t sw = nilka::display.width();
     a.x2 = LV_MIN(a.x2 | 1, sw - 1);
     const int32_t w = a.x2 - a.x1 + 1;
-    const int32_t perChunk = int32_t(BUF_BYTES / (size_t(w) * 2));
+    const int32_t perChunk = int32_t(bufBytes / (size_t(w) * 2));
     const auto* src = static_cast<const uint16_t*>(px);
     pending = 0;
     for (int32_t y = a.y1, k = 0; y <= a.y2; y += perChunk, k++) {
@@ -965,9 +979,17 @@ void begin() {
     lv_log_register_print_cb(logCb);
 
     disp = lv_display_create(nilka::display.width(), nilka::display.height());
-    bufs[0] = nilka::os::allocDma(BUF_BYTES);
-    bufs[1] = nilka::os::allocDma(BUF_BYTES);
-    lv_display_set_buffers(disp, bufs[0], bufs[1], BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    for (int lines : {savedBufLines(), BUF_LINES_MIN}) {
+        bufBytes = BUF_LINE_BYTES * size_t(lines);
+        bufs[0] = nilka::os::allocDma(bufBytes);
+        bufs[1] = bufs[0] ? nilka::os::allocDma(bufBytes) : nullptr;
+        if (bufs[1])
+            break;
+        free(bufs[0]); // allocDma — heap_caps_malloc (ESP) / malloc (sim): free годиться для обох
+        bufs[0] = nullptr;
+    }
+    nilka::os::log("[ui] draw buffers: 2 x %u bytes (%u lines)\n", unsigned(bufBytes), unsigned(bufBytes / BUF_LINE_BYTES));
+    lv_display_set_buffers(disp, bufs[0], bufs[1], uint32_t(bufBytes), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flushCb);
 #if NILKA_LCD_BL < 0
     {
@@ -1058,6 +1080,17 @@ void post(std::function<void()> fn) {
         },
         p
     );
+}
+
+BufferLines bufferLines() {
+    return {int(bufBytes / BUF_LINE_BYTES), savedBufLines()};
+}
+
+bool setBufferLines(int lines) {
+    if (lines != 20 && lines != 30 && lines != 40) // заміряні варіанти
+        return false;
+    nilka::prefs::putInt("display", "buflines", lines);
+    return true;
 }
 
 int rotation() {

@@ -10,6 +10,7 @@
 #include "system/appmanager.h"
 #include "system/i18n.h"
 #include "system/ui.h"
+#include "system/widgets/title.h"
 
 namespace ui {
 
@@ -50,10 +51,7 @@ protected:
             static_cast<NumberInputApp*>(lv_event_get_user_data(e))->answer();
         }, LV_EVENT_SHORT_CLICKED, this);
 
-        lv_obj_t* t = lv_label_create(root);
-        lv_label_set_text(t, title.c_str());
-        lv_obj_set_style_text_font(t, ui::theme::font(20), 0);
-        lv_obj_set_style_text_opa(t, LV_OPA_70, 0);
+        titleW = dialogTitle(screen(), root, title);
 
         valueLbl = lv_label_create(root);
         lv_obj_set_style_text_font(valueLbl, ui::theme::font(48), 0);
@@ -166,6 +164,7 @@ private:
     }
 
     std::string title;
+    std::unique_ptr<Title> titleW;
     NumberSpec spec;
     NumberCallback cb;
     double value = 0;

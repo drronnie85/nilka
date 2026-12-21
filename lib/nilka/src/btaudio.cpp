@@ -194,6 +194,10 @@ void task(void*) {
 
 } // namespace
 
+bool supported() {
+    return true;
+}
+
 bool available() {
     return alive;
 }
@@ -308,6 +312,9 @@ void writePcm(const int16_t* lr, size_t frames) {
 
 #else // !NILKA_HAS_BTAUDIO
 
+bool supported() {
+    return false;
+}
 bool available() {
     return false;
 }

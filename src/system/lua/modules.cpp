@@ -986,7 +986,7 @@ int ui_reload_config(lua_State* L) {
     return 0;
 }
 
-// sys.factory_reset([keep_wifi]) -> bool — скидання з перезавантаженням у фоні (команда reset; root)
+// sys.factory_reset([keep_wifi]) -> bool — скидання з перезавантаженням (команда reset; root): з екраном — модальна консоль
 int sys_factory_reset(lua_State* L) {
     lua_pushboolean(L, sys::factoryReset(lua_toboolean(L, 1)));
     return 1;

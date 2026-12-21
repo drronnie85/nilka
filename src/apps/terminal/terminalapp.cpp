@@ -146,6 +146,7 @@ struct TerminalApp::Session {
     os::Signal wake;
     std::atomic<bool> quit{false}, done{false}, busy{false};
     std::string user;
+    std::string command; // модальний: виконати одразу після запрошення
     Session(int c, int r, std::string user) : vt(c, r), cols(c), rows(r), user(std::move(user)) {
     }
     void send(const std::string& bytes) {
@@ -191,6 +192,8 @@ void sessionTask(void* p) {
         }
         term.resize(cols, rows);
         term.start();
+        for (char c : s->command.empty() ? std::string() : s->command + "\n")
+            term.key(uint8_t(c));
         while (term.alive() && !s->quit) {
             term.poll();
             s->busy = term.busy();
@@ -218,6 +221,11 @@ TerminalApp::TerminalApp() : App("terminal") {
     setWallpaper(false);
 }
 
+TerminalApp::TerminalApp(std::string command, std::string user)
+    : App("terminal"), command(std::move(command)), user(std::move(user)), modal(true) {
+    setWallpaper(false);
+}
+
 TerminalApp::~TerminalApp() {
     os::freeFrame(px);
 }
@@ -229,8 +237,10 @@ void TerminalApp::onCreate() {
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     font = LV_CLAMP(0, int(users::prefInt("terminal", "font", FONT_DEFAULT)), FONT_COUNT - 1);
     layout();
-    const std::string user = users::session();
-    s = std::make_shared<Session>(cols, rows, user.empty() ? "nilka" : user);
+    const std::string who = modal ? user : users::session();
+    s = std::make_shared<Session>(cols, rows, who.empty() ? "nilka" : who);
+    s->command = command;
+    s->busy = modal; // поки таск не почав команду, модальний не вважає її скінченою
     os::startTask("terminal", sessionTask, new SessionPtr(s), 24 * 1024, 1, -1, true);
     timer = lv_timer_create(
         [](lv_timer_t* t) {
@@ -238,7 +248,7 @@ void TerminalApp::onCreate() {
         },
         PAINT_MS, this
     );
-    if (!kbd::connected())
+    if (!kbd::connected() && !modal)
         ui::notify(ui::tr("Tap to type, hold for keys"), 2500, ui::NotifyKind::Silent);
 }
 
@@ -324,6 +334,10 @@ void TerminalApp::drawRow(int y) {
 }
 
 void TerminalApp::paint() {
+    if (modal && !s->busy) { // команда скінчилась і не перезавантажила — можна закрити
+        modal = false;
+        ui::notify(ui::tr("Done"), 2000, ui::NotifyKind::Silent);
+    }
     if (s->done) {
         close();
         return;
@@ -481,6 +495,22 @@ void TerminalApp::keysMenu() {
 bool TerminalApp::onEvent(const nilka::Event& e) {
     using nilka::EventType;
     using nilka::Key;
+    if (modal) { // ні вводу, ні виходу: лише гортати
+        if (e.type == EventType::Rotate) {
+            std::lock_guard<std::mutex> l(s->m);
+            s->vt.scrollBy(-2 * e.delta);
+        } else if (e.type == EventType::TouchDown) {
+            dragY = e.pt.y;
+        } else if (e.type == EventType::TouchMove) {
+            const int step = FONTS[font].h, n = (e.pt.y - dragY) / step;
+            if (n) {
+                dragY += n * step;
+                std::lock_guard<std::mutex> l(s->m);
+                s->vt.scrollBy(n);
+            }
+        }
+        return true;
+    }
     switch (e.type) {
         case EventType::KbdDown:
         case EventType::KbdUp:

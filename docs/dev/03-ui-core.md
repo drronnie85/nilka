@@ -8,7 +8,12 @@
   `services/` — фонові сервіси (з'являться пізніше). Include від кореня `src`: `"system/app.h"`, `"apps/..."`.
 - `src/system/ui.*` — LVGL-порт: події вводу розбираються в LVGL-таску під Lock → `AppManager::dispatch`;
   необроблені Rotate/стрілки/A -> ENCODER-indev (`ui::encoderIndev()`) для lv_group, POINTER-indev з `input.touchState()`.
-  Інше: partial-буфери 360x20 у DMA RAM, byte-swap RGB565 у flush,
+  Інше: partial-буфери 2 x 360xN у DMA RAM, N — Параметри → Розробнику → Буфер екрана (20 / 30 / 40, типово 40 —
+  `NILKA_UI_BUF_LINES`; prefs "display"/"buflines", діє з перезапуску; Lua `ui.buffer_lines()` -> зараз, після перезапуску,
+  `ui.set_buffer_lines(n)` — root; не вистачило RAM — 20; лог `[ui] draw buffers`). Прокрутка
+  Settings на Knob (12.2026), мс/кадр середнє / найдовший, вільна внутрішня RAM: 20 рядків — 64-83 / 146, 49 КБ; 30 — 55-64 / 105,
+  38 КБ (з WiFi+BLE+TLS мінімум 32); 40 — 48-57 / 88, 24 КБ (мінімум 17.7 — замало запасу).
+  byte-swap RGB565 у flush,
   окремий таск з `lv_timer_handler` (стек 16 КБ: 8 КБ переповнювались — тихо псували купу, падіння в чужих мʼютексах; `os::stackFree()` — запас), рекурсивний м'ютекс `ui::Lock` — будь-які lv_* ззовні тільки під ним.
   Тема — lv_theme_default dark.
 - `src/system/screen.*` — `ui::screen()`: w/h, round, `safe` (на круглому — вписаний квадрат 254x254), caps.

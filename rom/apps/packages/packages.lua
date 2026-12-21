@@ -188,7 +188,7 @@ local function page(name)
   m:show()
 end
 
--- kind — лише пакети цього типу ("theme" — з Параметри -> Вигляд -> Тема -> Ще теми)
+-- kind — лише пакети цього типу ("theme" — з Параметри -> Екран і звук -> Тема -> Ще теми)
 local MORE = {theme = "More themes", keyboard = "More layouts"}
 local function available(kind)
   local m = ui.Menu(_(MORE[kind] or "Available"))

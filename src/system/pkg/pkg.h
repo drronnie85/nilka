@@ -39,6 +39,7 @@ std::string libDir(); // спільні Lua-бібліотеки (lib/ архі�
 std::string widgetsDir(); // віджети робочого столу (widgets/ архіву): /usr/share/widgets
 std::string statusbarDir(); // віджети статусбару (statusbar/ архіву, pkg.dirs().statusbar): /usr/share/statusbar
 std::string keyboardsDir(); // розкладки клавіатури (keyboards/ архіву, pkg.dirs().keyboards; system/keyboard.h)
+std::string settingsDir(); // пункти Параметрів (settings/ архіву, pkg.dirs().settings; rom/apps/settings)
 std::string themesDir(); // теми інтерфейсу (themes/ архіву, pkg.dirs().themes; system/theme.h): /usr/share/themes
 // <0 / 0 / >0 — як strcmp, по числах через крапку ("1.10" > "1.9")
 int compareVersions(const std::string& a, const std::string& b);

@@ -23,6 +23,9 @@
   `Menu::addSeparator()` / `MenuApp::separator()` — риска, займає індекс як пункт, але вибір її перескакує (selectAt з dir).
   Заголовок — `ui::Title` (`widgets/title.*`): круглий — літери `lv_draw_letter` з rotation по дузі R-46 угорі (у DRAW_MAIN
   невидимого об'єкта на весь екран; задовгий — "..." за MAX_SPAN 110°), прямокутний — смужка (font 20, риска primary знизу).
+  Діалоги — `ui::dialogTitle(screen, column, text)`: круглий — Title на весь екран + pad_top 24 колонці, прямокутний — першим
+  у колонці. Так: pickNumber, pickColor, TextInput (круглий — дуга між кільцем і полем; showKeys її не ховає). ask — ні:
+  там заголовок — саме питання великим шрифтом.
   Повзунки — `Menu::addSlider(icon, text, SliderSpec{min,max,step,value,unit}, onChange)` / `MenuApp::slider` / Lua `m:slider`:
   круглий — activate вмикає правку (`editIdx`): Rotate/стрілки — значення, lv_arc `gauge` 135..45 (ADV_HITTEST — інакше тап
   усередині кола крутив шкалу), решта пунктів text_opa/4, тап/A/Back — кінець; прямокутний — lv_slider окремим рядком під назвою і значенням (←→ на

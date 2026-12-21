@@ -1,7 +1,7 @@
 // DRV2605(L) + LRA по I2C (Knob: та сама шина, що й тач CST816; EN підтягнутий до 3V3, TRIG — на землі).
 // Автокалібрування на Knob не проходить ні як LRA (status 0xe8), ні як ERM (0xec), тож LRA працює без зворотного
 // зв'язку на фіксованій частоті NILKA_VIBRO_LRA_HZ (на дотик підібрано 205 Гц: click/double/triple чітко різні).
-// Підбирати інші режими — data/lua/vibro.lua через vibro._reg.
+// Підбирати інші режими — через Lua vibro._reg.
 #include "vibro.h"
 #include "config.h"
 

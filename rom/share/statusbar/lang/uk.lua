@@ -14,7 +14,7 @@ return {
   ["Wi-Fi"] = "Wi-Fi",
   ["Signal strength (bars run while connecting)"] = "Рівень сигналу (під час підключення смужки біжать)",
   ["Bluetooth"] = "Bluetooth",
-  ["Bluetooth speaker: blue — connected, grey — connecting"] = "BT-колонка: синій — підключено, сірий — підключення",
+  ["Bluetooth audio: blue — connected, grey — connecting"] = "BT-аудіо: синій — підключено, сірий — підключення",
   ["Battery"] = "Батарея",
   ["Charge level; from USB — lightning"] = "Рівень заряду; від USB — блискавка",
   ["Style"] = "Вигляд",

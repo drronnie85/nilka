@@ -39,11 +39,15 @@ namespace bt = nilka::btaudio;
 namespace bk = nilka::blekbd;
 namespace bl = nilka::ble;
 
-// btaudio.available — поле (через __index: міст може озватися вже після старту скрипта)
+// btaudio.available — поле (через __index: міст може озватися вже після старту скрипта); supported — плата з мостом
 int bt_index(lua_State* L) {
-    if (strcmp(luaL_checkstring(L, 2), "available") != 0)
+    const char* k = luaL_checkstring(L, 2);
+    if (strcmp(k, "available") == 0)
+        lua_pushboolean(L, bt::available());
+    else if (strcmp(k, "supported") == 0)
+        lua_pushboolean(L, bt::supported());
+    else
         return 0;
-    lua_pushboolean(L, bt::available());
     return 1;
 }
 

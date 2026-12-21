@@ -9,6 +9,7 @@
 #include "system/i18n.h"
 #include "system/ui.h"
 #include "system/theme.h"
+#include "system/widgets/title.h"
 
 namespace ui {
 
@@ -32,10 +33,12 @@ protected:
         lv_obj_set_flex_align(root, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_row(root, 6, 0);
 
-        // Зразок: назва і #RRGGBB його ж кольором тексту (чорний / білий за яскравістю)
+        titleW = dialogTitle(screen(), root, title);
+
+        // Зразок: #RRGGBB його ж кольором тексту (чорний / білий за яскравістю)
         swatch = lv_obj_create(root);
         lv_obj_remove_style_all(swatch);
-        lv_obj_set_size(swatch, lv_pct(100), 56);
+        lv_obj_set_size(swatch, lv_pct(100), 40);
         lv_obj_set_style_radius(swatch, 14, 0);
         lv_obj_set_style_bg_opa(swatch, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(swatch, 2, 0);
@@ -43,9 +46,6 @@ protected:
         lv_obj_set_flex_flow(swatch, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(swatch, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_remove_flag(swatch, LV_OBJ_FLAG_SCROLLABLE);
-        titleLbl = lv_label_create(swatch);
-        lv_label_set_text(titleLbl, title.c_str());
-        lv_obj_set_style_text_font(titleLbl, ui::theme::font(14), 0);
         hexLbl = lv_label_create(swatch);
         lv_obj_set_style_text_font(hexLbl, ui::theme::font(20), 0);
 
@@ -185,7 +185,6 @@ private:
         // Яскравість (ваги ~ BT.601) — текст чорний на світлому
         const uint32_t lum = ((c >> 16 & 0xFF) * 299 + (c >> 8 & 0xFF) * 587 + (c & 0xFF) * 114) / 1000;
         const lv_color_t txt = lum > 140 ? lv_color_black() : lv_color_white();
-        lv_obj_set_style_text_color(titleLbl, txt, 0);
         lv_obj_set_style_text_color(hexLbl, txt, 0);
         char b[12];
         snprintf(b, sizeof(b), "#%06X", unsigned(c));
@@ -217,7 +216,7 @@ private:
     uint16_t val[N_BARS] = {}; // H 0..359, S і V 0..100
     bool answered = false;
     lv_obj_t* swatch = nullptr;
-    lv_obj_t* titleLbl = nullptr;
+    std::unique_ptr<Title> titleW;
     lv_obj_t* hexLbl = nullptr;
     lv_obj_t* ok = nullptr;
     lv_obj_t* slider[N_BARS] = {};

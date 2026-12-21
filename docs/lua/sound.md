@@ -34,7 +34,7 @@ if vibro.available then vibro.play("click") end
   `rtttl.parse(text) -> {{freq, ms}, ...}, name | nil, err`.
 - `sounds` — системні звуки (налаштування особисті, Параметри → Екран і звук → Звук → Системні звуки). Події: `notify`, `error`,
   `charge`, `discharge` (USB під'єднали / від'єднали), `battery_low` (15 % і 5 %), `screenshot`, `connect`, `disconnect`
-  (BT-колонка, модуль розширення). Звук події: налаштування -> тема (`sounds` у theme.lua) -> вбудований RTTTL ОС.
+  (BT-аудіо, модуль розширення). Звук події: налаштування -> тема (`sounds` у theme.lua) -> вбудований RTTTL ОС.
   Не частіше ніж раз на 2 с на подію; поки грає музика (`audio.stream`) — тиша.
   `sounds.events()`, `sounds.get(ev) -> ""` (з теми) `| "off" | шлях | RTTTL`, `sounds.set(ev, v)`, `sounds.builtin(ev)`,
   `sounds.output()` / `sounds.set_output("auto" | "speaker" | "buzzer" | "off")`, `sounds.play(ev)` (з обмеженнями),
@@ -93,11 +93,11 @@ end
 **Приватність.** Поки мікрофон працює, у статусбарі червоний значок; програма не може його прибрати (але весь статусбар ховає
 `nilka.fullscreen`). Сервіс слухає лише з дозволом `mic=yes`. Вимкнути мікрофон для всіх: Параметри → Екран і звук → Звук → Мікрофон.
 
-## btaudio — Bluetooth-колонка
+## btaudio — Bluetooth-аудіо (колонка, навушники)
 
-Через міст на співпроцесорі (Knob з прошивкою `btbridge/`); без нього `available()` — false.
+Через міст на співпроцесорі (Knob з прошивкою `btbridge/`); без нього `available` — false.
 
-- `btaudio.available` (поле), `btaudio.status() -> {state, state_name, peer, peer_name, scanning, revision}` (`state`: idle
+- `btaudio.supported` (поле: плата з мостом), `btaudio.available` (поле: міст відповів), `btaudio.status() -> {state, state_name, peer, peer_name, scanning, revision}` (`state`: idle
   connecting connected streaming; `revision` змінюється з кожною зміною стану чи списку);
 - `btaudio.scan()` (~10 с), `btaudio.devices() -> {{addr, name, rssi}, ...}`;
 - `btaudio.connect(addr [, name])`, `btaudio.connect_last()`, `btaudio.disconnect()`, `btaudio.forget()` — лише root.

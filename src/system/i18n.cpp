@@ -298,6 +298,14 @@ const Pair UK[] = {
     {"Added to desktop", "Додано на робочий стіл"},
     {"Not found", "Не знайдено"},
     {"Remove from desktop?", "Прибрати з робочого столу?"},
+    {"To folder", "У теку"},
+    {"Games", "Ігри"}, // теки пакетів (install.lua folder)
+    {"Radio", "Радіо"},
+    {"Tools", "Інструменти"},
+    {"Already exists", "Вже є"},
+    {"Remove folder?", "Прибрати теку?"},
+    {"Its items will return to the desktop", "Її вміст повернеться на робочий стіл"},
+    {"Some items are already on the desktop", "Дещо вже є на столі — лишилось у теці"},
     {"Power", "Сила"},
     {"default", "типово"},
     {"Format", "Форматувати"},
@@ -347,6 +355,7 @@ const Pair UK[] = {
     {"No packages", "Немає пакетів"},
     {"Not a package", "Це не пакет"},
     {"Busy", "Зайнято"},
+    {"Done", "Готово"},
 };
 
 } // namespace

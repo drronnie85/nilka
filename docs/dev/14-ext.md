@@ -29,10 +29,10 @@
   (`pinByName/pinName`); `ext::pins(need)` — дозволені піни (модуль надсилає свої — extbridge/src/board.h; останній словник — prefs "ext"/"dict"),
   з позначкою, чим зайняті. Шину/порт обирає ОС: `i2cOpen(sda, scl)`, `uartOpen(rx, tx, baud)` -> номер; Lua закриває їх з кінцем скрипта
   (власник — останній, `ext.keep_open()`). @config тип `pin` (`need=in,out,adc,pwm`) — вибір в appconfig.lua. Лілка: ext — UART1, Lua serial — UART2.
-  Lua `ext.*` (lua/extlua.cpp; приклад data/lua/c3led.lua). Світлодіод C3 (GPIO8) — пін "LED": поки є хост — його, інакше стан.
+  Lua `ext.*` (lua/extlua.cpp; приклад examples/lua/c3led.lua). Світлодіод C3 (GPIO8) — пін "LED": поки є хост — його, інакше стан.
   SPI (12.2026): `M_SPI_XFER` — кроки (`SpiOp`: select/xfer/write/read/delay/pin/wait), модуль виконує підряд без радіо; `spiOpen/spiTransfer/
   spiSequence`, Lua `ext.spi_begin/spi/spi_run`. CS — звичайний вихід. Для Hydra RF (S3 Cap): SCK 3, MISO 5, MOSI 4, CC1101 CS 12 GDO0 6,
   nRF24 CS 2 CE 1. Запису/відтворення імпульсів GDO0 ще немає. На залізі НЕ перевірено.
-  Тест UART — data/lua/extuart.lua; консоль модуля `spy` (за замовч. on) друкує UART_WRITE/UART_DATA. Модуль бере канал
+  Тест UART — examples/lua/extuart.lua; консоль модуля `spy` (за замовч. on) друкує UART_WRITE/UART_DATA. Модуль бере канал
   з маяка B хоста (сидів на сусідньому каналі — чув із втратами ~30%).
   Статусбар: віджет extension (значок shuffle праворуч перед WiFi; зелений/сірий/синій) — лише коли джерело — модуль.
