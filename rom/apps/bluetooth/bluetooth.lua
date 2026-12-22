@@ -2,8 +2,8 @@
 -- @desc    Bluetooth audio and keyboard: search, connect, forget
 -- @author  nilka
 -- @icon    bluetooth
--- Системний застосунок (Параметри -> Зв'язок -> Bluetooth). Аудіо (колонка, навушники) — через міст на співпроцесорі (btaudio.*), клавіатура —
--- BLE самого ESP32-S3 (btkeyboard.*); є лише одне з них — одразу його сторінка. Керування — root (ui.require_admin).
+-- Сторінки Параметрів (Екран і звук -> BT-аудіо; Пристрій -> Керування -> Клавіатура): "audio" — колонка, навушники через міст
+-- на співпроцесорі (btaudio.*); "keyboard" — BLE-клавіатура самого ESP32-S3 (btkeyboard.*). Керування — root (ui.require_admin).
 -- Сторінка перебудовується, коли змінився status().revision.
 
 nilka.need_gui() -- графічний: з оболонки — помилка
@@ -69,20 +69,7 @@ end
 
 -- ---------------------------------------------------------------- BLE
 
--- Один стек NimBLE на все: зовнішня клавіатура, спостерігач і передавач (ble.*), nilka як клавіатура для комп'ютера.
--- Увімкнути й вимкнути — з перезапуском: стек бере пам'ять на старті
 local KEYBOARD_STATE = {waiting = "Asleep", connecting = "Connecting", connected = "Connected"}
-
-local function switch_ble()
-  local on = not btkeyboard.enabled()
-  admin(function()
-    btkeyboard.set_enabled(on)
-    if btkeyboard.status().state == "restart"
-        and ui.ask(_("Restart now?"), _("BLE is switched on and off by a restart."), true) then
-      sys.reboot()
-    end
-  end)
-end
 
 -- Зовнішня клавіатура: пошук, сполучення, забути
 local function keyboard_page()
@@ -114,29 +101,6 @@ local function keyboard_page()
   end)
 end
 
-local function ble_page()
-  page("BLE", btkeyboard, function(m, st)
-    m:add("power", "BLE", btkeyboard.enabled() and _("on") or _("off"), switch_ble)
-    if st.state == "restart" then
-      m:add("refresh", _("Restart"), function() admin(sys.reboot) end)
-      return
-    end
-    if not btkeyboard.enabled() then return end
-    local kbd = st.addr ~= "" and (st.passkey and _("Type on it") or _(KEYBOARD_STATE[st.state] or "Asleep")) or nil
-    if st.error then kbd = _(st.error) end
-    m:add("keyboard", _("Keyboard"), kbd, keyboard_page)
-  end)
-end
-
 -- ----------------------------------------------------------------
 
-if not btkeyboard.available or arg[1] == "audio" then
-  audio_page()
-elseif not btaudio.supported or arg[1] == "ble" then
-  ble_page()
-else
-  local m = ui.Menu("Bluetooth")
-  m:add("volume", _("Audio"), audio_page)
-  m:add("bluetooth", "BLE", ble_page)
-  m:show()
-end
+if arg[1] == "keyboard" or not btaudio.supported then keyboard_page() else audio_page() end

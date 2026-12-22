@@ -11,6 +11,7 @@
 #include <lvgl.h>
 #include <nilka.h>
 
+#include "system/i18n.h"
 #include "system/lua/widget.h"
 
 namespace deskwidgets {
@@ -22,6 +23,7 @@ constexpr const char* KIND = luart::DESKLETS;
 struct Known {
     bool row = false;
     luart::RowState st;
+    ui::Lang lang = ui::Lang::En; // якою мовою name / value
 };
 const Known* known(const std::string& path);
 // Ще не відомо — запустити скрипт тут же (у LVGL-таску, один кадр) і запам'ятати: тека відкривається вже з рядками й
@@ -41,6 +43,7 @@ public:
     void detach(); // застосунок закривається (під ui::Lock)
     // Далі — під ui::Lock
     void setActive(bool on); // робочий стіл видно
+    void restart(); // мова змінилась: віджети — заново (один прохід — навіть коли стіл не видно)
     void setWidgets(const std::vector<luart::WidgetInfo>& ws);
     void tap(const std::string& id); // nilka.tap(); немає такої — onNoTap
     void change(const std::string& id, int v); // рядок-повзунок: change(v)
@@ -69,7 +72,7 @@ private:
     std::vector<luart::WidgetInfo> want; // під ui::Lock
     std::vector<std::string> taps; // під ui::Lock
     std::atomic<bool> quit{false}, active{true};
-    std::atomic<uint32_t> serial{0};
+    std::atomic<uint32_t> serial{0}, restarts{0};
     nilka::os::Signal wake;
 };
 

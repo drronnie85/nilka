@@ -27,6 +27,7 @@ public:
     // Змінити текст пункту i (порядок add) — напр. значення налаштування після тапу
     void setText(int i, std::string text);
     void setIcon(int i, std::string icon);
+    void setTitle(std::string text);
     void remove(int i);
     void clear();
     // Перенесення пункту i (Menu::startMove): енкодер / ↑↓ переставляють його; onMove(from, to) — уже переставлено
@@ -63,6 +64,7 @@ public:
 protected:
     void onCreate() override;
     void onShow() override;
+    bool onLanguage() override;
     bool onEvent(const nilka::Event& e) override;
 
 private:

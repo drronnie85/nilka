@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <map>
 
+#include "system/i18n.h"
 #include "system/ui.h"
 #include "system/users.h"
 
@@ -40,7 +41,7 @@ void probe(const std::string& path) {
             w.step();
     }
     if (got)
-        knownMap()[path] = Known{row, st};
+        knownMap()[path] = Known{row, st, ui::language()};
 }
 
 Host::Host(int w, int h, Frame onFrame, NoTap onNoTap, Row onRow)
@@ -74,6 +75,11 @@ void Host::setActive(bool on) {
     if (on && !active)
         shown = true;
     active = on;
+    wake.give();
+}
+
+void Host::restart() {
+    restarts++;
     wake.give();
 }
 
@@ -113,6 +119,7 @@ void Host::rowState(const std::string& id, const std::string& path, const luart:
     ui::Lock lock;
     Known& k = knownMap()[path];
     const bool was = k.row;
+    k.lang = ui::language();
     if (!st) {
         k.row = false;
         if (was && onRow)
@@ -162,9 +169,14 @@ void Host::store(const std::string& id, const void* drawBuf) {
 void Host::run() {
     users::become(users::session().empty() ? users::DEFAULT_USER : users::session());
     std::vector<std::unique_ptr<luart::Widget>> ws;
-    uint32_t seen = serial.load() - 1, seenConfig = luart::configSerial();
+    uint32_t seen = serial.load() - 1, seenConfig = luart::configSerial(), seenRestart = restarts;
     while (!quit) {
-        if (!active) {
+        const uint32_t restart = restarts;
+        if (restart != seenRestart) {
+            seenRestart = restart;
+            ws.clear();
+            seen = serial.load() - 1;
+        } else if (!active) {
             wake.wait(1000);
             continue;
         }

@@ -4,6 +4,7 @@
 --   onoff(b)        — «увімк» / «вимк»
 --   size_text(n)    — байти: "1.5 GB", "12.0 MB", "512 KB"
 --   repo_has(kind)  — чи є в репозиторіях невстановлені пакети типу kind (списків ще немає — true: невідомо)
+--   server(id, title, icon) — рядок-перемикач вбудованого сервера (ssh, telnet...)
 --   info            — sys.info()
 info = sys.info()
 
@@ -23,6 +24,22 @@ function size_text(n)
 end
 
 function onoff(b) return b and _("on") or _("off") end
+
+-- Пункт-перемикач сервера: запуск / зупинка (service.start/stop) від root
+function server(id, title, icon)
+  local function enabled()
+    local i = service.info(id)
+    return i ~= nil and i.enabled
+  end
+  return {
+    icon = icon, name = title, admin = true, interval = 1000, -- могли увімкнути з оболонки
+    value = function() return onoff(enabled()) end,
+    open = function()
+      local ok, err = (enabled() and service.stop or service.start)(id)
+      if not ok and err then ui.notify(err) end
+    end,
+  }
+end
 
 function repo_has(kind)
   local f = io.popen("pkg avail 2>/dev/null")

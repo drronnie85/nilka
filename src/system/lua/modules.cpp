@@ -1892,6 +1892,16 @@ int menu_set(lua_State* L) {
     return 0;
 }
 
+int menu_set_title(lua_State* L) {
+    auto& m = lmenu(L);
+    const char* t = luaL_checkstring(L, 2);
+    ui::Lock lock;
+    m->title = t;
+    if (m->app)
+        m->app->setTitle(t);
+    return 0;
+}
+
 int menu_remove(lua_State* L) {
     auto& m = lmenu(L);
     const lua_Integer i = luaL_checkinteger(L, 2);
@@ -2111,6 +2121,7 @@ void openMenuMeta(lua_State* L) {
         {"add_slider", menu_add_slider},
         {"set_slider", menu_set_slider},
         {"set", menu_set},
+        {"set_title", menu_set_title},
         {"remove", menu_remove},
         {"clear", menu_clear},
         {"select", menu_select},
@@ -2263,7 +2274,7 @@ int ui_require_admin(lua_State* L) {
 
 // Обгортка меню на Lua: ui.Menu(title) -> m; m:add(icon, text [, value] [, fn]), m:separator(), m:set(i, {...}),
 // m:slider(icon, text, {min, max, step, value, unit}, fn) — fn(m, i, v) на кожну зміну,
-// m:set_value(i, v), m:remove(i), m:clear(), m:select(i), m:show() — блокує до закриття; m:close();
+// m:set_value(i, v), m:set_title(text), m:remove(i), m:clear(), m:select(i), m:show() — блокує до закриття; m:close();
 // m.on_show(m) — відкрили / повернулись; m.on_menu(m, i) — довгий тап. fn(m, i) повертає true — закрити меню.
 // m:move(i) — перенесення пункту енкодером / ↑↓ (Menu::startMove): m.on_move(m, from, to) після кожного кроку
 // (пункти вже переставлено), m.on_move_end(m) — готово.
@@ -2317,6 +2328,7 @@ function Menu:set_value(i, v)
   if it.slider then self.h:set_slider(i, math.tointeger(v) or 0) return end
   self.h:set(i, it.icon or "", label(it))
 end
+function Menu:set_title(text) self.h:set_title(text) end
 function Menu:get(i) return self.items[i] end
 function Menu:count() return #self.items end
 function Menu:remove(i) self.h:remove(i); table.remove(self.items, i) end

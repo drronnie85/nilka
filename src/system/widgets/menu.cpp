@@ -321,21 +321,47 @@ void Menu::setBack(Callback onBack) {
     selectAt(items.size() > 1 ? sel + 1 : 1, false); // вибір лишається на тому ж власному пункті
 }
 
+void Menu::retranslate() {
+    if (!hasBack)
+        return;
+    items[0].text = tr("Back");
+    refreshItem(items[0]);
+    if (round)
+        layoutRound();
+}
+
 int Menu::addSeparator(const char* text) {
     Item it{text ? text : "", "", nullptr, nullptr, nullptr, nullptr};
     it.sep = true;
     items.push_back(it);
     Item& s = items.back();
-    if (text && *text) { // підпис групи
-        s.obj = lv_label_create(round ? root : list);
-        lv_label_set_text(s.obj, text);
+    if (text && *text) { // підпис групи: --- Текст ---
+        s.obj = lv_obj_create(round ? root : list);
+        lv_obj_remove_style_all(s.obj);
         lv_obj_remove_flag(s.obj, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(s.obj, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_size(s.obj, round ? LV_SIZE_CONTENT : lv_pct(90), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(s.obj, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(s.obj, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(s.obj, 10, 0);
         lv_obj_set_style_text_color(s.obj, theme::textDim(), 0);
         lv_obj_set_style_text_font(s.obj, round ? ui::theme::font(20) : ui::theme::font(14), 0);
+        const auto line = [&] {
+            lv_obj_t* l = lv_obj_create(s.obj);
+            lv_obj_remove_style_all(l);
+            lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_size(l, 36, round ? 2 : 1);
+            lv_obj_set_style_bg_color(l, theme::textDim(), 0);
+            lv_obj_set_style_bg_opa(l, LV_OPA_60, 0);
+            if (!round)
+                lv_obj_set_flex_grow(l, 1); // до країв рядка, як риска
+        };
+        line();
+        lv_label_set_text(lv_label_create(s.obj), text);
+        line();
         if (!round) {
-            lv_obj_set_width(s.obj, lv_pct(100));
-            lv_obj_set_style_pad_left(s.obj, 12, 0);
-            lv_obj_set_style_pad_top(s.obj, 6, 0);
+            lv_obj_set_style_align(s.obj, LV_ALIGN_CENTER, 0);
+            lv_obj_set_style_margin_ver(s.obj, 4, 0);
         }
         if (round && items.size() > 1)
             lv_obj_remove_flag(indicator, LV_OBJ_FLAG_HIDDEN);

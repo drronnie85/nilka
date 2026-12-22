@@ -54,6 +54,10 @@ protected:
     }
     virtual void onDestroy() {
     }
+    // Мова змінилась (AppManager::retranslate): оновити підписи. false — не вміє: якщо екран не верхній, закрити його
+    virtual bool onLanguage() {
+        return true;
+    }
     // true — подію оброблено (далі не йде: ні в LVGL-фокус, ні в «назад» за замовчуванням)
     virtual bool onEvent(const nilka::Event&) {
         return false;

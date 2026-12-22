@@ -24,7 +24,7 @@ end
 
 local unsaved -- яскравість: наживо, а зберігається раз на секунду / при виході
 if ui.brightness() then
-  m:slider("eye", _("Brightness"), {min = 5, max = 100, step = 5, value = ui.brightness(), unit = "%"},
+  m:slider("/rom/share/icons/sun.png", _("Brightness"), {min = 5, max = 100, step = 5, value = ui.brightness(), unit = "%"},
     function(m, i, v)
       ui.set_brightness(v, false)
       unsaved = v

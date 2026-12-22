@@ -2,7 +2,7 @@
 -- @desc    Program and board information
 -- @author  nilka
 -- @icon    list
--- Системний застосунок (Параметри -> Пристрій -> Про пристрій). Приклад ui.Menu: сторінки відкриваються з пунктів.
+-- Сторінки теки Параметрів «Про пристрій» — аргументом: "program", "board"; без нього — меню з обох. Приклад ui.Menu: сторінки відкриваються з пунктів.
 
 nilka.need_gui() -- графічний: з оболонки — помилка
 
@@ -33,7 +33,7 @@ local function board()
   if i.flash > 0 then m:add("drive", "Flash", mb(i.flash)) end
   if i.psram > 0 then m:add("drive", "PSRAM", mb(i.psram)) end
   if i.heap_total > 0 then m:add("list", "RAM", string.format("%d KB", i.heap_total // 1024)) end
-  m:add("image", string.format("%dx%d%s", i.width, i.height, i.round and _(" round") or ""))
+  m:add("image", i.round and _("Round") or _("Rectangular"), string.format("%d\u{D7}%d", i.width, i.height))
   -- Ввід — кожен окремим пунктом (разом «сенсор + енкодер» на круглому не влазить)
   if sys.has("touch") then m:add("keyboard", _("touch")) end
   if sys.has("encoder") then m:add("refresh", _("encoder")) end
@@ -41,6 +41,9 @@ local function board()
   if i.mac ~= "" then m:add("wifi", i.mac) end
   m:show()
 end
+
+if arg[1] == "program" then return program() end
+if arg[1] == "board" then return board() end
 
 local m = ui.Menu(_("About"))
 m:add("home", _("Program"), program)

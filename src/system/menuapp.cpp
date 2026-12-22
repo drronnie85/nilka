@@ -95,6 +95,19 @@ void MenuApp::onShow() {
         onShowCb();
 }
 
+void MenuApp::setTitle(std::string text) {
+    title = std::move(text);
+    if (menu)
+        menu->setTitle(title.c_str());
+}
+
+// Тексти пунктів знає лише той, хто їх додав: верхнє меню оновить він, нижнє закриється
+bool MenuApp::onLanguage() {
+    if (menu)
+        menu->retranslate();
+    return false;
+}
+
 void MenuApp::setText(int i, std::string text) {
     if (i < 0 || i >= int(entries.size()))
         return;

@@ -1,9 +1,11 @@
 language.lua
 datetime.lua
-users.lua
 name.lua
-storage.lua
-usbdrive.lua
-backup.lua
-reset.lua
-about.link
+users.lua
+---
+Control
+GPIO
+Storage
+---
+Backup & reset
+About

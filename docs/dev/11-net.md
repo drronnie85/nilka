@@ -58,4 +58,4 @@
   Settings -> Мережа (WiFi; Сервери: Telnet, FTP, Web); у WiFi — Power (до 19.5 дБм, більше S3 не дає); ім'я — Система -> Ім'я.
 - `services/web` — HTTP 80 (sim: 80, зайнятий — 8080), prefs "web"/enabled, Basic — користувач ОС (OTA — лише root, інакше 403), один клієнт; `/` сторінка (XHR upload), `/info` JSON,
   `/screenshot.png`, POST `/update` (тіло = firmware.bin, потрібен Content-Length) -> `nilka::ota` (Arduino Update; sim пише nilka_ota.bin) -> reboot.
-  Таск 8 КБ внутр. (пише flash). UI — `rom/apps/servers`.
+  Таск 8 КБ внутр. (пише flash). UI — `rom/share/settings/Apps/Servers`.

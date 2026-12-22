@@ -13,7 +13,7 @@
   MKD/RMD, RNFR/RNTO, SIZE), корінь "/" — flash і sd; prefs "ftp"/enabled; USER/PASS — користувач ОС, після входу таск
   FTP бере його uid (права на файли), кінець сеансу — знову root. Таск 8 КБ (внутрішня —
   пише у flash), буфер 8 КБ у PSRAM. `net::localPort/localIp` — для PASV. Файли — `fs::open` (у sim — UTF-8 імена через _wfopen).
-  UI: `rom/apps/servers` (Lua; тап — увімк/вимк, нижче спільні IP і mDNS). Перевірено ftplib у sim.
+  UI: `rom/share/settings/Apps/Servers` (Lua; тап — увімк/вимк, нижче спільні IP і mDNS). Перевірено ftplib у sim.
 - Bind-монтування (`fs::bind/unbind/mounts/roots/isMountPoint/readOnly`, filesystem.cpp): будь-яка папка/файл з /flash чи /sd ->
   будь-який шлях, опційно ro (fs::open з w/a/+, remove, mkdir, rename відмовляють; Lua io.open — ні, бо native()). Таблиця —
   `/etc/fstab` ("SRC DST none bind[,ro]"); `/etc` — вбудований bind на `/sd/etc` (без картки `/flash/etc`, таблиця перечитується

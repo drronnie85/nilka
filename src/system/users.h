@@ -76,9 +76,6 @@ std::string desktop(bool own = false);
 constexpr const char* DEFAULT_DESKTOP = "/rom/share/desktop";
 bool hasOwnDesktop();
 void resetDesktop(); // прибрати ~/desktop — знову типовий
-// Спільний робочий стіл (/home/public/desktop): його бачать усі, пише root (ярлики пакетів). Ім'я "public" і системні
-// (nobody, daemon, bin, sys...) — зарезервовані, такого користувача створити не можна
-std::string publicDesktop(bool create = false);
 // Ярлики змінились (desktop.add/remove, пакети) — робочий стіл на екрані перечитає
 void desktopChanged();
 uint32_t desktopSerial();

@@ -911,14 +911,9 @@ void needScreen(lua_State* L, const char* fn) {
         luaL_error(L, "%s: graphical app — start it from the screen", fn);
 }
 
-lua_State* open(Context* ctx) {
-    lua_State* L = lua_newstate(alloc, nullptr);
-    if (!L)
-        return nullptr;
-    *static_cast<Context**>(lua_getextraspace(L)) = ctx;
-    ctx->lastYield = nilka::os::millis();
-    if (ctx->env.empty())
-        ctx->env = shell::Shell::defaultEnv();
+// Бібліотеки, модулі й прелюдія — у pcall (open): бракує пам'яті — помилка, а не abort
+int setup(lua_State* L) {
+    Context* ctx = context(L);
     luaL_openlibs(L);
     // debug знімав будь-яку обгортку (getupvalue/setupvalue): rootOnly, перевірку шляхів io.open...
     lua_pushnil(L);
@@ -969,9 +964,7 @@ lua_State* open(Context* ctx) {
     openSettings(L);
     openProcIo(L);
     if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
-        nilka::os::log("[lua] prelude: %s\n", lua_tostring(L, -1));
-        lua_close(L);
-        return nullptr;
+        return luaL_error(L, "prelude: %s", lua_tostring(L, -1));
     }
     lua_rawsetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
     if (ctx->gui)
@@ -989,7 +982,22 @@ lua_State* open(Context* ctx) {
     protectSystem(L);
     if (luaL_loadbuffer(L, HARDEN, sizeof(HARDEN) - 1, "=harden") != LUA_OK ||
         (lua_rawgetp(L, LUA_REGISTRYINDEX, &RAW_LOADFILE_KEY), lua_pcall(L, 1, 0, 0)) != LUA_OK) {
-        nilka::os::log("[lua] harden: %s\n", lua_tostring(L, -1));
+        return luaL_error(L, "harden: %s", lua_tostring(L, -1));
+    }
+    return 0;
+}
+
+lua_State* open(Context* ctx) {
+    lua_State* L = lua_newstate(alloc, nullptr);
+    if (!L)
+        return nullptr;
+    *static_cast<Context**>(lua_getextraspace(L)) = ctx;
+    ctx->lastYield = nilka::os::millis();
+    if (ctx->env.empty())
+        ctx->env = shell::Shell::defaultEnv();
+    lua_pushcfunction(L, setup);
+    if (lua_pcall(L, 0, 0, 0) != LUA_OK) {
+        nilka::os::log("[lua] %s\n", lua_tostring(L, -1));
         lua_close(L);
         return nullptr;
     }

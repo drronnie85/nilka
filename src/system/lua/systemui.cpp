@@ -3,9 +3,9 @@
 //   ui.rotation() -> 0..3;  ui.set_rotation(r)
 //   ui.buffer_lines() -> зараз, після перезапуску;  ui.set_buffer_lines(20 | 30 | 40) -> bool (root; діє з перезапуску)
 //   ui.language() -> "en" | "uk";  ui.languages() -> {{code, name, short}, ...}
-//   ui.set_language(code [, arg...]) — змінити мову: екрани перебудовуються (робочий стіл), цей скрипт запускається знову з arg
+//   ui.set_language(code) — змінити мову: екрани перекладаються на місці (AppManager::retranslate), скрипт працює далі
 //   ui.theme() -> id активної теми;  ui.themes() -> {{id, name, light, preview, dir}, ...}
-//   ui.set_theme(id [, arg...]) — кольори й шпалери теми; перебудування — як у set_language
+//   ui.set_theme(id [, arg...]) — кольори й шпалери теми; екрани перебудовуються, скрипт запускається знову з arg
 //   ui.launch(path [, arg...]) — Lua-застосунок без консолі (як системні з /rom/apps)
 //   ui.open(what [, arg]) -> bool — відкрити екран ОС поверх (не чекає):
 //     "files" path, "folder_ro" path, "volume" path, "text" path, "usbdrive", "icon" user, "switch_user", "logout", "terminal",
@@ -146,17 +146,8 @@ int u_set_language(lua_State* L) {
     const ui::Lang l = strcmp(c, "uk") == 0 ? ui::Lang::Uk : ui::Lang::En;
     if (l == ui::language())
         return 0;
-    std::vector<std::string>* args = argsFrom(L, 2);
-    std::string* script = new std::string(context(L)->script);
     ui::setLanguage(l); // особисте налаштування сеансу
-    // Усі екрани — новою мовою: робочий стіл заново, цей скрипт (його меню закриються) — знову, коли завершиться
-    ui::post([script, args] {
-        ui::AppManager::rebuild(DesktopApp::reopen(), !script->empty()); // показ — menu_wait (modules.cpp)
-        if (!script->empty())
-            LuaRunnerApp::relaunch(*script, *args);
-        delete script;
-        delete args;
-    });
+    ui::post([] { ui::AppManager::retranslate(); });
     return 0;
 }
 

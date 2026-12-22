@@ -2,7 +2,7 @@
 -- @desc    Volume, system sounds, microphone
 -- @author  nilka
 -- @icon    volume
--- Системний застосунок (Параметри -> Екран і звук -> Звук). Гучність — особиста (feedback.*), тест — audio / buzzer,
+-- Сторінки теки Параметрів «Звук» — аргументом: "sounds" (типово), "microphone"; гучність — рядок теки. Гучність — особиста (feedback.*), тест — audio / buzzer,
 -- мікрофон — mic.* (вимикач і підсилення — спільні для пристрою, міняє адміністратор),
 -- системні звуки — sounds.* (особисті: вихід і звук кожної події — з теми / вимк / файл / RTTTL).
 
@@ -167,41 +167,4 @@ local function microphone()
   save()
 end
 
-local m = ui.Menu(_("Sound"))
-local vol_i
-
-local function refresh(m)
-  if vol_i then m:set_value(vol_i, feedback.volume()) end
-end
-
-if audio.available then
-  -- Повзунок: значення — прямо в меню (зберігає feedback із затримкою), на кожну зміну — короткий тон
-  vol_i = m:slider("volume", _("Volume"), {min = 0, max = 100, step = 5, value = feedback.volume(), unit = "%"},
-    function(m, i, v)
-      feedback.set_volume(v)
-      audio.tone(880, 60, "sine", 60)
-    end)
-end
--- Динамік/навушники (audio) і справжній баззер — окремо; без баззера buzzer емулюється через audio
-if audio.available then
-  m:add("audio", _("Test sound"), function()
-    local notes = {523.25, 659.25, 783.99, 1046.5}
-    for k, f in ipairs(notes) do
-      audio.tone(f, k == #notes and 400 or 180, "sine", 70)
-      sys.sleep(190)
-    end
-  end)
-end
-if sounds.available then
-  m:add("bell", _("System sounds"), system_sounds)
-end
-if mic.available then
-  m:add("/rom/apps/sound/mic.png", _("Microphone"), microphone)
-end
-if buzzer.hardware then
-  m:add("bell", _("Test buzzer"), function()
-    buzzer.play_melody({{523, 8}, {659, 8}, {784, 8}, {1047, 4}}, 160)
-  end)
-end
-refresh(m)
-m:show()
+if arg[1] == "microphone" then microphone() else system_sounds() end

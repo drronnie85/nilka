@@ -117,6 +117,7 @@ bool readKey(lua_State* L, int timeoutMs, std::string& key) {
                     const char* name;
                 } map[] = {{1, "home"}, {7, "home"}, {4, "end"}, {8, "end"}, {2, "insert"}, {3, "delete"}, {5, "pgup"},
                            {6, "pgdn"}, {11, "f1"}, {12, "f2"}, {13, "f3"}, {14, "f4"}, {15, "f5"}, {17, "f6"},
+                           {29, "shift+f6"}, // PuTTY
                            {18, "f7"}, {19, "f8"}, {20, "f9"}, {21, "f10"}, {23, "f11"}, {24, "f12"}};
                 for (const auto& m : map)
                     if (m.code == p)
@@ -125,6 +126,13 @@ bool readKey(lua_State* L, int timeoutMs, std::string& key) {
             }
             default:
                 break;
+        }
+        // F-клавіші з модифікатором: ESC [ 17 ; 2 ~, ESC [ 1 ; 2 P — "shift+f6", "ctrl+f1"
+        const size_t semi = params.find(';');
+        if (key[0] == 'f' && key.size() > 1 && semi != std::string::npos) {
+            const int m = atoi(params.c_str() + semi + 1) - 1;
+            if (m > 0)
+                key = std::string(m & 4 ? "ctrl+" : "") + (m & 2 ? "alt+" : "") + (m & 1 ? "shift+" : "") + key;
         }
         if (key.empty())
             key = "unknown";

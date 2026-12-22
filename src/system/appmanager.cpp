@@ -141,6 +141,9 @@ struct AppAccess {
     static bool event(App* app, const nilka::Event& e) {
         return app->onEvent(e);
     }
+    static bool language(App* app) {
+        return app->onLanguage();
+    }
     static bool& closing(App* app) {
         return app->closing;
     }
@@ -269,6 +272,13 @@ void AppManager::rebuild(std::vector<App*> apps, bool hold) {
     AppAccess::showNow(top());
     for (App* a : old)
         lv_obj_delete_async(AppAccess::scr(a));
+}
+
+void AppManager::retranslate() {
+    const std::vector<App*> all = stack;
+    for (App* app : all)
+        if (!AppAccess::language(app) && app != top())
+            close(app);
 }
 
 void AppManager::relayout() {

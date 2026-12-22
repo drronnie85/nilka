@@ -275,7 +275,7 @@ void begin() {
         if (!u.home.empty() && u.home != "/" && !fs::stat(u.home, e))
             fs::mkdir(u.home);
     }
-    publicDesktop(true);
+    fs::mkdir(std::string(fs::HOME) + "/public"); // спільна папка: читати й писати — усім
 }
 
 std::vector<User> list() {
@@ -642,16 +642,6 @@ std::string desktop(bool own) {
 void resetDesktop() {
     fs::removeAll(dataDir("desktop"));
     desktopChanged();
-}
-
-std::string publicDesktop(bool create) {
-    const std::string d = std::string(fs::HOME) + "/public/desktop";
-    if (create) {
-        AsRoot r;
-        fs::mkdir(std::string(fs::HOME) + "/public");
-        fs::mkdir(d);
-    }
-    return d;
 }
 
 std::string icon(const std::string& name) {

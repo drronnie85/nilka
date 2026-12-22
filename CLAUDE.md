@@ -32,7 +32,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - Тести на залізі без рук — [`tools/devtest/`](tools/devtest/README.md): `console.py` (USB root-консоль),
   `serial_read.py` (консоль модуля), `contact_sheet.py` (знімки). Порти: Knob COM5, Лілка COM6, модуль COM14.
 - Скіли (`.claude/skills/`): `nilka-build-flash` (збірка/прошивка), `nilka-device-test` (тести на залізі),
-  `nilka-pkg-dev` (пакети `../nilka_pkgs`). Викликати `/nilka-...` або вони підхопляться за контекстом.
+  `nilka-pkg-dev` (пакети `../nilka_pkgs`), `nilka-reset` (обнулити: бекап, скидання, ключ SSH, пакети). Викликати `/nilka-...` або вони підхопляться за контекстом.
 
 ## Карта коду
 
@@ -87,8 +87,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   пункт для nilka як клавіатури (`ble::hid`, Lua `blekeyboard`; поруч USB-варіант `usbkbd`/`usbkeyboard`) — у роботі, без UI.
   Спостерігач/передавач — застосунки, не налаштування. Аудіо й BLE на залізі після перебудови — не перевірено.
 - Теки на десктопі (12.2026): меню пункту (У теку — з коренем стола / Нова папка / Перенести; своя тека — Нове ім'я / Прибрати),
-  спільні ярлики — своєю копією. Пакети кладуть ярлики в спільну теку (install.lua `folder`, типово Apps; у nilka_pkgs — Games /
-  Radio / Tools, версії не підняті), однойменні своя й спільна — одна тека. Перетягування на теку — немає.
+  спільного стола немає: пакети кладуть ярлики в `~/desktop/Apps` сеансу. Перетягування на теку — немає.
 - Керування `lilka_enc` (узгодити після тесту на залізі; BOOT не використовувати, подвійного кліку — ні). Є: клік — A, утримання
   500 мс — B, натиснути й крутити — ← →. Треба: у Menu натиснути й праворуч — дія Menu (контекст пункту), ліворуч — список ОС
   (додому / налаштування / знімок); TextInput: натиснути й крутити — ряди; ColorPicker: клік — наступна смуга, після останньої OK;
@@ -126,7 +125,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (3) BT-аудіо, Розширення — `rom/apps/{bluetooth,extension}`, C++ видалено; Lua `btaudio.*`, `m:selected()`.
   (4-7) Services, WiFi, Packages, корінь Settings з усіма підменю — `rom/apps/{services,wifi,packages,settings}`, C++
   (apps/services, wificonfig, packages, settings.cpp) видалено. API: `lua/systemui.cpp` (ui.launch/open/can_open/user_icon,
-  brightness/rotation, language/set_language — rebuild({Desktop}, hold) + `LuaRunnerApp::relaunch` того ж скрипта з аргументом; hold — старий екран видно, доки
+  brightness/rotation, language/set_language (на місці, `retranslate`), set_theme — rebuild(reopen(), hold) + `LuaRunnerApp::relaunch` того ж скрипта з аргументом; hold — старий екран видно, доки
   скрипт не чекає у верхньому меню: `AppManager::release` з menu_wait, запас 4 с),
   wifi.scan_start/scan_result/hold/saved/last_error/default_hostname, connect(.., wait=false), fs.info/home/set_home,
   sys.manifest/factory_reset, ui.config(script), pick_number preview="brightness", m.settings (markSettings), on_tick можна

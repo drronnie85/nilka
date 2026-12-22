@@ -71,14 +71,14 @@ m:show()
   пальцем), решта пунктів блякне; тап / A / Back — готово. На прямокутному — повзунок у рядку: ←→ змінюють значення
   вибраного пункту, A — правка (↑↓ теж), тач — тягнути. `fn(m, i, v)` — на кожну зміну (зберігати краще не щоразу —
   напр. раз на секунду в `on_tick`); `m:set_value(i, v)` — поставити без виклику `fn`; `m:get(i).value` — поточне;
-- `m:separator([text]) -> i` (з текстом — підпис групи), `m:set(i, {text=, value=, icon=, fn=})`, `m:set_value(i, v)`, `m:get(i)`, `m:count()`,
+- `m:separator([text]) -> i` (з текстом — підпис групи між рисками), `m:set(i, {text=, value=, icon=, fn=})`, `m:set_value(i, v)`, `m:set_title(text)`, `m:get(i)`, `m:count()`,
   `m:remove(i)`, `m:clear()`, `m:select(i)`, `m:selected() -> i | nil`, `m:close()`, `m:is_open()`. Пункти можна міняти й до, й під час показу.
 - `m:move(i)` — перенесення пункту: він виділений кольорами `move` / `move_text` теми; енкодер / ↑↓ міняють його місцями з сусідом
   (роздільник — теж сусід), тап / A / Back — готово. `m.on_move(m, from, to)` — після кожного кроку (`m.items` уже
   переставлено), `m.on_move_end(m)` — кінець. Зазвичай `m:move` кличуть з `on_menu` (довгий тап / Start).
 
 Системні екрани ОС на Lua лежать у `/rom/apps` (settings — корінь налаштувань, about, bluetooth, extension, packages,
-servers, services, sound, statusbar, wallpaper, wifi); запускаються без консолі і починаються з `nilka.need_gui()`
+services, sound, statusbar, wallpaper, wifi); запускаються без консолі і починаються з `nilka.need_gui()`
 (з оболонки не запускаються). `m.settings = true` — меню є коренем налаштувань (жест «налаштування» повертає до нього).
 
 ## Екрани ОС (для системних застосунків)
@@ -102,10 +102,12 @@ servers, services, sound, statusbar, wallpaper, wifi); запускаються 
   sys.sleep(500) end print(ui.render_stats())`;
 - `ui.brightness() -> %`, `ui.set_brightness(p [, save = true])` — без керованої підсвітки (Лілка) яскравість програмна: темніші пікселі (енергію не економить);
   `ui.rotation() -> 0..3`, `ui.set_rotation(r)`;
-- `ui.spin_gestures() -> bool`, `ui.set_spin_gestures(bool)` — різкий поворот енкодера = A / B (Параметри → Керування → Жести кільця);
-- `ui.language() -> "en" | "uk"`, `ui.languages() -> {{code, name, short}, ...}`, `ui.set_language(code [, arg...])` —
-  особиста мова сеансу; екрани перебудовуються (лаунчер), скрипт запускається знову з `arg`. Поки він відкриває свої меню,
-  на екрані лишається старе; нове з'являється, коли скрипт уже чекає в останньому з них (або за 4 с).
+- `ui.spin_gestures() -> bool`, `ui.set_spin_gestures(bool)` — різкий поворот енкодера = A / B (Параметри → Пристрій → Керування → Жести кільця);
+- `ui.language() -> "en" | "uk"`, `ui.languages() -> {{code, name, short}, ...}`, `ui.set_language(code)` —
+  особиста мова сеансу; відкриті екрани перекладаються на місці, скрипт працює далі: свої тексти оновлює сам (`m:set`,
+  `m:set_title`), його меню, що лежать нижче верхнього, закриваються.
 - `ui.colors() -> {text, text_dim, primary, surface, surface2}` — кольори теми, числа `0xRRGGBB`.
 - `ui.theme() -> id`, `ui.themes() -> {{id, name, light, preview, dir}, ...}`, `ui.set_theme(id [, arg...])` — особиста
-  тема сеансу (див. [Теми](themes.md#теми)): кольори й шпалери теми; перебудування — як у `set_language`.
+  тема сеансу (див. [Теми](themes.md#теми)): кольори й шпалери теми; екрани
+  перебудовуються, скрипт запускається знову з `arg`. Поки він відкриває свої меню, на екрані лишається старе; нове
+  з'являється, коли скрипт уже чекає в останньому з них (або за 4 с).

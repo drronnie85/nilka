@@ -437,7 +437,12 @@ bool TerminalApp::keyboard(const nilka::Event& e) {
     }
     if (c >= kbd::F1 && c <= kbd::F12) {
         static const char* const F[] = {"OP", "OQ", "OR", "OS", "[15~", "[17~", "[18~", "[19~", "[20~", "[21~", "[23~", "[24~"};
-        send(std::string("\x1b") + F[c - kbd::F1]);
+        std::string k = F[c - kbd::F1];
+        if (m) { // xterm: [17~ -> [17;2~, OP -> [1;2P
+            const std::string mod = ";" + std::to_string(1 + ((m & kbd::Shift) ? 1 : 0) + ((m & kbd::Alt) ? 2 : 0) + ((m & kbd::Ctrl) ? 4 : 0));
+            k = k[0] == 'O' ? "[1" + mod + k[1] : k.substr(0, k.size() - 1) + mod + "~";
+        }
+        send("\x1b" + k);
         return true;
     }
     if (m & kbd::Ctrl) { // за місцем клавіші: ^C працює і в українській розкладці

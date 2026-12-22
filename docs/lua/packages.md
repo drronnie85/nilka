@@ -48,16 +48,16 @@ python tools/mkpkg.py packages/stop         # -> build/packages/stop-1.0.zip
 ## Пункт у Параметрах
 
 Параметри — тека робочого стола `/rom/share/settings`; пакетна `/usr/share/settings` доповнює її (однакові теки — одна).
-Розділи — теки з англійськими назвами (на екрані — перекладені): `Connections`, `Apps`, `Screen & sound`, `Controls`,
-`Device`, `Developer`. Пакет кладе в `settings/РОЗДІЛ/`:
+Розділи — теки з англійськими назвами (на екрані — з їхніх `.name`): `Apps`, `Connections`, `Screen & sound`, `Device`.
+Пакет кладе в `settings/РОЗДІЛ/`:
 
 - `NAME.link` — ярлик застосунку: рядок 1 — шлях скрипта, рядок 2 — аргументи; назва й іконка — з `@name` / `@icon`;
 - `NAME.lua` — [віджет-рядок](screen.md#віджет-рядок) (`@type desklet`, повертає таблицю):
 
 ```lua
--- settings/Controls/clicks.lua
+-- settings/Device/Control/clicks.lua
 -- @type desklet
-require "setting"                                  -- помічники: app, admin, onoff, size_text, repo_has, info
+require "setting"                                  -- помічники: app, admin, onoff, size_text, server, repo_has, info
 return {
   icon = "bell", name = _("Clicks"),
   value = function() return onoff(true) end,       -- значення праворуч
@@ -67,7 +67,15 @@ return {
 }
 ```
 
-Порядок — `.order` у теці: імена файлів (`clicks.lua`, `tool.link`, `Тека`) по одному на рядок; решта — за ними.
+Службові файли теки (у Параметрах і на столі — однаково):
+
+- `.order` — порядок: імена файлів і папок (`clicks.lua`, `tool.link`, `Тека`) по одному на рядок; решта — за ними.
+  Рядок `*` — місце для решти: усе, чого немає в `.order`, стає тут за абеткою (`*` першим — спочатку решта, потім вказане);
+  `---` — риска, `--- Network` — підзаголовок між рисками, з перекладом — `--- en=Network | uk=Мережа`. Роздільник, після якого нічого
+  не видно, не показується;
+- `.name` — назва теки на екрані, рядок на мову: `uk=Моя мережа`, `en=My network`. Береться поточна мова, немає —
+  англійська, немає — ім'я папки (словник ОС назв тек не перекладає). У `.order` — завжди ім'я папки;
+- `.icon` — іконка теки: назва (`wifi`, як `@icon`) або шлях картинки (сонце для яскравості — `/rom/share/icons/sun.png`).
 
 ## install.lua
 
@@ -82,7 +90,6 @@ return {
     requires = { "screen", "uart|ext" },             -- залізо (sys.has); немає — відмова (pkg install -f)
     -- Без install() — типова дія: app/ -> app_dir, desktop -> ярлики, services -> сервіси:
     desktop = "hello.lua",
-    folder = "Tools",                                -- тека ярликів на столі (типово "Apps"; Games, Radio, Tools...)
     desklets = { "card.lua" },                       -- віджети стола (@type desklet) -> ярлики в /usr/share/desklets
     applets = { "applet.lua" },                      -- віджети статусбару (@type applet) -> /usr/share/applets
     services = { { name = "hello-beat", script = "beat.lua", enabled = false, restart = "on-failure" } },
@@ -106,7 +113,7 @@ return {
 | `pkg.write(dst, text)` | записати файл |
 | `pkg.mkdir(dst)` | створити папку |
 | `pkg.desklet(script [, id])`, `pkg.applet(script [, id])` | ярлик віджета в каталозі `/usr/share/desklets` / `/usr/share/applets`; id — ім'я ярлика (типово: один віджет у полі — назва пакета, інакше `ПАКЕТ-ФАЙЛ`). Ярлик — у списку файлів пакета, прибирається з ним |
-| `pkg.desktop(target [, args])` | ярлик на спільному робочому столі, у теці `folder` — `/home/public/desktop/Tools`; бачать усі (з аргументами запуску). Однойменна своя тека й спільна — одна тека; назва перекладається словником ОС |
+| `pkg.desktop(target [, args])` | ярлик у `~/desktop/Apps` того, хто зараз в інтерфейсі (з аргументами запуску). Ярлик уже є десь на столі — вдруге не кладеться; оновлення прибраного не повертає; видалення пакета прибирає ярлики на його файли зі столів усіх користувачів |
 | `pkg.service(name, script [, opts])` | сервіс (як `service.add`; той самий name — перезаписується); `opts` (і записи `services`): `args restart desc enabled user screen mic` |
 | `pkg.read(name)`, `pkg.exists(name)`, `pkg.files()` | читати архів |
 | `pkg.log(...)` | повідомлення (у консоль / лог) |

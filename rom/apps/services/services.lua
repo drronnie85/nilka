@@ -4,14 +4,14 @@
 -- @icon    play
 -- Системний застосунок (Параметри -> Застосунки -> Сервіси). Вбудовані, яких немає деінде (cron, syslogd), —
 -- увімк./вимк.; Lua-сервіси (/etc/services.d) — запуск, зупинка, автозапуск, політика перезапуску, налаштування скрипта,
--- прибрати. WiFi і сервери (ssh telnet ftp web) — у Параметри -> Зв'язок (тут не дублюються); з оболонки `service` — усі.
+-- прибрати. WiFi і сервери (ssh telnet ftp web) мають свої пункти в Параметрах (тут не дублюються); з оболонки `service` — усі.
 -- Керування — root (ui.require_admin). Екрани оновлюються, коли змінився стан.
 
 nilka.need_gui() -- графічний: з оболонки — помилка
 
 local function onoff(b) return b and _("on") or _("off") end
 
--- Мають свої екрани в Параметри -> Зв'язок
+-- Мають свої пункти в Параметрах
 local ELSEWHERE = {wifi = true, ssh = true, telnet = true, ftp = true, web = true}
 
 local function state_text(i)

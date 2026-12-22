@@ -75,7 +75,7 @@ UTF-8, `tu.col(s, i)` — видима ширина до байта `i` (таб�
 - `term.available` — є термінал (інакше `getkey` — помилка).
 - `term.getkey([timeout_ms]) -> key | nil` — одна клавіша без Enter; `nil` — час вийшов (`0` — лише перевірити).
   Клавіші: символ (`"a"`, `"я"`, `" "`), `"enter"`, `"backspace"`, `"tab"`, `"esc"`, `"up"`, `"down"`, `"left"`,
-  `"right"`, `"home"`, `"end"`, `"pgup"`, `"pgdn"`, `"insert"`, `"delete"`, `"f1"`..`"f12"`, `"ctrl+a"`..., `"alt+x"`;
+  `"right"`, `"home"`, `"end"`, `"pgup"`, `"pgdn"`, `"insert"`, `"delete"`, `"f1"`..`"f12"` (з модифікатором — `"shift+f6"`, `"ctrl+f1"`), `"ctrl+a"`..., `"alt+x"`;
   `"resize"` — вікно термінала змінилось (telnet повідомляє розмір сам): `term.size()` уже новий, перемалюйте екран.
 - `term.readline([prompt]) -> text | nil` — як `io.read()`, з підказкою.
 - `term.getpass([prompt]) -> text | nil` — рядок без відлуння (пароль; за замовч. підказка "Password: ").

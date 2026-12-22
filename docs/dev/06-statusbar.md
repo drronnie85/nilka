@@ -51,7 +51,7 @@
   Не вмикається (і екран не гасне), поки верхній застосунок просить — `App::setKeepAwake(shared_ptr<ui::KeepAwake>)`: Lua
   `screensaver.inhibit(bool)` (один на скрипт — усі його вікна, `Context::keepAwake`; сервісам — помилка), MadPlayer під час відео;
   полотно саме не блокує — або USB-накопичувача. Накрили застосунком — закривається через
-  600 мс (видалити екран під час анімації переходу — зависання LVGL). Settings -> Екран -> Заставка (`rom/apps/screensaver`), Lua `screensaver.*`.
+  600 мс (видалити екран під час анімації переходу — зависання LVGL). Settings -> Екран -> Заставка (`rom/share/settings/Screen & sound/Screensaver`), Lua `screensaver.*`.
 
 - Вимкнення екрана (12.2026): особисте "screensaver"/"off" (хв, 0 — ніколи, типово 5; заставка — 2) -> `ui::setScreenPower` (screensaver.cpp `tickOff`):
   flushCb/pushFrame відкидають кадри, luaFrame чекає; будить ввід (ковтається), новий застосунок (`AppManager::open`), повідомлення — ні.

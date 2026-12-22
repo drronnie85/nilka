@@ -25,8 +25,9 @@ namespace {
 namespace fs = nilka::fs;
 namespace os = nilka::os;
 
-// Тека спільного робочого столу для ярликів пакета без folder у install.lua
-constexpr const char* DEFAULT_FOLDER = "Apps";
+// Тека робочого столу для ярликів пакетів
+constexpr const char* DESKTOP_FOLDER = "Apps";
+constexpr const char* NAME_FILE = ".name"; // назва теки стола на екрані (apps/desktop)
 
 struct ServiceDef {
     std::string name, script, restart = "no", desc, user = "root";
@@ -38,7 +39,6 @@ struct ServiceDef {
 struct Meta : Info {
     std::vector<std::string> desktop;
     std::vector<std::string> desklets, applets; // віджети стола / статусбару: ярлики в каталогах share/desklets|applets
-    std::string folder = DEFAULT_FOLDER; // тека спільного робочого столу для ярликів (install.lua folder = "Games")
     std::vector<ServiceDef> services;
     bool hasInstall = false, hasUpgrade = false;
 };
@@ -223,9 +223,6 @@ int extractMeta(lua_State* L) {
     strList(L, "desktop", m->desktop);
     strList(L, "desklets", m->desklets);
     strList(L, "applets", m->applets);
-    if (const char* v = rawStr(L, "folder"); v && *v && *v != '.' && !strchr(v, '/'))
-        m->folder = v;
-    lua_pop(L, 1);
     m->hasInstall = rawFunc(L, "install");
     m->hasUpgrade = rawFunc(L, "upgrade");
     m->hasRemoveHook = rawFunc(L, "remove");
@@ -417,10 +414,22 @@ std::string absIn(const std::string& base, const std::string& p) {
 
 // ---------------------------------------------------------------- встановлювач (стан хуків)
 
+// Чи є десь на столі (з теками) ярлик на target з такими аргументами
+bool hasLink(const std::string& dir, const std::string& target, const std::string& args) {
+    std::vector<fs::Entry> list;
+    fs::list(dir, list);
+    return std::any_of(list.begin(), list.end(), [&](const fs::Entry& e) {
+        const std::string p = fs::join(dir, e.name);
+        if (e.dir)
+            return hasLink(p, target, args);
+        return fs::isLink(p) && fs::readLink(p) == target && fs::readLinkArgs(p) == args;
+    });
+}
+
 struct Installer {
     zip::Reader* z = nullptr;
     std::string name, version, appDir, old;
-    std::string folder = DEFAULT_FOLDER; // тека для ярликів на спільному столі
+    std::set<std::string> oldFiles; // оновлення: записи старої версії
     std::vector<std::string> rec; // "f шлях", "d шлях", "a app_dir", "s сервіс"
     std::set<std::string> recSet;
     shell::Output* out = nullptr;
@@ -516,17 +525,20 @@ struct Installer {
             err = target + ": not found";
             return false;
         }
-        // Ярлик застосунку — для всіх, у теці (folder з install.lua; робочий стіл зливає її з однойменною своєю)
-        const std::string desk = fs::join(users::publicDesktop(), folder);
-        noteNewDirs(desk);
-        users::publicDesktop(true);
-        fs::mkdir(desk);
-        const std::string link = fs::makeLink(desk, target, args);
-        if (link.empty()) {
+        // Ярлик — у ~/desktop того, хто в інтерфейсі (тека Apps), і далі він його: перенести чи прибрати
+        // можна будь-як, тому серед файлів пакета його немає (видалення пакета — dropLinks). Оновлення не повертає прибраного
+        const std::string desk = users::desktop(true);
+        if (oldFiles.count("f " + target) || hasLink(desk, target, args))
+            return true;
+        const std::string dir = fs::join(desk, DESKTOP_FOLDER);
+        if (!fs::stat(dir, e)) { // теку прибрали чи перейменували
+            fs::mkdir(dir);
+            writeText(fs::join(dir, NAME_FILE), "en=Apps\nuk=Застосунки\n");
+        }
+        if (fs::makeLink(dir, target, args).empty()) {
             err = "can't create shortcut";
             return false;
         }
-        record("f " + link);
         return true;
     }
     // Віджет пакета — ярлик у каталозі (dir: share/desklets|applets); id — ім'я ярлика: "" — назва пакета, якщо файл
@@ -865,6 +877,39 @@ std::set<std::string> othersRecords(const std::string& self) {
     return out;
 }
 
+// Прибрати зі столів усіх користувачів ярлики на файли пакета (rec), яких уже немає; тека, де лишилась сама назва, — теж
+bool dropLinksIn(const std::string& dir, const std::vector<std::string>& rec) {
+    std::vector<fs::Entry> list;
+    fs::list(dir, list);
+    bool dropped = false;
+    for (const fs::Entry& e : list) {
+        const std::string p = fs::join(dir, e.name);
+        if (e.dir) {
+            std::vector<fs::Entry> in;
+            if (dropLinksIn(p, rec) && fs::list(p, in) && in.size() == 1 && in[0].name == NAME_FILE)
+                fs::removeAll(p);
+            continue;
+        }
+        if (!fs::isLink(p))
+            continue;
+        const std::string target = fs::readLink(p);
+        fs::Entry t;
+        if (fs::stat(target, t))
+            continue;
+        const bool ours = std::any_of(rec.begin(), rec.end(), [&](const std::string& r) {
+            return r == "f " + target || (r[0] == 'a' && target.rfind(r.substr(2) + "/", 0) == 0);
+        });
+        if (ours)
+            dropped = fs::remove(p) || dropped;
+    }
+    return dropped;
+}
+
+void dropLinks(const std::vector<std::string>& rec) {
+    for (const users::User& u : users::list())
+        dropLinksIn(fs::join(u.home, "desktop"), rec);
+}
+
 // Прибрати записане пакетом self (файли, ярлики, сервіси, порожні папки); те, що записав і інший пакет, лишається
 void undo(const std::vector<std::string>& rec, bool keepServices, const std::string& self) {
     const std::set<std::string> others = rec.empty() ? std::set<std::string>() : othersRecords(self);
@@ -901,10 +946,12 @@ void undo(const std::vector<std::string>& rec, bool keepServices, const std::str
         return a.size() > b.size();
     });
     for (const std::string& d : dirs) {
-        if (d[0] == 'a')
-            fs::removeAll(d.substr(2));
-        else
-            fs::remove(d.substr(2)); // лише порожня
+        const std::string p = d.substr(2);
+        if (d[0] == 'a') {
+            fs::removeAll(p);
+            continue;
+        }
+        fs::remove(p); // лише порожня
     }
 }
 
@@ -1093,7 +1140,6 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
     in.name = m.name;
     in.version = m.version;
     in.appDir = fs::join(appsRoot(), m.name);
-    in.folder = m.folder;
     in.out = out;
     LogOut log;
     if (!in.out)
@@ -1116,6 +1162,7 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
         for (const std::string& s : oldServices)
             svc::waitStopped(s, 6000);
         undo(oldRec, true, m.name);
+        in.oldFiles.insert(oldRec.begin(), oldRec.end());
     }
     mkdirs(in.appDir);
     in.record("a " + in.appDir);
@@ -1171,6 +1218,7 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
     }
     if (!ok) {
         undo(in.rec, false, m.name);
+        dropLinks(in.rec);
         if (upgrade) { // старої версії вже немає
             for (const std::string& s : oldServices)
                 svc::remove(s);
@@ -1180,6 +1228,8 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
         }
         return false;
     }
+    if (upgrade) // файли, яких у новій версії немає
+        dropLinks(oldRec);
     // Старі сервіси, яких нова версія не оголосила — прибрати
     for (const std::string& s : oldServices)
         if (!in.recSet.count("s " + s))
@@ -1253,6 +1303,7 @@ bool remove(const std::string& name, bool purge, shell::Output* out, std::string
         if (r.size() > 2 && r[0] == 's')
             svc::waitStopped(r.substr(2), 6000);
     undo(rec, false, name);
+    dropLinks(rec);
     for (const std::string& d : data) {
         o->print("Removing data " + d + "\n");
         fs::removeAll(d);

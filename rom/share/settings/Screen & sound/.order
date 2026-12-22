@@ -1,7 +1,14 @@
+--- en=Appearance | uk=Вигляд
 brightness.lua
 theme.lua
 wallpaper.link
 statusbar.link
-screensaver.link
+Screensaver
 screen_off.lua
-sound.lua
+Extra
+--- en=Sound | uk=Звук
+volume.lua
+sounds.lua
+vibration.lua
+microphone.lua
+btaudio.lua

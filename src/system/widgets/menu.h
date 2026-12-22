@@ -60,12 +60,13 @@ public:
     static bool animating(); // крутиться анімація каруселі (будь-якого меню)
 
     void setTitle(const char* title);
+    void retranslate(); // мова змінилась: «назад»
     void setBack(Callback onBack); // пункт «назад» на початку списку («< Back»); вибір за замовчуванням — перший після нього
     // icon — символ LVGL (LV_SYMBOL_*) або шлях картинки ("/flash/lua/x/icon.png" — PNG/BMP/JPEG, зменшується під
     // висоту рядка, кеш); nullptr / "" — без іконки
     int add(const char* icon, const char* text, Callback onActivate = nullptr);
     // Роздільник: займає індекс, як пункт, але не вибирається — вибір його перескакує. Без тексту — тонка риска,
-    // з текстом — підпис групи (сірий, менший шрифт)
+    // з текстом — підпис групи між двома рисками (сірий, менший шрифт)
     int addSeparator(const char* text = nullptr);
     // Картка w x h (віджет робочого столу): картинка ARGB8888 замість тексту; поки її немає — name. Вибір, тап і
     // перенесення — як у звичайного пункту

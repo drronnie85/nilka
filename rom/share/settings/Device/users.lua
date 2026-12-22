@@ -102,4 +102,4 @@ local function users_menu()
   m:show()
 end
 
-return {icon = "eye_close", name = _("Users"), open = users_menu}
+return {icon = function() return ui.user_icon(users.session() or users.current()) end, name = _("Users"), open = users_menu}

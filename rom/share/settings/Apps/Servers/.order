@@ -1,0 +1,7 @@
+ssh.lua
+telnet.lua
+ftp.lua
+web.lua
+--- en=Address | uk=Адреса
+ip.lua
+mdns.lua

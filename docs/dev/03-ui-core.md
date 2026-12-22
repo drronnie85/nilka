@@ -8,7 +8,7 @@
   `services/` — фонові сервіси (з'являться пізніше). Include від кореня `src`: `"system/app.h"`, `"apps/..."`.
 - `src/system/ui.*` — LVGL-порт: події вводу розбираються в LVGL-таску під Lock → `AppManager::dispatch`;
   необроблені Rotate/стрілки/A -> ENCODER-indev (`ui::encoderIndev()`) для lv_group, POINTER-indev з `input.touchState()`.
-  Інше: partial-буфери 2 x 360xN у DMA RAM, N — Параметри → Розробнику → Буфер екрана (20 / 30 / 40, типово 40 —
+  Інше: partial-буфери 2 x 360xN у DMA RAM, N — Параметри → Екран і звук → Додатково → Буфер екрана (20 / 30 / 40, типово 40 —
   `NILKA_UI_BUF_LINES`; prefs "display"/"buflines", діє з перезапуску; Lua `ui.buffer_lines()` -> зараз, після перезапуску,
   `ui.set_buffer_lines(n)` — root; не вистачило RAM — 20; лог `[ui] draw buffers`). Прокрутка
   Settings на Knob (12.2026), мс/кадр середнє / найдовший, вільна внутрішня RAM: 20 рядків — 64-83 / 146, 49 КБ; 30 — 55-64 / 105,

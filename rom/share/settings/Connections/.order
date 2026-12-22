@@ -1,4 +1,2 @@
 wifi.lua
-bluetooth.lua
-extension.link
-servers.link
+ble.lua
