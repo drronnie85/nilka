@@ -238,6 +238,8 @@ bool readManifest(const std::string& script, Manifest& m) {
             m.icon = isImage(rest) && rest[0] != '/' ? fs::join(fs::parent(script), rest) : rest;
         else if (tag == "config")
             parseConfig(rest, m);
+        else if (tag == "type")
+            m.type = rest;
         else if (tag == "requires") {
             std::string w;
             for (char c : rest + " ") {

@@ -1,4 +1,4 @@
-// Lua: системні екрани ОС для Settings на Lua (rom/apps/settings) — лише плати з екраном.
+// Lua: системні екрани ОС для Параметрів і застосунків на Lua (rom/apps) — лише плати з екраном.
 //   ui.brightness() -> % (без керованої підсвітки — програмна);  ui.set_brightness(p [, save = true])
 //   ui.rotation() -> 0..3;  ui.set_rotation(r)
 //   ui.buffer_lines() -> зараз, після перезапуску;  ui.set_buffer_lines(20 | 30 | 40) -> bool (root; діє з перезапуску)
@@ -8,7 +8,8 @@
 //   ui.set_theme(id [, arg...]) — кольори й шпалери теми; перебудування — як у set_language
 //   ui.launch(path [, arg...]) — Lua-застосунок без консолі (як системні з /rom/apps)
 //   ui.open(what [, arg]) -> bool — відкрити екран ОС поверх (не чекає):
-//     "files" path, "folder_ro" path, "volume" path, "text" path, "usbdrive", "icon" user, "switch_user", "logout", "terminal"
+//     "files" path, "folder_ro" path, "volume" path, "text" path, "usbdrive", "icon" user, "switch_user", "logout", "terminal",
+//     "desktop" тека (від ~/desktop або повний шлях — як тека стола)
 //   ui.can_open(what) -> bool (напр. "usbdrive" — є лише з TinyUSB MSC)
 //   ui.user_icon(name) -> іконка користувача для пункту меню (символ або шлях картинки)
 //   ui.inject(kind, ...) — подія вводу, як від заліза (root): "rotate" n | "key" name (натиснути й відпустити) |
@@ -34,6 +35,7 @@
 #include "apps/textviewer/textviewer.h"
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/appmanager.h"
+#include "system/uiopen.h"
 #include "system/i18n.h"
 #include "system/screen.h"
 #include "system/notify.h"
@@ -149,7 +151,7 @@ int u_set_language(lua_State* L) {
     ui::setLanguage(l); // особисте налаштування сеансу
     // Усі екрани — новою мовою: робочий стіл заново, цей скрипт (його меню закриються) — знову, коли завершиться
     ui::post([script, args] {
-        ui::AppManager::rebuild({new DesktopApp()}, !script->empty()); // показ — menu_wait (modules.cpp)
+        ui::AppManager::rebuild(DesktopApp::reopen(), !script->empty()); // показ — menu_wait (modules.cpp)
         if (!script->empty())
             LuaRunnerApp::relaunch(*script, *args);
         delete script;
@@ -228,7 +230,7 @@ int u_set_theme(lua_State* L) {
         delete tid;
         if (ui::theme::font(14) != before)
             ui::statusbar::reload(); // віджети намальовані старим шрифтом
-        ui::AppManager::rebuild({new DesktopApp()}, !script->empty()); // показ — menu_wait (modules.cpp)
+        ui::AppManager::rebuild(DesktopApp::reopen(), !script->empty()); // показ — menu_wait (modules.cpp)
         if (!script->empty())
             LuaRunnerApp::relaunch(*script, *args);
         delete script;
@@ -258,7 +260,7 @@ int u_launch(lua_State* L) {
 bool canOpen(const std::string& what) {
     if (what == "usbdrive")
         return nilka::usbdrive::available();
-    static const char* const ALL[] = {"files", "folder_ro", "volume", "text", "icon", "switch_user", "logout", "terminal"};
+    static const char* const ALL[] = {"files", "folder_ro", "volume", "text", "icon", "switch_user", "logout", "terminal", "desktop"};
     for (const char* a : ALL)
         if (what == a)
             return true;
@@ -266,8 +268,10 @@ bool canOpen(const std::string& what) {
 }
 
 void openNow(const std::string& what, const std::string& arg) {
-    if (what == "files")
-        FileManagerApp::openPath(arg);
+    if (what == "files") { // без шляху (ярлик «Файли» на столі) — корінь
+        if (arg.empty() || !FileManagerApp::openPath(arg))
+            ui::AppManager::open(new FileManagerApp());
+    }
     else if (what == "folder_ro")
         FileManagerApp::openReadOnly(arg);
     else if (what == "volume")
@@ -284,6 +288,8 @@ void openNow(const std::string& what, const std::string& arg) {
         login::changeUser();
     else if (what == "logout")
         login::logout();
+    else if (what == "desktop") // тека як стіл: "Games" (від ~/desktop) або повний шлях ("/rom/share/settings")
+        ui::AppManager::open(new DesktopApp(arg));
 }
 
 int u_open(lua_State* L) {
@@ -402,5 +408,47 @@ void openSystemUi(lua_State* L) {
 }
 
 } // namespace luart
+
+
+namespace uiopen {
+
+bool available(const std::string& name) {
+    return luart::canOpen(name);
+}
+
+void open(const std::string& name, const std::string& arg) {
+    if (luart::canOpen(name))
+        luart::openNow(name, arg);
+}
+
+const char* title(const std::string& name) {
+    static const char* const T[][2] = {{"files", "Files"}, {"terminal", "Terminal"}, {"usbdrive", "USB drive"},
+                                       {"switch_user", "Log in as..."}, {"logout", "Log out"}, {"folder_ro", "Files"},
+                                       {"volume", "Files"}, {"text", "Text"}, {"icon", "Icon"}, {"desktop", "Desktop"}};
+    for (const auto& t : T)
+        if (name == t[0])
+            return t[1];
+    return "";
+}
+
+const char* icon(const std::string& name) {
+    if (name == "terminal")
+        return LV_SYMBOL_KEYBOARD;
+    if (name == "usbdrive")
+        return LV_SYMBOL_USB;
+    if (name == "switch_user")
+        return LV_SYMBOL_LOOP;
+    if (name == "logout")
+        return LV_SYMBOL_POWER;
+    if (name == "text")
+        return LV_SYMBOL_FILE;
+    if (name == "icon")
+        return LV_SYMBOL_IMAGE;
+    if (name == "volume")
+        return LV_SYMBOL_DRIVE;
+    return LV_SYMBOL_DIRECTORY;
+}
+
+} // namespace uiopen
 
 #endif

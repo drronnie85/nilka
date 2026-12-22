@@ -2,11 +2,11 @@
 // Робочий стіл — корінь стеку застосунків (перший екран). Одним списком: Lua-віджети (картки), теки, ярлики і те, що є завжди, —
 // Файли, Термінал, Параметри (останнім). «Нова папка» й «Додати віджет» — унизу меню будь-якого пункту (і «< Back» у теці).
 // Усе, крім вбудованого, — файли: спільний /home/public/desktop (ярлики пакетів — бачать усі) + свій ~/desktop. Ярлик на
-// .../share/widgets/NAME.lua — віджет (deskwidgets.h): тап — nilka.tap(). Порядок — ~/desktop/.order (довгий тап -> Перенести).
+// Lua з @type desklet — віджет (deskwidgets.h; файл чи ярлик, будь-де): тап — nilka.tap(). Порядок — ~/desktop/.order (довгий тап -> Перенести).
 // Тап — відкрити ціль (як у файловому менеджері); довгий тап / Start — налаштувати, перенести, прибрати (спільне — адміністратору).
 // Теки: справжня папка (не ярлик) у ~/desktop або /home/public/desktop (туди pkg кладе ярлики, install.lua folder), будь-якої
 // глибини; однаковий шлях — одна тека. Тап відкриває її як окремий стіл (той самий DesktopApp зі шляхом): ярлики, віджети, теки, свій
-// .order (у ~/desktop/ШЛЯХ), без вбудованого. Пункт -> «У теку» (будь-яка або нова) / «На робочий стіл»; тека -> те саме, Перейменувати,
+// .order (у ~/desktop/ШЛЯХ), без вбудованого. Пункт -> «У теку» (корінь стола, будь-яка або нова); тека -> те саме, Перейменувати,
 // Прибрати (вміст — на рівень вище) — лише своя, без спільної частини; Перенести — будь-яка. Спільний ярлик не переноситься:
 // у теку чи на стіл — свій ярлик на ту ж ціль, а спільний з таким ключем ховається скрізь. Ярлик на папку — Файли.
 #include <functional>
@@ -22,12 +22,18 @@ namespace ui {
 class MenuApp;
 }
 
+// Параметри — тека стола: пункти — рядки-desklet (rom/share/settings; пакети — /usr/share/settings, однакові теки — одна)
+constexpr const char* SETTINGS_DIR = "/rom/share/settings";
+
 class DesktopApp : public ui::App {
 public:
-    static std::string dir(); // "/home/nilka/desktop" (users::dataDir)
+    // Нові столи з тими самими теками, що відкриті зараз (корінь..верхній): після зміни мови чи теми (AppManager::rebuild)
+    static std::vector<ui::App*> reopen();
+    static std::string dir(); // "/home/nilka/desktop"; поки свого немає — типовий /rom/share/desktop (users::desktop)
+    void makeOwn();
 
-    explicit DesktopApp(std::string folder = "") : App("desktop"), folder(std::move(folder)) { // folder — шлях теки
-    }
+    // folder — шлях теки від ~/desktop ("Games/Shooters"), "" — корінь, або повний ("/rom/share/settings")
+    explicit DesktopApp(std::string folder = "");
     ~DesktopApp() override;
 
 protected:
@@ -37,7 +43,7 @@ protected:
     bool onEvent(const nilka::Event& e) override;
 
 private:
-    enum class Kind { Widget, Folder, Link, Builtin }; // у звичайному порядку показу
+    enum class Kind { Widget, Folder, Link }; // у звичайному порядку показу
     struct Item {
         Kind kind = Kind::Link;
         std::string file; // у папці робочого столу
@@ -49,14 +55,22 @@ private:
         std::string icon;
         std::string script; // Lua-застосунок або віджет
         std::string widget; // id віджета
-        int builtin = -1;
+        bool row = false; // віджет-рядок (без draw): пункт меню; slider — повзунок; hidden — visible() = false
+        bool slider = false, hidden = false;
         std::string target() const {
             return nilka::fs::isLink(file) ? nilka::fs::readLink(file) : file;
         }
     };
     std::vector<Item> collect() const;
+    bool abs() const { // тека за повним шляхом (ярлик на теку: /rom/share/settings), не з ~/desktop
+        return !folder.empty() && folder[0] == '/';
+    }
+    bool writableHere() const;
+    std::string orderFile(bool write) const;
+    std::string orderId(const Item& it) const;
     void rebuild(bool force = false); // без force — лише коли щось змінилось
     int indexOf(const std::string& widget) const;
+    void updateRow(const std::string& widget); // стан рядка змінився (deskwidgets::known)
     void activate(int i);
     void itemMenu(int i);
     void moveItem(const std::string& key);

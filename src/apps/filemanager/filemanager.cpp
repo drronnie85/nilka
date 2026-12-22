@@ -9,6 +9,7 @@
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/dialogs/ask.h"
 #include "system/dialogs/auth.h"
+#include "system/uiopen.h"
 #include "system/users.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
@@ -149,12 +150,6 @@ protected:
         }
         if (ro)
             return; // лише перегляд
-        if (fs::mounted(fs::HOME) && fs::parent(path) != users::dataDir("desktop"))
-            menu->add(LV_SYMBOL_HOME, ui::tr("To desktop"), [this] {
-                AsFilesUser as;
-                const std::string l = fs::makeLink(users::dataDir("desktop", true), path);
-                ui::notify(l.empty() ? ui::tr("Can't write") : ui::tr("Added to desktop"));
-            });
         menu->add(LV_SYMBOL_EDIT, ui::tr("Rename"), [this] {
             const std::string p = path;
             ui::post([this, p] {
@@ -270,10 +265,12 @@ void FileManagerApp::openVolume(const std::string& path) {
         if (m.target == path) // bind: куди вказує, ro
             app->add(LV_SYMBOL_DIRECTORY, m.readOnly ? m.source + "\tro" : m.source);
     fs::Info inf;
-    if (vol && fs::info(vol, inf)) {
-        app->add(LV_SYMBOL_DRIVE, std::string(ui::tr("Total")) + "\t" + fs::formatSize(inf.total));
+    const bool sized = path == fs::SD || path == fs::FLASH; // обсяг — лише носіїв (решта — теки на них чи в пам'яті)
+    if (!sized) {
+    } else if (vol && fs::info(vol, inf)) {
         app->add(LV_SYMBOL_FILE, std::string(ui::tr("Used")) + "\t" + fs::formatSize(inf.used));
         app->add(LV_SYMBOL_OK, std::string(ui::tr("Free")) + "\t" + fs::formatSize(inf.total - inf.used));
+        app->add(LV_SYMBOL_DRIVE, std::string(ui::tr("Total")) + "\t" + fs::formatSize(inf.total));
     } else {
         app->add(LV_SYMBOL_WARNING, ui::tr(fs::mounted(path.c_str()) ? "No info" : "Not mounted"));
     }
@@ -369,6 +366,13 @@ bool FileManagerApp::openPath(const std::string& p) {
         ui::AppManager::open(new FileManagerApp(p));
     else if (fs::isLink(p)) {
         const std::string t = fs::readLink(p);
+        const std::string ui = uiopen::nameOf(t); // ярлик на вбудований екран
+        if (!ui.empty()) {
+            if (!uiopen::available(ui))
+                return false;
+            uiopen::open(ui, fs::readLinkArgs(p));
+            return true;
+        }
         if (t.empty() || t == p || fs::isLink(t)) // ярлик на ярлик — ні (без циклів)
             return false;
         const std::string args = fs::readLinkArgs(p);

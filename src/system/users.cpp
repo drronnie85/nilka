@@ -596,6 +596,54 @@ uint32_t desktopSerial() {
     return deskSerial;
 }
 
+namespace {
+bool copyTree(const std::string& from, const std::string& to) {
+    std::vector<fs::Entry> list;
+    if (!fs::list(from, list))
+        return false;
+    fs::mkdir(to);
+    bool ok = true;
+    for (const fs::Entry& e : list) {
+        const std::string a = fs::join(from, e.name), b = fs::join(to, e.name);
+        if (e.dir) {
+            ok = copyTree(a, b) && ok;
+            continue;
+        }
+        FILE* in = fs::open(a, "r");
+        FILE* out = in ? fs::open(b, "w") : nullptr;
+        char buf[512];
+        size_t n;
+        while (out && (n = fread(buf, 1, sizeof(buf), in)) > 0)
+            ok = fwrite(buf, 1, n, out) == n && ok;
+        ok = out && fs::close(out) && ok;
+        if (in)
+            fs::close(in);
+    }
+    return ok;
+}
+} // namespace
+
+bool hasOwnDesktop() {
+    fs::Entry e;
+    return fs::stat(dataDir("desktop"), e) && e.dir;
+}
+
+std::string desktop(bool own) {
+    const std::string d = dataDir("desktop");
+    if (hasOwnDesktop())
+        return d;
+    if (!own)
+        return DEFAULT_DESKTOP;
+    dataDir("desktop", true);
+    copyTree(DEFAULT_DESKTOP, d);
+    return d;
+}
+
+void resetDesktop() {
+    fs::removeAll(dataDir("desktop"));
+    desktopChanged();
+}
+
 std::string publicDesktop(bool create) {
     const std::string d = std::string(fs::HOME) + "/public/desktop";
     if (create) {
@@ -686,8 +734,53 @@ bool become(const std::string& name) {
     return true;
 }
 
+// Правило sudoers для name: файли /etc/sudoers і /etc/sudoers.d/* (не .приховані, не ~), рядок
+// "ХТО ...", ХТО — ім'я або %група; "NOPASSWD:" у рядку — без пароля. # — коментар. Решту полів не розбираємо:
+// рядок дає все (як ALL=(ALL) ALL). -> є правило; nopasswd — хоч одне без пароля
+bool sudoersRule(const std::string& name, bool* nopasswd) {
+    std::vector<std::string> files = {"/etc/sudoers"};
+    std::vector<fs::Entry> list;
+    if (fs::list("/etc/sudoers.d", list))
+        for (const fs::Entry& e : list)
+            if (!e.dir && e.name[0] != '.' && e.name.back() != '~')
+                files.push_back("/etc/sudoers.d/" + e.name);
+    bool found = false;
+    if (nopasswd)
+        *nopasswd = false;
+    for (const std::string& p : files) {
+        FILE* f = fs::open(p, "r");
+        if (!f)
+            continue;
+        char b[256];
+        while (fgets(b, sizeof(b), f)) {
+            std::string l = b;
+            const size_t hash = l.find('#');
+            if (hash != std::string::npos)
+                l.resize(hash);
+            size_t s = l.find_first_not_of(" \t\r\n");
+            if (s == std::string::npos)
+                continue;
+            const size_t e = l.find_first_of(" \t\r\n", s);
+            const std::string who = l.substr(s, e == std::string::npos ? std::string::npos : e - s);
+            const bool match = who[0] == '%' ? inGroup(name, who.substr(1)) : who == name;
+            if (!match || e == std::string::npos)
+                continue;
+            found = true;
+            if (nopasswd && l.find("NOPASSWD:", e) != std::string::npos)
+                *nopasswd = true;
+        }
+        fs::close(f);
+    }
+    return found;
+}
+
 bool canSudo(const std::string& name) {
-    return name == "root" || inGroup(name, "sudo");
+    return name == "root" || inGroup(name, "sudo") || sudoersRule(name, nullptr);
+}
+
+bool sudoNoPassword(const std::string& name) {
+    bool np = false;
+    return name == "root" || (sudoersRule(name, &np) && np);
 }
 
 bool mayWrite(const std::string& path) {

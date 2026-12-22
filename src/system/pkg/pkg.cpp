@@ -37,6 +37,7 @@ struct ServiceDef {
 // Поля install.lua (те, що бачить менеджер без виконання хуків)
 struct Meta : Info {
     std::vector<std::string> desktop;
+    std::vector<std::string> desklets, applets; // віджети стола / статусбару: ярлики в каталогах share/desklets|applets
     std::string folder = DEFAULT_FOLDER; // тека спільного робочого столу для ярликів (install.lua folder = "Games")
     std::vector<ServiceDef> services;
     bool hasInstall = false, hasUpgrade = false;
@@ -220,6 +221,8 @@ int extractMeta(lua_State* L) {
     strList(L, "depends", m->depends);
     strList(L, "requires", m->needs);
     strList(L, "desktop", m->desktop);
+    strList(L, "desklets", m->desklets);
+    strList(L, "applets", m->applets);
     if (const char* v = rawStr(L, "folder"); v && *v && *v != '.' && !strchr(v, '/'))
         m->folder = v;
     lua_pop(L, 1);
@@ -526,6 +529,35 @@ struct Installer {
         record("f " + link);
         return true;
     }
+    // Віджет пакета — ярлик у каталозі (dir: share/desklets|applets); id — ім'я ярлика: "" — назва пакета, якщо файл
+    // зветься так само (gps.lua), інакше ПАКЕТ-ФАЙЛ
+    bool widget(const std::string& target0, const std::string& dir, std::string id) {
+        const std::string target = absIn(appDir, target0);
+        fs::Entry e;
+        if (!fs::stat(target, e) || e.dir) {
+            err = target + ": not found";
+            return false;
+        }
+        if (id.empty()) {
+            std::string stem = fs::basename(target);
+            if (stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".lua") == 0)
+                stem.resize(stem.size() - 4);
+            id = stem == name ? name : name + "-" + stem;
+        }
+        if (id.empty() || id[0] == '.' || id.find('/') != std::string::npos) {
+            err = "bad widget id: " + id;
+            return false;
+        }
+        noteNewDirs(dir);
+        mkdirs(dir);
+        const std::string link = fs::join(dir, id + ".link");
+        if (!writeText(link, target + "\n")) {
+            err = "can't write " + link;
+            return false;
+        }
+        record("f " + link);
+        return true;
+    }
     bool service(const ServiceDef& d) {
         svc::AddOptions o;
         o.args = d.args;
@@ -563,12 +595,12 @@ int result(lua_State* L, bool ok, Installer* in) {
     return 2;
 }
 
-// pkg.dirs() -> {apps, bin, lib, themes, statusbar, widgets, keyboards, settings} — куди ставиться вміст архіву
+// pkg.dirs() -> {apps, bin, lib, themes, desklets, applets, keyboards, settings} — куди ставиться вміст архіву
 int l_dirs(lua_State* L) {
     static const struct {
         const char* key;
         std::string (*dir)();
-    } DIRS[] = {{"apps", appsRoot}, {"bin", binDir}, {"lib", libDir}, {"themes", themesDir}, {"statusbar", statusbarDir}, {"widgets", widgetsDir}, {"keyboards", keyboardsDir}, {"settings", settingsDir}};
+    } DIRS[] = {{"apps", appsRoot}, {"bin", binDir}, {"lib", libDir}, {"themes", themesDir}, {"desklets", deskletsDir}, {"applets", appletsDir}, {"keyboards", keyboardsDir}, {"settings", settingsDir}};
     lua_createtable(L, 0, 6);
     for (const auto& k : DIRS) {
         {
@@ -599,6 +631,21 @@ int l_mkdir(lua_State* L) {
     const char* dst = luaL_checkstring(L, 1);
     Installer* in = self(L);
     return result(L, in->mkdir(dst), in);
+}
+
+// pkg.desklet(script [, id]) / pkg.applet(script [, id]) — віджет стола / статусбару в каталог
+int l_desklet(lua_State* L) {
+    const char* t = luaL_checkstring(L, 1);
+    const char* id = luaL_optstring(L, 2, "");
+    Installer* in = self(L);
+    return result(L, in->widget(t, deskletsDir(), id), in);
+}
+
+int l_applet(lua_State* L) {
+    const char* t = luaL_checkstring(L, 1);
+    const char* id = luaL_optstring(L, 2, "");
+    Installer* in = self(L);
+    return result(L, in->widget(t, appletsDir(), id), in);
 }
 
 int l_desktop(lua_State* L) {
@@ -758,6 +805,7 @@ void pushPkgTable(lua_State* L, Installer* in) {
         lua_setfield(L, -2, "old_version");
     }
     static const luaL_Reg FN[] = {{"copy", l_copy},     {"write", l_write}, {"mkdir", l_mkdir}, {"desktop", l_desktop},
+                                  {"desklet", l_desklet}, {"applet", l_applet},
                                   {"service", l_service}, {"read", l_read}, {"exists", l_exists}, {"files", l_files},
                                   {"log", l_log},       {nullptr, nullptr}};
     lua_pushlightuserdata(L, in);
@@ -951,12 +999,12 @@ std::string themesDir() {
     return std::string(fs::USR) + "/share/themes";
 }
 
-std::string widgetsDir() {
-    return std::string(fs::USR) + "/share/widgets";
+std::string deskletsDir() {
+    return std::string(fs::USR) + "/share/desklets";
 }
 
-std::string statusbarDir() {
-    return std::string(fs::USR) + "/share/statusbar";
+std::string appletsDir() {
+    return std::string(fs::USR) + "/share/applets";
 }
 
 std::string keyboardsDir() {
@@ -1099,28 +1147,23 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
                 return e.name.rfind("themes/", 0) == 0;
             }))
             ok = in.copy("themes", themesDir());
-        // statusbar/ -> віджети статусбару (system/statusbar.h): /usr/share/statusbar/<віджет>.lua
-        if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
-                return e.name.rfind("statusbar/", 0) == 0;
-            }))
-            ok = in.copy("statusbar", statusbarDir());
-        // widgets/ -> віджети робочого столу (apps/desktop/deskwidgets.h): /usr/share/widgets/<віджет>.lua
-        if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
-                return e.name.rfind("widgets/", 0) == 0;
-            }))
-            ok = in.copy("widgets", widgetsDir());
         // keyboards/ -> розкладки клавіатури (system/keyboard.h): /usr/share/keyboards/<мова>.lua
         if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
                 return e.name.rfind("keyboards/", 0) == 0;
             }))
             ok = in.copy("keyboards", keyboardsDir());
-        // settings/ -> пункти Параметрів (rom/apps/settings): /usr/share/settings/<розділ>/<пункт>.lua | .link | тека
+        // settings/ -> пункти Параметрів (тека стола /rom/share/settings): /usr/share/settings/<Розділ>/<пункт>.lua | .link | тека
         if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
                 return e.name.rfind("settings/", 0) == 0;
             }))
             ok = in.copy("settings", settingsDir());
         for (size_t i = 0; ok && i < m.desktop.size(); i++)
             ok = in.desktop(m.desktop[i], "");
+        // Віджети — ярлики в каталогах (файли лежать у застосунку); один — під назвою пакета
+        for (size_t i = 0; ok && i < m.desklets.size(); i++)
+            ok = in.widget(m.desklets[i], deskletsDir(), m.desklets.size() == 1 ? m.name : "");
+        for (size_t i = 0; ok && i < m.applets.size(); i++)
+            ok = in.widget(m.applets[i], appletsDir(), m.applets.size() == 1 ? m.name : "");
         for (size_t i = 0; ok && i < m.services.size(); i++)
             ok = in.service(m.services[i]);
         if (!ok)

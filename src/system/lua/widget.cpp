@@ -1,5 +1,7 @@
 #include "widget.h"
 
+#include <string.h>
+
 #include <algorithm>
 #include <map>
 
@@ -59,26 +61,38 @@ std::vector<WidgetInfo> listWidgets(const std::string& kind) {
     const std::string home = users::find(users::session(), u) ? u.home : std::string();
     const std::string dirs[] = {"/rom/share/" + kind, std::string(fs::USR) + "/share/" + kind,
                                 home.empty() ? "" : home + "/.local/share/" + kind};
+    const std::string type = kind == APPLETS ? "applet" : "desklet"; // каталог показує лише свій @type
+    auto strip = [](std::string n, const char* ext) {
+        const size_t k = strlen(ext);
+        return n.size() > k && n.compare(n.size() - k, k, ext) == 0 ? n.substr(0, n.size() - k) : n;
+    };
     for (const std::string& dir : dirs) {
         std::vector<fs::Entry> list;
         if (dir.empty() || !fs::list(dir, list))
             continue;
         for (const fs::Entry& e : list) {
             std::string path, id;
-            if (e.dir) { // віджет-папка: NAME/NAME.lua
+            if (e.name[0] == '.') {
+                continue;
+            } else if (e.dir) { // віджет-папка: NAME/NAME.lua
                 id = e.name;
                 path = dir + "/" + e.name + "/" + e.name + ".lua";
-                fs::Entry st;
-                if (!fs::stat(path, st))
-                    continue;
-            } else if (e.name.size() > 4 && e.name.compare(e.name.size() - 4, 4, ".lua") == 0) {
-                id = e.name.substr(0, e.name.size() - 4);
+            } else if (fs::isLink(dir + "/" + e.name)) { // ярлик на віджет деінде (поруч із застосунком пакета)
+                id = strip(strip(e.name, ".link"), ".lua");
+                path = fs::readLink(dir + "/" + e.name); // відносний — уже від папки ярлика
+            } else if (strip(e.name, ".lua") != e.name) {
+                id = strip(e.name, ".lua");
                 path = dir + "/" + e.name;
             } else {
                 continue;
             }
+            fs::Entry st;
+            if (path.empty() || !fs::stat(path, st) || st.dir)
+                continue;
             Manifest m;
             readManifest(path, m);
+            if (m.type != type)
+                continue;
             byId[id] = {id, path, m.title(), m.icon, m.desc};
         }
     }
@@ -120,6 +134,8 @@ Widget::~Widget() {
 }
 
 void Widget::stop() {
+    if (L && row && !s.stale())
+        limited(FRAME_LIMIT_MS, [this] { return rowCall(L, "row_done"); });
     if (L) {
         close(L); // полотно (__gc) ховає кадр
         L = nullptr;
@@ -162,8 +178,12 @@ void Widget::start() {
     L = open(ctx.get());
     if (L) {
         runString(L, "nilka.fps = 1", "=widget");
-        if (limited(INIT_LIMIT_MS, [this] { return runFile(L, s.path); }))
+        if (limited(INIT_LIMIT_MS, [this] { return runFile(L, s.path); })) {
+            row = isRow(L);
+            if (!row && s.row)
+                s.row(nullptr);
             return;
+        }
     }
     stop();
     fail = true;
@@ -187,6 +207,9 @@ uint32_t Widget::step() {
     first = false;
     last = now;
     due = now + period;
+    RowState st;
+    if (ok && row && s.row && rowState(L, st))
+        s.row(&st);
     if (!ok) {
         stop();
         fail = true;
@@ -200,6 +223,18 @@ uint32_t Widget::step() {
 void Widget::checkConfig() {
     if (configOf(s.path) != cfg)
         start();
+}
+
+void Widget::change(int v) {
+    if (!L || !row)
+        return;
+    limited(FRAME_LIMIT_MS, [&] { return rowCall(L, "row_change", &v); });
+    due = os::millis();
+}
+
+void Widget::refresh() {
+    if (row)
+        due = os::millis();
 }
 
 bool Widget::tap() {

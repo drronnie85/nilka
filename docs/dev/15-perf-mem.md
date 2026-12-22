@@ -38,28 +38,39 @@
   lodepng LVGL повертає `lv_draw_buf_t*` (байти RGBA, stride), TJpgDec LVGL віддає BGR; progressive JPEG — ні; PNG до ~3 Мп.
   Lua `image.load` і MadPlayer.
 - `nilka::sys::info()` (`sysinfo.h`) — причина скидання (`resetReason()`, у лозі старту і About → Board), чип, ядра/МГц, flash/PSRAM, вільна RAM, MAC; `NILKA_BOARD_TITLE` у boards/*.h.
-- Корінь стеку — робочий стіл (`apps/desktop`, 12.2026; окремого лаунчера немає): одним списком картки-віджети, ярлики і завжди Файли, Термінал,
-  Параметри (останнім). Усе, крім вбудованого, — файли в `~/desktop` і спільному `/home/public/desktop`; ярлик на `.../share/widgets/NAME.lua` — віджет.
-  Порядок — `~/desktop/.order` (ціль[ аргументи] або `files|terminal|settings`). Зміни бачить через `users::desktopSerial()`.
-  «Нова папка» й «Додати віджет» — не пункти стола, а низ меню будь-якого пункту (довгий тап / Start; у теці — і на «< Back»):
-  створюють у поточній теці.
+- Корінь стеку — робочий стіл (`apps/desktop`, 12.2026; окремого лаунчера немає): одним списком картки-віджети, рядки, теки, ярлики.
+  Усе — файли в `~/desktop` і спільному `/home/public/desktop`; вбудованого немає. Поки `~/desktop` немає (новий користувач,
+  «Скинути стіл», без SD) — показується типовий `/rom/share/desktop` (`users::desktop()`; там `clock.lua.link`, `Files.link`
+  `ui:files`, `Terminal.link` `ui:terminal`, `Settings.link` `/rom/share/settings`, `.order`). Перша зміна — меню пункту/теки
+  (`DesktopApp::makeOwn`), `desktop.add/remove` — копіює його в `~/desktop` (`users::desktop(true)`), далі
+  змінюється лише копія. «Скинути стіл» (меню кореня) — `users::resetDesktop()`: прибрати `~/desktop`. Lua з `@type desklet`
+  (файл чи ярлик, будь-де) — віджет: малює сам (є `nilka.draw`) — картка, повернув таблицю — рядок (`deskwidgets::known` — що
+  відомо після першого запуску; доти — здогад за текстом). Ярлик: ціль абсолютна, відносна (від теки ярлика, `fs::readLink`
+  повертає абсолютну) або `ui:NAME` (`system/uiopen.h` — той самий реєстр, що Lua `ui.open`). Ярлик на теку — тека стола
+  (`DesktopApp("/повний/шлях")`; `/rom/X` доповнює `/usr/X`; не можна писати — лише Перенести, копія ярлика «У теку»).
+  Порядок — `.order`: імена файлів теки або повні шляхи (спільні); тека лише для читання — `~/.config/desktop/order/<шлях>`.
+  Перенесення ярлика в теку переписує ціль абсолютною. Зміни бачить через `users::desktopSerial()`. «Нова папка» й «Додати…»
+  (групи: віджети з `share/desklets`, застосунки `/usr/apps`, Ярлик — Файл…/Тека… через `ui::pickFile/pickFolder`,
+  Система — Файли/Термінал/USB/Параметри) — низ меню будь-якого пункту (довгий тап /
+  Start; у теці — і на «< Back»): створюють у поточній теці.
   Теки (12.2026): справжня папка (не ярлик) у `~/desktop` або `/home/public/desktop` (pkg кладе ярлики в теку `folder` з
   install.lua, типово Apps) — `Kind::Folder`, однойменні — одна (ключ — `~/desktop/ТЕКА`, назва — `ui::tr`); тап —
   `DesktopApp(шлях)` — теки будь-якої глибини (`Games/Shooters`, у теці — і віджети, і ярлики, і теки; свій `.order` на кожному рівні; без вбудованого; теку
-  прибрали — закривається в onShow). Пункт -> «У теку» (наявна або «Нова папка») / у теці «На робочий стіл»; тека ->
-  Перенести; лише своя (без спільної частини) — У теку / На робочий стіл, Нове ім'я (ключ у .order переписується) / Прибрати (вміст — на рівень вище, зайняте ім'я
+  прибрали — тап по ній: «Not found» і перебудова; прибрали, поки були глибше — лишається порожня з «назад»: close() посеред
+  анімації показу лишає старий екран). Пункт -> «У теку» (корінь стола першим, наявна або «Нова папка»); тека ->
+  Перенести; лише своя (без спільної частини) — У теку, Нове ім'я (ключ у .order переписується) / Прибрати (вміст — на рівень вище, зайняте ім'я
   лишається в теці). Спільний ярлик не переноситься: туди — свій ярлик на ту ж ціль, а спільний з таким ключем ховається скрізь
   (`personalKeys`). Перетягування на теку — немає.
 - Жест «налаштування» -> швидка панель (`rom/apps/quick`: яскравість, гучність, WiFi, колонка, «Не гасити» (`screensaver.keep_on`), тема) -> «Усі
-  параметри» (`rom/apps/settings/settings.lua`; `apps/settings` — лише `launchSettings()`). Розділи — за наміром: Зв'язок (WiFi, Bluetooth
+  параметри» (`ui.open("desktop", "/rom/share/settings")` — тека стола, позначена markSettings; `apps/settings` — лише `launchSettings()`). Розділи — за наміром: Зв'язок (WiFi, Bluetooth
   (Аудіо, BLE), Розширення, Сервери), Застосунки (Пакети, Сервіси — `rom/apps/services` без wifi/ssh/telnet/ftp/web, вони в Зв'язку),
   Екран і звук (яскравість, тема, шпалери, статусбар, заставка, гасити екран, звук), Керування (поворот, жести кільця, вібрація,
   клавіатура), Пристрій (мова, дата й час, користувачі, ім'я, сховище, USB-флешка, копія, скидання, про пристрій), Розробнику (буфер екрана,
   журнал, звіт про збій). Шляхи «Settings -> …» нижче в цьому файлі — подекуди старі.
-  Дерево — файли (12.2026): `rom/share/settings` + `/usr/share/settings` (пакети, `settings/` архіву), однаковий шлях — одна тека.
-  Тека — підменю (`.menu` — назва й іконка, `.order` — порядок), `NAME.link` — застосунок (назва/іконка з маніфесту), `NAME.lua` —
-  пункт (`{icon, name, value, open, admin, visible, slider, change, interval, tick, done}`), виконується в середовищі settings.lua
-  (`_()`, app/admin/onoff/size_text/repo_has/info). Аргумент — шлях (`device/language`, `look/theme`): відкрити одразу; так можна й ярлик.
+  Параметри — тека стола (12.2026): `/rom/share/settings` + `/usr/share/settings` (пакети, `settings/` архіву), розділи — теки з
+  англійськими назвами (`ui::tr`), `NAME.link` — застосунок, `NAME.lua` — віджет-рядок (`@type desklet`, `require "setting"` —
+  rom/lua/setting.lua: app/admin/onoff/size_text/repo_has/info). Зміна мови / теми — `AppManager::rebuild(DesktopApp::reopen())`
+  (ті самі теки) + повторний запуск скрипта пункту.
   Скидання з GUI — `sys.factory_reset` -> модальна консоль `TerminalApp(cmd, "root")` (Back/додому/налаштування — ні; команда
   скінчилась без перезапуску — далі звичайний термінал).
   Назви пунктів — короткі, щоб на круглому не прокручувались (пункт ≤ ~210 px шрифтом 28, «назва\tзначення» разом ≤ ~185 px
@@ -115,9 +126,9 @@
   перевіряє до завантаження, search `[-]`, info «Requires». `nilka.gui` (Context::gui: luarunner і шпалери — true) і `nilka.need_gui()` (прелюдія: не з екрана — stderr + exit 1) — застосунок сам вирішує; rom/apps і графічні пакети кличуть need_gui. Маніфест `-- @requires` (`Manifest::needs/runnable`): робочий
   стіл ховає, Files (`runLua`) питає «Запустити все одно?», aboutRows — «Треба» / «Немає».
 - Робочий стіл: спільний `/home/public/desktop` (`users::publicDesktop`; ярлики пакетів `pkg.desktop`,
-  бачать усі, прибрати — requireAdmin) + свій `~/desktop` (`users::dataDir("desktop")`), разом за назвою, однакова ціль — раз. Імена
-  public/shared/nobody/daemon/bin/sys/... зарезервовані (validName). ярлики `.link` (`fs::isLink/readLink/makeLink`), Files -> деталі ->
-  «На робочий стіл»; Menu — прибрати (ask). `FileManagerApp::openPath(path)` — спільне відкриття (папка/lua/медіа з сусідами/текст/.link -> ціль).
+  бачать усі, прибрати — requireAdmin) + свій `~/desktop` (`users::desktop()`, поки немає — `/rom/share/desktop`), разом за назвою, однакова ціль — раз. Імена
+  public/shared/nobody/daemon/bin/sys/... зарезервовані (validName). ярлики `.link` (`fs::isLink/readLink/makeLink`; свій — «Додати…» → Ярлик);
+  Menu — прибрати (ask). `FileManagerApp::openPath(path)` — спільне відкриття (папка/lua/медіа з сусідами/текст/.link -> ціль).
 - `lilka_enc` (`boards/lilka_encoder.h` поверх lilka_v2.h; без звуку/баззера/вібро, панель без інверсії — `NILKA_LCD_INVERT` 0; LILKA_ENCODER у Keira, ../keira) — Лілка з екраном 320x240 (без зсувів) і
   енкодером замість кнопок: `NILKA_ENC_QUADRATURE` (A 6, B 5, табличний декодер, крок — повний період), `NILKA_ENC_BTN` 4 ->
   події кнопок у input.cpp: клік — A (на відпусканні), утримання 500 мс — B, натиснути й крутити — ← →; KeyUp через 40 мс.
@@ -125,10 +136,13 @@
   обертання йде по всій клавіатурі підряд. На залізі НЕ перевірено.
 - Шрифти теми (`system/themefont.*`, theme.lua `fonts = {[14] = "x.fnt", ...}`): формат NFNT v1 (bpp 1/4), робить `tools/mkfont.py` (TTF/BDF/
   u8g2); чого немає — Montserrat. Увесь UI бере `ui::theme::font(N)`, Lua-полотна застосунків — Montserrat, віджети статусбару — шрифт теми.
-- Віджети робочого столу (12.2026): `luart::Widget` (system/lua/widget.*) — спільний хост Lua-віджета (кадр, ліміт, повтор, @config, `tap()`) для
-  статусбару й столу; `listWidgets(kind)` — share/{statusbar,widgets}. `apps/desktop/deskwidgets.*` — таск "widgets" (24 КБ PSRAM) живе, поки
-  відкрито робочий стіл, і малює, лише поки той видно. Картка — `Menu::addCard/setCardImage`. Вибір —
-  «Додати віджет» у меню стола (ярлик у поточну теку; уже є — прибрати). Пакети: `widgets/`. Lua `screensaver.wake(sec)` -> `screensaver::interrupt`.
+- Віджети робочого столу (12.2026): `luart::Widget` (system/lua/widget.*) — спільний хост Lua-віджета (кадр, ліміт, повтор, @config, `tap()`,
+  рядок: `change(v)`, `refresh()`) для статусбару й столу; `listWidgets(kind)` — каталоги share/{desklets,applets} (файли, NAME/NAME.lua,
+  ярлики; лише свій `@type`). Рядок: скрипт повернув таблицю -> `nilka.row`, прелюдія `row_frame` кладе стан у `nilka._row`
+  (`luart::rowState`); запуск як програми — `row_open`. `apps/desktop/deskwidgets.*` — таск "widgets" (24 КБ PSRAM) живе, поки
+  відкрито робочий стіл, і рахує, лише поки той видно (знову видно — рядки заново; після open — ще раз за 0,4 / 1,5 / 4 с). Кожен
+  рядок — свій Lua-стан (тека Пристрій — ~9 станів, ~15 КБ внутрішньої RAM). Картка — `Menu::addCard/setCardImage`.
+  Пакети: поля `desklets` / `applets` install.lua -> ярлики в /usr/share/{desklets,applets}. Lua `screensaver.wake(sec)` -> `screensaver::interrupt`.
 - SD: драйвер гнав буфери з PSRAM по сектору — `unaligned_multi_block_rw_max_chunk_size` = 16 + setvbuf 8 КБ (fs::open, Lua io.open): вдвічі швидше.
   Таск, що вживає float, ESP32-S3 прив'язує до ядра, де він зараз, — знімок екрана поруч з відео голодував на ядрі 1: таск "shot" — на ядрі 0.
   Хеш файлів — потоковий `crypto.hash` (rom/lua/hashsum.lua).

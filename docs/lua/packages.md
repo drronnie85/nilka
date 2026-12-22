@@ -38,32 +38,36 @@ python tools/mkpkg.py packages/stop         # -> build/packages/stop-1.0.zip
 | `lib/` | `/usr/lib` | бібліотеки для `require` з будь-якого скрипта |
 | `themes/ID/` | `/usr/share/themes` | теми; додайте `kind = "theme"` |
 | `keyboards/` | `/usr/share/keyboards` | розкладки; `kind = "keyboard"` |
-| `statusbar/`, `widgets/` | `/usr/share/statusbar`, `/usr/share/widgets` | [віджети](screen.md#statusbar) |
 | `settings/РОЗДІЛ/` | `/usr/share/settings` | пункти Параметрів: `NAME.link` (застосунок) або `NAME.lua` (див. нижче) |
+
+Віджети лежать у застосунку (`app/`), а в каталоги їх додають поля `desklets` / `applets` (нижче): ярлик з'являється в
+`/usr/share/desklets` або `/usr/share/applets`, і віджет можна вибрати («Додати…» на столі, Параметри → Статусбар).
 
 Пакети ставить лише root, і всі файли в `/usr` лише для читання: свої дані застосунок зберігає в [`fs.data_dir()`](app.md#папка-застосунку-appdata).
 
 ## Пункт у Параметрах
 
-Параметри — дерево файлів: системне `/rom/share/settings` і пакетне `/usr/share/settings`, однакові теки зливаються.
-Розділи: `connections`, `apps`, `look` (Екран і звук), `controls`, `device`, `developer`. Пакет кладе в `settings/РОЗДІЛ/`:
+Параметри — тека робочого стола `/rom/share/settings`; пакетна `/usr/share/settings` доповнює її (однакові теки — одна).
+Розділи — теки з англійськими назвами (на екрані — перекладені): `Connections`, `Apps`, `Screen & sound`, `Controls`,
+`Device`, `Developer`. Пакет кладе в `settings/РОЗДІЛ/`:
 
 - `NAME.link` — ярлик застосунку: рядок 1 — шлях скрипта, рядок 2 — аргументи; назва й іконка — з `@name` / `@icon`;
-- `NAME.lua` — пункт, що повертає таблицю:
+- `NAME.lua` — [віджет-рядок](screen.md#віджет-рядок) (`@type desklet`, повертає таблицю):
 
 ```lua
--- settings/controls/clicks.lua
+-- settings/Controls/clicks.lua
+-- @type desklet
+require "setting"                                  -- помічники: app, admin, onoff, size_text, repo_has, info
 return {
-  icon = "bell", name = "Clicks",                 -- як у m:add
-  value = function() return "on" end,            -- значення праворуч (оновлюється, коли повертаєшся)
-  open = function(m, i) ui.notify("hi") end,      -- дія; true — закрити меню
-  admin = true,                                    -- open — лише після пароля адміністратора
-  visible = function() return true end,           -- показувати чи ні
+  icon = "bell", name = _("Clicks"),
+  value = function() return onoff(true) end,       -- значення праворуч
+  open = function() ui.notify("hi") end,            -- тап: окремим запуском скрипта; значення потім перераховується
+  admin = true,                                     -- open — лише після пароля адміністратора
+  visible = function() return true end,            -- показувати чи ні
 }
 ```
 
-Тека з `.menu` (`return {name = "...", icon = "..."}`) — підменю; `.order` — порядок ключів (ім'я файла без розширення),
-решта — за абеткою після них. Шлях у дереві — аргумент Параметрів: `ui.launch("/rom/apps/settings/settings.lua", "device/language")`.
+Порядок — `.order` у теці: імена файлів (`clicks.lua`, `tool.link`, `Тека`) по одному на рядок; решта — за ними.
 
 ## install.lua
 
@@ -79,6 +83,8 @@ return {
     -- Без install() — типова дія: app/ -> app_dir, desktop -> ярлики, services -> сервіси:
     desktop = "hello.lua",
     folder = "Tools",                                -- тека ярликів на столі (типово "Apps"; Games, Radio, Tools...)
+    desklets = { "card.lua" },                       -- віджети стола (@type desklet) -> ярлики в /usr/share/desklets
+    applets = { "applet.lua" },                      -- віджети статусбару (@type applet) -> /usr/share/applets
     services = { { name = "hello-beat", script = "beat.lua", enabled = false, restart = "on-failure" } },
 
     install = function(pkg)                          -- нове встановлення
@@ -99,6 +105,7 @@ return {
 | `pkg.copy(src [, dst])` | файл або папку з архіву (`"app"`, `"extra/x.lua"`; `"."` — увесь архів) |
 | `pkg.write(dst, text)` | записати файл |
 | `pkg.mkdir(dst)` | створити папку |
+| `pkg.desklet(script [, id])`, `pkg.applet(script [, id])` | ярлик віджета в каталозі `/usr/share/desklets` / `/usr/share/applets`; id — ім'я ярлика (типово: один віджет у полі — назва пакета, інакше `ПАКЕТ-ФАЙЛ`). Ярлик — у списку файлів пакета, прибирається з ним |
 | `pkg.desktop(target [, args])` | ярлик на спільному робочому столі, у теці `folder` — `/home/public/desktop/Tools`; бачать усі (з аргументами запуску). Однойменна своя тека й спільна — одна тека; назва перекладається словником ОС |
 | `pkg.service(name, script [, opts])` | сервіс (як `service.add`; той самий name — перезаписується); `opts` (і записи `services`): `args restart desc enabled user screen mic` |
 | `pkg.read(name)`, `pkg.exists(name)`, `pkg.files()` | читати архів |
@@ -140,7 +147,7 @@ return { packages = {
 
 ## pkg — функції
 
-Ставити й видаляти може лише root. `pkg.dirs()` -> `{apps, bin, lib, themes, statusbar, widgets, keyboards, settings}` — системні папки.
+Ставити й видаляти може лише root. `pkg.dirs()` -> `{apps, bin, lib, themes, desklets, applets, keyboards, settings}` — системні папки.
 
 | | |
 |---|---|

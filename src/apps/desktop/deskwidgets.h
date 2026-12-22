@@ -1,6 +1,6 @@
 #pragma once
 // Lua-віджети робочого столу: картки серед ярликів (Menu::addCard). Віджет — як у статусбарі (system/lua/widget.h), лише
-// полотно більше; шукаються в share/widgets (/rom, пакети — /usr, свої — ~/.local). На столі — ті, на які є
+// полотно більше; @type desklet, каталог доступних — share/desklets (/rom, пакети — /usr, свої — ~/.local; файли чи ярлики). На столі — ті, на які є
 // ярлик (desktop.h). Працюють, лише поки робочий стіл на екрані: один таск від імені користувача сеансу.
 #include <atomic>
 #include <functional>
@@ -15,14 +15,26 @@
 
 namespace deskwidgets {
 
-constexpr const char* KIND = "widgets";
+constexpr const char* KIND = luart::DESKLETS;
+
+// Що відомо про віджет за шляхом (спільне для всіх столів, під ui::Lock): полотно чи рядок, останній стан рядка.
+// nullptr — ще не запускався (стіл вгадує: рядок, якщо в тексті немає nilka.draw)
+struct Known {
+    bool row = false;
+    luart::RowState st;
+};
+const Known* known(const std::string& path);
+// Ще не відомо — запустити скрипт тут же (у LVGL-таску, один кадр) і запам'ятати: тека відкривається вже з рядками й
+// значеннями, без перебудови на очах. Помилка — нічого (known лишається nullptr)
+void probe(const std::string& path);
 
 class Host : public std::enable_shared_from_this<Host> {
 public:
     // Колбеки — під ui::Lock; після detach() не кличуться
     using Frame = std::function<void(const std::string& id)>;
     using NoTap = std::function<void(const std::string& id)>;
-    Host(int w, int h, Frame onFrame, NoTap onNoTap);
+    using Row = std::function<void(const std::string& id)>; // стан рядка (known(шлях)) змінився
+    Host(int w, int h, Frame onFrame, NoTap onNoTap, Row onRow);
     ~Host();
 
     void start();
@@ -31,6 +43,8 @@ public:
     void setActive(bool on); // робочий стіл видно
     void setWidgets(const std::vector<luart::WidgetInfo>& ws);
     void tap(const std::string& id); // nilka.tap(); немає такої — onNoTap
+    void change(const std::string& id, int v); // рядок-повзунок: change(v)
+    void refreshSoon(const std::string& id); // рядок: open() пішов окремим запуском — значення перерахувати за мить і ще раз
     const lv_draw_buf_t* picture(const std::string& id) const; // останній кадр; nullptr — ще не було
 
     const int w, h;
@@ -43,8 +57,14 @@ private:
         std::string id;
         lv_draw_buf_t* buf;
     };
+    void rowState(const std::string& id, const std::string& path, const luart::RowState* st);
+
     Frame onFrame;
     NoTap onNoTap;
+    Row onRow;
+    std::vector<std::pair<std::string, int>> changes; // під ui::Lock
+    std::vector<std::pair<std::string, uint32_t>> later; // під ui::Lock: (id, коли перерахувати)
+    bool shown = false; // стіл знову видно — рядки перерахувати (у таску)
     std::vector<Picture> pictures; // під ui::Lock
     std::vector<luart::WidgetInfo> want; // під ui::Lock
     std::vector<std::string> taps; // під ui::Lock

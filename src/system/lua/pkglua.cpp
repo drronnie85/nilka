@@ -5,6 +5,7 @@
 //   pkg.compare(a, b) -> -1 | 0 | 1;  pkg.owner(path) -> name | nil;  pkg.data_dirs(name) -> {шлях...}
 //   desktop.add(target [, args]) -> шлях ярлика | nil, err;  desktop.remove(target | ярлик) -> скільки прибрано
 //   desktop.list() -> {{file, target, args}, ...};  desktop.has(target) -> bool
+#include <algorithm>
 #include <cstring>
 #include <new>
 
@@ -242,12 +243,12 @@ int pkg_needed_by(lua_State* L) {
     return 1;
 }
 
-// pkg.dirs() -> {apps, bin, lib, themes, statusbar, widgets, keyboards} — куди ставиться вміст пакетів
+// pkg.dirs() -> {apps, bin, lib, themes, desklets, applets, keyboards, settings} — куди ставиться вміст пакетів
 int pkg_dirs(lua_State* L) {
     lua_newtable(L);
-    const std::string d[] = {pkg::appsRoot(), pkg::binDir(), pkg::libDir(), pkg::themesDir(), pkg::statusbarDir(), pkg::widgetsDir(), pkg::keyboardsDir()};
-    const char* k[] = {"apps", "bin", "lib", "themes", "statusbar", "widgets", "keyboards"};
-    for (int i = 0; i < 6; i++) {
+    const std::string d[] = {pkg::appsRoot(), pkg::binDir(), pkg::libDir(), pkg::themesDir(), pkg::deskletsDir(), pkg::appletsDir(), pkg::keyboardsDir(), pkg::settingsDir()};
+    const char* k[] = {"apps", "bin", "lib", "themes", "desklets", "applets", "keyboards", "settings"};
+    for (int i = 0; i < 8; i++) {
         lua_pushlstring(L, d[i].data(), d[i].size());
         lua_setfield(L, -2, k[i]);
     }
@@ -257,7 +258,7 @@ int pkg_dirs(lua_State* L) {
 // ---------------------------------------------------------------- desktop
 
 std::string desktopDir() {
-    return users::dataDir("desktop");
+    return users::desktop();
 }
 
 int desk_add(lua_State* L) {
@@ -267,7 +268,7 @@ int desk_add(lua_State* L) {
     fs::Entry e;
     if (!fs::stat(target, e))
         return failRes(L, std::string(target) + ": not found");
-    *s = fs::makeLink(users::dataDir("desktop", true), target, args);
+    *s = fs::makeLink(users::desktop(true), target, args);
     if (s->empty())
         return failRes(L, "can't create shortcut");
     users::desktopChanged();
@@ -315,9 +316,20 @@ int desk_remove(lua_State* L) {
     const char* what = argPath(L, 1);
     auto* v = box<std::vector<DeskItem>>(L);
     deskItems(*v);
+    const bool found = std::any_of(v->begin(), v->end(), [&](const DeskItem& d) { return d.file == what || d.target == what; });
+    if (found && !users::hasOwnDesktop()) { // типовий стіл (/rom) — спершу своя копія
+        users::desktop(true);
+        v->clear();
+        deskItems(*v);
+    }
+    auto* same = box<std::string>(L); // файл типового стола — той самий у своїй копії
+    *same = what;
+    const size_t dl = strlen(users::DEFAULT_DESKTOP);
+    if (!strncmp(what, users::DEFAULT_DESKTOP, dl) && what[dl] == '/')
+        *same = users::desktop() + (what + dl);
     int n = 0;
     for (const DeskItem& d : *v)
-        if (fs::isLink(d.file) && (d.file == what || d.target == what) && fs::remove(d.file))
+        if (fs::isLink(d.file) && (d.file == *same || d.target == what) && fs::remove(d.file))
             n++;
     if (n)
         users::desktopChanged();

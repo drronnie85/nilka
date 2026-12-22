@@ -128,7 +128,9 @@ bool remove(const std::string& path); // файл або порожня папк
 bool removeAll(const std::string& path); // файл або папка з усім вмістом
 // Ярлик (як у автозапуску й на робочому столі): файл "NAME.link", перший рядок — шлях цілі
 bool isLink(const std::string& path);
-std::string readLink(const std::string& linkFile); // "" — не прочитався
+// Ціль ярлика (рядок 1): абсолютна, відносна (від теки ярлика — повертається абсолютною) або "ui:NAME" (вбудований екран,
+// system/uiopen.h — як є). "" — не прочитався
+std::string readLink(const std::string& linkFile);
 std::string readLinkArgs(const std::string& linkFile); // другий рядок ярлика — аргументи запуску (Lua), "" — немає
 // Створити ярлик на target у dir: "<ім'я цілі>.link", зайняте — "<ім'я>-2.link"...; повертає шлях або ""
 std::string makeLink(const std::string& dir, const std::string& target, const std::string& args = "");
@@ -139,6 +141,7 @@ std::string native(const std::string& path);
 
 // Утиліти для шляхів
 std::string join(const std::string& dir, const std::string& name);
+std::string resolve(const std::string& dir, const std::string& rel); // rel від dir (абсолютний — як є), без . і ..
 std::string parent(const std::string& path);
 std::string basename(const std::string& path);
 std::string formatSize(uint64_t bytes); // "12 B", "3.4 KB", "1.2 MB"

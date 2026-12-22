@@ -48,6 +48,10 @@ struct Manifest {
     std::string icon; // шлях картинки (абсолютний) або назва символу; "" — немає
     std::vector<ConfigField> config;
     std::vector<std::string> needs; // @requires
+    std::string type; // @type: "" (= app), "desklet" — віджет стола, "applet" — віджет статусбару
+    bool isApp() const {
+        return type.empty() || type == "app";
+    }
     bool empty() const {
         return name.empty() && desc.empty() && author.empty() && version.empty() && icon.empty() && config.empty() &&
                needs.empty();

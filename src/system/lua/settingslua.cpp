@@ -700,7 +700,7 @@ NOINLINE void pushWidgets(lua_State* L, const char* kind) {
 }
 
 int sb_widgets(lua_State* L) {
-    pushWidgets(L, "statusbar");
+    pushWidgets(L, APPLETS);
     return 1;
 }
 

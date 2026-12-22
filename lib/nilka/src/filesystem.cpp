@@ -657,6 +657,10 @@ std::string readLink(const std::string& linkFile) {
     }
     while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' '))
         t.pop_back();
+    // Відносна ціль — від теки ярлика; "схема:ім'я" (ui:files) — як є
+    const size_t colon = t.find(':');
+    if (!t.empty() && t[0] != '/' && (colon == std::string::npos || t.find('/') < colon))
+        t = resolve(parent(linkFile), t);
     return t;
 }
 
@@ -701,6 +705,27 @@ bool removeAll(const std::string& path) {
             removeAll(join(path, c.name));
     }
     return remove(path);
+}
+
+std::string resolve(const std::string& dir, const std::string& rel) {
+    const std::string p = !rel.empty() && rel[0] == '/' ? rel : join(dir, rel);
+    std::vector<std::string> parts;
+    size_t i = 0;
+    while (i <= p.size()) {
+        const size_t j = std::min(p.find('/', i), p.size());
+        const std::string part = p.substr(i, j - i);
+        if (part == "..") {
+            if (!parts.empty())
+                parts.pop_back();
+        } else if (!part.empty() && part != ".") {
+            parts.push_back(part);
+        }
+        i = j + 1;
+    }
+    std::string out;
+    for (const std::string& s : parts)
+        out += "/" + s;
+    return out.empty() ? "/" : out;
 }
 
 std::string join(const std::string& dir, const std::string& name) {

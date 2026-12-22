@@ -91,6 +91,24 @@ bool runString(lua_State* L, const std::string& code, const char* chunkName = "=
 // Віджет (Context::widget): first — nilka.init(); далі nilka.update(dt) + nilka.draw() + display.render().
 // periodMs — до наступного кадру (з nilka.fps). false — помилка (надруковано) / переривання.
 bool frame(lua_State* L, bool first, uint32_t dtMs, uint32_t& periodMs);
+// Віджет-рядок: скрипт повернув таблицю (nilka.row) замість малювати сам. Стан після frame() — rowState()
+struct RowState {
+    std::string icon, name, value;
+    bool visible = true, open = false, admin = false;
+    bool slider = false; // повзунок: min..max крок step, значення val, одиниця unit
+    int min = 0, max = 100, step = 1, val = 0;
+    std::string unit;
+    bool sameShape(const RowState& o) const { // те, що міняє будову меню (видимість, повзунок)
+        return visible == o.visible && slider == o.slider && (!slider || (min == o.min && max == o.max && step == o.step && unit == o.unit));
+    }
+    bool same(const RowState& o) const {
+        return sameShape(o) && icon == o.icon && name == o.name && value == o.value && open == o.open && admin == o.admin && val == o.val;
+    }
+};
+bool isRow(lua_State* L);
+bool rowState(lua_State* L, RowState& out);
+// Службова прелюдії: "row_change" (з arg — значення повзунка) / "row_done"
+bool rowCall(lua_State* L, const char* fn, const int* arg = nullptr);
 // REPL: спершу як вираз ("return ..."), результати друкуються
 void replLine(lua_State* L, const std::string& line);
 

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <functional>
+#include <initializer_list>
+#include <string.h>
 
 #include <nilka.h>
 
@@ -11,6 +13,7 @@
 #include "apps/login/login.h"
 #include "apps/luarunner/luarunner.h"
 #include "apps/terminal/terminalapp.h"
+#include "system/dialogs/filepicker.h"
 #include "system/lua/manifest.h"
 #include "system/appmanager.h"
 #include "system/dialogs/ask.h"
@@ -20,6 +23,7 @@
 #include "system/menuapp.h"
 #include "system/notify.h"
 #include "system/ui.h"
+#include "system/uiopen.h"
 #include "system/users.h"
 
 namespace fs = nilka::fs;
@@ -62,7 +66,7 @@ std::string joinRel(const std::string& rel, const std::string& name) {
 // Усі теки (будь-якої глибини) свого й спільного столу, однакові шляхи — раз; за абеткою (батько перед дітьми)
 void foldersIn(const std::string& rel, std::vector<std::string>& out) {
     std::vector<std::string> here;
-    for (const std::string& root : {users::dataDir("desktop"), users::publicDesktop()}) {
+    for (const std::string& root : {users::desktop(), users::publicDesktop()}) {
         const std::string d = rel.empty() ? root : fs::join(root, rel);
         std::vector<fs::Entry> list;
         fs::list(d, list);
@@ -110,7 +114,7 @@ bool mkdirs(const std::string& path) {
 
 // Ключі всіх своїх ярликів (стіл і теки): спільний з таким ключем ховається — свій показано там, куди його поклали
 std::vector<std::string> personalKeys() {
-    const std::string d = users::dataDir("desktop");
+    const std::string d = users::desktop();
     std::vector<std::string> out = keysIn(d);
     for (const std::string& rel : folderPaths()) {
         const std::vector<std::string> k = keysIn(fs::join(d, rel));
@@ -129,36 +133,103 @@ std::string lower(std::string s) {
     return s;
 }
 
-// Те, що на робочому столі є завжди. Ключ — для порядку (.order), поруч зі шляхами ярликів
-struct Builtin {
-    const char* key;
-    const char* icon;
-    const char* name;
-    void (*open)();
-};
-const Builtin BUILTINS[] = {
-    {"files", LV_SYMBOL_DIRECTORY, "Files", [] { ui::AppManager::open(new FileManagerApp()); }},
-    {"terminal", LV_SYMBOL_KEYBOARD, "Terminal", [] { ui::AppManager::open(new TerminalApp()); }},
-    {"settings", LV_SYMBOL_SETTINGS, "Settings", [] { LuaRunnerApp::launch("/rom/apps/settings/settings.lua"); }}, // останній
-};
-
-constexpr const char* DEFAULT_WIDGET = "/rom/share/widgets/clock.lua";
 constexpr const char* ORDER = ".order"; // ключі пунктів по одному на рядок
 
-// Ярлик на віджет — картка: .../share/widgets/NAME.lua або .../NAME/NAME.lua -> NAME
-std::string widgetId(const std::string& target) {
-    if (target.find(std::string("/share/") + deskwidgets::KIND + "/") == std::string::npos)
-        return "";
-    const std::string b = fs::basename(target);
-    return b.size() > 4 && b.compare(b.size() - 4, 4, ".lua") == 0 ? b.substr(0, b.size() - 4) : "";
+// Віджет малює сам (є nilka.draw) — картка; інакше рядок. Лише здогад до першого запуску (deskwidgets::known)
+bool mentionsDraw(const std::string& path) {
+    FILE* f = fs::open(path, "r");
+    if (!f)
+        return false;
+    std::string s;
+    char buf[512];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && s.size() < 32768)
+        s.append(buf, n);
+    fclose(f);
+    return s.find("nilka.draw") != std::string::npos;
 }
+
+// Копія ярлика (чи ярлик на файл) у dst, ціль — абсолютна; ім'я зайняте — "-2", "-3"... false — не вийшло
+bool writeLink(std::string dst, const std::string& from) {
+    const bool link = fs::isLink(from);
+    const std::string target = link ? fs::readLink(from) : from, args = link ? fs::readLinkArgs(from) : std::string();
+    if (target.empty() || !exists(from))
+        return false;
+    if (!link)
+        dst += ".link";
+    std::string p = dst;
+    for (int n = 2; exists(p); n++) {
+        const size_t dot = dst.rfind(".link");
+        p = dst.substr(0, dot) + "-" + std::to_string(n) + ".link";
+    }
+    FILE* f = fs::open(p, "w");
+    if (!f)
+        return false;
+    fprintf(f, "%s\n", target.c_str());
+    if (!args.empty())
+        fprintf(f, "%s\n", args.c_str());
+    return fs::close(f);
+}
+
+// Іконка рядка: назва ("eye"), шлях картинки чи символ LVGL
+std::string iconName(const std::string& icon) {
+    if (const char* s = luart::symbolByName(icon))
+        return s;
+    return icon;
+}
+
+// Іконка теки: рядок 1 файла .icon у ній (назва — "wifi", як @icon, або шлях картинки); немає — папка.
+// dirs — сама тека й її друга половина (/usr для /rom, спільний стіл)
+std::string folderIcon(std::initializer_list<std::string> dirs, const char* def = LV_SYMBOL_DIRECTORY) {
+    for (const std::string& d : dirs) {
+        if (d.empty())
+            continue;
+        if (FILE* f = fs::open(fs::join(d, ".icon"), "r")) {
+            char b[128] = "";
+            const bool got = fgets(b, sizeof(b), f) != nullptr;
+            fs::close(f);
+            std::string s = got ? b : "";
+            while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' '))
+                s.pop_back();
+            if (!s.empty())
+                return iconName(s);
+        }
+    }
+    return def;
+}
+
 } // namespace
 
 std::string DesktopApp::dir() {
-    return users::dataDir("desktop");
+    return users::desktop();
+}
+
+namespace {
+std::vector<DesktopApp*>& opened() { // у порядку відкриття — так само, як у стеку
+    static std::vector<DesktopApp*> v;
+    return v;
+}
+} // namespace
+
+DesktopApp::DesktopApp(std::string folder) : App("desktop"), folder(std::move(folder)) {
+    opened().push_back(this);
+}
+
+std::vector<ui::App*> DesktopApp::reopen() {
+    std::vector<std::string> folders; // новий стіл сам додається в opened()
+    for (DesktopApp* d : opened())
+        folders.push_back(d->folder);
+    std::vector<ui::App*> out;
+    for (const std::string& f : folders)
+        out.push_back(new DesktopApp(f));
+    if (out.empty())
+        out.push_back(new DesktopApp());
+    return out;
 }
 
 DesktopApp::~DesktopApp() {
+    auto& v = opened();
+    v.erase(std::remove(v.begin(), v.end(), this), v.end());
     if (timer)
         lv_timer_delete(timer);
     if (host)
@@ -166,14 +237,44 @@ DesktopApp::~DesktopApp() {
 }
 
 std::string DesktopApp::here() const {
-    return folder.empty() ? dir() : fs::join(dir(), folder);
+    return abs() ? folder : folder.empty() ? dir() : fs::join(dir(), folder);
 }
 
+// Друга половина теки: для свого столу — спільний; для /rom/X — /usr/X (пакети доповнюють вбудоване); інакше — немає ("")
 std::string DesktopApp::pubHere() const {
+    if (abs())
+        return folder.rfind("/rom/", 0) == 0 ? "/usr" + folder.substr(4) : std::string();
     return folder.empty() ? users::publicDesktop() : fs::join(users::publicDesktop(), folder);
 }
 
+// Тут можна створювати й переставляти своїм файлом (тека за шляхом на /rom — ні)
+bool DesktopApp::writableHere() const {
+    return !abs() || fs::writable(here());
+}
+
+// .order: у самій теці; куди писати не можна — ~/.config/desktop/order/<шлях теки>
+std::string DesktopApp::orderFile(bool write) const {
+    const std::string own = fs::join(here(), ORDER);
+    if (!abs())
+        return own;
+    users::User u;
+    const std::string mine = users::find(users::session(), u) ? u.home + "/.config/desktop/order" + folder : std::string();
+    if (mine.empty())
+        return own;
+    if (write)
+        return writableHere() ? own : mine;
+    return exists(mine) ? mine : own;
+}
+
+// Рядок .order пункту: файл у цій теці — ім'я, деінде (спільний стіл, /usr) — повний шлях; вбудоване — ключ
+std::string DesktopApp::orderId(const Item& it) const {
+    const std::string f = it.kind == Kind::Folder ? it.key : it.file;
+    return fs::parent(f) == here() ? fs::basename(f) : f;
+}
+
 std::string DesktopApp::title() const {
+    if (folder == SETTINGS_DIR)
+        return ui::tr("Settings");
     return folder.empty() ? login::sessionTitle() : ui::tr(fs::basename(folder).c_str()); // корінь — хто на екрані
 }
 
@@ -194,10 +295,10 @@ void DesktopApp::onCreate() {
         [this](const std::string& id) { // nilka.tap немає — меню віджета
             if (ui::AppManager::top() == this)
                 itemMenu(indexOf(id));
-        });
-    fs::Entry e;
-    if (folder.empty() && fs::mounted(fs::HOME) && !fs::stat(dir(), e)) // новий користувач: папки столу ще немає
-        fs::makeLink(users::dataDir("desktop", true), DEFAULT_WIDGET);
+        },
+        [this](const std::string& id) { updateRow(id); });
+    if (folder == SETTINGS_DIR)
+        ui::AppManager::markSettings(this); // жест «налаштування» над Параметрами — повернутись сюди
     rebuild();
     host->start();
     // Ярлик додали чи прибрали, поки стіл на екрані (pkg install з оболонки)
@@ -211,10 +312,8 @@ void DesktopApp::onCreate() {
 void DesktopApp::onShow() {
     App::onShow();
     menu->setTitle(title().c_str()); // іконку користувача могли змінити
-    if (!folder.empty() && !isDir(here()) && !isDir(pubHere())) { // теку прибрали чи перейменували
-        ui::post([this] { close(); });
-        return;
-    }
+    // Теку прибрали чи перейменували, поки були глибше: лишається порожня з «назад» (закривати тут не можна —
+    // посеред анімації показу екран лишився б на місці, а верхнім став би попередній)
     if (shown++) // повернулись (могли додати/прибрати ярлики, віджети)
         rebuild();
     host->setActive(true);
@@ -233,64 +332,89 @@ int DesktopApp::indexOf(const std::string& widget) const {
 
 std::vector<DesktopApp::Item> DesktopApp::collect() const {
     std::vector<Item> found;
-    std::vector<luart::WidgetInfo> widgets;
-    bool listed = false;
     const std::vector<std::string> mine = personalKeys(); // спільне з таким ключем — там, куди поклали свій
     // Свій стіл (тека) + спільний; однакова ціль — один раз (свій ярлик важливіший)
     for (bool pub : {false, true}) {
         const std::string d = pub ? pubHere() : here();
         std::vector<fs::Entry> list;
-        fs::list(d, list);
+        if (!d.empty())
+            fs::list(d, list);
         for (const fs::Entry& e : list) {
             if (e.name[0] == '.')
                 continue;
             Item it;
             it.file = it.key = fs::join(d, e.name);
             it.dir = e.dir;
-            it.pub = pub;
+            it.pub = pub || !writableHere(); // чужа тека (/rom): лише переставити або взяти копію ярлика
             it.label = e.name;
+            std::string ui; // ярлик "ui:NAME" — вбудований екран
             if (!e.dir && fs::isLink(it.file)) {
                 it.key = fs::readLink(it.file);
+                ui = uiopen::nameOf(it.key);
                 fs::Entry st;
-                it.dir = fs::stat(it.key, st) && st.dir;
+                it.dir = ui.empty() && fs::stat(it.key, st) && st.dir;
                 it.label = fs::basename(it.key);
                 const std::string args = fs::readLinkArgs(it.file);
                 if (!args.empty())
                     it.key += " " + args;
             }
+            if (!ui.empty()) {
+                if (!uiopen::available(ui))
+                    continue;
+                it.label = ui::tr(uiopen::title(ui));
+                it.icon = uiopen::icon(ui);
+                if (std::none_of(found.begin(), found.end(), [&](const Item& x) { return x.key == it.key; }))
+                    found.push_back(it);
+                continue;
+            }
             const std::string target = it.target();
-            const std::string id = widgetId(target);
-            if (!id.empty()) {
-                if (!listed) {
-                    listed = true;
-                    widgets = luart::listWidgets(deskwidgets::KIND);
-                }
-                const auto w = std::find_if(widgets.begin(), widgets.end(), [&](const luart::WidgetInfo& x) { return x.id == id; });
-                if (w == widgets.end())
+            const bool lua = !it.dir && target.size() > 4 && target.compare(target.size() - 4, 4, ".lua") == 0;
+            luart::Manifest m; // @type: застосунок чи віджет — за маніфестом, де б файл не лежав
+            if (lua)
+                luart::readManifest(target, m);
+            if (lua && m.type == "applet")
+                continue; // віджет статусбару — не для стола
+            if (lua && m.type == "desklet") {
+                if (!exists(target))
                     continue; // пакет із віджетом видалено
                 it.kind = Kind::Widget;
-                it.widget = id;
-                it.script = w->path;
-                it.label = w->name;
+                it.widget = target; // id для хоста — шлях (на столі може бути будь-який файл)
+                it.script = target;
+                it.label = m.title();
+                it.icon = luart::iconFor(m);
+                // Рядок чи полотно — відомо після першого запуску; доти — за текстом (малює сам — є nilka.draw)
+                const deskwidgets::Known* k = deskwidgets::known(target);
+                if (!k) {
+                    deskwidgets::probe(target);
+                    k = deskwidgets::known(target);
+                }
+                it.row = k ? k->row : !mentionsDraw(target);
+                if (k && k->row) {
+                    it.slider = k->st.slider;
+                    it.hidden = !k->st.visible;
+                    if (!k->st.name.empty())
+                        it.label = k->st.name;
+                    if (!k->st.icon.empty())
+                        it.icon = iconName(k->st.icon);
+                }
             } else if (it.dir && !fs::isLink(it.file)) { // справжня папка стола — тека (на будь-якому рівні)
                 it.kind = Kind::Folder;
-                it.icon = LV_SYMBOL_DIRECTORY;
+                it.icon = folderIcon({fs::join(here(), e.name), pubHere().empty() ? "" : fs::join(pubHere(), e.name)});
                 it.key = fs::join(here(), e.name); // свою й спільну однойменні — разом
                 it.label = ui::tr(e.name.c_str());
-                it.shared = pub || isDir(fs::join(pubHere(), e.name));
+                it.shared = pub || !writableHere() || (!pubHere().empty() && isDir(fs::join(pubHere(), e.name)));
                 const auto same = std::find_if(found.begin(), found.end(), [&](const Item& x) { return x.key == it.key; });
                 if (same != found.end()) {
                     same->shared = true;
                     continue;
                 }
-            } else if (it.dir) {
-                it.label += "/";
-                it.icon = FileManagerApp::iconOf(target, true);
+            } else if (it.dir) { // ярлик на теку — теж тека стола (з її файлами); «Параметри» — так. Назва — ярлика
+                std::string n = e.name.substr(0, e.name.size() - 5);
+                it.label = ui::tr(n.c_str());
+                it.icon = folderIcon({it.key}, it.key == SETTINGS_DIR ? LV_SYMBOL_SETTINGS : LV_SYMBOL_DIRECTORY);
             } else {
                 it.icon = FileManagerApp::iconOf(target, false);
-                if (target.size() > 4 && target.compare(target.size() - 4, 4, ".lua") == 0) {
-                    luart::Manifest m; // назва застосунку з @name
-                    luart::readManifest(target, m);
+                if (lua) { // назва застосунку з @name
                     if (!m.runnable()) // @requires: чого немає на цьому пристрої — не показувати
                         continue;
                     it.label = m.title();
@@ -299,29 +423,20 @@ std::vector<DesktopApp::Item> DesktopApp::collect() const {
             }
             if (std::any_of(found.begin(), found.end(), [&](const Item& x) { return x.key == it.key; }))
                 continue;
-            if (pub && it.kind != Kind::Folder && std::find(mine.begin(), mine.end(), it.key) != mine.end())
+            if (pub && !abs() && it.kind != Kind::Folder && std::find(mine.begin(), mine.end(), it.key) != mine.end())
                 continue;
             found.push_back(it);
         }
-    }
-    for (size_t i = 0; folder.empty() && i < sizeof(BUILTINS) / sizeof(BUILTINS[0]); i++) {
-        Item it;
-        it.kind = Kind::Builtin;
-        it.builtin = int(i);
-        it.key = BUILTINS[i].key;
-        it.icon = BUILTINS[i].icon;
-        it.label = ui::tr(BUILTINS[i].name);
-        found.push_back(it);
     }
     // Звичайний порядок: віджети, ярлики за назвою, вбудоване
     std::stable_sort(found.begin(), found.end(), [](const Item& a, const Item& b) {
         if (a.kind != b.kind)
             return a.kind < b.kind;
-        return a.kind != Kind::Builtin && lower(a.label) < lower(b.label);
+        return lower(a.label) < lower(b.label);
     });
     // Переставлене руками — як поклали; нове — за останнім свого роду (або попереднього)
     std::vector<std::string> keys;
-    if (FILE* f = fs::open(fs::join(here(), ORDER), "r")) {
+    if (FILE* f = fs::open(orderFile(false), "r")) {
         char b[512];
         while (fgets(b, sizeof(b), f)) {
             std::string k = b;
@@ -335,7 +450,7 @@ std::vector<DesktopApp::Item> DesktopApp::collect() const {
         return found;
     std::vector<Item> out;
     for (const std::string& k : keys) {
-        const auto it = std::find_if(found.begin(), found.end(), [&](const Item& x) { return x.key == k; });
+        const auto it = std::find_if(found.begin(), found.end(), [&](const Item& x) { return orderId(x) == k; });
         if (it != found.end()) {
             out.push_back(*it);
             found.erase(it);
@@ -356,7 +471,8 @@ void DesktopApp::rebuild(bool force) {
     std::vector<Item> now = collect();
     std::string sign;
     for (const Item& it : now)
-        sign += it.key + "\t" + it.label + "\t" + it.icon + "\t" + it.script + "\n";
+        sign += it.file + "\t" + it.key + "\t" + it.label + "\t" + it.icon + "\t" + it.script + (it.row ? "\tr" : "") + (it.slider ? "s" : "") +
+                (it.hidden ? "h" : "") + "\n";
     if (!force && sign == signature)
         return; // повернулись, а все на місці — не перебудовувати
     const bool first = signature.empty();
@@ -364,17 +480,35 @@ void DesktopApp::rebuild(bool force) {
     const int sel = menu->selected();
     const std::string at = sel >= 0 && sel < int(items.size()) ? items[size_t(sel)].key : "";
     menu->clear();
-    items = std::move(now);
+    items.clear();
     std::vector<luart::WidgetInfo> used;
-    for (size_t i = 0; i < items.size(); i++) {
-        const Item& it = items[i];
+    for (Item& it : now) { // сховані рядки — лише в хості (visible() може змінитись)
         if (it.kind == Kind::Widget) {
-            const std::string id = it.widget;
             luart::WidgetInfo w;
-            w.id = id;
+            w.id = it.widget;
             w.path = it.script;
             w.name = it.label;
             used.push_back(w);
+        }
+        if (!it.hidden)
+            items.push_back(std::move(it));
+    }
+    for (size_t i = 0; i < items.size(); i++) {
+        const Item& it = items[i];
+        const std::string id = it.widget;
+        const deskwidgets::Known* k = it.kind == Kind::Widget ? deskwidgets::known(it.script) : nullptr;
+        if (it.kind == Kind::Widget && it.row && it.slider && k) {
+            ui::SliderSpec sp;
+            sp.min = k->st.min;
+            sp.max = k->st.max;
+            sp.step = k->st.step;
+            sp.value = k->st.val;
+            sp.unit = k->st.unit;
+            menu->addSlider(it.icon.c_str(), it.label.c_str(), sp, [this, id](int v) { host->change(id, v); });
+        } else if (it.kind == Kind::Widget && it.row) {
+            const std::string text = k && !k->st.value.empty() ? it.label + "\t" + k->st.value : it.label;
+            menu->add(it.icon.c_str(), text.c_str(), [this, i] { activate(int(i)); });
+        } else if (it.kind == Kind::Widget) {
             menu->addCard(it.label.c_str(), host->w, host->h, [this, id] { host->tap(id); });
         } else {
             menu->add(it.icon.c_str(), it.label.c_str(), [this, i] { activate(int(i)); });
@@ -382,7 +516,7 @@ void DesktopApp::rebuild(bool force) {
     }
     host->setWidgets(used);
     for (size_t i = 0; i < items.size(); i++)
-        if (items[i].kind == Kind::Widget)
+        if (items[i].kind == Kind::Widget && !items[i].row)
             menu->setCardImage(int(i), host->picture(items[i].widget));
     int to = sel < 0 && !folder.empty() && !first ? -1 : std::min(std::max(sel, 0), int(items.size()) - 1); // -1 — на «назад»
     for (size_t i = 0; i < items.size(); i++)
@@ -391,14 +525,70 @@ void DesktopApp::rebuild(bool force) {
     menu->select(to, false);
 }
 
+// Під ui::Lock (з таску віджетів): будова змінилась — перебудувати, інакше — підписи й значення на місці
+void DesktopApp::updateRow(const std::string& widget) {
+    const deskwidgets::Known* k = deskwidgets::known(widget);
+    if (!k)
+        return;
+    const int i = indexOf(widget);
+    const bool shape = i < 0 ? (k->row && k->st.visible) // схований з'явився
+                             : items[size_t(i)].row != k->row || (k->row && (!k->st.visible || items[size_t(i)].slider != k->st.slider));
+    if (shape) {
+        if (!menu->moving() && !menu->editing())
+            rebuild();
+        return;
+    }
+    if (i < 0 || !k->row)
+        return;
+    Item& it = items[size_t(i)];
+    if (!k->st.name.empty())
+        it.label = k->st.name;
+    if (!k->st.icon.empty() && iconName(k->st.icon) != it.icon) {
+        it.icon = iconName(k->st.icon);
+        menu->setIcon(i, it.icon.c_str());
+    }
+    if (it.slider) {
+        if (!menu->editing())
+            menu->setSliderValue(i, k->st.val);
+        return;
+    }
+    const std::string text = k->st.value.empty() ? it.label : it.label + "\t" + k->st.value;
+    menu->setText(i, text.c_str());
+}
+
 void DesktopApp::activate(int i) {
     const Item& it = items[size_t(i)];
-    if (it.kind == Kind::Builtin)
-        BUILTINS[it.builtin].open();
-    else if (it.kind == Kind::Folder)
-        ui::AppManager::open(new DesktopApp(joinRel(folder, fs::basename(it.key))));
-    else if (!FileManagerApp::openPath(it.file))
-        ui::notify(std::string(ui::tr("Not found")) + ": " + it.target());
+    if (it.kind == Kind::Widget && it.row) { // рядок: open() — окремим запуском скрипта (потім стіл перерахує значення)
+        const deskwidgets::Known* k = deskwidgets::known(it.script);
+        if (k && k->st.open) {
+            LuaRunnerApp::launch(it.script);
+            host->refreshSoon(it.widget); // перемикач без екрана — стіл не ховається, onShow не буде
+        }
+        return;
+    }
+    if (it.kind == Kind::Folder || it.dir) {
+        // Теку могли прибрати з консолі, а стіл ще не перебудувався
+        const std::string rel = it.kind == Kind::Folder ? joinRel(folder, fs::basename(it.key)) : it.target();
+        const bool there = rel[0] == '/' ? isDir(rel) || (rel.rfind("/rom/", 0) == 0 && isDir("/usr" + rel.substr(4)))
+                                         : isDir(fs::join(dir(), rel)) || isDir(fs::join(users::publicDesktop(), rel));
+        if (!there) {
+            ui::notify(std::string(ui::tr("Not found")) + ": " + it.label);
+            rebuild();
+            return;
+        }
+        ui::AppManager::open(new DesktopApp(rel));
+    }
+    else if (!FileManagerApp::openPath(it.file)) {
+        // Стіл змінили з консолі (прибрали ~/desktop чи ярлик): перебудувати й відкрити той самий пункт з нового місця
+        const std::string key = it.key, target = it.target();
+        if (!exists(it.file)) {
+            rebuild(); // it більше не дійсний
+            for (const Item& n : items)
+                if (n.key == key && exists(n.file) && FileManagerApp::openPath(n.file))
+                    return;
+        }
+        ui::notify(std::string(ui::tr("Not found")) + ": " + target);
+    }
 }
 
 // Довгий тап / Start: Налаштування, Скинути стан, Стерти дані (Lua); Перенести, Прибрати; --- ; Деталі
@@ -412,11 +602,32 @@ void DesktopApp::addHereItems(ui::MenuApp* a) {
             });
         };
     };
+    if (!writableHere())
+        return;
     a->add(LV_SYMBOL_PLUS, ui::tr("New folder"), then([this] { newFolder(); }));
-    a->add(LV_SYMBOL_IMAGE, ui::tr("Add widget"), then([this] { addWidget(); }));
+    if (folder.empty()) // корінь: прибрати свій стіл — знову типовий
+        a->add(LV_SYMBOL_REFRESH, ui::tr("Reset desktop"), then([this] {
+            ui::ask(ui::tr("Reset desktop?"), ui::tr("Your shortcuts and folders will be deleted"), [this](bool yes) {
+                if (!yes)
+                    return;
+                users::resetDesktop();
+                rebuild(true);
+            }, false);
+        }));
+    a->add(LV_SYMBOL_PLUS, ui::tr("Add..."), then([this] { addWidget(); }));
+}
+
+// Меню змін (пункту чи теки): стіл ще типовий (/rom/share/desktop) — спершу свою копію, і пункти — вже з неї
+void DesktopApp::makeOwn() {
+    if (abs() || users::hasOwnDesktop() || !fs::mounted(fs::HOME))
+        return;
+    users::desktop(true);
+    users::desktopChanged();
+    rebuild(true);
 }
 
 void DesktopApp::itemMenu(int i) {
+    makeOwn();
     if (i < 0 || i >= int(items.size())) { // «назад» у теці — лише загальне
         auto* a = new ui::MenuApp(title());
         addHereItems(a);
@@ -434,19 +645,10 @@ void DesktopApp::itemMenu(int i) {
             });
         };
     };
-    if (it.kind == Kind::Builtin) { // прибрати не можна — лишається перенести
-        a->add(LV_SYMBOL_SHUFFLE, ui::tr("Move"), then([this, key = it.key] { moveItem(key); }));
-        a->separator();
-        addHereItems(a);
-        ui::AppManager::open(a);
-        return;
-    }
     if (it.kind == Kind::Folder) {
         a->add(LV_SYMBOL_SHUFFLE, ui::tr("Move"), then([this, key = it.key] { moveItem(key); }));
         if (!it.shared) { // спільну частину (теку пакетів) не перенести в іншу теку, не перейменувати й не прибрати
             a->add(LV_SYMBOL_DIRECTORY, ui::tr("To folder"), then([this, it] { toFolder(it); }));
-            if (!folder.empty())
-                a->add(LV_SYMBOL_HOME, ui::tr("To desktop"), then([this, it] { moveInto(it, ""); }));
             a->add(LV_SYMBOL_EDIT, ui::tr("Rename"), then([this, it] { renameFolder(it); }));
             a->add(LV_SYMBOL_TRASH, ui::tr("Remove"), then([this, it] { removeFolder(it); }));
         }
@@ -473,14 +675,13 @@ void DesktopApp::itemMenu(int i) {
     }
     a->add(LV_SYMBOL_SHUFFLE, ui::tr("Move"), then([this, key = it.key] { moveItem(key); }));
     a->add(LV_SYMBOL_DIRECTORY, ui::tr("To folder"), then([this, it] { toFolder(it); }));
-    if (!folder.empty())
-        a->add(LV_SYMBOL_HOME, ui::tr("To desktop"), then([this, it] { moveInto(it, ""); }));
-    a->add(LV_SYMBOL_TRASH, ui::tr("Remove"), [this, a, it] {
-        ui::post([this, a, it] {
-            a->close();
-            askRemove(it);
+    if (fs::writable(fs::parent(it.file))) // з /rom — ні
+        a->add(LV_SYMBOL_TRASH, ui::tr("Remove"), [this, a, it] {
+            ui::post([this, a, it] {
+                a->close();
+                askRemove(it);
+            });
         });
-    });
     if (!t.empty()) {
         a->separator();
         a->add(LV_SYMBOL_LIST, ui::tr("Details"), [t] { LuaRunnerApp::appInfo("details", t); });
@@ -507,12 +708,14 @@ void DesktopApp::moveItem(const std::string& key) {
 
 // .order — у своїй папці (тека пакетів могла бути лише спільною: тоді своя з'являється тут)
 void DesktopApp::saveOrder() {
-    users::dataDir("desktop", true);
-    if (!folder.empty())
+    users::desktop(true);
+    if (!folder.empty() && !abs())
         fs::mkdir(here());
-    if (FILE* f = fs::open(fs::join(here(), ORDER), "w")) {
+    const std::string p = orderFile(true);
+    mkdirs(fs::parent(p));
+    if (FILE* f = fs::open(p, "w")) {
         for (const Item& it : items)
-            fprintf(f, "%s\n", it.key.c_str());
+            fprintf(f, "%s\n", orderId(it).c_str());
         fs::close(f);
     }
 }
@@ -554,6 +757,13 @@ void DesktopApp::toFolder(const Item& it) {
     // Тека не йде сама в себе чи в свою підтеку
     const std::string self = it.kind == Kind::Folder ? joinRel(folder, fs::basename(it.key)) : std::string();
     auto* a = new ui::MenuApp(ui::tr("To folder"));
+    if (!folder.empty()) // корінь стола — першим
+        a->add(LV_SYMBOL_HOME, ui::tr("Desktop"), [this, a, it] {
+            ui::post([this, a, it] {
+                a->close();
+                moveInto(it, "");
+            });
+        });
     for (const std::string& rel : folderPaths()) {
         if (rel == folder || (!self.empty() && (rel == self || rel.rfind(self + "/", 0) == 0)))
             continue;
@@ -579,7 +789,7 @@ void DesktopApp::newFolder(std::function<void(const std::string&)> done) {
         const std::string to = fs::join(here(), n);
         if (!validName(n) || (exists(to) && !isDir(to)))
             return ui::notify(ui::tr("Invalid name"));
-        users::dataDir("desktop", true);
+        users::desktop(true);
         if (!mkdirs(to))
             return ui::notify(ui::tr("Failed"));
         users::desktopChanged();
@@ -592,32 +802,103 @@ void DesktopApp::newFolder(std::function<void(const std::string&)> done) {
 
 // Віджет сюди: список наявних; тап — додати ярлик у цю теку (уже тут — прибрати)
 void DesktopApp::addWidget() {
-    auto* a = new ui::MenuApp(ui::tr("Add widget"));
-    for (const luart::WidgetInfo& w : luart::listWidgets(deskwidgets::KIND)) {
-        const bool on = indexOf(w.id) >= 0;
-        a->add(on ? LV_SYMBOL_OK : LV_SYMBOL_IMAGE, w.name.c_str(), [this, a, w, on] {
-            ui::post([this, a, w, on] {
-                a->close();
-                if (on) {
-                    const int i = indexOf(w.id);
-                    if (i >= 0)
-                        removeNow(items[size_t(i)]);
-                    return;
-                }
-                users::dataDir("desktop", true);
-                if (!mkdirs(here()) || fs::makeLink(here(), w.path).empty())
-                    return ui::notify(ui::tr("Failed"));
-                users::desktopChanged();
-                rebuild();
+    // Що можна покласти сюди: віджети (share/desklets), вбудовані екрани (ui:NAME), Параметри, застосунки пакетів.
+    // Уже тут — позначено; тап по ньому — прибрати
+    struct Choice {
+        std::string icon, name, target, file; // file — ім'я ярлика ("" — від цілі)
+    };
+    std::vector<std::pair<const char*, std::vector<Choice>>> groups;
+    std::vector<Choice> ws, sys, apps;
+    for (const luart::WidgetInfo& w : luart::listWidgets(deskwidgets::KIND))
+        ws.push_back({LV_SYMBOL_IMAGE, w.name, w.path, ""});
+    for (const char* n : {"files", "terminal", "usbdrive"})
+        if (uiopen::available(n))
+            sys.push_back({uiopen::icon(n), ui::tr(uiopen::title(n)), std::string(uiopen::PREFIX) + n, std::string(uiopen::title(n)) + ".link"});
+    sys.push_back({LV_SYMBOL_SETTINGS, ui::tr("Settings"), SETTINGS_DIR, "Settings.link"});
+    std::vector<fs::Entry> list;
+    fs::list(std::string(fs::USR) + "/apps", list);
+    for (const fs::Entry& e : list) {
+        const std::string p = std::string(fs::USR) + "/apps/" + e.name + "/" + e.name + ".lua";
+        luart::Manifest m;
+        if (e.dir && exists(p) && luart::readManifest(p, m) && m.isApp() && m.runnable())
+            apps.push_back({luart::iconFor(m), m.title(), p, ""});
+    }
+    std::sort(apps.begin(), apps.end(), [](const Choice& x, const Choice& y) { return lower(x.name) < lower(y.name); });
+    groups = {{"Widgets", ws}, {"Apps", apps}, {"Link", {}}, {"System", sys}};
+    auto* a = new ui::MenuApp(ui::tr("Add..."));
+    // Ярлик на будь-який файл чи папку (папка — відкриється як тека стола)
+    auto addLink = [this](const std::string& target) {
+        if (target.empty())
+            return;
+        users::desktop(true);
+        if (!mkdirs(here()) || fs::makeLink(here(), target).empty())
+            return ui::notify(ui::tr("Failed"));
+        users::desktopChanged();
+        rebuild();
+    };
+    for (const auto& g : groups) {
+        if (!strcmp(g.first, "Link")) {
+            a->separator(ui::tr("Link"));
+            a->add(LV_SYMBOL_FILE, ui::tr("File..."), [a, addLink] {
+                ui::post([a, addLink] {
+                    a->close();
+                    ui::pickFile(ui::tr("File"), "", {}, addLink);
+                });
             });
-        });
+            a->add(LV_SYMBOL_DIRECTORY, ui::tr("Folder..."), [a, addLink] {
+                ui::post([a, addLink] {
+                    a->close();
+                    ui::pickFolder(ui::tr("Folder"), "", addLink);
+                });
+            });
+            continue;
+        }
+        if (g.second.empty())
+            continue;
+        a->separator(ui::tr(g.first));
+        for (const Choice& c : g.second) {
+            int at = -1; // уже тут: той самий ключ (ціль)
+            for (size_t i = 0; i < items.size(); i++)
+                if (items[i].key == c.target)
+                    at = int(i);
+            const std::string key = c.target;
+            a->add(at >= 0 ? LV_SYMBOL_OK : c.icon.c_str(), c.name.c_str(), [this, a, c, key, at] {
+                ui::post([this, a, c, key, at] {
+                    a->close();
+                    if (at >= 0) {
+                        for (const Item& it : items)
+                            if (it.key == key)
+                                return askRemove(it);
+                        return;
+                    }
+                    users::desktop(true);
+                    if (!mkdirs(here()))
+                        return ui::notify(ui::tr("Failed"));
+                    bool ok;
+                    if (c.file.empty()) {
+                        ok = !fs::makeLink(here(), c.target).empty();
+                    } else {
+                        std::string p = fs::join(here(), c.file);
+                        for (int n = 2; exists(p); n++)
+                            p = fs::join(here(), c.file.substr(0, c.file.size() - 5) + "-" + std::to_string(n) + ".link");
+                        FILE* f = fs::open(p, "w");
+                        ok = f && fprintf(f, "%s\n", c.target.c_str()) > 0;
+                        ok = f && fs::close(f) && ok;
+                    }
+                    if (!ok)
+                        return ui::notify(ui::tr("Failed"));
+                    users::desktopChanged();
+                    rebuild();
+                });
+            });
+        }
     }
     ui::AppManager::open(a);
 }
 
 // Спільний ярлик (пакета) не наш: туди — свій ярлик на ту саму ціль (спільний тоді ховається, collect); свій — переносимо
 void DesktopApp::moveInto(const Item& it, const std::string& folderTo) {
-    users::dataDir("desktop", true);
+    users::desktop(true);
     const std::string to = folderTo.empty() ? dir() : fs::join(dir(), folderTo);
     if (!mkdirs(to))
         return ui::notify(ui::tr("Failed"));
@@ -628,7 +909,11 @@ void DesktopApp::moveInto(const Item& it, const std::string& folderTo) {
             return ui::notify(ui::tr("Already exists"));
         ok = fs::rename(it.key, dst);
     } else if (it.pub) {
-        ok = !fs::makeLink(to, fs::readLink(it.file), fs::readLinkArgs(it.file)).empty();
+        ok = writeLink(fs::join(to, fs::basename(it.file)), it.file);
+    } else if (fs::isLink(it.file)) { // ярлик — новий з абсолютною ціллю (відносна від нового місця вела б не туди)
+        ok = writeLink(fs::join(to, fs::basename(it.file)), it.file);
+        if (ok)
+            fs::remove(it.file);
     } else {
         const std::string dst = fs::join(to, fs::basename(it.file));
         if (exists(dst))

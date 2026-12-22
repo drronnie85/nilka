@@ -70,6 +70,12 @@ bool setIcon(const std::string& name, const std::string& value, std::string* err
 std::string dataHome();
 // Папка в dataHome() ("desktop", "screenshots"); create — створити (разом з домашньою)
 std::string dataDir(const char* name, bool create = false);
+// Свій робочий стіл (~/desktop). Поки його немає — показується типовий з /rom/share/desktop (новий користувач, скинутий
+// стіл, немає SD). own — для зміни: немає — спершу скопіювати типовий у ~/desktop; повертає ~/desktop
+std::string desktop(bool own = false);
+constexpr const char* DEFAULT_DESKTOP = "/rom/share/desktop";
+bool hasOwnDesktop();
+void resetDesktop(); // прибрати ~/desktop — знову типовий
 // Спільний робочий стіл (/home/public/desktop): його бачать усі, пише root (ярлики пакетів). Ім'я "public" і системні
 // (nobody, daemon, bin, sys...) — зарезервовані, такого користувача створити не можна
 std::string publicDesktop(bool create = false);
@@ -80,7 +86,9 @@ int current(); // uid поточного таску
 std::string currentName();
 bool isRoot();
 bool become(const std::string& name); // поточний таск — від імені name (false — немає такого)
-bool canSudo(const std::string& name); // root або член групи sudo
+bool canSudo(const std::string& name); // root, член групи sudo або є рядок у /etc/sudoers, /etc/sudoers.d/*
+// "nilka ALL=(ALL) NOPASSWD: ALL" (чи "%група ... NOPASSWD: ...") — sudo без пароля
+bool sudoNoPassword(const std::string& name);
 
 // Сеанс інтерфейсу: хто увійшов (екран входу або автовхід). LVGL-таск лишається root (системний інтерфейс), а від
 // імені користувача сеансу — застосунки (Lua), дані (dataHome), дії з файлами у Files (AsSession). "" — ще не увійшли

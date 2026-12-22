@@ -4,8 +4,8 @@
 > посилання «вище/нижче» можуть вести в інший файл теми.
 
 - Оверлеї на `lv_layer_top()` (над усіма екранами, переживають анімації): `system/statusbar.*`. Віджет — Lua-застосунок,
-  що малює себе сам (`rom/share/statusbar/*.lua`: memory psram fps clock extension wifi bluetooth battery; пакети —
-  `statusbar/` архіву -> /usr/share/statusbar; свої — ~/.local/share/statusbar): `Context::widget` — display.* на прозорому
+  з `@type applet`, що малює себе сам (`rom/share/applets/*.lua`: memory psram fps clock extension wifi bluetooth battery; пакети —
+  поле `applets` install.lua -> ярлик у /usr/share/applets; свої — ~/.local/share/applets): `Context::widget` — display.* на прозорому
   ARGB8888 полотні WIDGET_W x WIDGET_H (140 x 18, без застосунку; render() під Lock віддає кадр `setFrame`: обрізати прозорі
   краї по ширині, порівняти зі старим, lv_image у пігулці). Хост — C++ таск "statusbar" (24 КБ PSRAM, від імені сеансу):
   кожен віджет — свій lua_State (`luart::open` + runFile без циклу), кадри веде хост (`luart::frame`: nilka.init/update/draw,

@@ -793,7 +793,7 @@ int sys_has(lua_State* L) {
     return 1;
 }
 
-// sys.manifest([path]) -> {name, title, desc, author, version, icon, config (кількість полів), requires = {...}, runnable,
+// sys.manifest([path]) -> {name, title, desc, author, version, icon, type ("app" | "desklet" | "applet"), config (кількість полів), requires = {...}, runnable,
 // fields = {{key, type, label, default, help, unit, min, max, step, maxlen, options, option_labels, from, need}, ...}} | nil (файл
 // не відкрився). Без path — цей скрипт. Перекладено мовою інтерфейсу (lang/ поруч зі скриптом)
 int sys_manifest(lua_State* L) {
@@ -810,6 +810,7 @@ int sys_manifest(lua_State* L) {
             setField(L, "author", m.author.c_str());
             setField(L, "version", m.version.c_str());
             setField(L, "icon", m.icon.c_str());
+            setField(L, "type", m.isApp() ? "app" : m.type.c_str());
             setField(L, "config", lua_Integer(m.config.size()));
             lua_createtable(L, int(m.needs.size()), 0);
             for (size_t i = 0; i < m.needs.size(); i++) {

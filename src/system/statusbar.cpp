@@ -784,7 +784,7 @@ void covered(std::vector<lv_area_t>& out) {
 }
 
 std::vector<Info> widgets() {
-    return luart::listWidgets("statusbar");
+    return luart::listWidgets(luart::APPLETS);
 }
 
 Layout layout() {

@@ -51,9 +51,11 @@ ui.notify("Чайник закипів", 10000)
 ## Віджети робочого столу
 
 Картки серед ярликів. Віджет — такий самий Lua-застосунок, як віджет статусбару (нижче), лише полотно більше:
-`display.width` x `display.height` (на Knob 259 x 122, на Лілці 248 x 84; розмір не зашивати). Папки — `/rom/share/widgets` (вбудовані: clock,
-system), `/usr/share/widgets` (пакети, `widgets/` архіву), `~/.local/share/widgets` (свої). Працюють, лише поки робочий стіл
-на екрані; усі — в одному таску, тож так само: не спати, довге — у фоні, кадр до 3 с.
+`display.width` x `display.height` (на Knob 259 x 122, на Лілці 248 x 84; розмір не зашивати). У маніфесті — `-- @type desklet`
+(без нього скрипт — звичайний застосунок). На стіл кладеться будь-який такий файл чи ярлик на нього; список «Додати…» береться з
+каталогів `share/desklets` у `/rom` (вбудовані: clock, system), `/usr` (пакети, поле `desklets` install.lua) і `~/.local` (свої):
+там файли `NAME.lua`, папки `NAME/NAME.lua` або ярлики `NAME.link`. Працюють, лише поки робочий стіл на екрані; усі — в одному
+таску, тож так само: не спати, довге — у фоні, кадр до 3 с.
 
 - `nilka.init()`, `nilka.update(dt)`, `nilka.draw()`, `nilka.fps` (за замовчуванням 1), `config` — як завжди.
 - `nilka.tap()` — тап по картці (або A): зробити щось чи відкрити застосунок (`ui.launch`, `ui.open`). Не визначено — меню віджета.
@@ -62,6 +64,7 @@ system), `/usr/share/widgets` (пакети, `widgets/` архіву), `~/.local
 ```lua
 -- @name Counter
 -- @icon plus
+-- @type desklet
 local n = 0
 function nilka.tap() n = n + 1 end          -- після тапу кадр малюється одразу
 
@@ -71,8 +74,28 @@ function nilka.draw()
 end
 ```
 
-На столі віджет — такий самий ярлик, як решта: файл `.link` на скрипт із папки `widgets`. Вмикають його в «Віджетах» на робочому столі,
-переносять і прибирають довгим дотиком. З Lua: `desktop.widgets() -> {{id, path, name, icon, desc}, ...}` — які є,
+На столі віджет — такий самий ярлик, як решта. Додають його довгим дотиком → «Додати…», переносять і прибирають так само.
+
+### Віджет-рядок
+
+Віджет без `nilka.draw` може просто повернути таблицю — тоді на столі це звичайний рядок меню (так зроблено пункти Параметрів):
+
+```lua
+-- @name Wi-Fi state
+-- @type desklet
+return {
+  icon = "wifi", name = "WiFi",                     -- рядок або функція
+  value = function() return wifi.ssid() end,        -- праворуч; nil — без значення
+  interval = 5000,                                  -- перераховувати раз на 5 с (без нього — коли стіл знову видно, після open)
+  visible = function() return wifi.enabled() end,   -- false — рядок схований
+  open = function() ui.launch("/rom/apps/wifi/wifi.lua") end, -- тап; admin = true — після пароля адміністратора
+}
+```
+
+`value`, `visible`, `icon`, `name` рахуються в таску віджетів (швидко, без діалогів). `open` — окремим запуском цього ж скрипта
+(там можна `ui.Menu`, `ui.input`, …); так само скрипт поводиться, якщо запустити його з оболонки чи `ui.launch`. Повзунок:
+`slider = function() return {min = 0, max = 100, step = 5, value = v, unit = "%"} end` і `change = function(v) ... end`;
+`tick()` — раз на `interval`, `done()` — коли рядок зник зі столу (стіл закрили). З Lua: `desktop.widgets() -> {{id, path, name, icon, desc}, ...}` — які є,
 `desktop.add(w.path)`, `desktop.has(w.path)`, `desktop.remove(w.path)` — див. [пакети й робочий стіл](packages.md#desktop--робочий-стіл).
 
 ## statusbar
@@ -80,9 +103,10 @@ end
 `statusbar.add(text [, "left"|"center"|"right"]) -> w`; `w:set(text)`, `w:remove()` — мітка застосунку (після системних
 віджетів групи); прибирається сама, коли скрипт завершився.
 
-**Віджети статусбару** — звичайні Lua-застосунки `<id>.lua` (або папка `<id>/<id>.lua`) у `/rom/share/statusbar`
-(вбудовані: memory psram fps clock extension wifi bluetooth battery), `/usr/share/statusbar` (пакети) і
-`~/.local/share/statusbar` (свої); однаковий `id` у пізнішій папці замінює раніший. Віджет малює себе сам: `display.*`
+**Віджети статусбару** — Lua-застосунки з `-- @type applet` у каталогах `share/applets`: `/rom/share/applets`
+(вбудовані: memory psram fps clock extension wifi bluetooth battery), `/usr/share/applets` (пакети, поле `applets` install.lua) і
+`~/.local/share/applets` (свої) — файл `<id>.lua`, папка `<id>/<id>.lua` або ярлик `<id>.link` на скрипт деінде; однаковий `id`
+у пізнішій папці замінює раніший. Віджет малює себе сам: `display.*`
 на прозорому полотні `display.width` x `display.height` (140 x 18; `display.clear()` без кольору — прозоре), у
 `nilka.draw()`; хост обрізає прозорі краї, кладе під кадр пігулку і розставляє (на круглому — згинає по дузі). Нічого
 не намалював — віджет схований. Кадр — `nilka.update(dt)` + `nilka.draw()` раз на `1 / nilka.fps` с (за замовчуванням

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <map>
 
 #include "system/ui.h"
 #include "system/users.h"
@@ -11,8 +12,39 @@ namespace os = nilka::os;
 
 namespace deskwidgets {
 
-Host::Host(int w, int h, Frame onFrame, NoTap onNoTap)
-    : w(w), h(h), onFrame(std::move(onFrame)), onNoTap(std::move(onNoTap)) {
+namespace {
+std::map<std::string, Known>& knownMap() {
+    static std::map<std::string, Known> m;
+    return m;
+}
+} // namespace
+
+const Known* known(const std::string& path) {
+    const auto it = knownMap().find(path);
+    return it == knownMap().end() ? nullptr : &it->second;
+}
+
+void probe(const std::string& path) {
+    bool got = false, row = false;
+    luart::RowState st;
+    {
+        luart::Widget w(luart::Widget::Spec{"widgets", path, path, 1, 1, [] { return false; }, [](const void*) {},
+                                            [&](const luart::RowState* s) {
+                                                got = true;
+                                                row = s != nullptr;
+                                                if (s)
+                                                    st = *s;
+                                            }});
+        w.start(); // полотно — одразу відомо (row(nullptr)); рядок — після першого кадру
+        if (!got)
+            w.step();
+    }
+    if (got)
+        knownMap()[path] = Known{row, st};
+}
+
+Host::Host(int w, int h, Frame onFrame, NoTap onNoTap, Row onRow)
+    : w(w), h(h), onFrame(std::move(onFrame)), onNoTap(std::move(onNoTap)), onRow(std::move(onRow)) {
 }
 
 Host::~Host() {
@@ -34,10 +66,13 @@ void Host::detach() {
     quit = true;
     onFrame = nullptr;
     onNoTap = nullptr;
+    onRow = nullptr;
     wake.give();
 }
 
 void Host::setActive(bool on) {
+    if (on && !active)
+        shown = true;
     active = on;
     wake.give();
 }
@@ -59,6 +94,36 @@ void Host::setWidgets(const std::vector<luart::WidgetInfo>& ws) {
 void Host::tap(const std::string& id) {
     taps.push_back(id);
     wake.give();
+}
+
+void Host::refreshSoon(const std::string& id) {
+    const uint32_t now = os::millis();
+    for (uint32_t ms : {400u, 1500u, 4000u})
+        later.emplace_back(id, now + ms);
+    wake.give();
+}
+
+void Host::change(const std::string& id, int v) {
+    changes.emplace_back(id, v);
+    wake.give();
+}
+
+// З таску віджетів (без блокування)
+void Host::rowState(const std::string& id, const std::string& path, const luart::RowState* st) {
+    ui::Lock lock;
+    Known& k = knownMap()[path];
+    const bool was = k.row;
+    if (!st) {
+        k.row = false;
+        if (was && onRow)
+            onRow(id);
+        return;
+    }
+    const bool same = was && k.st.same(*st);
+    k.row = true;
+    k.st = *st;
+    if (!same && onRow && !quit)
+        onRow(id);
 }
 
 const lv_draw_buf_t* Host::picture(const std::string& id) const {
@@ -121,9 +186,10 @@ void Host::run() {
                     break;
                 if (std::any_of(ws.begin(), ws.end(), [&](const std::unique_ptr<luart::Widget>& x) { return x->id() == i.id; }))
                     continue;
-                const std::string id = i.id;
+                const std::string id = i.id, path = i.path;
                 ws.push_back(std::make_unique<luart::Widget>(luart::Widget::Spec{
-                    "widgets", i.id, i.path, w, h, [this] { return quit.load(); }, [this, id](const void* b) { store(id, b); }}));
+                    "widgets", i.id, i.path, w, h, [this] { return quit.load(); }, [this, id](const void* b) { store(id, b); },
+                    [this, id, path](const luart::RowState* st) { rowState(id, path, st); }}));
                 ws.back()->start();
                 ws.back()->step(); // перший кадр — одразу, не чекаючи на решту
             }
@@ -134,10 +200,38 @@ void Host::run() {
                 x->checkConfig();
         }
         std::vector<std::string> t;
+        std::vector<std::pair<std::string, int>> ch;
+        std::vector<std::string> due;
+        uint32_t next = 500;
+        bool again = false;
         {
             ui::Lock lock;
             t.swap(taps);
+            ch.swap(changes);
+            std::swap(again, shown);
+            const uint32_t now = os::millis();
+            for (auto it = later.begin(); it != later.end();) {
+                const int32_t left = int32_t(it->second - now);
+                if (left <= 0) {
+                    due.push_back(it->first);
+                    it = later.erase(it);
+                } else {
+                    next = std::min(next, uint32_t(left));
+                    ++it;
+                }
+            }
         }
+        for (const std::string& id : due)
+            for (auto& x : ws)
+                if (x->id() == id)
+                    x->refresh();
+        for (const auto& c : ch)
+            for (auto& x : ws)
+                if (x->id() == c.first)
+                    x->change(c.second);
+        if (again) // повернулись на стіл (могли щось змінити в open()) — значення рядків заново
+            for (auto& x : ws)
+                x->refresh();
         for (const std::string& id : t)
             for (auto& x : ws)
                 if (x->id() == id && !x->tap()) {
@@ -145,7 +239,7 @@ void Host::run() {
                     if (onNoTap)
                         onNoTap(id);
                 }
-        uint32_t wait = 500;
+        uint32_t wait = next;
         for (auto& x : ws)
             if (!quit)
                 wait = std::min(wait, x->step());

@@ -76,7 +76,9 @@
   `Shell::runChild`), zip/remove — ядро pkg::install/remove. Залежності — лише в ядрі: `pkg::parseDep/versionOk/neededBy`
   (Lua `pkg.dep/satisfies/needed_by`), pkg.lua і GUI їх кличуть. RepoApp — «Доступні».
   Збирання — `tools/mkpkg.py DIR` (NAME-VERSION.zip), приклад `packages/hello`.
-  bin/ архіву -> `pkg::binDir()` (/usr/bin; pkg.dirs() — і в хуках). 
+  bin/ архіву -> `pkg::binDir()` (/usr/bin; pkg.dirs() — і в хуках). Віджети — у app/, поля install.lua `desklets` / `applets`
+  (хуки — `pkg.desklet` / `pkg.applet`) пишуть ярлик `ID.link` у `pkg::deskletsDir()` / `appletsDir()` (/usr/share/{desklets,applets}),
+  записаний у файли пакета (видалення прибирає).
   Репозиторії (rom/bin/pkg.lua): /etc/pkg/sources.list (немає — https://raw.githubusercontent.com/drronnie85/nilka_pkgs/main),
   BASE/index.lua (лише дані, load з порожнім env; {packages = {{name, version, title, desc, author, depends, file, size, sha256}}}),
   кеш /var/lib/pkg/lists; update/search/install NAME (залежності, sha256 через crypto.sha256, /tmp)/upgrade/sources, source add|rm.

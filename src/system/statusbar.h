@@ -1,6 +1,6 @@
 #pragma once
 // Статусбар поверх усіх застосунків (lv_layer_top).
-// Віджет — Lua-застосунок (rom/share/statusbar, пакети — /usr/share/statusbar, свої — ~/.local/share/statusbar; свій >
+// Віджет — Lua-застосунок з @type applet, каталог — share/applets (/rom, пакети — /usr, свої — ~/.local; файли чи ярлики; свій >
 // пакет > вбудований з тим самим іменем): маніфест, @config, nilka.init/update/draw, nilka.fps — і малює себе сам
 // (display.* на прозорому полотні WIDGET_W x WIDGET_H). Кожен віджет — окремий Lua-стан; усі стани веде один таск
 // "statusbar" (хост) від імені користувача сеансу: кадр за розкладом (nilka.fps), кадр довший за ліміт — віджет вимкнено.

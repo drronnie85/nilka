@@ -700,8 +700,53 @@ local function loop()
   if service.stopping() and service.on_stop then service.on_stop() end
 end
 
+-- Віджет-рядок (desklet без draw): скрипт повернув {icon, name, value, open, admin, visible, slider, change, interval,
+-- tick, done}; рядки й значення — рядком або функцією. Стан — у nilka._row (читає хост); -> мс до наступного
+local function val(x)
+  if type(x) == "function" then return x() end
+  return x
+end
+
+local function row_frame(first, dt)
+  local r = nilka.row
+  -- tick — за розкладом interval; позачерговий кадр (змінили повзунок, стіл знову видно) — без нього
+  if not first and r.tick and dt * 1000 >= (tonumber(r.interval) or 0) - 20 then r.tick() end
+  local s = {name = val(r.name), icon = val(r.icon), visible = true, open = type(r.open) == "function",
+             admin = r.admin and true or false}
+  if r.visible ~= nil then s.visible = val(r.visible) and true or false end
+  if s.visible then
+    if r.slider then
+      s.slider = val(r.slider)
+    else
+      local v = val(r.value)
+      if v ~= nil then s.value = tostring(v) end
+    end
+  end
+  nilka._row = s
+  local iv = tonumber(r.interval)
+  return iv and iv > 0 and iv or 3600000 -- без interval — лише на вимогу (стіл знову видно, змінили повзунок)
+end
+
+local function row_change(v)
+  local r = nilka.row
+  if r and r.change then r.change(v) end
+end
+
+local function row_done()
+  local r = nilka.row
+  if r and r.done then r.done() end
+end
+
+-- Рядок, запущений як програма (тап на столі, ui.launch, lua з оболонки): open(); admin — від root
+local function row_open()
+  local r = nilka.row
+  if type(r.open) ~= "function" then return end
+  if r.admin and ui and ui.require_admin then ui.require_admin(r.open) else r.open() end
+end
+
 -- Кадр віджета статусбару (цикл веде хост): -> мс до наступного кадру
 local function widget_frame(first, dt)
+  if nilka.row then return row_frame(first, dt) end
   if first and nilka.init then nilka.init() end
   if nilka.update then nilka.update(dt) end
   if nilka.draw then
@@ -711,7 +756,8 @@ local function widget_frame(first, dt)
   return math.floor(1000 / math.max(0.01, tonumber(nilka.fps) or 1))
 end
 
-return {load_state = load_state, save_state = save_state, loop = loop, widget_frame = widget_frame}
+return {load_state = load_state, save_state = save_state, loop = loop, widget_frame = widget_frame, row_change = row_change,
+        row_done = row_done, row_open = row_open}
 )lua";
 
 // Викликати службову функцію з PRELUDE (через call: помилки друкуються)
@@ -728,6 +774,78 @@ bool callPrelude(lua_State* L, const char* name, const std::string* arg = nullpt
 
 Context* context(lua_State* L) {
     return *static_cast<Context**>(lua_getextraspace(L));
+}
+
+bool rowCall(lua_State* L, const char* fn, const int* arg) {
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
+    lua_getfield(L, -1, fn);
+    lua_remove(L, -2);
+    if (arg)
+        lua_pushinteger(L, *arg);
+    return call(L, arg ? 1 : 0, 0);
+}
+
+namespace {
+std::string strField(lua_State* L, int t, const char* k) {
+    lua_getfield(L, t, k);
+    size_t n = 0;
+    const char* s = lua_type(L, -1) == LUA_TSTRING || lua_type(L, -1) == LUA_TNUMBER ? lua_tolstring(L, -1, &n) : nullptr;
+    std::string r = s ? std::string(s, n) : std::string();
+    lua_pop(L, 1);
+    return r;
+}
+bool boolField(lua_State* L, int t, const char* k) {
+    lua_getfield(L, t, k);
+    const bool b = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return b;
+}
+int intField(lua_State* L, int t, const char* k, int def) {
+    lua_getfield(L, t, k);
+    const int v = lua_isnumber(L, -1) ? int(lua_tonumber(L, -1)) : def;
+    lua_pop(L, 1);
+    return v;
+}
+} // namespace
+
+bool isRow(lua_State* L) {
+    bool r = false;
+    if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
+        r = lua_getfield(L, -1, "row") == LUA_TTABLE;
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return r;
+}
+
+bool rowState(lua_State* L, RowState& out) {
+    bool ok = false;
+    if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
+        if (lua_getfield(L, -1, "_row") == LUA_TTABLE) {
+            const int t = lua_gettop(L);
+            out = RowState();
+            out.icon = strField(L, t, "icon");
+            out.name = strField(L, t, "name");
+            out.value = strField(L, t, "value");
+            out.visible = boolField(L, t, "visible");
+            out.open = boolField(L, t, "open");
+            out.admin = boolField(L, t, "admin");
+            if (lua_getfield(L, t, "slider") == LUA_TTABLE) {
+                const int s = lua_gettop(L);
+                out.slider = true;
+                out.min = intField(L, s, "min", 0);
+                out.max = intField(L, s, "max", 100);
+                out.step = intField(L, s, "step", 1);
+                out.val = intField(L, s, "value", out.min);
+                out.unit = strField(L, s, "unit");
+            }
+            lua_pop(L, 1);
+            ok = true;
+        }
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return ok;
 }
 
 bool frame(lua_State* L, bool first, uint32_t dtMs, uint32_t& periodMs) {
@@ -1022,15 +1140,30 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
     callPrelude(L, "load_state", &statePath);
 
     const std::string native = nilka::fs::native(path);
+    const int top = lua_gettop(L);
     bool ok = report(L, luaL_loadfile(L, native.c_str()));
+    bool row = false;
     if (ok) {
         for (auto& a : args)
             lua_pushlstring(L, a.data(), a.size());
-        ok = call(L, int(args.size()), 0);
+        ok = call(L, int(args.size()), 1);
+        // os.exit() — теж ok, але без результату на стеку: дивитись лише те, що вище top
+        if (ok && lua_gettop(L) > top && lua_istable(L, -1)) { // повернув таблицю — віджет-рядок (nilka.row)
+            if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
+                lua_pushvalue(L, -2);
+                lua_setfield(L, -2, "row");
+                row = true;
+            }
+            lua_pop(L, 1);
+        }
+        if (lua_gettop(L) > top)
+            lua_settop(L, top);
     }
     Context* c = context(L);
     if (c->widget)
         return ok && !c->exited && !c->killed; // віджет: кадри — frame() з хоста статусбару, state не зберігається
+    if (ok && row && !c->exited && !c->killed)
+        ok = callPrelude(L, "row_open");
     if (ok && !c->exited && !c->killed)
         ok = callPrelude(L, "loop"); // nilka.init / update / draw, якщо скрипт їх визначив
 

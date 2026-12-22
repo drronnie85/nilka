@@ -796,9 +796,9 @@ void cmdSudo(Shell& sh, const Args& a) {
     if (sh.uid != users::ROOT_UID) {
         if (!users::canSudo(me)) {
             nilka::os::log("[sudo] %s is not in group sudo\n", me.c_str());
-            return sh.fail("sudo: %s is not in the sudoers file (group sudo)\n", me.c_str());
+            return sh.fail("sudo: %s is not in the sudoers file (group sudo, /etc/sudoers)\n", me.c_str());
         }
-        if (!sh.sudoUntil || int32_t(nilka::os::millis() - sh.sudoUntil) >= 0) {
+        if (!users::sudoNoPassword(me) && (!sh.sudoUntil || int32_t(nilka::os::millis() - sh.sudoUntil) >= 0)) {
             const std::string prompt = "[sudo] password for " + me + ": ";
             bool ok = false;
             for (int t = 0; t < 3 && !ok; t++) {

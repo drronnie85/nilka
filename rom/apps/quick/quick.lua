@@ -3,11 +3,11 @@
 -- @author  nilka
 -- @icon    settings
 -- Швидка панель: жест «налаштування» (справа ліворуч / D) звідусіль. Лише щоденне, усе діє на місці; решта — «Усі
--- параметри» (rom/apps/settings). Корінь позначено (m.settings): повторний жест повертає сюди.
+-- параметри» (тека стола /rom/share/settings). Корінь позначено (m.settings): повторний жест повертає сюди.
 
 nilka.need_gui() -- графічний: з оболонки — помилка
 
-local SETTINGS = "/rom/apps/settings/settings.lua"
+local SETTINGS = "/rom/share/settings" -- тека стола (ui.open("desktop", ...))
 local function onoff(b) return b and _("on") or _("off") end
 
 local m = ui.Menu(_("Quick settings"))
@@ -69,9 +69,9 @@ item("power", _("Keep screen on"), function() return onoff(screensaver.keep_on()
   screensaver.keep_on(not screensaver.keep_on())
 end)
 
-m:add("tint", _("Theme"), function() ui.launch(SETTINGS, "look/theme") end)
+m:add("tint", _("Theme"), function() ui.launch(SETTINGS .. "/Screen & sound/theme.lua") end)
 m:separator()
-m:add("settings", _("All settings"), function() ui.launch(SETTINGS) end)
+m:add("settings", _("All settings"), function() ui.open("desktop", SETTINGS) end)
 
 local function update(m)
   if unsaved then ui.set_brightness(unsaved) unsaved = nil end

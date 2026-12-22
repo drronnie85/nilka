@@ -18,7 +18,11 @@ namespace luart {
 struct WidgetInfo {
     std::string id, path, name, icon, desc;
 };
-// Наявні віджети (без повторів, за назвою) з папок share/KIND: ~/.local > /usr > /rom. kind — "statusbar", "widgets"
+// Каталоги віджетів: share/desklets (віджети стола, @type desklet) і share/applets (статусбару, @type applet) у /rom, /usr,
+// ~/.local. У каталозі — файли NAME.lua, папки NAME/NAME.lua або ярлики NAME.link на віджет деінде (відносний — від каталогу)
+constexpr const char* DESKLETS = "desklets";
+constexpr const char* APPLETS = "applets";
+// Наявні віджети (без повторів, за назвою) з каталогу kind: ~/.local > /usr > /rom; лише з відповідним @type
 std::vector<WidgetInfo> listWidgets(const std::string& kind);
 
 // "a, b,c" <-> список без повторів (налаштування хостів)
@@ -33,6 +37,7 @@ public:
         int w, h;
         std::function<bool()> stale; // хост завершується: перервати й мовчати
         std::function<void(const void* drawBuf)> frame; // під ui::Lock; nullptr — полотно знищено
+        std::function<void(const RowState* row)> row; // без блокування: стан рядка після кадру; nullptr — це полотно
     };
     explicit Widget(Spec spec);
     ~Widget();
@@ -53,6 +58,8 @@ public:
     uint32_t step(); // кадр, якщо час; -> скільки мс до наступного
     void checkConfig(); // @config змінився (luart::configSerial) — перезапустити
     bool tap(); // nilka.tap() скрипта; false — такої функції немає
+    void change(int v); // рядок-повзунок: change(v) скрипта, потім — новий стан
+    void refresh(); // рядок: перерахувати значення зараз
 
 private:
     class Log;
@@ -67,6 +74,7 @@ private:
     uint32_t due = 0, last = 0;
     bool first = true;
     bool fail = false;
+    bool row = false;
     uint32_t retryAt = 0;
     ConfigValues cfg;
 };
