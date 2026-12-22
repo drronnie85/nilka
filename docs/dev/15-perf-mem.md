@@ -119,6 +119,7 @@
   `lua/first-app.md` — навчальний приклад), `ext-protocol.md`, `credits.md`, знімки — `docs/img` (симулятор), `LICENSE` (GPL-3.0-or-later).
   ПІДТРИМУВАТИ: нова Lua-функція/команда/плата/бібліотека — одразу правити відповідний docs/*.md. Сторінка: для чого -> приклад -> довідник.
   `man` читає shell/ і lua/ з /rom/share/doc: команда — рядок таблиці, перша комірка якого починається з `` `назва ``; тема — заголовок `##`.
+  Розділи man: 1 — shell/, 3 — lua/, 7 — hardware.md (`man 3 wifi`); без номера — перший, де щось знайшлось. Порожній опис у таблиці — порожній і в man.
 - Версія: `tools/build_number.py` (pre-script) при справжній збірці (не при індексації IDE) збільшує `tools/build_number.txt`
   і пише `src/system/build_info.h` (у .gitignore) -> `nilkaVersion()` = "РРРР.ММ.ДД.N" (`system/version.cpp`), `nilkaCompiler()`.
   About -> Program, `uname`, банер оболонки, `sys.version()`.
