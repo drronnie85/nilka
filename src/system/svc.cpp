@@ -331,6 +331,8 @@ bool startUnit(Unit& u, std::string* err) {
     u.run = r;
     u.manifestRead = false;
     os::log("[svc] start %s (%s)\n", u.name.c_str(), u.exec.c_str());
+    // Сервіс — сам по собі, з власною міткою (runFile), навіть якщо ввімкнув його застосунок: чужа мітка зникла б із ним
+    const os::NoAppTag clean;
     os::startTask("svc", task, new TaskArg{u.name, u.exec, u.restart, u.user, u.args, u.screen, u.mic, r}, STACK, 1, 0, true); // стек у PSRAM
     return true;
 }
@@ -526,6 +528,7 @@ bool start(const std::string& name, std::string* err) {
     if (const Builtin* b = builtin(name)) {
         if (!b->setEnabled)
             return true;
+        const os::NoAppTag clean; // як у startUnit: telnet, ssh, web... — не від імені застосунку, що їх увімкнув
         b->setEnabled(true);
         return true;
     }
@@ -579,6 +582,7 @@ bool restart(const std::string& name, std::string* err) {
             return fail(err, name + " can't be restarted");
         b->setEnabled(false);
         os::sleepMs(300);
+        const os::NoAppTag clean; // як у startUnit: telnet, ssh, web... — не від імені застосунку, що їх увімкнув
         b->setEnabled(true);
         return true;
     }
