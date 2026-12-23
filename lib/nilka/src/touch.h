@@ -3,7 +3,7 @@
 
 namespace nilka {
 
-// CST816 (I2C, 0x15). Опитування без переривань.
+// CST816 (Knob, touch.cpp) або GT911 (T-Deck, touch_gt911.cpp) на I2C. Опитування без переривань.
 class Touch {
 public:
     bool begin();

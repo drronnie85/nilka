@@ -137,6 +137,12 @@
   події кнопок у input.cpp: клік — A (на відпусканні), утримання 500 мс — B, натиснути й крутити — ← →; KeyUp через 40 мс.
   HAS_KEYS = 0. Sim: `nilka_sim_lilka_enc`, Z/Enter — кнопка, сценарій `btn 1|0`. Menu/Home/Settings з неї поки недосяжні. TextInput:
   обертання йде по всій клавіатурі підряд. На залізі НЕ перевірено.
+- `tdeck` (12.2026, `boards/tdeck.h`; LilyGO T-Deck Plus, 433 МГц) — за документацією, на залізі НЕ перевірено. HAS_KEYS/ENCODER = 0: клавіатура
+  (`tdeck_kbd.*`) і трекбол (`trackball.*`) — джерела `nilka::kbd`, тож стрілки/Enter/Backspace стають кнопками в `ui.cpp fromKeyboard`.
+  Клавіатура — сирий режим 0x03 (матриця 5x7), без нього — ASCII. Тач `touch_gt911.cpp`; `NILKA_LCD_BL_STEPS` — підсвітка імпульсами;
+  `NILKA_POWER_SHARED` — живлення не вимикати з екраном; `NILKA_LCD_IDLE_CS` — CS сусідів по шині. GPS — Lua `serial` без пінів.
+  Немає: LoRa SX1262, мікрофони ES7210. Підібрати на пристрої: `NILKA_BALL_PULSES`, поворот тачу, інверсія, дільник батареї
+  (Meshtastic множить на 2.11). Sim: `nilka_sim_tdeck` — клавіатура ПК як фізична, миша — дотик.
 - Шрифти теми (`system/themefont.*`, theme.lua `fonts = {[14] = "x.fnt", ...}`): формат NFNT v1 (bpp 1/4), робить `tools/mkfont.py` (TTF/BDF/
   u8g2); чого немає — Montserrat. Увесь UI бере `ui::theme::font(N)`, Lua-полотна застосунків — Montserrat, віджети статусбару — шрифт теми.
 - Віджети робочого столу (12.2026): `luart::Widget` (system/lua/widget.*) — спільний хост Lua-віджета (кадр, ліміт, повтор, @config, `tap()`,

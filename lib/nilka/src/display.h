@@ -4,7 +4,7 @@
 
 namespace nilka {
 
-// Низькорівневий драйвер дисплея плати (esp_lcd panel_io): ST77916 QSPI (Knob) або ST7789 SPI (Лілка).
+// Низькорівневий драйвер дисплея плати (esp_lcd panel_io): ST77916 QSPI (Knob) або ST7789 SPI (Лілка, T-Deck).
 // drawBitmap() асинхронний (DMA): після завершення викликається onFlushDone.
 class Display {
 public:
@@ -22,7 +22,8 @@ public:
 
     bool isRound() const;
 
-    // Вимкнути панель (Лілка — разом із живленням: екран, підсвітка і підсилювач звуку) / увімкнути. Після ввімкнення
+    // Вимкнути панель (Лілка — разом із живленням: екран, підсвітка і підсилювач звуку; NILKA_POWER_SHARED — лише
+    // зображення) / увімкнути. Після ввімкнення
     // вміст панелі невизначений — перемалювати все. Поки вимкнено, drawBitmap не кликати (ui::setScreenPower стежить)
     void setPower(bool on);
 
@@ -46,7 +47,7 @@ private:
     bool begun = false;
 };
 
-// PWM-підсвітка; на платах без керування (NILKA_LCD_BL < 0) — заглушка.
+// Підсвітка: ШІМ або драйвер з рівнями (NILKA_LCD_BL_STEPS); на платах без керування (NILKA_LCD_BL < 0) — заглушка.
 class Backlight {
 public:
     void begin();

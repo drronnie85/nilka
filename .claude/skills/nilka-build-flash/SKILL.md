@@ -10,7 +10,7 @@ description: Build and flash the nilka firmware (Knob, Lilka, lilka_enc, headles
 `pio` не в PATH. Викликати: `%USERPROFILE%\.platformio\penv\Scripts\pio.exe`, **з PowerShell** (під Git Bash
 pioarduino не бачить tool-esptoolpy).
 
-Середовища: `knob` (default), `lilka`, `lilka_enc`, `headless`.
+Середовища: `knob` (default), `lilka`, `lilka_enc`, `tdeck`, `headless`.
 
 ```powershell
 & "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" run -e knob            # зібрати

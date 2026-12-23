@@ -4,7 +4,9 @@
 #include "kbd.h"
 #include "keys.h"
 #include "os.h"
+#include "tdeck_kbd.h"
 #include "touch.h"
+#include "trackball.h"
 #include "nilka.h" // display: поворот тачу
 
 #include <atomic>
@@ -424,6 +426,12 @@ void inputTask(void*) {
 #endif
 #if NILKA_HAS_TOUCH
         pollTouch();
+#endif
+#if NILKA_HAS_TDECK_KBD && !defined(NILKA_SIM) // у симуляторі — клавіатура ПК
+        tdeckkbd::poll();
+#endif
+#if NILKA_HAS_TRACKBALL && !defined(NILKA_SIM)
+        trackball::poll();
 #endif
         kbd::tick();
         const uint32_t spent = os::millis() - start;

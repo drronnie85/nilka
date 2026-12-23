@@ -14,7 +14,7 @@ pio run -e knob -t clean         # після зміни прапорців зб
 pio device monitor               # консоль пристрою
 ```
 
-Замість `knob` — `lilka`, `lilka_enc` або `headless`. Під'єднано кілька пристроїв — додайте `--upload-port COM5`.
+Замість `knob` — `lilka`, `lilka_enc`, `tdeck` або `headless`. Під'єднано кілька пристроїв — додайте `--upload-port COM5`.
 
 Окремі проєкти в цьому ж репозиторії:
 
@@ -32,7 +32,7 @@ pio device monitor               # консоль пристрою
 
 ```powershell
 pio run -e knob
-powershell -File sim/run.ps1 knob        # або lilka, lilka_enc, both; -Zoom 1 — менше вікно
+powershell -File sim/run.ps1 knob        # або lilka, lilka_enc, tdeck, both; -Zoom 1 — менше вікно
 ```
 
 | Комп'ютер | Пристрій |

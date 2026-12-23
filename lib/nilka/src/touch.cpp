@@ -1,7 +1,7 @@
 #include "touch.h"
 #include "config.h"
 
-#if NILKA_HAS_TOUCH && !defined(NILKA_SIM)
+#if NILKA_HAS_TOUCH && !NILKA_TOUCH_GT911 && !defined(NILKA_SIM)
 
 #include <Arduino.h>
 #include <Wire.h>

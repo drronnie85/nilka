@@ -4,7 +4,7 @@
 #include "lcd_core.h"
 
 #if NILKA_DISPLAY_ST7789 && !defined(NILKA_SIM)
-// ST7789 по звичайному SPI з DC-піном (Лілка v2). Init — стандартна послідовність з даташиту.
+// ST7789 по звичайному SPI з DC-піном (Лілка v2, T-Deck). Init — стандартна послідовність з даташиту.
 
 #include <Arduino.h>
 #include <driver/gpio.h>
@@ -44,6 +44,13 @@ void Display::begin(size_t maxTransferBytes) {
     digitalWrite(NILKA_POWER_EN, HIGH);
     delay(20);
 #endif
+#ifdef NILKA_LCD_IDLE_CS
+    // Сусіди по шині (SD, LoRa): з CS у повітрі вони слухали б передачі на екран і заважали одне одному
+    for (const int cs : NILKA_LCD_IDLE_CS) {
+        pinMode(cs, OUTPUT);
+        digitalWrite(cs, HIGH);
+    }
+#endif
     spi_bus_config_t bus = {};
     bus.sclk_io_num = NILKA_LCD_SCK;
     bus.mosi_io_num = NILKA_LCD_MOSI;
@@ -52,6 +59,9 @@ void Display::begin(size_t maxTransferBytes) {
     bus.quadhd_io_num = -1;
     bus.max_transfer_sz = maxTransferBytes;
     ESP_ERROR_CHECK(spi_bus_initialize(LCD_HOST, &bus, SPI_DMA_CH_AUTO));
+#ifdef NILKA_LCD_IDLE_CS
+    gpio_set_pull_mode(gpio_num_t(NILKA_LCD_MISO), GPIO_PULLUP_ONLY);
+#endif
 
     esp_lcd_panel_io_spi_config_t cfg = {};
     cfg.cs_gpio_num = (gpio_num_t)NILKA_LCD_CS;
@@ -92,7 +102,7 @@ void Display::panelInit() {
 }
 
 void Display::setPower(bool on) {
-#ifdef NILKA_POWER_EN
+#if defined(NILKA_POWER_EN) && !NILKA_POWER_SHARED
     if (on) {
         digitalWrite(NILKA_POWER_EN, HIGH);
         delay(20);

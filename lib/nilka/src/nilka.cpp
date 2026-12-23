@@ -2,6 +2,7 @@
 #include "os.h"
 
 #include "sysinfo.h"
+#include "trackball.h"
 
 namespace nilka {
 
@@ -61,7 +62,10 @@ void begin(size_t maxTransferBytes) {
 #endif
 #if NILKA_HAS_TOUCH
     if (!touch.begin())
-        os::log("[nilka] touch: CST816 not responding\n");
+        os::log("[nilka] touch not responding\n");
+#endif
+#if NILKA_HAS_TRACKBALL && !defined(NILKA_SIM)
+    trackball::begin();
 #endif
 #if NILKA_HAS_ENCODER
     encoder.begin();

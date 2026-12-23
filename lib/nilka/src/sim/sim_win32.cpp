@@ -322,7 +322,7 @@ int keyIndex(WPARAM vk) {
     }
 }
 
-bool keyboard = false; // --kbd: клавіатура ПК — фізична клавіатура пристрою, а не кнопки
+bool keyboard = false; // --kbd (T-Deck — завжди): клавіатура ПК — фізична клавіатура пристрою, а не кнопки
 
 // Скан-код набору 1 (WM_KEYDOWN, біти 16..23; ext — біт 24) -> USB HID; 0 — немає
 uint8_t hidCode(int scan, bool ext) {
@@ -816,12 +816,17 @@ void init(int argc, char** argv) {
     });
     if (getenv("NILKA_TRACE_EXIT"))
         atexit([] { printStack("exit"); });
+#if NILKA_HAS_TDECK_KBD
+    keyboard = true;
+    kbd::attach(true);
+#endif
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--zoom") && i + 1 < argc)
             zoom = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--kbd")) {
+            if (!keyboard)
+                kbd::attach(true);
             keyboard = true;
-            kbd::attach(true);
         }
         else if (!strcmp(argv[i], "--script") && i + 1 < argc)
             std::thread(runScript, std::string(argv[++i])).detach();
