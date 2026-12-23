@@ -12,6 +12,7 @@
 #include <lvgl.h> // LV_SYMBOL_*
 #include <nilka.h>
 
+#include "system/i18n.h"
 #include "system/lua/manifest.h"
 #include "system/pkg/pkg.h"
 #include "system/shell/shell.h"
@@ -115,7 +116,7 @@ void loadConf(const std::string& user) {
                 const std::string n = l.substr(0, eq), v = l.substr(eq + 1);
                 if (n == "sha256")
                     cur->sha = v;
-                else if (valid(n) && (v == "allow" || v == "deny"))
+                else if ((n == "*" || wellFormed(n)) && (v == "allow" || v == "deny"))
                     cur->answers[n] = v == "allow" ? Answer::Allow : Answer::Deny;
             }
             fs::close(f);
@@ -299,6 +300,20 @@ Answer stateOf(const Running& a, const std::string& name) {
 }
 
 // Скрипти пакета, які запускають окремо: прямо в папці застосунку, /usr/bin
+std::vector<std::string> packageScripts(const pkg::Info& i) {
+    std::vector<std::string> scripts;
+    if (!i.main.empty())
+        scripts.push_back(i.main);
+    for (const std::string& r : pkg::files(i.name)) {
+        if (r.size() < 7 || r[0] != 'f' || !ends(r, ".lua"))
+            continue;
+        const std::string s = r.substr(2), dir = fs::parent(s);
+        if (s != i.main && fs::basename(s) != "install.lua" && (dir == i.appDir || dir == pkg::binDir()))
+            scripts.push_back(s);
+    }
+    return scripts;
+}
+
 std::vector<Need> packageNeeds(const std::string& name, std::string* title, std::string* script) {
     std::vector<Need> out;
     pkg::Info i;
@@ -306,16 +321,7 @@ std::vector<Need> packageNeeds(const std::string& name, std::string* title, std:
         return out;
     if (title)
         *title = i.title.empty() ? i.name : i.title;
-    std::vector<std::string> scripts;
-    if (!i.main.empty())
-        scripts.push_back(i.main);
-    for (const std::string& r : pkg::files(name)) {
-        if (r.size() < 7 || r[0] != 'f' || !ends(r, ".lua"))
-            continue;
-        const std::string s = r.substr(2), dir = fs::parent(s);
-        if (s != i.main && fs::basename(s) != "install.lua" && (dir == i.appDir || dir == pkg::binDir()))
-            scripts.push_back(s);
-    }
+    const std::vector<std::string> scripts = packageScripts(i);
     for (const std::string& s : scripts) {
         luart::Manifest m;
         if (luart::readManifest(s, m))
@@ -343,34 +349,126 @@ const char* answerName(Answer a) {
     return a == Answer::Allow ? "allow" : a == Answer::Deny ? "deny" : "ask";
 }
 
-const std::vector<Kind>& kinds() {
-    static const std::vector<Kind> k = {
-        {"net", "Network", LV_SYMBOL_WIFI},
-        {"files", "Files", LV_SYMBOL_DIRECTORY},
-        {"location", "Location", LV_SYMBOL_GPS},
-        {"mic", "Microphone", LV_SYMBOL_AUDIO},
-        {"ble", "Bluetooth", LV_SYMBOL_BLUETOOTH},
-        {"pins", "Pins and ports", LV_SYMBOL_USB},
-        {"shell", "Shell commands", LV_SYMBOL_KEYBOARD},
-    };
-    return k;
-}
+namespace {
 
-const Kind* kind(const std::string& name) {
-    const std::string base = name.substr(0, name.find('.'));
-    for (const Kind& k : kinds())
-        if (base == k.name)
-            return &k;
+struct Builtin {
+    const char *name, *title, *icon;
+};
+const Builtin BUILTIN[] = {
+    {"net", "Network", LV_SYMBOL_WIFI},
+    {"files", "Files", LV_SYMBOL_DIRECTORY},
+    {"wifi", "WiFi scan", LV_SYMBOL_WIFI},
+    {"mic", "Microphone", LV_SYMBOL_AUDIO},
+    {"ble", "Bluetooth", LV_SYMBOL_BLUETOOTH},
+    {"pins", "Pins and ports", LV_SYMBOL_USB},
+    {"shell", "Shell commands", LV_SYMBOL_KEYBOARD},
+};
+
+const Builtin* builtin(const std::string& base) {
+    for (const Builtin& b : BUILTIN)
+        if (base == b.name)
+            return &b;
     return nullptr;
 }
 
-bool valid(const std::string& name) {
-    if (name == "*")
+// Дозволи пакетів: скан без mutex (читає файли й облік пакетів), під ним — лише готовий список
+std::mutex kindMutex;
+std::vector<Kind> packKinds;
+uint32_t kindGen = 1, kindSeen = 0; // packagesChanged / для якого стану packKinds
+int kindLang = -1;
+
+std::vector<Kind> packageKinds() {
+    const int lang = int(ui::language());
+    uint32_t gen;
+    {
+        std::lock_guard<std::mutex> l(kindMutex);
+        if (kindSeen == kindGen && kindLang == lang)
+            return packKinds;
+        gen = kindGen;
+    }
+    std::vector<Kind> v;
+    {
+        const Kernel sys;
+        for (const pkg::Info& i : pkg::installed())
+            for (const std::string& s : packageScripts(i)) {
+                luart::Manifest m;
+                if (!luart::readManifest(s, m))
+                    continue;
+                for (const Provide& p : m.provides) {
+                    const bool taken = builtin(p.name) || std::any_of(v.begin(), v.end(), [&](const Kind& k) { return k.name == p.name; });
+                    if (!taken) // перший перемагає; встановлення конфлікт відхиляє
+                        v.push_back({p.name, p.title.empty() ? p.name : p.title, p.icon.empty() ? LV_SYMBOL_LIST : p.icon, i.name});
+                }
+            }
+    }
+    std::lock_guard<std::mutex> l(kindMutex);
+    packKinds = v;
+    kindSeen = gen;
+    kindLang = lang;
+    return v;
+}
+
+} // namespace
+
+std::vector<Kind> kinds() {
+    std::vector<Kind> v;
+    for (const Builtin& b : BUILTIN)
+        v.push_back({b.name, ui::tr(b.title), b.icon, ""});
+    for (Kind& k : packageKinds())
+        v.push_back(std::move(k));
+    return v;
+}
+
+bool kind(const std::string& name, Kind* out) {
+    const std::string base = name.substr(0, name.find('.'));
+    if (const Builtin* b = builtin(base)) {
+        if (out)
+            *out = {b->name, ui::tr(b->title), b->icon, ""};
         return true;
+    }
+    for (Kind& k : packageKinds())
+        if (base == k.name) {
+            if (out)
+                *out = std::move(k);
+            return true;
+        }
+    return false;
+}
+
+void packagesChanged() {
+    std::lock_guard<std::mutex> l(kindMutex);
+    kindGen++;
+}
+
+std::vector<std::string> providedBy(const std::string& package) {
+    std::vector<std::string> v;
+    for (const Kind& k : packageKinds())
+        if (k.package == package)
+            v.push_back(k.name);
+    return v;
+}
+
+bool canProvide(const std::string& package, const std::string& name, std::string* err) {
+    std::string why;
+    Kind k;
+    if (!wellFormed(name) || name.find('.') != std::string::npos)
+        why = "bad permission name '" + name + "'";
+    else if (kind(name, &k) && k.package != package)
+        why = "permission '" + name + "' already belongs to " + (k.package.empty() ? "the system" : k.package);
+    if (!why.empty() && err)
+        *err = why;
+    return why.empty();
+}
+
+bool valid(const std::string& name) {
+    return name == "*" || (wellFormed(name) && kind(name));
+}
+
+bool wellFormed(const std::string& name) {
     for (char c : name)
         if (!(islower((unsigned char)c) || isdigit((unsigned char)c) || c == '.' || c == '_'))
             return false;
-    return kind(name) && name.back() != '.' && name.find("..") == std::string::npos;
+    return !name.empty() && name[0] != '.' && name.back() != '.' && name.find("..") == std::string::npos;
 }
 
 std::string idOf(const std::string& script) {
@@ -599,11 +697,14 @@ std::vector<App> list(const std::string& user) {
     std::map<std::string, App> apps;
     auto add = [&](App a, const std::vector<Need>& needs) {
         for (const Need& n : needs)
-            a.items.push_back({n.name, n.reason, Answer::Ask, true});
+            if (kind(n.name)) // дозвіл невстановленого пакета — нічого не дає
+                a.items.push_back({n.name, n.reason, Answer::Ask, true});
         auto c = conf.find(a.id);
         const bool stale = c != conf.end() && !c->second.sha.empty() && c->second.sha != sha256Of(a.id);
         if (c != conf.end() && !stale)
             for (const auto& p : c->second.answers) {
+                if (!valid(p.first))
+                    continue;
                 Item* it = nullptr;
                 for (Item& i : a.items)
                     if (i.name == p.first)
@@ -678,7 +779,8 @@ bool find(const std::string& user, const std::string& what, App& out) {
     out.title = m.title();
     out.script = id;
     for (const Need& n : m.permissions)
-        out.items.push_back({n.name, n.reason, Answer::Ask, true});
+        if (kind(n.name))
+            out.items.push_back({n.name, n.reason, Answer::Ask, true});
     return true;
 }
 
@@ -727,7 +829,7 @@ bool forget(const std::string& user, const std::string& id, std::string* err) {
     return saveConf(user);
 }
 
-void forgetPackage(const std::string& name) {
+void forgetPackage(const std::string& name, const std::vector<std::string>& provided) {
     std::vector<fs::Entry> es;
     {
         const Kernel k;
@@ -742,6 +844,16 @@ void forgetPackage(const std::string& name) {
         {
             Guard g(mtx);
             had = confs[user].erase(PKG + name) > 0;
+            for (const std::string& p : provided) {
+                for (auto& a : confs[user])
+                    for (auto it = a.second.answers.begin(); it != a.second.answers.end();) {
+                        const bool his = it->first.substr(0, it->first.find('.')) == p;
+                        had = had || his;
+                        it = his ? a.second.answers.erase(it) : std::next(it);
+                    }
+                for (auto& r : running)
+                    r.second.session.erase(p);
+            }
         }
         if (had)
             saveConf(user);

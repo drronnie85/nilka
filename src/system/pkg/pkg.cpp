@@ -1100,6 +1100,7 @@ namespace {
 struct DesktopUpdate { // чим би не скінчилось — робочий стіл перечитає ярлики й віджети
     ~DesktopUpdate() {
         users::desktopChanged();
+        perm::packagesChanged();
     }
 };
 } // namespace
@@ -1135,6 +1136,20 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
                 what += (what.empty() ? "" : ", ") + q;
             return fail(err, m.name + " needs " + what + " (-f to install anyway)");
         }
+    }
+
+    // Власні дозволи (@provides): не вбудовані й не чужі
+    for (const zip::Entry& e : z.entries()) {
+        const std::string dir = fs::parent("/" + e.name);
+        if (e.dir() || (dir != "/app" && dir != "/bin") || e.name.size() < 4 || e.name.compare(e.name.size() - 4, 4, ".lua") != 0)
+            continue;
+        std::string text;
+        if (!z.read(e, text, err))
+            return false;
+        std::string why;
+        for (const std::string& p : luart::providedIn(text))
+            if (!perm::canProvide(m.name, p, &why))
+                return fail(err, m.name + ": " + why);
     }
 
     Installer in;
@@ -1277,6 +1292,7 @@ bool remove(const std::string& name, bool purge, shell::Output* out, std::string
     Info i;
     if (!readInfo(name, i))
         return fail(err, name + ": not installed");
+    const std::vector<std::string> provided = perm::providedBy(name);
     LogOut log;
     shell::Output* o = out ? out : &log;
     o->print("Removing " + name + " " + i.version + "\n");
@@ -1313,7 +1329,7 @@ bool remove(const std::string& name, bool purge, shell::Output* out, std::string
     fs::remove(dbFile(name, ".info"));
     fs::remove(dbFile(name, ".list"));
     fs::remove(dbFile(name, ".lua"));
-    perm::forgetPackage(name);
+    perm::forgetPackage(name, provided);
     return true;
 }
 

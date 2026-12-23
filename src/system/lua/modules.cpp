@@ -524,7 +524,7 @@ int svc_list(lua_State* L) {
     return 1;
 }
 
-// Стан сервісу, що віддає дані під дозволом (@provides location): застосунку — лише з цим дозволом; свого пакета — вільно
+// Стан сервісу, що віддає дані під дозволом (@provides gps): застосунку — лише з цим дозволом; свого пакета — вільно
 bool mayKnow(lua_State* L, const svc::Info& i, bool ask, std::string& denied) {
     if (!perm::restricted() || i.provides.empty() || perm::idOf(i.script) == perm::id(nilka::os::appTag()))
         return true;

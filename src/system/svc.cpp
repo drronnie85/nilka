@@ -422,7 +422,9 @@ Info infoOf(const Unit& u) {
         const os::NoAppTag sys;
         luart::Manifest m;
         u.manifestRead = luart::readManifest(u.exec, m);
-        u.provides = m.provides;
+        u.provides.clear();
+        for (const perm::Provide& p : m.provides)
+            u.provides.push_back(p.name);
     }
     i.provides = u.provides;
     if (u.run) {

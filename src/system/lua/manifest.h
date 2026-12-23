@@ -13,9 +13,10 @@
 //   -- @config  pass password "Пароль"
 //   -- @config  tint color  "Колір"  default=#2E9BFF
 //   -- @config  rx   pin    "RX"     need=in              (пін плати чи модуля розширення: need=in,out,adc,pwm)
-//   -- @permission net "Завантажувати мапу"       (дозвіл користувача, system/perm.h; рядок на кожен; net files location
-//                                                 mic ble pins shell)
-//   -- @provides location       (сервіс: його service.set_status — такі дані; іншим застосункам — лише з цим дозволом)
+//   -- @permission net "Завантажувати мапу"       (дозвіл користувача, system/perm.h; рядок на кожен; net files wifi
+//                                                 mic ble pins shell або дозвіл пакета)
+//   -- @provides gps "Координати GPS" icon=gps    (сервіс пакета оголошує власний дозвіл: його service.set_status
+//                                                 іншим застосункам — лише з ним)
 //   -- @requires screen wifi uart|ext  (залізо, system/caps.h; "|" — будь-що; робочий стіл ховає непридатне)
 //
 // Читається лише суцільний блок коментарів/порожніх рядків на початку файлу (#! першим рядком — можна).
@@ -54,7 +55,7 @@ struct Manifest {
     std::vector<ConfigField> config;
     std::vector<std::string> needs; // @requires
     std::vector<perm::Need> permissions; // @permission
-    std::vector<std::string> provides; // @provides
+    std::vector<perm::Provide> provides; // @provides
     std::string type; // @type: "" (= app), "desklet" — віджет стола, "applet" — віджет статусбару
     bool isApp() const {
         return type.empty() || type == "app";
@@ -70,6 +71,9 @@ struct Manifest {
 
 // false — файл не відкрився (порожній маніфест — true)
 bool readManifest(const std::string& script, Manifest& m);
+
+// Імена з @provides у тексті скрипта (архів пакета до встановлення)
+std::vector<std::string> providedIn(const std::string& code);
 
 // Папка застосунку: ~/appdata/<шлях скрипта без розширення> ("/flash/lua/bounce.lua" ->
 // /home/nilka/appdata/flash/lua/bounce; застосунок-папка "climate/climate.lua" -> .../climate); ~ — users::dataHome()

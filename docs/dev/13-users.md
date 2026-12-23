@@ -64,6 +64,9 @@
   `perm::grant`), Files (потрібен дозвіл; /etc і /var на читання — теж,
   тому ядро читає їх для застосунку під `os::NoAppTag`), Never (~/.ssh, ~/.config, ~/bin, .profile, чужі appdata, запис .lua/.sh/.link поза
   своїм). `*` — повна довіра (лише з perm/Параметрів). Питає `resolve()` через `permitPath`; саме хук ніколи не питає.
+  Види: вбудовані (`BUILTIN`) + `@provides` встановлених пакетів (`packageKinds`: скан скриптів, кеш до packagesChanged / зміни
+  мови); конфлікт імен відхиляє pkg::install (`canProvide`), видалення пакета стирає відповіді на його дозволи. Захищено лише стан
+  сервісу (`mayKnow` у modules.cpp).
   Функції — обгортки `guard()` в openPerm (після всіх модулів); новий модуль із чутливим — додати туди. http — у comm.cpp.
   Обхід через власні сервіси пристрою (telnet/ftp/web на localhost) закрито: `net::ownAddress` у connectTcp і http.
   Питання: на екрані `askOnScreen` (AskApp system: 500 мс не приймає відповідь, вибрано «Ні»), у терміналі — рядком; сервіс,

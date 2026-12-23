@@ -94,7 +94,7 @@ const Pair UK[] = {
     {"Switch user", "Увійти як…"},
     {"Root password", "Пароль root"},
     {"Network", "Мережа"},
-    {"Location", "Місце"},
+    {"WiFi scan", "Пошук WiFi-мереж"},
     {"Bluetooth", "Bluetooth"},
     {"Pins and ports", "Піни й порти"},
     {"Shell commands", "Команди оболонки"},

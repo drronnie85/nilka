@@ -144,8 +144,10 @@ NOINLINE bool permit(lua_State* L, const char* name) {
         return st == perm::Answer::Allow;
     }
     Context* c = context(L);
-    const perm::Kind* k = perm::kind(name);
-    const std::string what = k ? ui::tr(k->title) : name, reason = perm::reason(tag, name);
+    perm::Kind k;
+    if (!perm::kind(name, &k)) // дозвіл невстановленого пакета
+        return false;
+    const std::string what = k.title, reason = perm::reason(tag, name);
     bool yes = false, remember = false;
     if (perm::canAskOnScreen(tag)) {
         if (askOnScreen(L, perm::title(tag), std::string(ui::tr("wants access")) + ": " + what + (reason.empty() ? "" : "\n" + reason) +
@@ -258,20 +260,21 @@ void guard(lua_State* L, const char* name, const char* table, std::initializer_l
 
 const char* checkName(lua_State* L, int i) {
     const char* n = luaL_checkstring(L, i);
-    if (!perm::kind(n))
-        luaL_error(L, "unknown permission '%s'", n);
+    if (!perm::wellFormed(n)) // невідомий — дозвіл пакета, якого немає: відмова, не помилка
+        luaL_error(L, "bad permission name '%s'", n);
     return n;
 }
 
 int n_permission(lua_State* L) {
     const char* n = checkName(L, 1);
-    const perm::Answer a = perm::restricted() ? perm::state(nilka::os::appTag(), n) : perm::Answer::Allow;
+    const perm::Answer a = !perm::kind(n) ? perm::Answer::Deny : perm::restricted() ? perm::state(nilka::os::appTag(), n) : perm::Answer::Allow;
     lua_pushstring(L, a == perm::Answer::Allow ? "granted" : a == perm::Answer::Deny ? "denied" : "ask");
     return 1;
 }
 
 int n_request(lua_State* L) {
-    const bool ok = permit(L, checkName(L, 1));
+    const char* n = checkName(L, 1);
+    const bool ok = perm::kind(n) && permit(L, n);
     if (!ok && aborted(L))
         return luaL_error(L, "interrupted");
     lua_pushboolean(L, ok);
@@ -409,16 +412,14 @@ int p_stop(lua_State* L) {
 
 // perm.kinds() -> {{name, title, icon}, ...}
 int p_kinds(lua_State* L) {
-    const std::vector<perm::Kind>& v = perm::kinds();
+    const std::vector<perm::Kind> v = perm::kinds();
     lua_createtable(L, int(v.size()), 0);
     for (size_t i = 0; i < v.size(); i++) {
-        lua_createtable(L, 0, 3);
-        lua_pushstring(L, v[i].name);
-        lua_setfield(L, -2, "name");
-        lua_pushstring(L, ui::tr(v[i].title));
-        lua_setfield(L, -2, "title");
-        lua_pushstring(L, v[i].icon);
-        lua_setfield(L, -2, "icon");
+        lua_createtable(L, 0, 4);
+        setStr(L, "name", v[i].name);
+        setStr(L, "title", v[i].title);
+        setStr(L, "icon", v[i].icon);
+        setStr(L, "package", v[i].package);
         lua_rawseti(L, -2, lua_Integer(i + 1));
     }
     return 1;
@@ -443,8 +444,8 @@ void openPerm(lua_State* L) {
     // http.execute / request — у comm.cpp (відмова — таблиця з error, як інші помилки запиту)
     guard(L, "net", "net", {"connect", "listen", "accept", "send", "receive", "resolve", "ping", "trace"});
     guard(L, "net", "mqtt", {"connect", "subscribe", "unsubscribe", "publish", "receive"});
-    guard(L, "location", "wifi", {"scan", "scan_start"});
-    guard(L, "location", "wifi", {"scan_result"}, FALSE_); // nil там — «ще шукає»
+    guard(L, "wifi", "wifi", {"scan", "scan_start"});
+    guard(L, "wifi", "wifi", {"scan_result"}, FALSE_); // nil там — «ще шукає»
     guard(L, "mic", "mic", {"open", "record"});
     guard(L, "ble", "ble", {"observe", "clear", "advertise"});
     guard(L, "ble", "ble", {"adverts"}, TABLE);

@@ -185,7 +185,47 @@ void words(const std::string& s, std::vector<std::string>& out) {
     }
 }
 
+// gps "Координати GPS" icon=gps
+void parseProvides(const std::string& rest, std::vector<perm::Provide>& out) {
+    const auto t = tokens(rest);
+    if (t.empty())
+        return;
+    perm::Provide p;
+    p.name = t[0];
+    for (size_t i = 1; i < t.size(); i++)
+        if (t[i].compare(0, 5, "icon=") == 0)
+            p.icon = t[i].substr(5);
+        else if (p.title.empty())
+            p.title = t[i];
+    out.push_back(std::move(p));
+}
+
 } // namespace
+
+std::vector<std::string> providedIn(const std::string& code) {
+    std::vector<perm::Provide> v;
+    size_t from = 0;
+    for (int n = 0; n < MAX_LINES && from < code.size(); n++) {
+        size_t nl = code.find('\n', from);
+        if (nl == std::string::npos)
+            nl = code.size();
+        std::string l = trim(code.substr(from, nl - from));
+        from = nl + 1;
+        if (n == 0 && l.compare(0, 3, "\xEF\xBB\xBF") == 0)
+            l = trim(l.substr(3));
+        if (l.empty() || (n == 0 && l.compare(0, 2, "#!") == 0))
+            continue;
+        if (l.compare(0, 2, "--") != 0)
+            break;
+        l = trim(l.substr(2));
+        if (l.compare(0, 9, "@provides") == 0 && l.size() > 9 && isspace((unsigned char)l[9]))
+            parseProvides(trim(l.substr(9)), v);
+    }
+    std::vector<std::string> out;
+    for (perm::Provide& p : v)
+        out.push_back(std::move(p.name));
+    return out;
+}
 
 const ConfigField* Manifest::field(const std::string& key) const {
     for (const ConfigField& f : config)
@@ -257,10 +297,10 @@ bool readManifest(const std::string& script, Manifest& m) {
         else if (tag == "requires")
             words(rest, m.needs);
         else if (tag == "provides")
-            words(rest, m.provides);
+            parseProvides(rest, m.provides);
         else if (tag == "permission") {
             const auto t = tokens(rest);
-            if (!t.empty() && perm::kind(t[0]))
+            if (!t.empty() && perm::wellFormed(t[0]))
                 m.permissions.push_back({t[0], t.size() > 1 ? t[1] : ""});
         }
     }
@@ -277,6 +317,8 @@ bool readManifest(const std::string& script, Manifest& m) {
         t(m.desc);
         for (perm::Need& p : m.permissions)
             t(p.reason);
+        for (perm::Provide& p : m.provides)
+            t(p.title);
         for (ConfigField& c : m.config) {
             t(c.label);
             t(c.help);

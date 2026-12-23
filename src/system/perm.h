@@ -5,7 +5,7 @@
 // запустив (os.execute, фонові команди, http). Мітка 0 — система або сам користувач: без обмежень; uid 0 (схвалений
 // ui.require_admin, sudo lua) — теж. Ключ застосунку: "pkg:NAME" (пакет) або шлях + sha256 (власний скрипт: змінили — питати знову).
 //
-// Дозволи: net, files, location, mic, ble, pins, shell; ієрархія через крапку (net покриває net.http); "*" — повна
+// Дозволи: net, files, wifi, mic, ble, pins, shell і оголошені пакетами (gps: -- @provides gps "Координати GPS"); ієрархія через крапку (net покриває net.http); "*" — повна
 // довіра (і до особистих файлів) — лише командою perm. Відповіді — /etc/permissions/<користувач>.conf (пише лише ядро):
 //   [pkg:tracker]
 //   net=allow
@@ -19,13 +19,24 @@ enum class Answer { Ask, Allow, Deny };
 const char* answerName(Answer a); // "ask" | "allow" | "deny"
 
 struct Kind {
-    const char* name;
-    const char* title; // англійською (ui::tr)
-    const char* icon;
+    std::string name;
+    std::string title; // мовою системи
+    std::string icon;
+    std::string package; // "" — вбудований; інакше його оголосив цей пакет (@provides)
 };
-const std::vector<Kind>& kinds();
-const Kind* kind(const std::string& name); // net.http -> net; nullptr — невідомий
+// Вбудовані + оголошені встановленими пакетами (сканується раз, до зміни пакетів чи мови)
+std::vector<Kind> kinds();
+bool kind(const std::string& name, Kind* out = nullptr); // net.http -> net; false — невідомий
 bool valid(const std::string& name); // відомий або "*"
+bool wellFormed(const std::string& name); // лише вигляд: a-z 0-9 _ .
+void packagesChanged(); // пакет встановлено / видалено
+// Чи може пакет оголосити дозвіл name: не вбудований і не чужий
+bool canProvide(const std::string& package, const std::string& name, std::string* err);
+
+// Оголошений сервісом: -- @provides gps "Координати GPS" icon=gps
+struct Provide {
+    std::string name, title, icon;
+};
 
 // Оголошений у маніфесті: -- @permission net "Завантажувати мапу"
 struct Need {
@@ -81,7 +92,9 @@ bool find(const std::string& user, const std::string& idOrScript, App& out);
 // Змінити збережене; root — будь-чиє, решта — своє. Застосунку — ні
 bool set(const std::string& user, const std::string& id, const std::string& name, Answer a, std::string* err = nullptr);
 bool forget(const std::string& user, const std::string& id, std::string* err = nullptr); // усе про застосунок
-void forgetPackage(const std::string& name); // пакет видалено — в усіх користувачів
+std::vector<std::string> providedBy(const std::string& package); // імена дозволів, що їх оголосив пакет
+// Пакет видалено: його відповіді й усі відповіді на його дозволи (provided) — в усіх користувачів
+void forgetPackage(const std::string& name, const std::vector<std::string>& provided = {});
 void forgetUser(const std::string& user);
 
 } // namespace perm

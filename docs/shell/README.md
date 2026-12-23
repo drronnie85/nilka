@@ -91,7 +91,7 @@ sudo reboot                  # перезапустити
 Tab бере підказки з текстових файлів: `/rom/share/complete/КОМАНДА`, `/usr/share/complete/КОМАНДА` (пакети),
 `~/.config/complete/КОМАНДА` (свої) — діє перший знайдений. Рядок — `КОНТЕКСТ: СЛОВА`. КОНТЕКСТ — попередні аргументи (`*` —
 будь-яке слово, `...` у кінці — ще скільки завгодно, порожній — перший аргумент; підходить кілька — діє найточніший). СЛОВА — варіанти й
-джерела `@commands @services @packages @avail @users @files @dirs`. Без правила — шляхи.
+джерела `@commands @services @packages @avail @permissions @users @files @dirs`. Без правила — шляхи.
 
 ```
 : list reload add remove @services

@@ -5,6 +5,6 @@ deny: @packages @files
 ask: @packages @files
 forget: @packages @files
 -u: @users
-allow *: net files location mic ble pins shell
-deny *: net files location mic ble pins shell
-ask *: net files location mic ble pins shell
+allow *: @permissions
+deny *: @permissions
+ask *: @permissions

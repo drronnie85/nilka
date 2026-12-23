@@ -1,5 +1,6 @@
 #include "terminal.h"
 
+#include "system/perm.h"
 #include "system/pkg/pkg.h"
 #include "system/procs.h"
 #include "system/svc.h"
@@ -146,6 +147,9 @@ void completionSource(Shell& sh, const std::string& src, std::vector<std::string
     } else if (src == "@packages") {
         for (const ::pkg::Info& i : ::pkg::installed())
             out.push_back(i.name);
+    } else if (src == "@permissions") {
+        for (const ::perm::Kind& k : ::perm::kinds())
+            out.push_back(k.name);
     } else if (src == "@avail") { // кеш індексів pkg.lua: name = "X" у списку packages
         std::vector<nilka::fs::Entry> es;
         nilka::fs::list("/var/lib/pkg/lists", es);
