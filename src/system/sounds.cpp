@@ -202,7 +202,10 @@ void begin() {
     started = true;
     playMtx = new nilka::os::RecursiveMutex();
     wake = new nilka::os::Signal();
-    nilka::os::startTask("sounds", watchTask, nullptr, 6144, 1, -1, true); // стек у PSRAM: prefs/fs — через runInternal
+    {
+        nilka::os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
+        nilka::os::startTask("sounds", watchTask, nullptr, 6144, 1, -1, true); // стек у PSRAM: prefs/fs — через runInternal
+    }
 }
 
 void play(Event e) {

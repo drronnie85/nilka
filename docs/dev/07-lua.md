@@ -128,3 +128,5 @@
   services в install.lua пакета: `user`, `screen`. Перевірено на вигаданому сервері (sim) і живому (Knob).
 - luarunner: скрипт, що завершився мовчки (бібліотека, getopt.lua), сам закриває консоль. usbdrive: `sdRawOpen` знімає VFS картки й чекає 500 мс
   перед розмонтуванням (гонка з відкритими файлами).
+- Дозволи застосунків: `permlua.cpp` (`permit`, обгортки `guard()`, `nilka.permission/request`, таблиця `perm`), мітка таску —
+  `identify()`/`Tagged` у runtime.cpp; `lua --trust` — `Context::trusted`. Увесь механізм — [13-users](13-users.md).

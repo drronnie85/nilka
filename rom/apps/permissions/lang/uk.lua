@@ -1,0 +1,15 @@
+return {
+  ["What Lua apps may use: network, files, microphone..."] = "Що дозволено Lua-застосункам: мережа, файли, мікрофон...",
+  ["Everything, even private files"] = "Усе, навіть особисті файли",
+  ["allowed"] = "дозволено",
+  ["denied"] = "заборонено",
+  ["ask"] = "питати",
+  ["Allow"] = "Дозволити",
+  ["Deny"] = "Заборонити",
+  ["Ask"] = "Питати",
+  ["The app is running. Close it?"] = "Застосунок працює. Закрити його?",
+  ["Asks for nothing"] = "Нічого не просить",
+  ["Forget answers"] = "Забути відповіді",
+  ["No permissions needed"] = "Дозволи не потрібні",
+  ["No apps with permissions"] = "Немає застосунків із дозволами",
+}

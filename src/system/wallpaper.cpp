@@ -577,6 +577,7 @@ void apply() {
     const bool script = saver && over.size() > 4 && over.compare(over.size() - 4, 4, ".lua") == 0;
     curMode = saver ? (script ? Mode::Lua : Mode::Image) : mode();
     applyLayer();
+    const os::NoAppTag clean; // шпалери — справа ОС, навіть якщо змінив їх застосунок (скрипт шпалер має свою мітку)
     for (lv_obj_t* scr : screens)
         applyBg(scr);
     const Mode m = curMode;

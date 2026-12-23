@@ -15,6 +15,7 @@
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/appmanager.h"
 #endif
+#include "system/perm.h"
 #include "system/procs.h"
 #include "system/users.h"
 #include "system/ui.h"
@@ -626,6 +627,10 @@ void cmdLua(Shell& sh, const Args& args) {
         onScreen = true;
         a.erase(a.begin() + 1);
     }
+    // --trust: свій скрипт без обмежень (дозволи, system/perm); із застосунку не діє — його мітка успадкована
+    const bool trust = a.size() > 1 && a[1] == "--trust";
+    if (trust)
+        a.erase(a.begin() + 1);
     struct Vm {
         luart::Context ctx;
         lua_State* L = nullptr;
@@ -658,6 +663,8 @@ void cmdLua(Shell& sh, const Args& args) {
     }
     vm->ctx.outTty = sh.outTty();
     vm->ctx.screen = onScreen;
+    vm->ctx.trusted = trust;
+    vm->ctx.userArgs = true;
     if (onScreen)
         vm->ctx.keepAwake = std::make_shared<ui::KeepAwake>();
     vm->L = luart::open(&vm->ctx);
@@ -733,6 +740,15 @@ void pushUser(Shell& sh, int uid, bool login) {
         sh.cwd = sh.getenv("HOME").empty() ? "/" : sh.getenv("HOME");
 }
 
+// Застосунок (мітка os::appTag) прав не підвищує: лише ui.require_admin — з питанням на екрані
+bool notFromApp(Shell& sh, const char* cmd) {
+    if (!perm::restricted())
+        return true;
+    nilka::os::log("[%s] refused for app %s\n", cmd, perm::id(nilka::os::appTag()).c_str());
+    sh.fail("%s: not allowed for apps (use ui.require_admin)\n", cmd);
+    return false;
+}
+
 bool authenticate(Shell& sh, const std::string& user, const char* prompt) {
     std::string pass;
     if (!sh.readPassword(prompt, pass))
@@ -744,6 +760,8 @@ bool authenticate(Shell& sh, const std::string& user, const char* prompt) {
 }
 
 void cmdSu(Shell& sh, const Args& a) {
+    if (!notFromApp(sh, "su"))
+        return;
     std::string user = "root", cmd;
     bool login = false;
     for (size_t i = 1; i < a.size(); i++) {
@@ -768,6 +786,8 @@ void cmdSu(Shell& sh, const Args& a) {
 }
 
 void cmdSudo(Shell& sh, const Args& a) {
+    if (!notFromApp(sh, "sudo"))
+        return;
     std::string user = "root";
     bool shellMode = false;
     size_t i = 1;
@@ -1000,7 +1020,7 @@ const Command COMMANDS[] = {
     {"sleep", "sleep SECONDS", cmdSleep},
     {"clear", "clear", cmdClear},
     {"reboot", "reboot", cmdReboot},
-    {"lua", "lua [--screen] [-e CODE | FILE [ARG...]]", cmdLua},
+    {"lua", "lua [--screen] [--trust] [-e CODE | FILE [ARG...]]", cmdLua},
     {"sh", "sh FILE [ARG...] | sh -c CMD [NAME [ARG...]]  (or ./FILE.sh)", cmdSh},
     {"source", "source FILE [ARG...]  (or . FILE)", cmdSource},
     {".", ". FILE [ARG...]", cmdSource},

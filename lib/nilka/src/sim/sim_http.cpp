@@ -2,6 +2,8 @@
 #ifdef NILKA_SIM
 #include "../filesystem.h"
 #include "../http.h"
+#include "../net.h"
+#include "../os.h"
 
 #include <stdio.h>
 
@@ -38,6 +40,14 @@ Response execute(const Request& r) {
     if (!WinHttpCrackUrl(url.c_str(), 0, 0, &u)) {
         res.error = "bad url";
         return res;
+    }
+    if (os::appTag()) {
+        char h[512] = "";
+        WideCharToMultiByte(CP_UTF8, 0, host, -1, h, sizeof(h), nullptr, nullptr);
+        if (net::ownAddress(h)) {
+            res.error = "permission denied: own address";
+            return res;
+        }
     }
     // Одна сесія на весь час роботи: WinHTTP сам тримає з'єднання відкритими між запитами (keep-alive)
     static const HINTERNET s = [] {

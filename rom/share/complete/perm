@@ -1,0 +1,10 @@
+# Tab для perm
+: allow deny ask forget -u @packages @files
+allow: @packages @files
+deny: @packages @files
+ask: @packages @files
+forget: @packages @files
+-u: @users
+allow *: net files location mic ble pins shell
+deny *: net files location mic ble pins shell
+ask *: net files location mic ble pins shell

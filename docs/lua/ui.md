@@ -25,14 +25,16 @@ end
   `"plain"` — без цього (логіни, адреси, імена файлів), `"password"` або `true` — пароль (крапки, розкладка en);
 - `ui.pick_file(title [, dir] [, exts]) -> path | nil` — вибір файлу (корінь — home/, sd/, flash/, etc/...); `dir` — поточний вибір: файл
   відкриває свою папку з ним підсвіченим, папка — відкривається, `nil` — корінь; `exts` —
-  `{"png", "jpg"}` або `"png,jpg"`, без — усі файли; `ui.pick_folder(title [, dir]) -> path | nil` — вибір папки;
+  `{"png", "jpg"}` або `"png,jpg"`, без — усі файли; `ui.pick_folder(title [, dir]) -> path | nil` — вибір папки. Вибране доступне без
+  [дозволу](app.md#дозволи) `files`, до закриття програми;
 - `ui.pick_color(title [, rgb = 0x808080]) -> rgb | nil` — вибір кольору (відтінок / насиченість / яскравість), 0xRRGGBB;
 - `ui.config([script]) -> changed` — налаштування скрипта з `@config` (див. [Маніфест](app.md#маніфест-і-налаштування); без аргументу — цього);
 - `ui.pick_number(title, value [, {min, max, step, unit, help, preview}]) -> number | nil` — число (енкодер / ←→, тап — OK;
   `preview = "brightness"` — яскравість змінюється наживо);
 - `ui.view_text(title, text)` — прочитати довгий текст (тап / Back — закрити);
-- `ui.require_admin(fn, ...) -> true, результати fn | false` — як pkexec: `fn` виконується від root. Системні
-  застосунки (`/rom`) пускає як екран (сеанс із sudo або пароль root за останні 5 хв), решту — лише з паролем root;
+- `ui.require_admin(fn, ...) -> true, результати fn | false` — як pkexec: `fn` виконується від root. Без питань, якщо
+  користувач на екрані має sudo (група `sudo` або рядок у `/etc/sudoers`) чи пароль root вводили за останні 5 хв; інакше — пароль root.
+  Застосунку (не з `/rom`) — ще й питання «хоче права адміністратора», щоразу;
 - `ui.notify(text [, ms [, kind]])` — не блокує; `kind`: `"info"` (звук `notify`), `"error"` (звук `error`), `"silent"`.
 
 ### Де з'являються діалоги

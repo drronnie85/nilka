@@ -52,6 +52,24 @@
   fs::list теж через хук). Telnet типово вимкнено (рішення користувача 12.2026). Свідомо лишено: типовий пароль `nilka` (лише попередження
   при вході); telnet/FTP без шифрування (є SSH); OTA без підпису.
 
+- Дозволи застосунків (12.2026, `system/perm.*`, Lua — `lua/permlua.cpp`): Lua-файл поза /rom, запущений не від root, — застосунок
+  з міткою таску `os::appTag()` (0 — без обмежень). Мітку дає `identify()` у `runFile` (`perm::begin` -> `perm::end` після lua_close);
+  далі її успадковують startTask, runInternal, http worker, io.popen — тож і дочірні команди. Спільні служби, які застосунок міг
+  би запустити першим (аудіо, BLE, ext, статусбар...), стартують під `os::NoAppTag`. Один таск може вести кілька скриптів (хост
+  віджетів) — мітку ставить RAII `Tagged` на кожен вхід у Lua. ui.launch — нова мітка (`LuaRun::task` скидає), чужі /rom/apps —
+  лише без аргументів.
+  Хто: `pkg:NAME` або шлях + sha256 (змінений скрипт питає знову). Відповіді — /etc/permissions/USER.conf (пише лише
+  root/ядро), без «Запам'ятати» — у записі запуску. Пакет отримує лише оголошене (`@permission` усіх його скриптів), решта — Deny.
+  Файли — у хуку ФС: `users::accessHook` -> `perm::mayAccess` -> `rule()`: Allow (своя папка, appdata, /tmp, /usr, /rom, видане
+  `perm::grant`), Files (потрібен дозвіл; /etc і /var на читання — теж,
+  тому ядро читає їх для застосунку під `os::NoAppTag`), Never (~/.ssh, ~/.config, ~/bin, .profile, чужі appdata, запис .lua/.sh/.link поза
+  своїм). `*` — повна довіра (лише з perm/Параметрів). Питає `resolve()` через `permitPath`; саме хук ніколи не питає.
+  Функції — обгортки `guard()` в openPerm (після всіх модулів); новий модуль із чутливим — додати туди. http — у comm.cpp.
+  Обхід через власні сервіси пристрою (telnet/ftp/web на localhost) закрито: `net::ownAddress` у connectTcp і http.
+  Питання: на екрані `askOnScreen` (AskApp system: 500 мс не приймає відповідь, вибрано «Ні»), у терміналі — рядком; сервіс,
+  віджет, конвеєр — `firstNotice`: повідомлення раз за запуск. su/sudo/screen із застосунку — відмова.
+  Перевірка новим кодом: `perm::restricted()`; системна дія від імені застосунку — під `os::NoAppTag`.
+
 - Екран і термінал (`Context::screen`, Lua `nilka.screen`): право показувати на екрані — gui (luarunner, шпалери), сервіс
   `screen=yes` (svc Unit/AddOptions/Info, `service add -s`, Lua opts.screen), `lua --screen` (root). Без нього `needScreen`
   (runtime.cpp) у C: полотно (display.cpp canvas()), ui.Menu (menu_new), statusbar.add, усі ui-діалоги — помилка; а

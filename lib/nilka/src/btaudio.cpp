@@ -210,7 +210,10 @@ void begin() {
     mtx = new os::RecursiveMutex();
     peerAddr = prefs::getString(NS, "peer");
     peerNm = prefs::getString(NS, "pname");
-    os::startTask("btlink", task, nullptr, 4096, 4, 0);
+    {
+        os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
+        os::startTask("btlink", task, nullptr, 4096, 4, 0);
+    }
 }
 
 State state() {

@@ -495,7 +495,10 @@ void begin() {
     mtx = new os::RecursiveMutex();
     feedMtx = new os::RecursiveMutex();
     // Ядро 0, вищий пріоритет: тиша під час рендеру LVGL / Lua — «хрипи»
-    os::startTask("audio", task, nullptr, 4096, 5, 0, true); // стек у PSRAM: лише мікшує (файли читає "audio feed")
+    {
+        os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
+        os::startTask("audio", task, nullptr, 4096, 5, 0, true); // стек у PSRAM: лише мікшує (файли читає "audio feed")
+    }
 }
 
 int volume() {
@@ -548,7 +551,10 @@ Voice playStream(StreamPtr src, const PlayOptions& o) {
     if (!feedRunning) {
         feedRunning = true;
         // Декодер — нижче за мікшер; стек — під MP3/MIDI
-        os::startTask("audio feed", feedTask, nullptr, 12288, 4, 0);
+        {
+            os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
+            os::startTask("audio feed", feedTask, nullptr, 12288, 4, 0);
+        }
     }
     feedMtx->unlock();
     return v;

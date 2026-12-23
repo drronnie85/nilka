@@ -67,6 +67,26 @@ void freeFrame(void* p);
 // uid того, хто його запустив (startTask), runInternal виконує fn з uid того, хто кличе.
 int uid();
 void setUid(int uid);
+
+// Мітка застосунку поточного таску (дозволи, src/system/perm): 0 — система або сам користувач, без обмежень; інакше
+// код виконується від імені Lua-застосунку. Успадковується так само, як uid (startTask, runInternal, http).
+int appTag();
+void setAppTag(int tag);
+// Дія самої системи всередині таску застосунку: старт спільної служби (звук, мікрофон, модуль), читання налаштувань ОС
+class NoAppTag {
+public:
+    NoAppTag() : prev(appTag()) {
+        setAppTag(0);
+    }
+    ~NoAppTag() {
+        setAppTag(prev);
+    }
+    NoAppTag(const NoAppTag&) = delete;
+    NoAppTag& operator=(const NoAppTag&) = delete;
+
+private:
+    int prev;
+};
 // Єдине правило для системних змін (prefs, WiFi, час, сервіси, пакети, розширення...): лише root. Ядро перевіряє
 // саме, хоч би хто кликав (екран, telnet, Lua, FTP); інтерфейс працює як root і пускає далі через ui::requireAdmin.
 // Не root — пише в журнал "<what>: permission denied" і повертає false.

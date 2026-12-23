@@ -9,6 +9,7 @@
 
 #include "commands.h"
 #include "jobs.h"
+#include "system/perm.h"
 #include "system/users.h"
 #include "system/version.h"
 
@@ -306,7 +307,7 @@ std::string Shell::which(const std::string& name) const {
 void Shell::profile() {
     nilka::fs::Entry e;
     for (const std::string& p : {std::string("/etc/profile"), getenv("HOME") + "/.profile", getenv("HOME") + "/.shrc"})
-        if (nilka::fs::stat(p, e) && !e.dir)
+        if (perm::mayAccess(p, false) && nilka::fs::stat(p, e) && !e.dir)
             runScript(p, {p}, false);
 }
 

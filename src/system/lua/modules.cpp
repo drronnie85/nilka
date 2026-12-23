@@ -35,6 +35,7 @@
 #include "system/statusbar.h"
 #endif
 #include "system/notify.h"
+#include "system/perm.h"
 #include "system/screenshot.h"
 #include "system/ui.h"
 #include "system/version.h"
@@ -268,6 +269,17 @@ const char* argPath(lua_State* L, int i) {
     return lua_tostring(L, i);
 }
 
+// Те саме без питання про дозвіл files: сам шлях, а не вміст
+const char* onlyPath(lua_State* L, int i) {
+    const char* p = luaL_checkstring(L, i);
+    {
+        const std::string r = resolveOnly(L, p);
+        lua_pushlstring(L, r.data(), r.size());
+    }
+    lua_replace(L, i);
+    return lua_tostring(L, i);
+}
+
 int fs_list(lua_State* L) {
     const char* dir = argPath(L, 1);
     bool ok;
@@ -287,7 +299,7 @@ int fs_list(lua_State* L) {
     if (!ok) {
         lua_pop(L, 1);
         lua_pushnil(L);
-        lua_pushfstring(L, "can't open %s", dir);
+        lua_pushfstring(L, perm::mayAccess(dir, false) ? "can't open %s" : "%s: Permission denied", dir);
         return 2;
     }
     return 1;
@@ -346,6 +358,11 @@ int fs_set_home(lua_State* L) {
 }
 
 int fs_mkdir(lua_State* L) {
+    const char* p = onlyPath(L, 1);
+    if (perm::mkdirOwn(p)) { // тека на шляху до своєї ~/appdata/...
+        lua_pushboolean(L, 1);
+        return 1;
+    }
     lua_pushboolean(L, fs::mkdir(argPath(L, 1)));
     return 1;
 }
@@ -369,7 +386,7 @@ int fs_rename(lua_State* L) {
 }
 
 int fs_path(lua_State* L) {
-    argPath(L, 1);
+    onlyPath(L, 1);
     lua_settop(L, 1);
     return 1;
 }
@@ -382,7 +399,7 @@ int fs_cwd(lua_State* L) {
 // Скрипт, для якого папка даних: аргумент (шлях іншого скрипта) або поточний
 const char* scriptArg(lua_State* L, int i) {
     if (!lua_isnoneornil(L, i))
-        return argPath(L, i);
+        return onlyPath(L, i);
     const std::string& s = context(L)->script;
     if (s.empty())
         luaL_error(L, "no script (run from a file)");
@@ -507,11 +524,27 @@ int svc_list(lua_State* L) {
     return 1;
 }
 
-void pushInfo(lua_State* L, const svc::Info& i) {
+// Стан сервісу, що віддає дані під дозволом (@provides location): застосунку — лише з цим дозволом; свого пакета — вільно
+bool mayKnow(lua_State* L, const svc::Info& i, bool ask, std::string& denied) {
+    if (!perm::restricted() || i.provides.empty() || perm::idOf(i.script) == perm::id(nilka::os::appTag()))
+        return true;
+    for (const std::string& p : i.provides)
+        if (ask ? !permit(L, p.c_str()) : perm::state(nilka::os::appTag(), p) != perm::Answer::Allow) {
+            denied = p;
+            return false;
+        }
+    return true;
+}
+
+void pushInfo(lua_State* L, const svc::Info& i, bool ask) {
+    std::string denied;
+    const bool known = mayKnow(L, i, ask, denied);
     lua_createtable(L, 0, 10);
+    if (!known)
+        setField(L, "denied", denied.c_str());
     setField(L, "name", i.name.c_str());
     setField(L, "desc", i.desc.c_str());
-    setField(L, "status", i.status.c_str());
+    setField(L, "status", known ? i.status.c_str() : svc::stateName(i.state));
     setField(L, "state", i.builtin ? (i.enabled ? "running" : "stopped") : svc::stateName(i.state));
     lua_pushboolean(L, i.builtin);
     lua_setfield(L, -2, "builtin");
@@ -543,7 +576,7 @@ int svc_all(lua_State* L) {
     std::vector<svc::Info>* v = new std::vector<svc::Info>(svc::list());
     lua_createtable(L, int(v->size()), 0);
     for (size_t i = 0; i < v->size(); i++) {
-        pushInfo(L, (*v)[i]);
+        pushInfo(L, (*v)[i], false);
         lua_rawseti(L, -2, lua_Integer(i + 1));
     }
     delete v;
@@ -556,7 +589,7 @@ int svc_info(lua_State* L) {
     svc::Info* i = new svc::Info();
     const bool ok = svc::get(name, *i);
     if (ok)
-        pushInfo(L, *i);
+        pushInfo(L, *i, true);
     delete i;
     if (!ok)
         lua_pushnil(L);
@@ -1515,7 +1548,7 @@ int ui_pick_color(lua_State* L) {
 int pickCommon(lua_State* L, bool folder) {
     needScreen(L, folder ? "ui.pick_folder" : "ui.pick_file");
     const char* title = luaL_checkstring(L, 1);
-    const std::string dir = lua_isnoneornil(L, 2) ? std::string() : resolve(L, luaL_checkstring(L, 2));
+    const std::string dir = lua_isnoneornil(L, 2) ? std::string() : resolveOnly(L, luaL_checkstring(L, 2));
     std::vector<std::string> exts;
     if (!folder && lua_istable(L, 3)) {
         const lua_Integer n = luaL_len(L, 3);
@@ -1552,6 +1585,8 @@ int pickCommon(lua_State* L, bool folder) {
         ok = runDialog(L, w, app, true);
         got = w->ok;
         result = w->text;
+        if (got) // вибрав сам користувач — доступний без files (до закриття)
+            perm::grant(nilka::os::appTag(), result, folder);
     }
     if (!ok)
         return luaL_error(L, "interrupted");
@@ -2246,8 +2281,22 @@ bool askRootPassword(lua_State* L, bool& interrupted) {
 // ui.require_admin(fn, ...) -> true, результати fn | false (скасували / не той пароль). Як pkexec: fn виконується
 // від root. Як sudo в консолі: сеанс із sudo або нещодавній пароль (5 хв) — без питань, будь-який застосунок;
 // кожен успіх продовжує вікно.
+// Застосунок (не /rom) — спершу питання «NAME хоче права адміністратора»: щоразу, без «запам'ятати»
 int ui_require_admin(lua_State* L) {
     luaL_checktype(L, 1, LUA_TFUNCTION);
+    if (perm::restricted()) {
+        needScreen(L, "ui.require_admin");
+        const int tag = nilka::os::appTag();
+        bool yes = false, checked = false;
+        if (perm::canAskOnScreen(tag) &&
+            !askOnScreen(L, perm::title(tag), ui::tr("wants administrator rights"), "", yes, checked))
+            return luaL_error(L, "interrupted");
+        nilka::os::log("[perm] %s: administrator rights %s\n", perm::id(tag).c_str(), yes ? "granted" : "denied");
+        if (!yes) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+    }
     if (!(users::isRoot() || ui::adminGranted())) {
         bool interrupted;
         const bool ok = askRootPassword(L, interrupted);

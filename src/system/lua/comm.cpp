@@ -194,9 +194,17 @@ void pushResponse(lua_State* L, const nilka::http::Response& res, bool toFile) {
 
 // Помилки Lua — longjmp, деструктори не викликаються: кидати може лише requestFrom (до створення запиту) і
 // out of memory у pushResponse (тоді — витік рядків, прийнятно)
+constexpr const char* NO_NET = "permission denied: net";
+
 int h_execute(lua_State* L) {
     nilka::http::Request r = requestFrom(L, "http.execute");
-    const nilka::http::Response res = nilka::http::execute(r);
+    nilka::http::Response res;
+    if (permit(L, "net")) {
+        res = nilka::http::execute(r);
+    } else {
+        res.code = -1;
+        res.error = NO_NET;
+    }
     pushResponse(L, res, !r.file.empty());
     return 1;
 }
@@ -211,7 +219,16 @@ std::shared_ptr<nilka::http::Job>& jobOf(lua_State* L) {
 int h_request(lua_State* L) {
     nilka::http::Request r = requestFrom(L, "http.request");
     auto* ud = static_cast<std::shared_ptr<nilka::http::Job>*>(lua_newuserdatauv(L, sizeof(std::shared_ptr<nilka::http::Job>), 0));
-    new (ud) std::shared_ptr<nilka::http::Job>(nilka::http::submit(std::move(r)));
+    new (ud) std::shared_ptr<nilka::http::Job>();
+    if (permit(L, "net")) {
+        *ud = nilka::http::submit(std::move(r));
+    } else { // уже готова відповідь з помилкою
+        *ud = std::make_shared<nilka::http::Job>();
+        (*ud)->request = std::move(r);
+        (*ud)->response.code = -1;
+        (*ud)->response.error = NO_NET;
+        (*ud)->done = true;
+    }
     luaL_setmetatable(L, JOB_MT);
     return 1;
 }

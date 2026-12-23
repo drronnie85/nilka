@@ -171,6 +171,20 @@ void parseConfig(const std::string& rest, Manifest& m) {
     m.config.push_back(std::move(f));
 }
 
+// "screen wifi, uart" -> слова
+void words(const std::string& s, std::vector<std::string>& out) {
+    std::string w;
+    for (char c : s + " ") {
+        if (isspace((unsigned char)c) || c == ',') {
+            if (!w.empty())
+                out.push_back(w);
+            w.clear();
+        } else {
+            w += c;
+        }
+    }
+}
+
 } // namespace
 
 const ConfigField* Manifest::field(const std::string& key) const {
@@ -240,17 +254,14 @@ bool readManifest(const std::string& script, Manifest& m) {
             parseConfig(rest, m);
         else if (tag == "type")
             m.type = rest;
-        else if (tag == "requires") {
-            std::string w;
-            for (char c : rest + " ") {
-                if (isspace((unsigned char)c) || c == ',') {
-                    if (!w.empty())
-                        m.needs.push_back(w);
-                    w.clear();
-                } else {
-                    w += c;
-                }
-            }
+        else if (tag == "requires")
+            words(rest, m.needs);
+        else if (tag == "provides")
+            words(rest, m.provides);
+        else if (tag == "permission") {
+            const auto t = tokens(rest);
+            if (!t.empty() && perm::kind(t[0]))
+                m.permissions.push_back({t[0], t.size() > 1 ? t[1] : ""});
         }
     }
     fclose(f);
@@ -264,6 +275,8 @@ bool readManifest(const std::string& script, Manifest& m) {
         };
         t(m.name);
         t(m.desc);
+        for (perm::Need& p : m.permissions)
+            t(p.reason);
         for (ConfigField& c : m.config) {
             t(c.label);
             t(c.help);
@@ -288,7 +301,8 @@ std::string scriptBase(const std::string& script) {
 void mkdirs(const std::string& p) {
     for (size_t i = 1; i <= p.size(); i++)
         if (i == p.size() || p[i] == '/')
-            fs::mkdir(p.substr(0, i));
+            if (!perm::mkdirOwn(p.substr(0, i))) // ~/appdata застосунку закрита, крім своєї теки
+                fs::mkdir(p.substr(0, i));
 }
 
 } // namespace

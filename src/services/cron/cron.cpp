@@ -75,6 +75,7 @@ bool due(const Entry& e, const struct tm& t) {
 
 bool load(std::vector<Entry>& out, std::map<std::string, std::string>& env) {
     out.clear();
+    const nilka::os::NoAppTag sys;
     FILE* f = fs::open(TABLE, "rb");
     if (!f)
         return false;

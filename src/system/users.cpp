@@ -1,4 +1,5 @@
 #include "users.h"
+#include "perm.h"
 
 #include <atomic>
 #include <ctype.h>
@@ -136,6 +137,7 @@ uint32_t cacheAt = 0;
 bool cacheOk = false;
 
 Db load() {
+    const os::NoAppTag sys; // /etc застосункам закрита, а кеш — спільний
     std::lock_guard<std::recursive_mutex> l(dbMutex);
     const uint32_t now = os::millis();
     if (!cacheOk || now - cacheAt > 2000) {
@@ -261,7 +263,7 @@ bool inside(const std::string& path, const char* const* list, size_t n, bool via
 }
 
 bool accessHook(const std::string& path, bool write) {
-    return write ? mayWrite(path) : mayRead(path);
+    return (write ? mayWrite(path) : mayRead(path)) && perm::mayAccess(path, write);
 }
 
 } // namespace
@@ -527,6 +529,7 @@ bool remove(const std::string& name, std::string* err) {
         return fail(err, "permission denied");
     if (name == "root")
         return fail(err, "can't remove root");
+    perm::forgetUser(name);
     std::lock_guard<std::recursive_mutex> l(dbMutex);
     Db d = load();
     materializeShadow(d);
@@ -728,6 +731,7 @@ bool become(const std::string& name) {
 // "ХТО ...", ХТО — ім'я або %група; "NOPASSWD:" у рядку — без пароля. # — коментар. Решту полів не розбираємо:
 // рядок дає все (як ALL=(ALL) ALL). -> є правило; nopasswd — хоч одне без пароля
 bool sudoersRule(const std::string& name, bool* nopasswd) {
+    const os::NoAppTag sys;
     std::vector<std::string> files = {"/etc/sudoers"};
     std::vector<fs::Entry> list;
     if (fs::list("/etc/sudoers.d", list))
@@ -773,11 +777,15 @@ bool sudoNoPassword(const std::string& name) {
     return name == "root" || (sudoersRule(name, &np) && np);
 }
 
+bool systemPath(const std::string& path) {
+    return inside(path, PROTECTED, sizeof(PROTECTED) / sizeof(PROTECTED[0]), true) ||
+           inside(path, PROTECTED_REAL, sizeof(PROTECTED_REAL) / sizeof(PROTECTED_REAL[0]), false);
+}
+
 bool mayWrite(const std::string& path) {
     if (isRoot())
         return true;
-    if (inside(path, PROTECTED, sizeof(PROTECTED) / sizeof(PROTECTED[0]), true) ||
-        inside(path, PROTECTED_REAL, sizeof(PROTECTED_REAL) / sizeof(PROTECTED_REAL[0]), false))
+    if (systemPath(path))
         return false;
     // /home: лише у своїй домашній папці (справжні шляхи — і через /sd/home...)
     const std::string rp = lower(fs::real(path)), homes = lower(fs::real(fs::HOME));
@@ -789,8 +797,7 @@ bool mayWrite(const std::string& path) {
 
 bool rootOnlyPath(const std::string& path) {
     const std::string p = fs::canonical(path);
-    if (inside(p, PROTECTED, sizeof(PROTECTED) / sizeof(PROTECTED[0]), true) ||
-        inside(p, PROTECTED_REAL, sizeof(PROTECTED_REAL) / sizeof(PROTECTED_REAL[0]), false))
+    if (systemPath(p))
         return true;
     return under(lower(fs::real(p)), lower(fs::real(homeOf(ROOT_UID))));
 }
@@ -875,6 +882,7 @@ std::string confPath(const char* base) { // "" — до входу (тоді с�
 
 // Під confMutex
 Conf& confAt(const std::string& path) {
+    const os::NoAppTag sys; // ~/.config застосункам закрита, а налаштування ОС (мова, гучність) читають усі
     Conf& c = confs[path];
     const uint32_t now = os::millis();
     if (c.at && now - c.at < CONF_TTL_MS)
@@ -916,6 +924,7 @@ void confPut(const char* base, const char* key, const std::string& v) {
         return;
     }
     std::lock_guard<std::mutex> l(confMutex);
+    const os::NoAppTag sys;
     Conf& c = confAt(path);
     c.kv[key] = v;
     std::string text = "# nilka: " + std::string(base) + " (key=value)\n";

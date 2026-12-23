@@ -24,6 +24,7 @@
 
 #include <string.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,7 @@
 #include "system/i18n.h"
 #include "system/screen.h"
 #include "system/notify.h"
+#include "system/perm.h"
 #include "system/statusbar.h"
 #include "system/theme.h"
 #include "system/ui.h"
@@ -238,13 +240,26 @@ void needScreenOrRoot(lua_State* L, const char* fn) {
         luaL_error(L, "%s: only for apps started from the screen", fn);
 }
 
+// Новий застосунок має власну мітку (LuaRun::task). Системні екрани (/rom/apps) застосунок відкриває лише без аргументів
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+bool launchFrom(lua_State* L) {
+    const std::string path = nilka::fs::canonical(resolveOnly(L, lua_tostring(L, 1)));
+    std::unique_ptr<std::vector<std::string>> args(argsFrom(L, 2));
+    if (perm::restricted() && perm::idOf(path).empty() && (path.compare(0, 10, "/rom/apps/") != 0 || !args->empty()))
+        return false;
+    LuaRunnerApp::launch(path, *args);
+    return true;
+}
+
 int u_launch(lua_State* L) {
     needScreenOrRoot(L, "ui.launch");
-    const std::string* path = new std::string(luaL_checkstring(L, 1));
-    std::vector<std::string>* args = argsFrom(L, 2);
-    LuaRunnerApp::launch(*path, *args);
-    delete path;
-    delete args;
+    luaL_checkstring(L, 1);
+    if (!launchFrom(L))
+        return luaL_error(L, "ui.launch: permission denied");
     return 0;
 }
 

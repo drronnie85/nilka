@@ -19,6 +19,11 @@ public:
     AskApp(std::string title, std::string text, AskCallback cb, bool defaultYes)
         : App("ask"), title(std::move(title)), text(std::move(text)), cb(std::move(cb)), defaultYes(defaultYes) {
     }
+    // Питання системи (makeSystemAsk)
+    AskApp(std::string title, std::string text, std::string check, std::function<void(bool, bool)> cb)
+        : App("ask"), title(std::move(title)), text(std::move(text)), check(std::move(check)), defaultYes(false), system(true) {
+        this->cb = [this, cb](bool y) { cb(y, checked); };
+    }
 
 protected:
     void onCreate() override {
@@ -40,10 +45,14 @@ protected:
         lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_scrollbar_mode(panel, LV_SCROLLBAR_MODE_OFF);
+        if (system) { // довге — з початку (хто питає), решта прокручується
+            lv_obj_set_style_pad_all(panel, 6, 0);
+            lv_obj_set_style_pad_row(panel, 0, 0);
+        }
         lv_obj_remove_flag(panel, LV_OBJ_FLAG_CLICK_FOCUSABLE);
 
         lv_obj_t* t = lv_label_create(panel);
-        lv_label_set_text(t, title.c_str());
+        lv_label_set_text(t, (system ? LV_SYMBOL_WARNING " " + title : title).c_str());
         lv_obj_set_width(t, lv_pct(100));
         lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
@@ -59,6 +68,17 @@ protected:
             lv_obj_set_style_text_color(l, theme::textDim(), 0);
         }
 
+        if (!check.empty()) {
+            box = lv_checkbox_create(root);
+            lv_checkbox_set_text(box, check.c_str());
+            lv_obj_set_style_text_font(box, ui::theme::font(20), 0);
+            lv_obj_set_style_text_color(box, theme::text(), 0);
+            lv_obj_set_style_outline_width(box, 3, LV_STATE_FOCUS_KEY);
+            lv_obj_set_style_outline_color(box, theme::text(), LV_STATE_FOCUS_KEY);
+            lv_obj_set_style_outline_pad(box, 4, LV_STATE_FOCUS_KEY);
+            lv_obj_set_style_radius(box, 8, 0);
+        }
+
         lv_obj_t* row = lv_obj_create(root);
         lv_obj_remove_style_all(row);
         lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
@@ -68,10 +88,14 @@ protected:
         lv_obj_set_style_pad_all(row, 6, 0); // місце для рамки вибраної кнопки
         yes = button(row, tr("Yes"), lv_color_hex(0x2E9E4F));
         no = button(row, tr("No"), lv_color_hex(0xC8373A));
+        lv_obj_update_layout(panel);
+        if (lv_obj_get_scroll_bottom(panel) > 0 || lv_obj_get_scroll_top(panel) > 0)
+            lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_group_focus_obj(defaultYes ? yes : no);
     }
 
     void onShow() override {
+        shownAt = lv_tick_get();
         lv_group_focus_obj(defaultYes ? yes : no);
     }
 
@@ -104,22 +128,32 @@ private:
     }
 
     void answer(bool v) {
-        if (answered)
+        if (answered || (system && lv_tick_elaps(shownAt) < GUARD_MS))
             return;
         answered = true;
+        checked = box && lv_obj_has_state(box, LV_STATE_CHECKED);
         // Колбек — після закриття (він може відкривати / закривати застосунки, зокрема той, що під нами)
-        AskCallback f = cb;
-        post([f, v] {
-            if (f)
-                f(v);
-        });
+        if (system) {
+            if (cb)
+                cb(v); // лише записує відповідь; застосунок ще живий (checked)
+        } else {
+            AskCallback f = cb;
+            post([f, v] {
+                if (f)
+                    f(v);
+            });
+        }
         close();
     }
 
-    std::string title, text;
+    static constexpr uint32_t GUARD_MS = 500;
+    std::string title, text, check;
     AskCallback cb;
     bool defaultYes;
     bool answered = false;
+    bool system = false, checked = false;
+    uint32_t shownAt = 0;
+    lv_obj_t* box = nullptr;
     lv_obj_t* yes = nullptr;
     lv_obj_t* no = nullptr;
 };
@@ -128,6 +162,10 @@ private:
 
 App* makeAsk(std::string title, std::string text, AskCallback onAnswer, bool defaultYes) {
     return new AskApp(std::move(title), std::move(text), std::move(onAnswer), defaultYes);
+}
+
+App* makeSystemAsk(std::string title, std::string text, std::string check, std::function<void(bool, bool)> onAnswer) {
+    return new AskApp(std::move(title), std::move(text), std::move(check), std::move(onAnswer));
 }
 
 void ask(std::string title, std::string text, AskCallback onAnswer, bool defaultYes) {

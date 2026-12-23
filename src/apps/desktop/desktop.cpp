@@ -751,6 +751,8 @@ void DesktopApp::itemMenu(int i) {
         });
     if (!t.empty()) {
         a->separator();
+        if (t.compare(0, 5, "/rom/") != 0)
+            a->add(LV_SYMBOL_OK, ui::tr("Permissions"), [t] { LuaRunnerApp::launch("/rom/apps/permissions/permissions.lua", {t}); });
         a->add(LV_SYMBOL_LIST, ui::tr("Details"), [t] { LuaRunnerApp::appInfo("details", t); });
     }
     a->separator();

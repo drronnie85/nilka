@@ -3,6 +3,7 @@
 #include "manifest.h"
 #include "system/keepawake.h"
 #include "lang.h"
+#include "system/perm.h"
 #include "system/procs.h"
 #include "system/users.h"
 #include "system/pkg/pkg.h"
@@ -13,6 +14,7 @@
 #include <errno.h>
 #include <string.h>
 
+#include <algorithm>
 #include <initializer_list>
 #include <vector>
 
@@ -63,7 +65,10 @@ void watch(lua_State* L) {
     if (!started) {
         started = true;
         // Лише виставляє прапорці — стек у PSRAM; пріоритет вищий за скрипти, щоб встигав і під важким циклом
-        nilka::os::startTask("lua watch", watchTask, nullptr, 2048, 5, -1, true);
+        {
+            nilka::os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
+            nilka::os::startTask("lua watch", watchTask, nullptr, 2048, 5, -1, true);
+        }
     }
     states().push_back(L);
     statesMtx().unlock();
@@ -283,7 +288,7 @@ __attribute__((noinline))
 #endif
 void replacePath(lua_State* L, int i) {
     {
-        const std::string p = nilka::fs::native(resolve(L, lua_tostring(L, i)));
+        const std::string p = nilka::fs::native(resolveOnly(L, lua_tostring(L, i)));
         lua_pushlstring(L, p.data(), p.size()); // не кидає (крім браку пам'яті)
     }
     lua_replace(L, i);
@@ -296,7 +301,7 @@ __declspec(noinline)
 __attribute__((noinline))
 #endif
 bool accessDenied(lua_State* L, int i, bool write) {
-    const std::string p = resolve(L, lua_tostring(L, i));
+    const std::string p = resolve(L, lua_tostring(L, i)); // питає files
     return !nilka::fs::writable(p, write ? nullptr : "r");
 }
 
@@ -539,6 +544,39 @@ void setPackagePath(lua_State* L, const std::string& scriptDir = "") {
     lua_pop(L, 1);
 }
 
+// Код скрипта виконується з його міткою; той самий таск може вести кілька скриптів (хост віджетів)
+class Tagged {
+public:
+    explicit Tagged(const Context* c) : prev(nilka::os::appTag()) {
+        if (c && c->tag)
+            nilka::os::setAppTag(c->tag);
+    }
+    ~Tagged() {
+        nilka::os::setAppTag(prev);
+    }
+    Tagged(const Tagged&) = delete;
+    Tagged& operator=(const Tagged&) = delete;
+
+private:
+    int prev;
+};
+
+// Мітка для скрипта, якщо таск ще без обмежень (дочірнє успадковує мітку того, хто запустив)
+void identify(lua_State* L, const std::string& path, const std::vector<std::string>& args) {
+    Context* c = context(L);
+    if (c->tag || c->trusted || nilka::os::appTag())
+        return;
+    perm::Start s;
+    s.script = path;
+    s.screen = c->gui && c->screen && !c->wallpaper && !c->widget;
+    s.pid = c->pid;
+    if (c->userArgs)
+        for (const std::string& a : args)
+            if (!a.empty() && a[0] != '-')
+                s.userFiles.push_back(resolveOnly(L, a.c_str()));
+    c->tag = perm::begin(s);
+}
+
 char PRELUDE_KEY; // реєстр: таблиця службових функцій з PRELUDE
 
 // Службова частина на Lua: таблиця nilka (цикл init/update/draw) і збережуваний state.
@@ -777,6 +815,7 @@ Context* context(lua_State* L) {
 }
 
 bool rowCall(lua_State* L, const char* fn, const int* arg) {
+    const Tagged tagged(context(L));
     lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
     lua_getfield(L, -1, fn);
     lua_remove(L, -2);
@@ -819,6 +858,7 @@ bool isRow(lua_State* L) {
 }
 
 bool rowState(lua_State* L, RowState& out) {
+    const Tagged tagged(context(L));
     bool ok = false;
     if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
         if (lua_getfield(L, -1, "_row") == LUA_TTABLE) {
@@ -849,6 +889,7 @@ bool rowState(lua_State* L, RowState& out) {
 }
 
 bool frame(lua_State* L, bool first, uint32_t dtMs, uint32_t& periodMs) {
+    const Tagged tagged(context(L));
     lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
     lua_getfield(L, -1, "widget_frame");
     lua_remove(L, -2);
@@ -864,12 +905,33 @@ bool frame(lua_State* L, bool first, uint32_t dtMs, uint32_t& periodMs) {
 
 char RAW_LOADFILE_KEY; // реєстр: loadfile Lua до обгортки (для require)
 
+// Модулі require читає напряму (шлях уже справжній): приховані теки (~/.ssh) і не .lua застосунку закриті — інакше
+// вміст секрету видно в тексті синтаксичної помилки. Своя папка й /rom (/flash/.rom) — ні
+bool privateModule(lua_State* L, const std::string& p) {
+    if (!perm::restricted())
+        return false;
+    if (p.size() < 4 || p.compare(p.size() - 4, 4, ".lua") != 0)
+        return true;
+    size_t from = 0;
+    for (const std::string& ok : {nilka::fs::native(nilka::fs::parent(context(L)->script)) + "/", std::string("/flash/.rom/")})
+        if (p.compare(0, ok.size(), ok) == 0)
+            from = std::max(from, ok.size() - 1);
+    return p.find("/.", from) != std::string::npos;
+}
+
+int l_private(lua_State* L) {
+    const char* p = luaL_checkstring(L, 1);
+    const bool hidden = privateModule(L, p);
+    lua_pushboolean(L, hidden);
+    return 1;
+}
+
 // Закрити обходи перевірки прав (виконується останнім, коли io.open/loadfile уже обгорнуті):
 // io.input/io.output з іменем файлу відкривали fopen напряму — тепер через обгорнутий io.open;
 // load/loadfile/dofile/require — лише текст (байткод Lua 5.4 не перевіряється: зламаний байткод псує пам'ять);
 // require шукає по package.path тим самим, але вантажить raw loadfile з режимом "t" (шляхи там — справжні).
 const char HARDEN[] = R"lua(
-local raw_loadfile = ...
+local raw_loadfile, private = ...
 local open, input, output, load0, loadfile0 = io.open, io.input, io.output, load, loadfile
 local select, type, error = select, type, error
 io.input = function(f)
@@ -897,6 +959,7 @@ end
 package.searchers[2] = function(name)
     local p, err = package.searchpath(name, package.path)
     if not p then return "\n\t" .. err end
+    if private(p) then return "\n\tpermission denied: " .. p end
     local fn, e = raw_loadfile(p, "t")
     if not fn then error(string.format("error loading module '%s' from file '%s':\n\t%s", name, p, e), 2) end
     return fn, p
@@ -980,8 +1043,9 @@ int setup(lua_State* L) {
     openKeira(L); // після прелюдії: lilka = nilka
     openTextUi(L);
     protectSystem(L);
+    openPerm(L);
     if (luaL_loadbuffer(L, HARDEN, sizeof(HARDEN) - 1, "=harden") != LUA_OK ||
-        (lua_rawgetp(L, LUA_REGISTRYINDEX, &RAW_LOADFILE_KEY), lua_pcall(L, 1, 0, 0)) != LUA_OK) {
+        (lua_rawgetp(L, LUA_REGISTRYINDEX, &RAW_LOADFILE_KEY), lua_pushcfunction(L, l_private), lua_pcall(L, 2, 0, 0)) != LUA_OK) {
         return luaL_error(L, "harden: %s", lua_tostring(L, -1));
     }
     return 0;
@@ -1012,7 +1076,14 @@ void close(lua_State* L) {
     if (L) {
         unwatch(L); // до lua_close: таск "lua watch" більше не чіпає цей стан
         Context* ctx = context(L);
-        lua_close(L);
+        {
+            const Tagged t(ctx);
+            lua_close(L); // __gc — теж код скрипта
+        }
+        if (ctx && ctx->tag) {
+            perm::end(ctx->tag);
+            ctx->tag = 0;
+        }
         if (ctx && ctx->pid) {
             procs::remove(ctx->pid);
             ctx->pid = 0;
@@ -1026,6 +1097,12 @@ void close(lua_State* L) {
 }
 
 std::string resolve(lua_State* L, const char* path) {
+    std::string p = resolveOnly(L, path);
+    permitPath(L, p);
+    return p;
+}
+
+std::string resolveOnly(lua_State* L, const char* path) {
     std::string p = shell::resolvePath(context(L)->cwd, path ? path : "");
     auto under = [&p](const char* root) {
         const size_t n = strlen(root);
@@ -1100,6 +1177,8 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
             cmd += " " + a;
         procs::rename(context(L)->pid, cmd);
     }
+    identify(L, path, args);
+    const Tagged tagged(context(L));
     // arg = {[0] = path, ...}
     lua_createtable(L, int(args.size()), 1);
     lua_pushlstring(L, path.data(), path.size());
@@ -1184,6 +1263,7 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
 }
 
 bool runString(lua_State* L, const std::string& code, const char* chunkName) {
+    const Tagged tagged(context(L));
     if (!report(L, luaL_loadbuffer(L, code.data(), code.size(), chunkName)))
         return false;
     return call(L, 0, 0);

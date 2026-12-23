@@ -707,7 +707,10 @@ void ensureStarted() {
     events = new os::Queue(sizeof(Event), 64);
     pulseSig = new os::Signal;
     link = new Link(MAX_MTU, 40, linkSend, linkDeliver, nullptr);
-    os::startTask("ext", taskFn, nullptr, 6144, 4, 0, true);
+    {
+        os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
+        os::startTask("ext", taskFn, nullptr, 6144, 4, 0, true);
+    }
 }
 
 // Перелік власних пінів — раз: вони відповідають одразу

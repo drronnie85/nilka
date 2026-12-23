@@ -49,6 +49,21 @@ int listenTcp(uint16_t port, int backlog) {
     return int(s);
 }
 
+namespace {
+bool ownIp(uint32_t netOrder) { // симулятор слухає лише 127.0.0.1
+    const uint32_t a = ntohl(netOrder);
+    return (a >> 24) == 127 || (a >> 24) == 0;
+}
+} // namespace
+
+bool ownAddress(const std::string& host) {
+    if (!os::appTag())
+        return false;
+    const std::string ip = resolve(host);
+    in_addr a;
+    return !ip.empty() && inet_pton(AF_INET, ip.c_str(), &a) == 1 && ownIp(a.s_addr);
+}
+
 int connectTcp(const std::string& host, uint16_t port, uint32_t timeoutMs, std::string* err) {
     auto fail = [err](const char* e) {
         if (err)
@@ -64,6 +79,10 @@ int connectTcp(const std::string& host, uint16_t port, uint32_t timeoutMs, std::
     snprintf(portStr, sizeof(portStr), "%u", unsigned(port));
     if (getaddrinfo(host.c_str(), portStr, &hints, &res) != 0 || !res)
         return fail("host not found");
+    if (os::appTag() && ownIp(reinterpret_cast<const sockaddr_in*>(res->ai_addr)->sin_addr.s_addr)) {
+        freeaddrinfo(res);
+        return fail("permission denied: own address");
+    }
     init();
     const SOCKET s0 = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     const int s = s0 == INVALID_SOCKET ? -1 : int(s0);

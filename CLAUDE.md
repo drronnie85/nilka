@@ -88,6 +88,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   Спостерігач/передавач — застосунки, не налаштування. Аудіо й BLE на залізі після перебудови — не перевірено.
 - Теки на десктопі (12.2026): меню пункту (У теку — з коренем стола / Нова папка / Перенести; своя тека — Нове ім'я / Прибрати),
   спільного стола немає: пакети кладуть ярлики в `~/desktop/Apps` сеансу. Перетягування на теку — немає.
+- Дозволи Lua-застосунків (12.2026): docs/dev/13-users.md, `perm`, Параметри → Застосунки → Дозволи. Ієрархію імен (`net.http`)
+  передбачено (`parentName` у perm.cpp), видів поки немає. На потім: англійська довідка — разом з man.
 - Керування `lilka_enc` (узгодити після тесту на залізі; BOOT не використовувати, подвійного кліку — ні). Є: клік — A, утримання
   500 мс — B, натиснути й крутити — ← →. Треба: у Menu натиснути й праворуч — дія Menu (контекст пункту), ліворуч — список ОС
   (додому / налаштування / знімок); TextInput: натиснути й крутити — ряди; ColorPicker: клік — наступна смуга, після останньої OK;
@@ -120,7 +122,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   service/wifi/pkg API, що й командний рядок). Зроблено: крок 0 (ui.Menu — `LMenu` у modules.cpp: пункти живуть у
   скрипті, open() створює MenuApp, черга подій activate/menu/show/closed, обгортка UIMENU на Lua; MenuApp::add після
   відкриття, remove/clear/select, setOnShow/setOnMenu; ui.pick_number, ui.view_text, ui.require_admin — fn з uid 0,
-  /rom — `adminGranted()`, решта — завжди пароль root; `LuaRunnerApp::launch` — без консолі, таск "lua app", print ->
+  /rom — `adminGranted()`, решта — питання «хоче права адміністратора», далі так само; `LuaRunnerApp::launch` — без консолі, таск "lua app", print ->
   журнал, помилка -> notify, повторно той самий шлях не запускає) і (1) About (`rom/apps/about`, C++ видалено).
   (2) Status bar, Sound, сервери Telnet/FTP/Web, Wallpaper — `rom/apps/{statusbar,sound,servers,wallpaper}`, C++ видалено;
   API `lua/settingslua.cpp` (statusbar.widgets/set_mode, feedback.*, wallpaper.get/set — особисті prefs сеансу),

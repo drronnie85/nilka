@@ -14,7 +14,8 @@ public:
     explicit LuaRunnerApp(std::string path, std::vector<std::string> args = {});
     // Lua-застосунок без консолі (екрани — ui.Menu і діалоги скрипта): print -> журнал, помилка -> повідомлення.
     // Той самий шлях, поки скрипт ще працює, вдруге не запускається
-    static void launch(const std::string& path, std::vector<std::string> args = {});
+    // userArgs — аргументи-файли вибрав користувач (Файли: «Відкрити»): застосунку доступні без дозволу files
+    static void launch(const std::string& path, std::vector<std::string> args = {}, bool userArgs = false);
     // Запустити ще раз з новими аргументами: працює — після його завершення (напр. мова: екрани закрили, відкрити знову)
     static void relaunch(const std::string& path, std::vector<std::string> args = {});
     // Екрани Lua-застосунку (rom/apps/appinfo, модуль appconfig): what — "settings", "details", "reset", "clear"

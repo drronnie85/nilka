@@ -168,7 +168,10 @@ ListenerPtr open(std::string* error) {
                 fresh = 0;
                 failed = false;
                 running = true;
-                os::startTask("mic", captureTask, nullptr, 4096, 5, 0, true);
+                {
+                    os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
+                    os::startTask("mic", captureTask, nullptr, 4096, 5, 0, true);
+                }
             }
             l.reset(new Listener());
             l->pos = head;

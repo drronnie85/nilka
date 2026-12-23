@@ -28,6 +28,7 @@ struct LuaRun {
     std::atomic<bool> ok{false};
     std::atomic<bool> killed{false}; // скрипт був грою (полотно) — без помилки закрити й консоль
     bool quiet = false; // launch(): без консолі
+    bool userArgs = false; // аргументи — від користувача (дозволи)
     nilka::os::RecursiveMutex mtx;
     std::shared_ptr<ui::KeepAwake> keep = std::make_shared<ui::KeepAwake>(); // screensaver.inhibit
     std::string pending; // вивід, ще не показаний
@@ -58,6 +59,7 @@ struct LuaRun {
         auto* holder = static_cast<std::shared_ptr<LuaRun>*>(p);
         std::shared_ptr<LuaRun> r = *holder;
         delete holder;
+        nilka::os::setAppTag(0); // новий застосунок — власна мітка (runFile), не того, хто його відкрив
         users::become(users::session().empty() ? users::DEFAULT_USER : users::session()); // від імені того, хто в інтерфейсі
 
         // Пам'ять до/після — у Serial (шукати витоки: різниця має бути ~0 після закриття полотна)
@@ -68,6 +70,7 @@ struct LuaRun {
         ctx.out = &out;
         ctx.gui = true;
         ctx.keepAwake = r->keep;
+        ctx.userArgs = r->userArgs;
         ctx.cwd = nilka::fs::parent(r->path);
         LuaRun* raw = r.get();
         ctx.aborted = [raw] {
@@ -158,7 +161,7 @@ void LuaRunnerApp::relaunch(const std::string& path, std::vector<std::string> ar
         launch(path, std::move(args));
 }
 
-void LuaRunnerApp::launch(const std::string& path, std::vector<std::string> args) {
+void LuaRunnerApp::launch(const std::string& path, std::vector<std::string> args, bool userArgs) {
     if (!LuaRun::launched().add(path)) { // уже відкритий — хоч увімкнути екран (тривога вдруге)
         ui::Lock lock;
         ui::screensaver::wake();
@@ -168,6 +171,7 @@ void LuaRunnerApp::launch(const std::string& path, std::vector<std::string> args
     run->path = path;
     run->args = std::move(args);
     run->quiet = true;
+    run->userArgs = userArgs;
     nilka::os::startTask("lua app", LuaRun::task, new std::shared_ptr<LuaRun>(run), STACK, 1, 0, true);
 }
 
@@ -205,6 +209,7 @@ void LuaRunnerApp::onCreate() {
     run = std::make_shared<LuaRun>();
     run->path = path;
     run->args = args;
+    run->userArgs = true; // запустив користувач з Файлів
     setKeepAwake(run->keep);
     // Ядро 1: на ядрі 0 таск-відправник кадрів display (крутиться в очікуванні DMA) і WiFi
     // Ядро 0: ядро 1 зайняте LVGL і передачею кадрів ("lua push") — малювання йде паралельно з передачею

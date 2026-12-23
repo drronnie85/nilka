@@ -35,6 +35,7 @@ struct Info {
     std::string user; // від чийого імені (user=, за замовчуванням root)
     bool screen = false; // screen=yes — показує на екрані
     bool mic = false; // mic=yes — може слухати мікрофон
+    std::vector<std::string> provides; // @provides скрипта: які дані в status (дозволи, system/perm)
     State state = State::Stopped;
     uint32_t since = 0; // os::millis() останньої зміни стану
     int restarts = 0;

@@ -110,6 +110,7 @@ bool mayRead(const std::string& path);
 // Куди пише лише root (/etc /var /usr /rom і їхні справжні папки, домашня root): звідси можна запускати код від root —
 // сервіс root з exec= у папці, куди пише звичайний користувач, той підмінив би (або поклав поруч модуль для require)
 bool rootOnlyPath(const std::string& path);
+bool systemPath(const std::string& path); // те саме без домашньої root (без читання файлів — можна з хука ФС)
 
 // Тимчасово root у цьому таску (читання /etc/shadow, запис /etc/passwd)
 class AsRoot {

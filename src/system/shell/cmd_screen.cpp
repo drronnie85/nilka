@@ -8,6 +8,7 @@
 #include <mutex>
 
 #include "cmdutil.h"
+#include "system/perm.h"
 #include "system/users.h"
 #include "terminal.h"
 
@@ -242,6 +243,8 @@ std::string quoted(const Args& a) {
 }
 
 void cmdScreen(Shell& sh, const Args& a) {
+    if (perm::restricted()) // сеанси screen — оболонки користувача, без обмежень
+        return sh.fail("screen: not allowed for apps\n");
     // Прапорці — лише до команди: screen -S x ping -c 5 host
     bool list = false, resume = false, detach = false, detached = false, quit = false;
     std::string name;

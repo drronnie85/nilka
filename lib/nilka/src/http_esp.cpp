@@ -2,6 +2,7 @@
 #ifndef NILKA_SIM
 #include "http.h"
 #include "filesystem.h"
+#include "net.h"
 #include "os.h"
 #include "wifi_sta.h"
 
@@ -45,6 +46,20 @@ std::string hostKey(const std::string& url) {
     const size_t p = url.find("://");
     const size_t e = p == std::string::npos ? std::string::npos : url.find('/', p + 3);
     return e == std::string::npos ? url : url.substr(0, e);
+}
+
+// Ім'я хоста з адреси (без user@ і порту) — чи не веде застосунок на сам пристрій
+bool ownUrl(const std::string& url) {
+    std::string h = hostKey(url);
+    const size_t p = h.find("://");
+    if (p != std::string::npos)
+        h.erase(0, p + 3);
+    h.resize(std::min(h.find_first_of("?#"), h.size()));
+    const size_t at = h.rfind('@');
+    if (at != std::string::npos)
+        h.erase(0, at + 1);
+    h.resize(std::min(h.find(':'), h.size()));
+    return net::ownAddress(h);
 }
 
 esp_http_client_handle_t takeIdle(const std::string& key) {
@@ -97,6 +112,10 @@ Response execute(const Request& r) {
     usePsramForTls();
     if (wifi::state() != wifi::State::Connected) {
         res.error = "no WiFi";
+        return res;
+    }
+    if (os::appTag() && ownUrl(r.url)) {
+        res.error = "permission denied: own address";
         return res;
     }
     const std::string key = hostKey(r.url);
@@ -172,6 +191,13 @@ Response execute(const Request& r) {
         if ((res.code == 301 || res.code == 302 || res.code == 303 || res.code == 307 || res.code == 308) && redirects < 5) {
             esp_http_client_set_redirection(h);
             esp_http_client_close(h);
+            char next[512] = "";
+            if (os::appTag() && (esp_http_client_get_url(h, next, sizeof(next)) != ESP_OK || ownUrl(next))) {
+                res.error = "permission denied: own address";
+                res.code = -1;
+                esp_http_client_cleanup(h);
+                return res;
+            }
             continue;
         }
         break;

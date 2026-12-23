@@ -135,6 +135,7 @@ bool onPsramStack() {
 
 namespace {
 thread_local int tlsUid = 0;
+thread_local int tlsTag = 0; // мітка застосунку (os.h)
 } // namespace
 
 int uid() {
@@ -145,6 +146,14 @@ void setUid(int u) {
     tlsUid = u;
 }
 
+int appTag() {
+    return tlsTag;
+}
+
+void setAppTag(int t) {
+    tlsTag = t;
+}
+
 bool requireRoot(const char* what) {
     if (uid() == 0)
         return true;
@@ -153,7 +162,8 @@ bool requireRoot(const char* what) {
 }
 
 void startTask(const char*, TaskFn fn, void* arg, uint32_t, int, int, bool) {
-    std::thread([fn, arg, u = tlsUid] {
+    std::thread([fn, arg, u = tlsUid, t = tlsTag] {
+        tlsTag = t;
         tlsUid = u; // успадковано від того, хто запустив
         fn(arg);
     }).detach();

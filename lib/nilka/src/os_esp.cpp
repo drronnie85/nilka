@@ -75,6 +75,7 @@ void freeFrame(void* p) {
 }
 
 namespace {
+thread_local int tlsTag = 0; // мітка застосунку (os.h)
 thread_local int tlsUid = 0; // TLS таску FreeRTOS (ESP-IDF перемикає THREADPTR разом із задачею)
 
 struct TaskStart {
@@ -82,6 +83,7 @@ struct TaskStart {
     void* arg;
     bool caps; // створено з ...WithCaps — видаляти відповідно
     int uid; // успадковано від того, хто запустив
+    int tag;
 };
 
 // Задача FreeRTOS не може просто повернутись — видаляємо себе
@@ -89,6 +91,7 @@ void taskTrampoline(void* p) {
     TaskStart s = *static_cast<TaskStart*>(p);
     delete static_cast<TaskStart*>(p);
     tlsUid = s.uid;
+    tlsTag = s.tag;
     s.fn(s.arg);
     if (s.caps)
         vTaskDeleteWithCaps(nullptr);
@@ -193,6 +196,7 @@ struct FlashJob {
     const std::function<void()>* fn;
     SemaphoreHandle_t done;
     int uid; // перевірки прав у fn — від імені того, хто кличе
+    int tag;
 };
 QueueHandle_t volatile flashJobs = nullptr;
 
@@ -203,8 +207,10 @@ void flashWorker(void* arg) {
         if (xQueueReceive(q, &j, portMAX_DELAY) != pdTRUE)
             continue;
         tlsUid = j.uid;
+        tlsTag = j.tag;
         (*j.fn)();
         tlsUid = 0;
+        tlsTag = 0;
         xSemaphoreGive(j.done);
     }
 }
@@ -230,7 +236,7 @@ void runInternal(const std::function<void()>& fn) {
     }
     while (!flashJobs) // хтось інший саме створює
         vTaskDelay(1);
-    FlashJob j{&fn, xSemaphoreCreateBinary(), tlsUid};
+    FlashJob j{&fn, xSemaphoreCreateBinary(), tlsUid, tlsTag};
     xQueueSend(flashJobs, &j, portMAX_DELAY);
     xSemaphoreTake(j.done, portMAX_DELAY);
     vSemaphoreDelete(j.done);
@@ -239,7 +245,7 @@ void runInternal(const std::function<void()>& fn) {
 void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack) {
     rememberStack(name, stackBytes);
     psramStack = psramStack && heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
-    auto* s = new TaskStart{fn, arg, psramStack, tlsUid};
+    auto* s = new TaskStart{fn, arg, psramStack, tlsUid, tlsTag};
     const BaseType_t c = core < 0 ? tskNO_AFFINITY : core;
     const BaseType_t ok = psramStack
         ? xTaskCreatePinnedToCoreWithCaps(taskTrampoline, name, stackBytes, s, priority, nullptr, c, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
@@ -256,6 +262,14 @@ int uid() {
 
 void setUid(int u) {
     tlsUid = u;
+}
+
+int appTag() {
+    return tlsTag;
+}
+
+void setAppTag(int t) {
+    tlsTag = t;
 }
 
 bool requireRoot(const char* what) {

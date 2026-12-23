@@ -1,5 +1,6 @@
 #ifndef NILKA_SIM
 #include <errno.h>
+#include <esp_netif.h>
 #include <esp_random.h>
 #include <fcntl.h>
 #include <lwip/inet.h>
@@ -46,6 +47,28 @@ int listenTcp(uint16_t port, int backlog) {
     return s;
 }
 
+namespace {
+bool ownIp(uint32_t netOrder) {
+    const uint32_t a = ntohl(netOrder);
+    if ((a >> 24) == 127 || (a >> 24) == 0)
+        return true;
+    for (esp_netif_t* n = nullptr; (n = esp_netif_next_unsafe(n));) {
+        esp_netif_ip_info_t i;
+        if (esp_netif_get_ip_info(n, &i) == ESP_OK && i.ip.addr == netOrder)
+            return true;
+    }
+    return false;
+}
+} // namespace
+
+bool ownAddress(const std::string& host) {
+    if (!os::appTag())
+        return false;
+    const std::string ip = resolve(host);
+    in_addr a;
+    return !ip.empty() && inet_aton(ip.c_str(), &a) && ownIp(a.s_addr);
+}
+
 int connectTcp(const std::string& host, uint16_t port, uint32_t timeoutMs, std::string* err) {
     auto fail = [err](const char* e) {
         if (err)
@@ -60,6 +83,10 @@ int connectTcp(const std::string& host, uint16_t port, uint32_t timeoutMs, std::
     snprintf(portStr, sizeof(portStr), "%u", unsigned(port));
     if (getaddrinfo(host.c_str(), portStr, &hints, &res) != 0 || !res)
         return fail("host not found");
+    if (os::appTag() && ownIp(reinterpret_cast<const sockaddr_in*>(res->ai_addr)->sin_addr.s_addr)) {
+        freeaddrinfo(res);
+        return fail("permission denied: own address");
+    }
     const int s = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     if (s < 0) {
         freeaddrinfo(res);

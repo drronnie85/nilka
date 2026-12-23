@@ -39,6 +39,13 @@ requires author main`. `install`/`upgrade` — функції, `remove` — пр
 
 У скрипті значення — глобальна таблиця `config`. Діалог налаштувань — `ui.config()`.
 
+## @permission (дозволи)
+
+Мережа, файли поза своєю папкою, мікрофон, BLE, піни, оболонка, координати — лише оголошене:
+`-- @permission net "Download the map"` (види — `net files location mic ble pins shell`; пояснення перекладається в `lang/uk.lua`).
+Без рядка пакет отримає відмову без питання. Сервіс сам не питає: в застосунку перед вмиканням — `nilka.request("net")`.
+Докладно — `docs/lua/app.md`, розділ «Дозволи».
+
 ## Збірка репозиторію
 
 ```powershell

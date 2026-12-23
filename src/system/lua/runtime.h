@@ -54,6 +54,10 @@ struct Context {
     bool usedRtttl = false, usedBuzzer = false, usedVibro = false;
     int pid = 0; // у таблиці процесів (procs): з open() до close(); kill PID -> killed
     std::string script; // шлях запущеного файлу (runFile) — для ui.config()
+    // Дозволи (system/perm): runFile дає скрипту мітку, якщо таск ще без неї. trusted — без обмежень (lua --trust);
+    // userArgs — аргументи набрав сам користувач: названі в них файли доступні без дозволу files
+    bool trusted = false, userArgs = false;
+    int tag = 0;
     // Сервіс (svc): ім'я, м'яка зупинка (service.stopping(), sys.sleep прокидається), service.set_status()
     std::string service;
     std::function<bool()> stopRequested;
@@ -113,7 +117,9 @@ bool rowCall(lua_State* L, const char* fn, const int* arg = nullptr);
 void replLine(lua_State* L, const std::string& line);
 
 // Шлях пристрою (абсолютний). Абсолютний поза /flash і /sd — від кореня SD, як у Keira ("/gps/x" -> "/sd/gps/x")
+// Застосунок без доступу до файлу — тут і питаємо дозвіл files (відмова — звичайна помилка доступу від ФС)
 std::string resolve(lua_State* L, const char* path);
+std::string resolveOnly(lua_State* L, const char* path); // лише шлях, без питання
 bool aborted(lua_State* L);
 // Випадкове ім'я файлу: prefix + 8 символів [a-z0-9] + ext (як Path.GetRandomFileName у .NET)
 std::string randomName(const char* prefix = "", const char* ext = "");
@@ -134,6 +140,13 @@ void openComm(lua_State* L); // comm.cpp — serial, http
 void openExt(lua_State* L); // extlua.cpp — ext (піни розширення)
 void openNet(lua_State* L); // netlua.cpp — net, mqtt, crypto, httpserver, transforms, geometry
 void openTerm(lua_State* L); // termlua.cpp — io.read / io.lines() з термінала, term
+void openPerm(lua_State* L); // permlua.cpp — nilka.permission/request, perm, обгортки дозволів (після всіх модулів)
+// Чи є в поточного застосунку дозвіл; ще не питали — спитати (екран / термінал). Не кидає Lua-помилок
+bool permit(lua_State* L, const char* name);
+int readPath(lua_State* L); // Lua-функція (prompt [, dir]) -> шлях, набраний у терміналі (доступний без files) | nil
+bool permitPath(lua_State* L, const std::string& path); // те саме для файлу (files), якщо він його вимагає
+// Питання системи на екрані; check — підпис перемикача ("" — без). false — скрипт перервали
+bool askOnScreen(lua_State* L, const std::string& title, const std::string& text, const std::string& check, bool& yes, bool& checked);
 void openTextUi(lua_State* L); // tui.cpp — ui.* без екрана: текстом у термінал / nil; сервіс — [ім'я] у заголовку
 // Скрипт може показувати на екрані (Context::screen); інакше — Lua-помилка "<fn>: graphical app — start it from the screen"
 void needScreen(lua_State* L, const char* fn);

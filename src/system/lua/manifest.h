@@ -13,6 +13,9 @@
 //   -- @config  pass password "Пароль"
 //   -- @config  tint color  "Колір"  default=#2E9BFF
 //   -- @config  rx   pin    "RX"     need=in              (пін плати чи модуля розширення: need=in,out,adc,pwm)
+//   -- @permission net "Завантажувати мапу"       (дозвіл користувача, system/perm.h; рядок на кожен; net files location
+//                                                 mic ble pins shell)
+//   -- @provides location       (сервіс: його service.set_status — такі дані; іншим застосункам — лише з цим дозволом)
 //   -- @requires screen wifi uart|ext  (залізо, system/caps.h; "|" — будь-що; робочий стіл ховає непридатне)
 //
 // Читається лише суцільний блок коментарів/порожніх рядків на початку файлу (#! першим рядком — можна).
@@ -23,6 +26,8 @@
 #include <map>
 #include <string>
 #include <vector>
+
+#include "system/perm.h"
 
 namespace luart {
 
@@ -48,6 +53,8 @@ struct Manifest {
     std::string icon; // шлях картинки (абсолютний) або назва символу; "" — немає
     std::vector<ConfigField> config;
     std::vector<std::string> needs; // @requires
+    std::vector<perm::Need> permissions; // @permission
+    std::vector<std::string> provides; // @provides
     std::string type; // @type: "" (= app), "desklet" — віджет стола, "applet" — віджет статусбару
     bool isApp() const {
         return type.empty() || type == "app";

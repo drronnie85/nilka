@@ -804,7 +804,10 @@ void setLayout(const Layout& l) {
 
 void reload() {
     const uint32_t gen = ++hostGen; // попередній хост бачить aborted і завершується; його кадри вже не діють
-    nilka::os::startTask("statusbar", hostTask, reinterpret_cast<void*>(uintptr_t(gen)), 24 * 1024, 1, -1, true);
+    {
+        nilka::os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
+        nilka::os::startTask("statusbar", hostTask, reinterpret_cast<void*>(uintptr_t(gen)), 24 * 1024, 1, -1, true);
+    }
 }
 
 int add(const std::string& text, Align align) {

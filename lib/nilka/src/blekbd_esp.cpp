@@ -1255,7 +1255,10 @@ void begin() {
     hidev::registerServices();
     nimble_port_freertos_init(hostTask);
     started = true;
-    os::startTask("blekbd", task, nullptr, 6 * 1024, 2, 0, true);
+    {
+        os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
+        os::startTask("blekbd", task, nullptr, 6 * 1024, 2, 0, true);
+    }
 }
 
 bool scan() {

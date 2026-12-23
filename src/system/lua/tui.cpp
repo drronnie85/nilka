@@ -12,7 +12,7 @@ namespace luart {
 namespace {
 
 const char TUI[] = R"lua(
-local screen, has_term, svc = ...
+local screen, has_term, svc, read_path = ...
 local DIALOGS = {"alert", "ask", "input", "menu", "pick_number", "pick_file", "pick_folder", "pick_color", "view_text"}
 local C = {}
 for _i, k in ipairs(DIALOGS) do C[k] = ui[k] end
@@ -157,12 +157,8 @@ local function pick(title, dir, exts, folder)
   end
   local hint = #list > 0 and (" (*." .. table.concat(list, ", *.") .. ")") or ""
   while true do
-    local s = line(tostring(title) .. hint .. (dir and (" [" .. dir .. "]") or "") .. ": ")
-    if s == nil then return nil end
-    s = trim(s)
-    if s == "" then return nil end
-    if s:sub(1, 1) ~= "/" and dir then s = dir:gsub("/$", "") .. "/" .. s end
-    local p = fs.path(s)
+    local p = read_path(tostring(title) .. hint .. (dir and (" [" .. dir .. "]") or "") .. ": ", dir)
+    if p == nil then return nil end
     if folder then
       if fs.is_dir(p) then return p end
       w(p, ": not a folder\n")
@@ -225,7 +221,8 @@ void openTextUi(lua_State* L) {
     lua_pushboolean(L, ctx && ctx->screen);
     lua_pushboolean(L, ctx && bool(ctx->readByte));
     lua_pushstring(L, ctx ? ctx->service.c_str() : "");
-    if (lua_pcall(L, 3, 0, 0) != LUA_OK) { // ui.* лишаються екранні — без права на екран needScreen дасть помилку
+    lua_pushcfunction(L, readPath);
+    if (lua_pcall(L, 4, 0, 0) != LUA_OK) { // ui.* лишаються екранні — без права на екран needScreen дасть помилку
         nilka::os::log("[lua] tui: %s\n", lua_tostring(L, -1));
         lua_pop(L, 1);
     }

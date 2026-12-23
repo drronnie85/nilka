@@ -10,6 +10,7 @@
 #include <nilka.h>
 
 #include "system/caps.h"
+#include "system/perm.h"
 #include "system/users.h"
 #include "system/lua/lang.h"
 #include "system/lua/manifest.h"
@@ -108,6 +109,7 @@ std::string dbFile(const std::string& name, const char* ext) {
 }
 
 bool readText(const std::string& path, std::string& out) {
+    const os::NoAppTag sys; // облік у /var читає й застосунок (pkg.list)
     FILE* f = fs::open(path, "rb");
     if (!f)
         return false;
@@ -1311,10 +1313,12 @@ bool remove(const std::string& name, bool purge, shell::Output* out, std::string
     fs::remove(dbFile(name, ".info"));
     fs::remove(dbFile(name, ".list"));
     fs::remove(dbFile(name, ".lua"));
+    perm::forgetPackage(name);
     return true;
 }
 
 std::vector<Info> installed() {
+    const os::NoAppTag sys;
     std::vector<Info> out;
     std::vector<fs::Entry> es;
     fs::list(DB, es);

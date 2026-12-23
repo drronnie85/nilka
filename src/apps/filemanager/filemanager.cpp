@@ -128,6 +128,10 @@ protected:
                     LuaRunnerApp::appInfo("clear", path, fs::basename(path));
                 });
             }
+            if (path.compare(0, 5, "/rom/") != 0)
+                menu->add(LV_SYMBOL_OK, ui::tr("Permissions"), [this] {
+                    LuaRunnerApp::launch("/rom/apps/permissions/permissions.lua", {path});
+                });
             menu->add(LV_SYMBOL_LIST, ui::tr("Details"), [this] {
                 LuaRunnerApp::appInfo("details", path);
             });

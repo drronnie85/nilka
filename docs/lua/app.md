@@ -93,6 +93,7 @@ f:close()
 -- @version 1.1
 -- @icon    icon.png
 -- @requires screen wifi
+-- @permission net "Connect to the MQTT broker"
 -- @config  host text     "Broker" maxlen=64 help="MQTT broker address"
 -- @config  port number   "Port"   default=1883 min=1 max=65535
 -- @config  pass password "Password"
@@ -102,6 +103,8 @@ f:close()
   назва символу: `home`, `settings`, `bell`, `wifi`, `gps`, `audio`, `video`, `image`, `play`, `tint`, `envelope`, `bluetooth`, `charge`, `game`…
 - **`@requires`** — яке залізо потрібне (імена — як у [`sys.has`](system.md#залізо)); `a|b` — одне з двох. Чого немає — робочий стіл програму не покаже,
   а «Файли» перепитають.
+- **`@permission ДОЗВІЛ "Навіщо"`** — [дозвіл](#дозволи), по одному в рядку. Пояснення система покаже в питанні (переклад — у `lang/`).
+- **`@provides location`** — для сервісу: у його стані координати, тож застосункам він їх віддасть лише з цим дозволом.
 - **`@config КЛЮЧ ТИП "Назва"`** — поле налаштувань. Екран для них система робить сама: довгий дотик по програмі → «Налаштування».
 
 | Тип | Параметри | У `config` |
@@ -128,6 +131,42 @@ return {
     {"14", "Київська обл.", {{"73", "Білоцерківський р-н"}, {"74", "Вишгородський р-н"}}},
 }
 ```
+
+## Дозволи
+
+Мережу, чужі файли, мікрофон та інше чутливе програма бере з [дозволу](../shell/users.md#дозволи-застосунків) користувача. Просити нічого не треба: система спитає
+сама, коли програма вперше звернеться.
+
+| Дозвіл | Для чого |
+|---|---|
+| `net` | `http`, `net`, `mqtt` |
+| `files` | файли поза своєю папкою, `fs.data_dir()`, `fs.cache_dir()` і `/tmp`; читання `/etc` і `/var` (`/usr` і `/rom` — вільно) |
+| `location` | `service.info` сервісу з координатами (`require("gps")`), `wifi.scan` |
+| `mic` | `mic.open`, `mic.record` |
+| `ble` | `ble`, `blekeyboard` |
+| `pins` | `ext`, `serial`, `usbkeyboard` |
+| `shell` | `os.execute`, `io.popen` |
+
+Оголосіть у маніфесті все, що потрібно: **пакет без `@permission` дозволу не отримає** (навіть не спитає), власному скрипту система просто не покаже пояснення.
+
+Відмова — не помилка: функція повертає `nil, "permission denied: net"` (`http.execute` — таблицю з `code = -1` і цим `error`; файли — звичайне
+`Permission denied`). Перевіряйте й працюйте без цього.
+
+| Функція | Опис |
+|---|---|
+| `nilka.permission(name) -> "granted" \| "denied" \| "ask"` | чи є дозвіл; не питає |
+| `nilka.request(name) -> bool` | спитати зараз, якщо ще не відповіли |
+
+```lua
+if nilka.permission("location") == "denied" then show_map_without_me() end
+```
+
+- Файл від `ui.pick_file` доступний без `files`, до закриття програми; папка від `ui.pick_folder` — теж.
+- Сервіс, віджет і шпалери не питають: без збереженого дозволу — відмова й одне повідомлення. Тому питайте в самій програмі, коли сервіс вмикають:
+  `if nilka.request("net") then ... end`.
+- `ui.require_admin` питає користувача щоразу.
+- Програмі не дістати `sudo`, `~/.ssh`, `~/.config` і даних інших програм. З'єднатися з самим пристроєм (`localhost`) — теж.
+- Поки пишете: `lua --trust FILE` — без обмежень.
 
 ## Переклади
 

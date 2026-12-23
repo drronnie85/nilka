@@ -19,5 +19,8 @@ using AskCallback = std::function<void(bool yes)>;
 App* makeAsk(std::string title, std::string text, AskCallback onAnswer, bool defaultYes = true);
 // Створити і відкрити
 void ask(std::string title, std::string text, AskCallback onAnswer, bool defaultYes = true);
+// Питання системи про застосунок (дозвіл, права адміністратора): значок щита, вибрано «Ні»; перші пів секунди дотики й
+// клавіші не діють (палець, що грав у гру, не натисне «Так»). check — підпис перемикача ("" — без нього)
+App* makeSystemAsk(std::string title, std::string text, std::string check, std::function<void(bool yes, bool checked)> onAnswer);
 
 } // namespace ui

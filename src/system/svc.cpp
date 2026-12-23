@@ -104,6 +104,8 @@ struct Unit {
     bool screen = false; // screen=yes: полотно й діалоги на екрані (інакше — ні; діалоги -> nil)
     bool enabled = true;
     std::shared_ptr<Run> run; // nullptr — ще не запускали
+    mutable bool manifestRead = false; // @provides — раз на запуск (стан питають часто)
+    mutable std::vector<std::string> provides;
 };
 
 os::RecursiveMutex& mtx() {
@@ -163,6 +165,7 @@ std::string unitPath(const std::string& name) {
 }
 
 bool readUnit(const std::string& name, Unit& u) {
+    const os::NoAppTag sys; // /etc застосункам закрита, а service.info — ні
     FILE* f = fs::open(unitPath(name), "r");
     if (!f)
         return false;
@@ -255,6 +258,7 @@ void task(void* p) {
             ctx.service = a->name;
             ctx.screen = a->screen;
             ctx.mic = a->mic;
+            ctx.userArgs = true; // exec= пише root
             ctx.aborted = [r] {
                 return r->kill.load();
             };
@@ -325,6 +329,7 @@ bool startUnit(Unit& u, std::string* err) {
     auto r = std::make_shared<Run>();
     setState(*r, State::Running);
     u.run = r;
+    u.manifestRead = false;
     os::log("[svc] start %s (%s)\n", u.name.c_str(), u.exec.c_str());
     os::startTask("svc", task, new TaskArg{u.name, u.exec, u.restart, u.user, u.args, u.screen, u.mic, r}, STACK, 1, 0, true); // стек у PSRAM
     return true;
@@ -371,6 +376,7 @@ std::string baseName(const std::string& script) {
 }
 
 bool loadAll() {
+    const os::NoAppTag sys;
     std::vector<fs::Entry> es;
     if (!fs::list(DIR, es))
         return false;
@@ -412,6 +418,13 @@ Info infoOf(const Unit& u) {
     i.screen = u.screen;
     i.mic = u.mic;
     i.enabled = u.enabled;
+    if (!u.manifestRead) {
+        const os::NoAppTag sys;
+        luart::Manifest m;
+        u.manifestRead = luart::readManifest(u.exec, m);
+        u.provides = m.provides;
+    }
+    i.provides = u.provides;
     if (u.run) {
         i.state = u.run->state;
         i.since = u.run->since;
