@@ -579,9 +579,22 @@ void identify(lua_State* L, const std::string& path, const std::vector<std::stri
 
 char PRELUDE_KEY; // реєстр: таблиця службових функцій з PRELUDE
 
+// Тека для state: ~/appdata застосунку закрита, крім своєї теки, тож батьківські створює ядро (без питань про files)
+int l_makeDir(lua_State* L) {
+    const char* dir = luaL_checkstring(L, 1);
+    {
+        const std::string d = dir;
+        for (size_t i = 1; i <= d.size(); i++)
+            if ((i == d.size() || d[i] == '/') && !perm::mkdirOwn(d.substr(0, i)))
+                nilka::fs::mkdir(d.substr(0, i));
+    }
+    return 0;
+}
+
 // Службова частина на Lua: таблиця nilka (цикл init/update/draw) і збережуваний state.
 // Повертає {load_state, save_state, loop} для runFile.
 const char PRELUDE[] = R"lua(
+local make_dir = ...
 nilka = {fps = 30, fullscreen = false, lang = "en", gui = false, screen = false}
 -- Необов'язкова рання перевірка: без права на екран (nilka.screen) — повідомлення й вихід з кодом 1 ще до побічних
 -- дій. Без неї ядро однаково не відкриє полотно / ui.Menu (помилка), а діалоги ui.* підуть текстом у термінал.
@@ -640,12 +653,7 @@ local fs_ = fs
 -- Папка файлу стану створюється лише при записі (порожніх папок в appdata не лишати)
 local function mkdirs_for(path)
   local dir = path:match("^(.*)/[^/]*$")
-  if not dir or not fs_ or fs_.is_dir(dir) then return end
-  local cur = ""
-  for part in dir:gmatch("[^/]+") do
-    cur = cur .. "/" .. part
-    if not fs_.is_dir(cur) then fs_.mkdir(cur) end
-  end
+  if dir and fs_ and not fs_.is_dir(dir) then make_dir(dir) end
 end
 
 -- state.save([path]) — у файл стану скрипта (або path)
@@ -1026,7 +1034,8 @@ int setup(lua_State* L) {
     openUsers(L);
     openSettings(L);
     openProcIo(L);
-    if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
+    if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK ||
+        (lua_pushcfunction(L, l_makeDir), lua_pcall(L, 1, 1, 0)) != LUA_OK) {
         return luaL_error(L, "prelude: %s", lua_tostring(L, -1));
     }
     lua_rawsetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);

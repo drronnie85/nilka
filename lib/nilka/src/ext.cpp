@@ -381,6 +381,7 @@ void onMessage(bool local, uint8_t id, const uint8_t* body, size_t len) {
             if (dictBuf != prefs::getString(NS, "dict"))
                 prefs::putString(NS, "dict", dictBuf); // перелік пінів — і коли модуль не на зв'язку
             st = State::Connected;
+            err.clear(); // «module not connected» з часу без зв'язку вже неправда
             os::log("[ext] connected: %s %s\n", inf.chip.c_str(), inf.mac.c_str());
             replayJournal();
             lastClock = 0; // одразу синхронізувати
