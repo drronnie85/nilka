@@ -44,6 +44,7 @@ python tools/mkpkg.py packages/stop         # -> build/packages/stop-1.0.zip
 `/usr/share/desklets` або `/usr/share/applets`, і віджет можна вибрати («Додати…» на столі, Параметри → Статусбар).
 
 Мережу, файли, мікрофон та інше чутливе скрипти пакета отримають, лише якщо оголосять його: [`@permission`](app.md#дозволи).
+Перелік дозволів людина бачить перед встановленням, а при оновленні — нові серед них.
 
 Пакети ставить лише root, і всі файли в `/usr` лише для читання: свої дані застосунок зберігає в [`fs.data_dir()`](app.md#папка-застосунку-appdata).
 
@@ -95,12 +96,13 @@ return {
 ## install.lua
 
 ```lua
--- install.lua: поля читаються в пісочниці (без ФС), функції — хуки під час дії
+-- install.lua працює в пісочниці: без файлів, мережі й require; хуки діють лише через pkg
 return {
     name = "hello", version = "1.0",                 -- обов'язкові; name: a-z 0-9 - _ .
     title = { en = "Hello", uk = "Привіт" },          -- рядок або за мовами; так само desc
     desc = "Example package", author = "nilka",
     main = "hello.lua",                              -- головний скрипт (Параметри → Застосунки → Відкрити)
+    -- root = { en = "Why", uk = "Навіщо" },          -- лише якщо сервісу справді потрібен root (див. нижче)
     depends = { "other>=1.2" },                      -- >= > = <= <; немає — відмова (pkg install --nodeps)
     requires = { "screen", "uart|ext" },             -- залізо (sys.has); немає — відмова (pkg install -f)
     -- Без install() — типова дія: app/ -> app_dir, desktop -> ярлики, services -> сервіси:
@@ -133,6 +135,28 @@ return {
 | `pkg.read(name)`, `pkg.exists(name)`, `pkg.files()` | читати архів |
 | `pkg.log(...)` | повідомлення (у консоль / лог) |
 
+Крім `pkg`, у `install.lua` є звичайні `string`, `table`, `math`, `print` і `statusbar.layout` / `statusbar.set_layout` — поставити свій віджет.
+
+**Чого пакету не можна** (встановлення зупиниться, а вже скопійоване прибереться):
+
+- писати кудись, крім своєї `/usr/apps/NAME`, `/usr/bin`, `/usr/lib` і `/usr/share`, чи замінити файл іншого пакета або вбудовану команду;
+- зробити ярлик, віджет чи сервіс зі скрипта, якого він сам не поставив, або зайняти ім'я наявного сервісу;
+- поставити скрипт, що просить дозвіл, якого немає в жодному скрипті архіву (наприклад, зібраний через `pkg.write`);
+- запустити сервіс від root, не сказавши про це.
+
+### Сервіс від root
+
+Сервіси пакета працюють від `nilka` і підлягають дозволам, як і застосунок. Якщо цього справді мало, поясніть навіщо полем `root` і вкажіть
+`user = "root"` у сервісі:
+
+```lua
+root = { en = "Reads the raw flash", uk = "Читає флеш напряму" },
+services = { { name = "dump", script = "dump.lua", user = "root" } },
+```
+
+Такий сервіс може все, тож пристрій спитає окремо: на екрані й у командному рядку типова відповідь — «ні», а без термінала потрібен
+`pkg install --root NAME`. Оновлення пакета, якому вже дозволили, вдруге не питає.
+
 Усе створене цими функціями записується в `/var/lib/pkg/NAME.list` і прибирається при видаленні (папки — лише
 створені пакетом і порожні; `app_dir` — цілком). Оновлення: та сама або старіша версія — відмова (`pkg install -f`);
 новіша — зупинити сервіси пакета, видалити старі файли, `upgrade()`/`install()`, сервіси, яких більше немає, прибрати.
@@ -158,13 +182,13 @@ return {
 ```lua
 return { packages = {
     { name = "lc", version = "1.1", title = { en = "...", uk = "..." }, desc = ..., author = ..., depends = { ... },
-      requires = { "screen" },
+      requires = { "screen" }, permissions = { "files", "shell" },   -- що просять скрипти; ще root = "навіщо"
       file = "pkgs/lc-1.1.zip", size = 8726, sha256 = "..." },   -- пакет: BASE .. "/" .. file
 } }
 ```
 
 `pkg update` кладе індекси в `/var/lib/pkg/lists/`; `pkg install NAME` бере найновішу версію з усіх джерел, ставить
-залежності, перевіряє розмір і sha256. Свій репозиторій — та сама структура (`tools/build.py` у nilka_pkgs збирає
+залежності, перевіряє розмір, sha256, ім'я й версію. Архів просить більше, ніж сказано в індексі, — без термінала відмова. Свій репозиторій — та сама структура (`tools/build.py` у nilka_pkgs збирає
 архіви й індекс), додати — `pkg source add URL`.
 
 ## pkg — функції
@@ -173,10 +197,10 @@ return { packages = {
 
 | | |
 |---|---|
-| `pkg.list() -> {{name, version, title, desc, author, main, app_dir, depends, requires}...}` | встановлені |
-| `pkg.info(name \| "x.zip") -> {...} \| nil, err` | встановлений пакет / поля архіву |
+| `pkg.list() -> {{name, version, title, desc, author, main, app_dir, depends, requires, root}...}` | встановлені; `root` — навіщо сервісам root (якщо просить) |
+| `pkg.info(name \| "x.zip") -> {...} \| nil, err` | встановлений пакет / поля архіву; ще `permissions` — `{{name, reason}...}` |
 | `pkg.files(name) -> {"f /шлях", "d /папка", "s сервіс"...}` | що належить пакету |
-| `pkg.install(zip [, force \| {force, nodeps, source}]) -> true \| nil, err` | встановити / оновити (source — що записати як джерело, напр. URL) |
+| `pkg.install(zip [, force \| {force, nodeps, root, source}]) -> true \| nil, err` | встановити / оновити (`root = true` — згода на сервіси від root; source — що записати як джерело, напр. URL) |
 | `pkg.owner(path) -> name \| nil` | якому пакету належить файл |
 | `pkg.data_dirs(name) -> {шлях...}` | наявні папки даних застосунку (`~/appdata/...` усіх користувачів) |
 | `pkg.remove(name [, purge]) -> true \| nil, err` | видалити (purge — і дані) |

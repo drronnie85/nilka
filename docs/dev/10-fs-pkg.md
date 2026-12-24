@@ -45,9 +45,9 @@
   romfs.cpp — `gz::decompress`), close звільняє. Збірка без вмісту /rom: `NILKA_NO_ROM=1` (оточення) або `-DNILKA_NO_ROM`
   у build_flags — заголовок порожній (`ROM_COUNT` 0), rom/ копіюється в `data/.rom` (не в git), проксі тоді не перехоплює
   `/.rom` і /rom читається з LittleFS (`-t uploadfs`; правки Lua без перепрошивки). Звичайна збірка `data/.rom` прибирає.
-  `rom/bin` — у кінці PATH (системні Lua-команди: reset pkg service wget curl ping nslookup/host nc hostname wifi ifconfig ext
+  `rom/bin` — перша в PATH (системні Lua-команди: reset pkg service wget curl ping nslookup/host nc hostname wifi ifconfig ext
   top crontab prefs screenshot lscpu lshw neofetch less/more md5sum sha256sum cksum base64 hexdump — C++-версії
-  видалено, cmd_ext.cpp теж; `help` дописує програми з PATH), `rom/lua` — у кінці package.path (getopt, termui).
+  видалено, cmd_ext.cpp теж; `help` дописує програми з PATH), `rom/lua` — у package.path одразу після теки скрипта, перед /usr/lib: пакет не підмінить getopt скриптам root.
   На C++ лишились: вбудовані оболонки, файлові/текстові утиліти (ls cp cat grep sort sed awk diff find xargs test...), ps kill
   jobs free df uptime reboot mount mkfs usbdrive dmesg date uname lua sh.
   API для них: sys.heap/tasks/inputs/audio, sys.info (+os version compiler lvgl reset_reason width height round sd),
@@ -75,6 +75,12 @@
   репозиторії лише в pkg.lua (GUI кличе `pkg avail` — рядки з табуляцією, `pkg install NAME`, `upgrade`, `update` через
   `Shell::runChild`), zip/remove — ядро pkg::install/remove. Залежності — лише в ядрі: `pkg::parseDep/versionOk/neededBy`
   (Lua `pkg.dep/satisfies/needed_by`), pkg.lua і GUI їх кличуть. RepoApp — «Доступні».
+  Безпека (12.2026): install.lua — увесь у пісочниці (`pushSandbox`; хуки ще мають print, _, statusbar.layout/set_layout), ліміт
+  інструкцій / часу; `Installer::place` — лише app_dir, /usr/{bin,lib,share}, не чужий файл (`others`) і не вбудована команда;
+  `linkOk` — .link лише на свій файл; `mine` — desktop/desklet/applet/service лише зі свого скрипта; сервіс типово від nilka, root —
+  поле `root = "навіщо"` + згода `Options::root` (CLI y/N або --root, GUI — питання з «Ні»). `readNeeds` — усі @permission/@provides
+  архіву (`.sh` і не-.lua в bin/ = shell); після хука встановлене звіряється з цим списком. build.py пише permissions і root в індекс.
+  Обходи перевірено «поганими» пакетами в sim. `pkg::owner` — без регістру і через /sd/usr (інакше скрипт утік би з `pkg:NAME`).
   Збирання — `tools/mkpkg.py DIR` (NAME-VERSION.zip), приклад `packages/hello`.
   bin/ архіву -> `pkg::binDir()` (/usr/bin; pkg.dirs() — і в хуках). Віджети — у app/, поля install.lua `desklets` / `applets`
   (хуки — `pkg.desklet` / `pkg.applet`) пишуть ярлик `ID.link` у `pkg::deskletsDir()` / `appletsDir()` (/usr/share/{desklets,applets}),

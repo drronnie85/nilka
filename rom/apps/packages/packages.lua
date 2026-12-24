@@ -53,10 +53,29 @@ local function load_repo()
     local f = split(line, "\t")
     if #f >= 6 and f[1] ~= "" then
       repo[f[1]] = {name = f[1], version = f[2], title = f[3], desc = f[4],
-        missing = f[6] ~= "" and split(f[6], ",") or {}, kind = (f[7] and f[7] ~= "") and f[7] or "app"}
+        missing = f[6] ~= "" and split(f[6], ",") or {}, kind = (f[7] and f[7] ~= "") and f[7] or "app",
+        permissions = f[8] and f[8] ~= "?" and (f[8] ~= "" and split(f[8], ",") or {}) or nil, root = f[9] or ""}
     end
   end
   repo_loaded = true
+end
+
+-- Рядки для питання: чого хоче пакет (perms — імена чи {name=}, nil — невідомо); cur — встановлений: лише нове
+local function wants(perms, root, cur)
+  local kinds, have, t = {}, {}, {}
+  for _i, k in ipairs(perm.kinds()) do kinds[k.name] = k.title end
+  for _i, p in ipairs(cur and cur.permissions or {}) do have[p.name] = true end
+  for _i, p in ipairs(perms or {}) do
+    local n = type(p) == "table" and p.name or p
+    if not have[n] then t[#t + 1] = kinds[n] or n end
+  end
+  local text = ""
+  if root and root ~= "" and not (cur and cur.root) then
+    text = "\n" .. _("Full access to the system (root)") .. ": " .. root
+  end
+  if #t > 0 then text = text .. "\n" .. _(cur and "New permissions" or "Permissions") .. ": " .. table.concat(t, ", ") end
+  if not perms then text = text .. "\n" .. _("Permissions") .. ": ?" end
+  return text, root ~= nil and root ~= "" and not (cur and cur.root), #t > 0
 end
 
 local function title_of(i)
@@ -102,9 +121,10 @@ local function install_zip(path)
     force = true -- користувач бачить попередження і вирішує сам
     text = text .. "\n" .. _("Not on this device") .. ": " .. table.concat(miss, ", ")
   end
-  if not ui.ask(_(q), text, #miss == 0) then return end
+  local more, root = wants(n.permissions, n.root, cur)
+  if not ui.ask(_(q), text .. more, #miss == 0 and not root) then return end
   ui.notify(_("Installing…"), 1500)
-  local granted, ok, e = ui.require_admin(pkg.install, path, force)
+  local granted, ok, e = ui.require_admin(pkg.install, path, {force = force, root = root})
   if granted then ui.notify(ok and _("Package installed") or e, ok and 2000 or 5000) end
 end
 
@@ -172,7 +192,9 @@ local function page(name)
     local a = newer(i)
     if a then
       m:add("upload", _("Upgrade to"), a.version, function(m)
-        pkg_cmd("pkg install " .. name, "Upgrading…", "Package upgraded")
+        local more, root, new = wants(a.permissions or {}, a.root, i)
+        if (root or new) and not ui.ask(_("Upgrade package?"), t .. " " .. a.version .. more, not root) then return end
+        pkg_cmd("pkg install " .. (root and "--root " or "") .. name, "Upgrading…", "Package upgraded")
         build(m)
       end)
     end
@@ -204,8 +226,9 @@ local function available(kind)
           if #a.missing > 0 then
             text = text .. "\n" .. _("Not on this device") .. ": " .. table.concat(a.missing, ", ")
           end
-          if ui.ask(_("Install package?"), text, #a.missing == 0) then
-            pkg_cmd("pkg install " .. (#a.missing > 0 and "-f " or "") .. a.name, "Installing…", "Package installed")
+          local more, root = wants(a.permissions, a.root)
+          if ui.ask(_("Install package?"), text .. more, #a.missing == 0 and not root) then
+            pkg_cmd("pkg install " .. (root and "--root " or "") .. (#a.missing > 0 and "-f " or "") .. a.name, "Installing…", "Package installed")
             build(m)
           end
         end)
@@ -241,6 +264,16 @@ local function main(cmd, arg)
     end
     if upgrades > 0 then
       m:add("upload", _("Upgrade all"), tostring(upgrades), function(m)
+        -- Нові версії, що просять більше, — спершу показати (кому потрібен root — оновлюється зі своєї сторінки)
+        local text = ""
+        for _k, i in ipairs(pkg.list()) do
+          local a = newer(i)
+          if a then
+            local more, _r, new = wants(a.permissions or {}, a.root, pkg.info(i.name))
+            if _r or new then text = text .. "\n" .. title_of(i) .. more end
+          end
+        end
+        if text ~= "" and not ui.ask(_("Upgrade all"), text:sub(2), false) then return end
         pkg_cmd("pkg upgrade", "Upgrading…", "Packages upgraded")
         load_repo()
         build(m)

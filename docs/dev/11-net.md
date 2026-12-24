@@ -41,7 +41,7 @@
   немає (скрипти пишуть `state = state or {...}`); шрифт print за замовч. 20 (10x20). GPS-трекер користувача (автор — він сам) —
   пакет tracker (-> /usr/apps/tracker; маніфест, @config tiles; приймач — пакет `gps`), state і кеш тайлів OSM — ~/appdata/usr/apps/tracker
   (TILES_DIR = fs.cache_dir()/tiles у modules/tracker.lua; без fs.cache_dir — як у Keira). require — імена файлів у нижньому регістрі (LittleFS).
-  package.path: папка скрипта (runFile), /usr/lib, /rom/lua, ~/lib, cwd (системні — раніше за ті, куди пише не-root).
+  package.path: папка скрипта (runFile), /rom/lua, /usr/lib, ~/lib, cwd (системні — раніше за ті, куди пише не-root).
 - Сервіси — `system/svc.*` (замість колишнього services/autorun): одна таблиця вбудованих (wifi telnet ftp web cron syslogd —
   enabled/setEnabled/status) і Lua-сервісів (`/etc/services.d/NAME`: exec, enabled, restart no|on-failure|always, desc).
   Lua-сервіс — таск "svc" 24 КБ PSRAM, перезапуски в тому самому таску (пауза 5..60 с); `Context::service/stopRequested/setStatus`;

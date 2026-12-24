@@ -73,6 +73,8 @@ void pushInfo(lua_State* L, const pkg::Info& i) {
     lua_setfield(L, -2, "depends");
     pushList(L, i.needs);
     lua_setfield(L, -2, "requires");
+    if (!i.root.empty())
+        setStr(L, "root", i.root);
 }
 
 int failRes(lua_State* L, const std::string& e) {
@@ -116,7 +118,17 @@ int pkg_info(lua_State* L) {
     const bool ok = isZip(what) ? pkg::readPackage(what, *i, err) : pkg::get(what, *i);
     if (!ok)
         return failRes(L, err->empty() ? std::string(what) + ": not installed" : *err);
+    if (!isZip(what))
+        i->permissions = perm::packageNeeds(i->name);
     pushInfo(L, *i);
+    lua_createtable(L, int(i->permissions.size()), 0);
+    for (size_t k = 0; k < i->permissions.size(); k++) {
+        lua_createtable(L, 0, 2);
+        setStr(L, "name", i->permissions[k].name);
+        setStr(L, "reason", i->permissions[k].reason);
+        lua_rawseti(L, -2, lua_Integer(k + 1));
+    }
+    lua_setfield(L, -2, "permissions");
     return 1;
 }
 
@@ -132,7 +144,7 @@ int pkg_files(lua_State* L) {
     return 1;
 }
 
-// pkg.install(zip [, force | {force=, nodeps=, source=}])
+// pkg.install(zip [, force | {force=, nodeps=, root=, source=}])
 // Пакет міг принести / забрати віджети статусбару (statusbar/) — хост перечитає список
 void widgetsChanged() {
 #if NILKA_HAS_DISPLAY
@@ -149,10 +161,12 @@ int pkg_install(lua_State* L) {
         o->force = lua_toboolean(L, -1);
         lua_getfield(L, 2, "nodeps");
         o->noDeps = lua_toboolean(L, -1);
+        lua_getfield(L, 2, "root");
+        o->root = lua_toboolean(L, -1);
         lua_getfield(L, 2, "source");
         if (lua_type(L, -1) == LUA_TSTRING)
             o->source = lua_tostring(L, -1);
-        lua_pop(L, 3);
+        lua_pop(L, 4);
     } else {
         o->force = lua_toboolean(L, 2);
     }

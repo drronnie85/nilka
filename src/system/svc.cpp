@@ -198,6 +198,14 @@ bool readUnit(const std::string& name, Unit& u) {
     return !u.exec.empty();
 }
 
+// Значення поля — один рядок: "опис\nuser=root" дописав би чуже поле
+std::string oneLine(std::string s) {
+    for (char& c : s)
+        if (c == '\n' || c == '\r')
+            c = ' ';
+    return s;
+}
+
 bool writeUnit(const Unit& u) {
     fs::mkdir(DIR);
     FILE* f = fs::open(unitPath(u.name), "w");
@@ -206,11 +214,11 @@ bool writeUnit(const Unit& u) {
     std::string exec = u.exec;
     if (!u.args.empty())
         exec = luart::joinArgs({u.exec}) + " " + luart::joinArgs(u.args);
-    fprintf(f, "exec=%s\nenabled=%s\nrestart=%s\n", exec.c_str(), u.enabled ? "yes" : "no", u.restart.c_str());
+    fprintf(f, "exec=%s\nenabled=%s\nrestart=%s\n", oneLine(exec).c_str(), u.enabled ? "yes" : "no", u.restart.c_str());
     if (!u.desc.empty())
-        fprintf(f, "desc=%s\n", u.desc.c_str());
+        fprintf(f, "desc=%s\n", oneLine(u.desc).c_str());
     if (u.user != "root")
-        fprintf(f, "user=%s\n", u.user.c_str());
+        fprintf(f, "user=%s\n", oneLine(u.user).c_str());
     if (u.screen)
         fprintf(f, "screen=yes\n");
     if (u.mic)
@@ -659,7 +667,7 @@ std::string add(const std::string& script, const std::string& name, std::string*
     Unit u;
     u.exec = script;
     u.args = o.args;
-    u.desc = o.desc;
+    u.desc = oneLine(o.desc);
     u.user = o.user.empty() ? "root" : o.user;
     u.screen = o.screen;
     u.mic = o.mic;

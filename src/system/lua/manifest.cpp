@@ -185,6 +185,13 @@ void words(const std::string& s, std::vector<std::string>& out) {
     }
 }
 
+// net "Завантажувати мапу"
+void parsePermission(const std::string& rest, std::vector<perm::Need>& out) {
+    const auto t = tokens(rest);
+    if (!t.empty() && perm::wellFormed(t[0]))
+        out.push_back({t[0], t.size() > 1 ? t[1] : ""});
+}
+
 // gps "Координати GPS" icon=gps
 void parseProvides(const std::string& rest, std::vector<perm::Provide>& out) {
     const auto t = tokens(rest);
@@ -202,8 +209,7 @@ void parseProvides(const std::string& rest, std::vector<perm::Provide>& out) {
 
 } // namespace
 
-std::vector<std::string> providedIn(const std::string& code) {
-    std::vector<perm::Provide> v;
+void declaredIn(const std::string& code, std::vector<perm::Need>& needs, std::vector<perm::Provide>& provides) {
     size_t from = 0;
     for (int n = 0; n < MAX_LINES && from < code.size(); n++) {
         size_t nl = code.find('\n', from);
@@ -219,12 +225,10 @@ std::vector<std::string> providedIn(const std::string& code) {
             break;
         l = trim(l.substr(2));
         if (l.compare(0, 9, "@provides") == 0 && l.size() > 9 && isspace((unsigned char)l[9]))
-            parseProvides(trim(l.substr(9)), v);
+            parseProvides(trim(l.substr(9)), provides);
+        else if (l.compare(0, 11, "@permission") == 0 && l.size() > 11 && isspace((unsigned char)l[11]))
+            parsePermission(trim(l.substr(11)), needs);
     }
-    std::vector<std::string> out;
-    for (perm::Provide& p : v)
-        out.push_back(std::move(p.name));
-    return out;
 }
 
 const ConfigField* Manifest::field(const std::string& key) const {
@@ -298,11 +302,8 @@ bool readManifest(const std::string& script, Manifest& m) {
             words(rest, m.needs);
         else if (tag == "provides")
             parseProvides(rest, m.provides);
-        else if (tag == "permission") {
-            const auto t = tokens(rest);
-            if (!t.empty() && perm::wellFormed(t[0]))
-                m.permissions.push_back({t[0], t.size() > 1 ? t[1] : ""});
-        }
+        else if (tag == "permission")
+            parsePermission(rest, m.permissions);
     }
     fclose(f);
     // Переклад (lang/<мова>.lua поруч зі скриптом): видимі рядки; значення (key, def, options) — як є

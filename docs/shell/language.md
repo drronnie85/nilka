@@ -76,7 +76,7 @@ done
 
 - `NAME=VALUE`, `export NAME=VALUE`, `unset NAME`, `env`; у рядку — `$NAME` / `${NAME}` (у `'...'` і після `\` — ні).
   Є `HOME`, `PATH`, `USER`, `SHELL`, `PWD`. `sh FILE` — змінні скрипта не виходять назовні, `source` — виходять.
-- `PATH` = `/usr/bin:/rom/bin:$HOME/bin`: команда, якої нема серед вбудованих, шукається там як `NAME`, `NAME.sh`,
+- `PATH` = `/rom/bin:/usr/bin:$HOME/bin`: команда, якої нема серед вбудованих, шукається там як `NAME`, `NAME.sh`,
   `NAME.lua`. `/usr/bin` — команди пакетів (пише лише root), `/rom` — вбудовані в прошивку файли (лише читання):
   системні Lua-команди (`reset`, `pkg`, `service`, `wget`, `curl`, `ping`, `wifi`, `ext`, `top`, `less`, `md5sum`... —
   `help` показує список) і бібліотеки (`/rom/lua`: `getopt`, `termui`). Свої команди — у `~/bin`: вона остання, тож

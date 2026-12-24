@@ -5,7 +5,12 @@
 //                            install=function(pkg) ... end, upgrade=function(pkg, old) ... end, remove=function(pkg) ... end }
 //   app/...       — файли застосунку (за замовчуванням копіюються в app_dir = /usr/apps/NAME; /usr — /sd/usr, без SD /flash/usr)
 //   будь-що інше  — копіюють хуки (pkg.copy)
-// Поля читаються в пісочниці (лише string/table/math, без доступу до ФС); хуки — під час дії, у повному Lua.
+// Поля читаються в пісочниці (лише string/table/math, без доступу до ФС); хуки — під час дії, у такій самій, плюс
+// таблиця pkg і statusbar.layout/set_layout. pkg.* пише лише в app_dir, /usr/bin, /usr/lib, /usr/share і не чіпає
+// файлів та сервісів інших пакетів.
+// Дозволи: усі @permission скриптів архіву (Info::permissions) показують перед встановленням; встановлений скрипт із
+// неоголошеним — помилка. Сервіси працюють від users::DEFAULT_USER, тобто з дозволами; від root — лише з полем
+// root = "навіщо" і згодою того, хто ставить (Options::root).
 // requires — залізо (system/caps.h); чого немає — встановлення відмовляє (Options::force — все одно).
 // Без install() — типова дія: app/ -> app_dir, desktop (рядок або список) -> ярлики, services -> сервіси.
 // upgrade(pkg, old) — замість install() при оновленні (немає — install()). Старі файли видаляються перед оновленням,
@@ -14,6 +19,8 @@
 // Майбутнє (apt): /etc/pkg/sources.list — репозиторії з індексом тих самих полів + URL zip.
 #include <string>
 #include <vector>
+
+#include "system/perm.h"
 
 namespace shell {
 class Output;
@@ -30,6 +37,8 @@ struct Info {
     std::vector<std::string> depends;
     std::vector<std::string> needs; // requires з install.lua (слово requires зарезервоване в C++20)
     std::string source; // звідки встановлено (шлях zip)
+    std::string root; // навіщо сервісам права root ("" — не просить)
+    std::vector<perm::Need> permissions; // що просять скрипти (пояснення — без перекладу для архіву)
     bool hasRemoveHook = false;
 };
 
@@ -50,12 +59,13 @@ bool versionOk(const std::string& version, const std::string& op, const std::str
 // Встановлені пакети, що залежать від name (за іменем)
 std::vector<std::string> neededBy(const std::string& name);
 
-// Поля install.lua з архіву (без встановлення)
+// Поля install.lua й дозволи скриптів з архіву (без встановлення)
 bool readPackage(const std::string& zipPath, Info& out, std::string* err = nullptr);
 
 struct Options {
     bool force = false; // та сама / старіша версія, немає заліза з requires — все одно встановити
     bool noDeps = false;
+    bool root = false; // згода на сервіси від root (Info::root)
     std::string source; // звідки (URL репозиторію) — у info замість шляху zip
 };
 // Встановити / оновити. Повідомлення — в out (може бути nullptr — у лог)
@@ -64,7 +74,7 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
 bool remove(const std::string& name, bool purge, shell::Output* out, std::string* err = nullptr);
 
 std::vector<Info> installed(); // за іменем
-bool get(const std::string& name, Info& out);
+bool get(const std::string& name, Info& out); // permissions — порожні: perm::packageNeeds
 std::vector<std::string> files(const std::string& name); // записи .list ("f шлях", "d шлях", "s сервіс")
 std::vector<std::string> dataDirs(const std::string& name); // папки appdata скриптів пакета (наявні)
 std::string owner(const std::string& path); // пакет, якому належить файл ("" — нікому)

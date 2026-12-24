@@ -144,7 +144,7 @@ public:
     // Змінні середовища
     std::map<std::string, std::string> env;
     static std::map<std::string, std::string> defaultEnv(); // HOME PATH USER SHELL — нова оболонка, Lua без оболонки
-    static std::string defaultPath(const std::string& home); // /usr/bin:/rom/bin:HOME/bin
+    static std::string defaultPath(const std::string& home); // /rom/bin:/usr/bin:HOME/bin
     std::string getenv(const std::string& name) const; // PWD — cwd; немає — ""
     // $NAME ${NAME} $1 $# $@ $? $(...) `...` $((...)); результати підстановок екрановано для split (лапки, \)
     std::string expand(const std::string& line);

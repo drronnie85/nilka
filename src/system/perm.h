@@ -43,6 +43,9 @@ struct Need {
     std::string name, reason;
 };
 
+// Що просять скрипти встановленого пакета (title, script — його назва й головний скрипт)
+std::vector<Need> packageNeeds(const std::string& name, std::string* title = nullptr, std::string* script = nullptr);
+
 // ---------------------------------------------------------------- застосунок, що працює
 
 struct Start {

@@ -523,12 +523,13 @@ bool report(lua_State* L, int status) {
     return false;
 }
 
-// require шукає: папка скрипта (runFile), /usr/lib (пакети), /rom/lua (вбудовані: getopt...), ~/lib, поточна папка.
+// require шукає: папка скрипта (runFile), /rom/lua (вбудовані: getopt...), /usr/lib (пакети), ~/lib, поточна папка.
+// Вбудовані — перед пакетними: інакше lib/getopt.lua з пакета виконали б скрипти /rom — від root і без обмежень.
 // Системні — до тих, куди пише звичайний користувач: інакше його getopt.lua у /tmp виконав би root (sudo pkg ...)
 void setPackagePath(lua_State* L, const std::string& scriptDir = "") {
     const std::string cwd = context(L)->cwd;
     std::string path;
-    const std::string dirs[] = {scriptDir, ::pkg::libDir(), "/rom/lua", users::homeOf(users::current()) + "/lib", cwd};
+    const std::string dirs[] = {scriptDir, "/rom/lua", ::pkg::libDir(), users::homeOf(users::current()) + "/lib", cwd};
     for (size_t i = 0; i < 5; i++) {
         const std::string& dir = dirs[i];
         if (dir.empty() || (i > 0 && dir == scriptDir))

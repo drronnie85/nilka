@@ -72,8 +72,8 @@ struct Manifest {
 // false — файл не відкрився (порожній маніфест — true)
 bool readManifest(const std::string& script, Manifest& m);
 
-// Імена з @provides у тексті скрипта (архів пакета до встановлення)
-std::vector<std::string> providedIn(const std::string& code);
+// @permission і @provides у тексті скрипта (архів пакета до встановлення; без перекладів)
+void declaredIn(const std::string& code, std::vector<perm::Need>& needs, std::vector<perm::Provide>& provides);
 
 // Папка застосунку: ~/appdata/<шлях скрипта без розширення> ("/flash/lua/bounce.lua" ->
 // /home/nilka/appdata/flash/lua/bounce; застосунок-папка "climate/climate.lua" -> .../climate); ~ — users::dataHome()

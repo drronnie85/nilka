@@ -109,9 +109,10 @@ std::map<std::string, std::string> Shell::defaultEnv() {
             {"SHELL", "sh"}, {"TMPDIR", nilka::fs::TMP}};
 }
 
-// Системні папки першими (їх пише лише root), свої програми (~/bin) — останніми: не підмінять системні команди
+// Вбудовані команди — першими: ні пакет (/usr/bin), ні своя програма (~/bin) не підмінить pkg чи reset, які кличе й
+// інтерфейс від root
 std::string Shell::defaultPath(const std::string& home) {
-    return "/usr/bin:/rom/bin:" + home + "/bin";
+    return "/rom/bin:/usr/bin:" + home + "/bin";
 }
 
 Shell::Shell(Output& out) : out(&out), termOut(&out), env(defaultEnv()), uid(nilka::os::uid()) {

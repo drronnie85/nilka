@@ -15,7 +15,7 @@ print(total)
 
 ## Lua-команди оболонки
 
-Скрипт у `PATH` (`/usr/bin:/rom/bin:$HOME/bin`) — звичайна команда: `NAME` замість `lua NAME.lua`.
+Скрипт у `PATH` (`/rom/bin:/usr/bin:$HOME/bin`) — звичайна команда: `NAME` замість `lua NAME.lua`.
 Системні команди вбудовані в прошивку — `/rom/bin` (лише читання; пакет може поставити свою версію в `/usr/bin` — вона
 раніше в `PATH`): `reset`, `pkg`, `service`, `wget`, `curl`, `ping`, `nslookup`/`host`, `nc`, `hostname`, `wifi`, `ifconfig`,
 `ext`, `top`, `crontab`, `prefs`, `screenshot`, `lscpu`, `lshw`, `neofetch`, `less`/`more`, `md5sum`,

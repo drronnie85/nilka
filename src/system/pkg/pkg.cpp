@@ -31,7 +31,7 @@ constexpr const char* DESKTOP_FOLDER = "Apps";
 constexpr const char* NAME_FILE = ".name"; // назва теки стола на екрані (apps/desktop)
 
 struct ServiceDef {
-    std::string name, script, restart = "no", desc, user = "root";
+    std::string name, script, restart = "no", desc, user = users::DEFAULT_USER;
     std::vector<std::string> args;
     bool enabled = true, screen = false, mic = false;
 };
@@ -41,6 +41,7 @@ struct Meta : Info {
     std::vector<std::string> desktop;
     std::vector<std::string> desklets, applets; // віджети стола / статусбару: ярлики в каталогах share/desklets|applets
     std::vector<ServiceDef> services;
+    std::vector<perm::Provide> provides;
     bool hasInstall = false, hasUpgrade = false;
 };
 
@@ -101,7 +102,7 @@ bool validName(const std::string& n) {
     for (char c : n)
         if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'))
             return false;
-    return n[0] != '.';
+    return n[0] != '.' && n.back() != '.'; // "gps." на FAT — та сама тека, що й "gps"
 }
 
 std::string dbFile(const std::string& name, const char* ext) {
@@ -214,7 +215,8 @@ int extractMeta(lua_State* L) {
         std::string Meta::*field;
     };
     static const F fields[] = {{"name", &Meta::name},     {"version", &Meta::version}, {"title", &Meta::title},
-                               {"desc", &Meta::desc},     {"author", &Meta::author},   {"main", &Meta::main}};
+                               {"desc", &Meta::desc},     {"author", &Meta::author},   {"main", &Meta::main},
+                               {"root", &Meta::root}};
     for (const F& f : fields) {
         if (const char* v = rawStr(L, f.key))
             m->*f.field = v;
@@ -283,6 +285,24 @@ int extractMeta(lua_State* L) {
     return 0;
 }
 
+// Оточення install.lua (нова таблиця на стек): без ФС, load, require, os, io
+void pushSandbox(lua_State* L) {
+    lua_newtable(L);
+    static const char* const SAFE[] = {"pairs", "ipairs", "next", "select", "tostring", "tonumber", "type", "error",
+                                       "assert", "pcall", "rawget", "rawset", "rawlen", "rawequal", "setmetatable",
+                                       "getmetatable", "string", "table", "math", "_VERSION"};
+    for (const char* k : SAFE) {
+        lua_getglobal(L, k);
+        lua_setfield(L, -2, k);
+    }
+}
+
+// Поля читаються й для чужого архіву, якого ніхто не запускав: нескінченний цикл не повинен підвісити пристрій
+void stopLoop(lua_State* L, lua_Debug*) {
+    lua_sethook(L, stopLoop, LUA_MASKCOUNT, 1); // pcall у циклі зловив би помилку: далі — на кожній інструкції
+    luaL_error(L, "install.lua: too slow");
+}
+
 int l_identity(lua_State* L) {
     lua_settop(L, 1);
     return 1;
@@ -297,15 +317,8 @@ bool loadMeta(const std::string& code, Meta& m, std::string* err) {
     luaL_requiref(L, "table", luaopen_table, 1);
     luaL_requiref(L, "math", luaopen_math, 1);
     lua_settop(L, 0);
-    // Оточення пісочниці: без ФС, load, require, os, io
-    lua_newtable(L);
-    static const char* const SAFE[] = {"pairs", "ipairs", "next", "select", "tostring", "tonumber", "type", "error",
-                                       "assert", "pcall", "rawget", "rawset", "rawlen", "rawequal", "setmetatable",
-                                       "getmetatable", "string", "table", "math", "_VERSION"};
-    for (const char* k : SAFE) {
-        lua_getglobal(L, k);
-        lua_setfield(L, -2, k);
-    }
+    lua_sethook(L, stopLoop, LUA_MASKCOUNT, 5000000);
+    pushSandbox(L);
     lua_pushcfunction(L, l_identity);
     lua_setfield(L, -2, "_");
     bool ok = false;
@@ -336,6 +349,52 @@ bool loadMeta(const std::string& code, Meta& m, std::string* err) {
     return true;
 }
 
+std::string lower(std::string s) {
+    for (char& c : s)
+        c = char(tolower((unsigned char)c));
+    return s;
+}
+
+bool endsWith(const std::string& s, const char* end) {
+    const size_t n = strlen(end);
+    return s.size() >= n && s.compare(s.size() - n, n, end) == 0;
+}
+
+// Скрипт оболонки: дозволи на нього не діють, тож просить він усе, що може shell
+bool isShellScript(const std::string& path, bool command) {
+    const std::string p = lower(path);
+    return endsWith(p, ".sh") || (command && !endsWith(p, ".lua"));
+}
+
+bool declares(const std::vector<perm::Need>& needs, const std::string& name) {
+    return std::any_of(needs.begin(), needs.end(), [&](const perm::Need& n) { return n.name == name; });
+}
+
+// Що просять скрипти архіву: усі @permission (без повторів) і @provides
+bool readNeeds(zip::Reader& z, Meta& m, std::string* err) {
+    std::vector<perm::Need> all;
+    for (const zip::Entry& e : z.entries()) {
+        if (e.dir() || e.name == "install.lua")
+            continue;
+        if (isShellScript(e.name, e.name.rfind("bin/", 0) == 0))
+            all.push_back({"shell", ""});
+        if (!endsWith(lower(e.name), ".lua"))
+            continue;
+        std::string text;
+        if (!z.read(e, text, err))
+            return false;
+        luart::declaredIn(text, all, m.provides);
+    }
+    for (const perm::Need& n : all) {
+        auto it = std::find_if(m.permissions.begin(), m.permissions.end(), [&](const perm::Need& o) { return o.name == n.name; });
+        if (it == m.permissions.end())
+            m.permissions.push_back(n);
+        else if (it->reason.empty())
+            it->reason = n.reason;
+    }
+    return true;
+}
+
 bool readMetaZip(zip::Reader& z, const std::string& zipPath, Meta& m, std::string& code, std::string* err) {
     if (!z.open(zipPath, err))
         return false;
@@ -347,7 +406,7 @@ bool readMetaZip(zip::Reader& z, const std::string& zipPath, Meta& m, std::strin
     if (!loadMeta(code, m, err))
         return false;
     m.source = zipPath;
-    return true;
+    return readNeeds(z, m, err);
 }
 
 // ---------------------------------------------------------------- база (/var/lib/pkg)
@@ -378,6 +437,8 @@ bool readInfo(const std::string& name, Info& i) {
             i.appDir = v;
         else if (k == "source")
             i.source = v;
+        else if (k == "root")
+            i.root = v;
         else if (k == "remove_hook")
             i.hasRemoveHook = v == "yes";
         else if (k == "depends")
@@ -391,17 +452,23 @@ bool readInfo(const std::string& name, Info& i) {
 }
 
 bool writeInfo(const Info& i) {
-    std::string s = "name=" + i.name + "\nversion=" + i.version + "\n";
-    auto add = [&s](const char* k, const std::string& v) {
+    std::string s;
+    auto add = [&s](const char* k, std::string v) { // значення — один рядок: переведення рядка дописало б чуже поле
+        for (char& c : v)
+            if (c == '\n' || c == '\r')
+                c = ' ';
         if (!v.empty())
             s += std::string(k) + "=" + v + "\n";
     };
+    add("name", i.name);
+    add("version", i.version);
     add("title", i.title);
     add("desc", i.desc);
     add("author", i.author);
     add("main", i.main);
     add("app_dir", i.appDir);
     add("source", i.source);
+    add("root", i.root);
     add("depends", luart::joinArgs(i.depends));
     add("requires", luart::joinArgs(i.needs));
     s += std::string("remove_hook=") + (i.hasRemoveHook ? "yes" : "no") + "\n";
@@ -436,6 +503,50 @@ struct Installer {
     std::set<std::string> recSet;
     shell::Output* out = nullptr;
     std::string err;
+    bool root = false; // сервіси від root: оголошено (root = "...") і погоджено
+    std::set<std::string> others; // файли інших пакетів (малими літерами: FAT регістру не розрізняє)
+
+    // Куди пакету можна: своя тека, команди, бібліотеки, спільне. dst стає канонічним абсолютним шляхом
+    bool place(std::string& dst, bool file) {
+        dst = fs::canonical(shell::resolvePath("/", absIn(appDir, dst)));
+        const std::string p = lower(dst);
+        const auto in = [&p](const std::string& dir) {
+            const std::string d = lower(dir);
+            return p == d || p.rfind(d + "/", 0) == 0;
+        };
+        if (!in(appDir) && !in(binDir()) && !in(libDir()) && !in(std::string(fs::USR) + "/share")) {
+            err = dst + ": outside the package folders";
+            return false;
+        }
+        fs::Entry e;
+        if (file && in(binDir()) && fs::stat("/rom/bin/" + fs::basename(p), e)) {
+            err = dst + ": built-in command";
+            return false;
+        }
+        if (file && others.count("f " + p)) {
+            err = dst + ": belongs to another package";
+            return false;
+        }
+        return true;
+    }
+    // Ярлик з архіву чи pkg.write: ціль — лише свій файл (чужий скрипт з довільними аргументами діяв би з чужими правами)
+    bool linkOk(const std::string& path) {
+        if (!fs::isLink(path))
+            return true;
+        const std::string t = fs::readLink(path);
+        if (t.rfind("ui:", 0) == 0 || lower(fs::canonical(shell::resolvePath("/", t))).rfind(lower(appDir) + "/", 0) == 0)
+            return true;
+        err = path + ": shortcut to a file outside the package";
+        return false;
+    }
+    // Файл, який поставив цей пакет
+    bool mine(const std::string& target0, std::string& target) {
+        target = fs::canonical(shell::resolvePath("/", absIn(appDir, target0)));
+        if (recSet.count("f " + target))
+            return true;
+        err = target + ": not a file of this package";
+        return false;
+    }
 
     void record(const std::string& r) {
         if (recSet.insert(r).second)
@@ -460,19 +571,23 @@ struct Installer {
             err = "no package archive";
             return false;
         }
-        dst = absIn(appDir, dst);
         if (!s.empty()) {
             if (const zip::Entry* e = z->find(s)) { // один файл
                 fs::Entry de;
+                dst = absIn(appDir, dst);
                 if (!dst.empty() && (dst.back() == '/' || (fs::stat(dst, de) && de.dir)))
                     dst = fs::join(dst, fs::basename(s));
+                if (!place(dst, true))
+                    return false;
                 noteNewDirs(fs::parent(dst));
                 if (!z->extract(*e, dst, &err))
                     return false;
                 record("f " + dst);
-                return true;
+                return linkOk(dst);
             }
         }
+        if (!place(dst, false))
+            return false;
         const std::string prefix = s.empty() ? "" : s + "/";
         int n = 0;
         for (const zip::Entry& e : z->entries()) {
@@ -485,12 +600,17 @@ struct Installer {
             std::string rel = e.name.substr(prefix.size());
             if (rel.empty())
                 continue;
-            const std::string target = fs::join(dst, e.dir() ? rel.substr(0, rel.size() - 1) : rel);
+            std::string target = fs::join(dst, e.dir() ? rel.substr(0, rel.size() - 1) : rel);
+            if (!place(target, !e.dir()))
+                return false;
             noteNewDirs(e.dir() ? target : fs::parent(target));
             if (!z->extract(e, target, &err))
                 return false;
-            if (!e.dir())
+            if (!e.dir()) {
                 record("f " + target);
+                if (!linkOk(target))
+                    return false;
+            }
             n++;
         }
         if (n == 0) {
@@ -500,17 +620,21 @@ struct Installer {
         return true;
     }
     bool write(const std::string& dst0, const std::string& data) {
-        const std::string dst = absIn(appDir, dst0);
+        std::string dst = dst0;
+        if (!place(dst, true))
+            return false;
         noteNewDirs(fs::parent(dst));
         if (!writeText(dst, data)) {
             err = "can't write " + dst;
             return false;
         }
         record("f " + dst);
-        return true;
+        return linkOk(dst);
     }
     bool mkdir(const std::string& dst0) {
-        const std::string dst = absIn(appDir, dst0);
+        std::string dst = dst0;
+        if (!place(dst, false))
+            return false;
         noteNewDirs(dst);
         mkdirs(dst);
         fs::Entry e;
@@ -521,12 +645,10 @@ struct Installer {
         return true;
     }
     bool desktop(const std::string& target0, const std::string& args) {
-        const std::string target = absIn(appDir, target0);
-        fs::Entry e;
-        if (!fs::stat(target, e)) {
-            err = target + ": not found";
+        std::string target;
+        if (!mine(target0, target))
             return false;
-        }
+        fs::Entry e;
         // Ярлик — у ~/desktop того, хто в інтерфейсі (тека Apps), і далі він його: перенести чи прибрати
         // можна будь-як, тому серед файлів пакета його немає (видалення пакета — dropLinks). Оновлення не повертає прибраного
         const std::string desk = users::desktop(true);
@@ -546,12 +668,9 @@ struct Installer {
     // Віджет пакета — ярлик у каталозі (dir: share/desklets|applets); id — ім'я ярлика: "" — назва пакета, якщо файл
     // зветься так само (gps.lua), інакше ПАКЕТ-ФАЙЛ
     bool widget(const std::string& target0, const std::string& dir, std::string id) {
-        const std::string target = absIn(appDir, target0);
-        fs::Entry e;
-        if (!fs::stat(target, e) || e.dir) {
-            err = target + ": not found";
+        std::string target;
+        if (!mine(target0, target))
             return false;
-        }
         if (id.empty()) {
             std::string stem = fs::basename(target);
             if (stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".lua") == 0)
@@ -564,7 +683,9 @@ struct Installer {
         }
         noteNewDirs(dir);
         mkdirs(dir);
-        const std::string link = fs::join(dir, id + ".link");
+        std::string link = fs::join(dir, id + ".link");
+        if (!place(link, true))
+            return false;
         if (!writeText(link, target + "\n")) {
             err = "can't write " + link;
             return false;
@@ -582,8 +703,29 @@ struct Installer {
         o.screen = d.screen;
         o.mic = d.mic;
         o.replace = true;
-        const std::string script = absIn(appDir, d.script);
-        const std::string n = svc::add(script, d.name.empty() ? name : d.name, &err, o);
+        const std::string id = d.name.empty() ? name : d.name;
+        std::string script;
+        if (!mine(d.script, script))
+            return false;
+        if (!validName(id)) {
+            err = "bad service name '" + id + "' (a-z 0-9 - _ .)";
+            return false;
+        }
+        svc::Info was;
+        if (svc::get(id, was) && !oldFiles.count("s " + id) && !recSet.count("s " + id)) {
+            err = "service " + id + " already exists";
+            return false;
+        }
+        users::User u;
+        if (!users::find(o.user, u)) {
+            err = "service " + id + ": unknown user " + o.user;
+            return false;
+        }
+        if (u.uid == 0 && !root) {
+            err = "service " + id + " runs as root: install.lua needs root = \"why\"";
+            return false;
+        }
+        const std::string n = svc::add(script, id, &err, o);
         if (n.empty())
             return false;
         record("s " + n);
@@ -675,7 +817,7 @@ int l_service(lua_State* L) {
     const char* script = luaL_checkstring(L, 2);
     const char* restart = "no";
     const char* desc = "";
-    const char* user = "root";
+    const char* user = users::DEFAULT_USER;
     bool screen = false, mic = false;
     const char* argStr = nullptr;
     bool enabled = true;
@@ -826,7 +968,8 @@ void pushPkgTable(lua_State* L, Installer* in) {
     luaL_setfuncs(L, FN, 1);
 }
 
-// Виконати хук hook з install.lua (code) у повному Lua; немає хука — hadHook = false
+// Виконати хук hook з install.lua (code) у пісочниці: файли, ярлики й сервіси — лише через pkg.*, ще print і розкладка
+// статусбару. Стан — повний (statusbar.* потребує контексту), але скрипт бачить тільки своє оточення. Немає хука — hadHook = false
 bool runHook(const std::string& code, const char* hook, Installer& in, shell::Output* out, bool& hadHook, std::string* err) {
     hadHook = false;
     luart::Context ctx;
@@ -834,12 +977,33 @@ bool runHook(const std::string& code, const char* hook, Installer& in, shell::Ou
     ctx.out = out ? out : &log;
     ctx.cwd = in.appDir;
     ctx.script = fs::join(in.appDir, "install.lua");
+    const uint32_t started = os::millis();
+    ctx.aborted = [started] { return os::millis() - started > 300000; }; // завис
     lua_State* L = luart::open(&ctx);
     if (!L)
         return fail(err, "out of memory");
     bool ok = true;
     std::string e;
-    if (luaL_loadbufferx(L, code.data(), code.size(), "=install.lua", "t") != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
+    bool loaded = luaL_loadbufferx(L, code.data(), code.size(), "=install.lua", "t") == LUA_OK;
+    if (loaded) {
+        pushSandbox(L);
+        for (const char* k : {"print", "_"}) {
+            lua_getglobal(L, k);
+            lua_setfield(L, -2, k);
+        }
+        if (lua_getglobal(L, "statusbar") == LUA_TTABLE) {
+            lua_createtable(L, 0, 2);
+            for (const char* k : {"layout", "set_layout"}) {
+                lua_getfield(L, -2, k);
+                lua_setfield(L, -2, k);
+            }
+            lua_setfield(L, -3, "statusbar");
+        }
+        lua_pop(L, 1);
+        lua_setupvalue(L, -2, 1); // _ENV
+        loaded = lua_pcall(L, 0, 1, 0) == LUA_OK;
+    }
+    if (!loaded) {
         ok = false;
     } else if (lua_istable(L, -1)) {
         lua_getfield(L, -1, hook);
@@ -1139,18 +1303,14 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
     }
 
     // Власні дозволи (@provides): не вбудовані й не чужі
-    for (const zip::Entry& e : z.entries()) {
-        const std::string dir = fs::parent("/" + e.name);
-        if (e.dir() || (dir != "/app" && dir != "/bin") || e.name.size() < 4 || e.name.compare(e.name.size() - 4, 4, ".lua") != 0)
-            continue;
-        std::string text;
-        if (!z.read(e, text, err))
-            return false;
+    for (const perm::Provide& p : m.provides) {
         std::string why;
-        for (const std::string& p : luart::providedIn(text))
-            if (!perm::canProvide(m.name, p, &why))
-                return fail(err, m.name + ": " + why);
+        if (!perm::canProvide(m.name, p.name, &why))
+            return fail(err, m.name + ": " + why);
     }
+    // Сервіси від root — поза дозволами: погодитись має той, хто ставить (старій версії вже дозволили — вдруге не питати)
+    if (!m.root.empty() && !o.root && !(upgrade && !old.root.empty()))
+        return fail(err, m.name + " wants to run services as root: " + m.root + " (--root to allow)");
 
     Installer in;
     in.z = &z;
@@ -1158,6 +1318,9 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
     in.version = m.version;
     in.appDir = fs::join(appsRoot(), m.name);
     in.out = out;
+    in.root = !m.root.empty();
+    for (const std::string& r : othersRecords(m.name))
+        in.others.insert(r[0] == 'f' ? lower(r) : r);
     LogOut log;
     if (!in.out)
         in.out = &log;
@@ -1232,6 +1395,23 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
             ok = in.service(m.services[i]);
         if (!ok)
             fail(err, in.err);
+    }
+    // Поставлене має просити рівно те, що показали: скрипт могли зібрати в хуку (pkg.write)
+    for (size_t i = 0; ok && i < in.rec.size(); i++) {
+        if (in.rec[i][0] != 'f')
+            continue;
+        const std::string f = in.rec[i].substr(2);
+        luart::Manifest man;
+        if (isShellScript(f, fs::parent(f) == binDir()))
+            man.permissions.push_back({"shell", ""});
+        if (endsWith(lower(f), ".lua"))
+            luart::readManifest(f, man);
+        for (const perm::Need& n : man.permissions)
+            if (!declares(m.permissions, n.name))
+                ok = fail(err, f + ": undeclared permission " + n.name);
+        for (const perm::Provide& p : man.provides)
+            if (std::none_of(m.provides.begin(), m.provides.end(), [&](const perm::Provide& d) { return d.name == p.name; }))
+                ok = fail(err, f + ": undeclared @provides " + p.name);
     }
     if (!ok) {
         undo(in.rec, false, m.name);
@@ -1381,9 +1561,14 @@ std::vector<std::string> dataDirs(const std::string& name) {
 }
 
 std::string owner(const std::string& path) {
+    // FAT: регістр не важливий; /sd/usr/... — те саме, що /usr/...
+    std::string p = lower(fs::canonical(path));
+    const std::string src = lower(fs::real(fs::USR));
+    if (p.rfind(src + "/", 0) == 0)
+        p = fs::USR + p.substr(src.size());
     for (const Info& i : installed())
         for (const std::string& r : files(i.name))
-            if (r.size() > 2 && r.compare(2, std::string::npos, path) == 0)
+            if (r.size() > 2 && lower(r.substr(2)) == p)
                 return i.name;
     return "";
 }

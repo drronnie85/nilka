@@ -28,7 +28,7 @@
   "console" (24 КБ) з Terminal без пароля; 15 хв — закривається. Команди: uname -a/-s/-n/-r/-v/-m, lscpu, lshw, neofetch,
   usbdrive (відкриває UsbDriveApp через ui::post).
 - Shell: `env` (HOME PATH USER SHELL; PWD = cwd), `$NAME`/`${NAME}` (expand до split; не в '...'), `NAME=V`, export/unset/
-  env/which; не вбудована команда — `Shell::which` по PATH (`Shell::defaultPath` = /usr/bin:/rom/bin:$HOME/bin — свої останні; become/sudo/su ставлять PATH заново;
+  env/which; не вбудована команда — `Shell::which` по PATH (`Shell::defaultPath` = /rom/bin:/usr/bin:$HOME/bin — вбудовані перші, свої останні; become/sudo/su ставлять PATH заново;
   NAME, NAME.sh, NAME.lua); `sh` відновлює env; Terminal: `profile()` (/etc/profile, $HOME/.profile, $HOME/.shrc) після входу; Tab — і команди з PATH.
   Зручності (cmd_shell.cpp, SHELL_COMMANDS): alias/unalias (`applyAliases` у runSimple — перше слово, `\NAME` — без), `~`/`~user` і
   `$RANDOM` в expand, `cd -` (OLDPWD), pushd/popd/dirs (`Shell::dirStack`), set -e/-x/-u (`errexit` — у runList, крім

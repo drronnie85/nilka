@@ -1,7 +1,7 @@
 -- @name    pkg
 -- @desc    Package manager: install apps from repositories or zip, upgrade, remove
 -- @author  nilka
--- @version 1.3
+-- @version 1.4
 
 -- Команда оболонки (вбудована /rom/bin). Коди виходу: 0 — готово, 1 — помилка, 2 — неправильні аргументи.
 local getopt = require("getopt")
@@ -12,6 +12,9 @@ local getopt = require("getopt")
 -- Залежності: depends = {"gps", "uart>=1.1"} — ставляться/оновлюються перед пакетом; видалити пакет, від якого
 -- залежать інші, можна лише з -f. Бібліотеки (lib/ архіву) — у pkg.dirs().lib, вона в package.path.
 -- Залізо: requires = {"screen", "uart|ext"} (sys.has) — немає — відмова до завантаження (-f — все одно).
+-- Дозволи: перед встановленням — що просять скрипти пакета (@permission) і чи хоче він сервісів від root
+-- (install.lua root = "навіщо"). На root питає (y), без термінала — лише з --root. В індексі — permissions = {...}, root:
+-- архів, що просить більше, ніж сказано в індексі, без термінала не ставиться.
 local DEFAULT_SOURCES = {"https://raw.githubusercontent.com/drronnie85/nilka_pkgs/main"}
 local SOURCES = "/etc/pkg/sources.list"
 local LISTS = "/var/lib/pkg/lists"
@@ -19,8 +22,9 @@ local LISTS = "/var/lib/pkg/lists"
 local USAGE = [[
 usage: pkg update                 (download repository indexes)
        pkg search [WORD]
-       pkg install [-f] [--nodeps] NAME|FILE.zip...   (-f: also without hardware from requires)
-       pkg upgrade [NAME...]
+       pkg install [-f] [--nodeps] [--root] NAME|FILE.zip...
+                             (-f: also without hardware from requires; --root: let its services run as root)
+       pkg upgrade [--root] [NAME...]
        pkg sources | pkg source add|rm URL
        pkg remove [-f] NAME...     (app data kept)
        pkg purge [-f] NAME...      (with app data)
@@ -202,6 +206,60 @@ local function missingHw(t)
     return miss
 end
 
+-- Можна питати: є і клавіатура, і екран термінала
+local function interactive()
+    return term.isatty() and term.stdin() == "tty"
+end
+
+-- Дозволи, яких немає серед known (список {name=} або імен)
+local function newPermissions(list, known)
+    local have, out = {}, {}
+    for _i, p in ipairs(known or {}) do have[type(p) == "table" and p.name or p] = true end
+    for _i, p in ipairs(list or {}) do
+        if not have[p.name] then out[#out + 1] = p end
+    end
+    return out
+end
+
+-- Показати, що просить архів, і (root) спитати -> true | nil, помилка; index — запис репозиторію
+local function consent(file, opts, index)
+    local i, err = pkg.info(file)
+    if not i then return nil, err end
+    if index and (i.name ~= index.name or i.version ~= index.version) then
+        return nil, index.name .. ": the archive is " .. i.name .. " " .. i.version
+    end
+    if index and type(index.permissions) == "table" and not interactive() then
+        local extra = newPermissions(i.permissions, index.permissions)
+        if #extra > 0 then
+            return nil, i.name .. " asks for more than the repository says: " .. extra[1].name
+        end
+    end
+    local cur = pkg.info(i.name)
+    local list = newPermissions(i.permissions, cur and cur.permissions)
+    if #list > 0 then
+        print(cur and "New permissions:" or "Permissions:")
+        for _i, p in ipairs(list) do print(string.format("  %-8s %s", p.name, p.reason)) end
+    end
+    if i.root and not (cur and cur.root) and not opts.root then
+        print("  root     " .. i.root)
+        if not interactive() then
+            return nil, i.name .. " wants to run services as root: pkg install --root " .. i.name
+        end
+        io.write("Its services will have full access to the system. Allow? [y/N] ")
+        local a = (io.read("l") or ""):lower()
+        if a ~= "y" and a ~= "yes" then return nil, "cancelled" end
+        return true, nil, true
+    end
+    return true, nil, opts.root
+end
+
+-- Архів: дозволи -> встановлення
+local function installFile(file, opts, index)
+    local ok, err, root = consent(file, opts, index)
+    if not ok then return nil, err end
+    return pkg.install(file, {force = opts.force, nodeps = opts.nodeps, root = root, source = index and index.url})
+end
+
 -- Встановити з репозиторію разом із залежностями (seen — від циклів)
 local function installNamed(name, avail, opts, seen, depth)
     seen = seen or {}
@@ -230,7 +288,7 @@ local function installNamed(name, avail, opts, seen, depth)
                         return nil, name .. ": needs " .. tostring(d) .. ", repositories have " .. ap.version
                     end
                     print((have and "Upgrading " or "Installing ") .. dn .. " (needed by " .. name .. ")")
-                    local ok, err = installNamed(dn, avail, {}, seen, (depth or 0) + 1)
+                    local ok, err = installNamed(dn, avail, {root = opts.root}, seen, (depth or 0) + 1)
                     if not ok then return nil, err end
                 end
             end
@@ -238,7 +296,7 @@ local function installNamed(name, avail, opts, seen, depth)
     end
     local file, err = download(p)
     if not file then return nil, err end
-    local ok, ierr = pkg.install(file, {force = opts.force, nodeps = opts.nodeps, source = p.url})
+    local ok, ierr = installFile(file, opts, p)
     os.remove(file)
     if not ok then return nil, ierr end
     return true
@@ -257,6 +315,12 @@ local function printInfo(i)
         local miss = missingHw(i)
         print("   Requires: " .. table.concat(i.requires, " ") .. (#miss > 0 and ("  (missing: " .. table.concat(miss, ", ") .. ")") or ""))
     end
+    if i.permissions and #i.permissions > 0 then
+        local t = {}
+        for _i, p in ipairs(i.permissions) do t[#t + 1] = type(p) == "table" and p.name or p end
+        print("   Permissions: " .. table.concat(t, " "))
+    end
+    if i.root and i.root ~= "" then print("   Root:    " .. i.root) end
     local need = pkg.needed_by(i.name)
     if #need > 0 then print("   Needed by: " .. table.concat(need, " ")) end
     if i.source then print("   Source:  " .. i.source) end
@@ -281,9 +345,10 @@ elseif cmd == "list" or cmd == "ls" then
 
 elseif cmd == "install" or cmd == "add" then
     local opts, files = getopt(rest, {
-        usage = "pkg install [-f] [--nodeps] NAME|FILE.zip...",
+        usage = "pkg install [-f] [--nodeps] [--root] NAME|FILE.zip...",
         {"f", "force", "install the same or an older version, or without the hardware it requires"},
         {nil, "nodeps", "don't check dependencies"},
+        {nil, "root", "let services of the package run as root if it asks"},
         min = 1,
     })
     local failed = false
@@ -291,7 +356,7 @@ elseif cmd == "install" or cmd == "add" then
     for _i, f in ipairs(files) do
         local ok, err
         if isZip(f) or fs.exists(f) then
-            ok, err = pkg.install(f, {force = opts.force, nodeps = opts.nodeps})
+            ok, err = installFile(f, opts)
         else
             avail = avail or available()
             ok, err = installNamed(f, avail, opts)
@@ -329,7 +394,7 @@ elseif cmd == "search" then
 
 elseif cmd == "avail" then
     -- Для програм (Параметри -> Застосунки): NAME \t VERSION \t TITLE \t DESC \t INSTALLED \t MISSING (через кому)
-    -- \t KIND (app | theme | lib ... з index.lua; немає — app)
+    -- \t KIND (app | theme | lib ... з index.lua; немає — app) \t PERMISSIONS (через кому; "?" — індекс не каже) \t ROOT
     getopt(rest, {usage = "pkg avail", max = 0})
     local avail = available()
     local function clean(v) return (tostring(v or ""):gsub("[\t\r\n]", " ")) end
@@ -337,11 +402,13 @@ elseif cmd == "avail" then
         local p = avail[name]
         local cur = pkg.info(name)
         print(table.concat({clean(name), clean(p.version), clean(tr(p.title)), clean(tr(p.desc)),
-            cur and clean(cur.version) or "", table.concat(missingHw(p), ","), clean(p.kind or "app")}, "\t"))
+            cur and clean(cur.version) or "", table.concat(missingHw(p), ","), clean(p.kind or "app"),
+            type(p.permissions) == "table" and clean(table.concat(p.permissions, ",")) or "?", clean(tr(p.root))}, "\t"))
     end
 
 elseif cmd == "upgrade" then
-    local _o, names = getopt(rest, {usage = "pkg upgrade [NAME...]"})
+    local o, names = getopt(rest, {usage = "pkg upgrade [--root] [NAME...]",
+        {nil, "root", "let services run as root if a new version asks"}})
     update(true)
     local avail = available()
     if #names == 0 then
@@ -354,7 +421,7 @@ elseif cmd == "upgrade" then
             io.stderr:write("pkg: ", n, ": not installed\n")
             failed = true
         elseif p and pkg.compare(p.version, cur.version) > 0 then
-            local ok, err = installNamed(n, avail, {})
+            local ok, err = installNamed(n, avail, {root = o.root})
             if ok then done = done + 1 else
                 io.stderr:write("pkg: ", err, "\n")
                 failed = true
@@ -446,7 +513,7 @@ elseif cmd == "info" or cmd == "show" then
         local p = available()[a[1]]
         if p then
             i = {name = p.name, version = p.version, title = tr(p.title), desc = tr(p.desc) or "", author = p.author or "",
-                 depends = depsOf(p), requires = p.requires, source = p.url}
+                 depends = depsOf(p), requires = p.requires, source = p.url, permissions = p.permissions, root = tr(p.root)}
             print("(not installed)")
         end
     end

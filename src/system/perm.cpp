@@ -314,6 +314,8 @@ std::vector<std::string> packageScripts(const pkg::Info& i) {
     return scripts;
 }
 
+} // namespace
+
 std::vector<Need> packageNeeds(const std::string& name, std::string* title, std::string* script) {
     std::vector<Need> out;
     pkg::Info i;
@@ -331,6 +333,8 @@ std::vector<Need> packageNeeds(const std::string& name, std::string* title, std:
         *script = scripts[0];
     return out;
 }
+
+namespace {
 
 bool allowedToEdit(const std::string& user, std::string* err) {
     const char* e = nullptr;
@@ -480,7 +484,7 @@ std::string idOf(const std::string& script) {
         const std::string rest = k.substr(apps.size() + 1);
         return PKG + rest.substr(0, rest.find('/'));
     }
-    if (under(p, fs::USR)) {
+    if (under(k, key(fs::USR))) { // за справжнім шляхом: /USR/... і /sd/usr/... — той самий файл пакета
         const os::NoAppTag t;
         const std::string o = pkg::owner(p);
         if (!o.empty())
