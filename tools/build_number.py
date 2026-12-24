@@ -1,6 +1,7 @@
 # Наскрізний номер збірки: кожен `pio run` збільшує лічильник у tools/build_number.txt (у git — щоб номери не
 # повторювались) і пише src/system/build_info.h (не в git). Версія ОС = дата збірки + номер: 2026.12.11.3489.
 # Заголовок включає лише src/system/version.cpp — перекомпілюється один файл.
+# Той самий скрипт — і в extbridge: лічильник свій (extbridge/tools/build_number.txt), заголовок — custom_build_info.
 import datetime
 import os
 
@@ -14,7 +15,7 @@ building = not dump and not (targets & {"clean", "cleanall", "idedata", "__ideda
 
 root = env.subst("$PROJECT_DIR")
 counter = os.path.join(root, "tools", "build_number.txt")
-header = os.path.join(root, "src", "system", "build_info.h")
+header = os.path.join(root, env.GetProjectOption("custom_build_info", "src/system/build_info.h"))
 
 try:
     with open(counter, encoding="utf-8") as f:
@@ -36,4 +37,4 @@ with open(header, "w", encoding="utf-8", newline="\n") as f:
     f.write('#define NILKA_BUILD_DATE "%s"\n' % date)
 
 if building:
-    print("nilka build %s.%d" % (date, number))
+    print("%s build %s.%d" % (env["PIOENV"], date, number))

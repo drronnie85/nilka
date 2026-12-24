@@ -3,7 +3,7 @@
 -- @author  nilka
 -- @version 1.0
 
--- Піни — ext: плати ("P3") і модуля розширення ("EXT 4", ext4, "LED"; просто число — теж модуль).
+-- Піни — ext: плати ("P3") і модуля розширення ("EXT 4", ext4; просто число — теж модуль).
 -- "EXT 4" двома словами — теж назва піна
 for i = #arg - 1, 1, -1 do
   if arg[i]:upper() == "EXT" and arg[i + 1]:match("^%d+$") then arg[i] = "EXT " .. table.remove(arg, i + 1) end
@@ -15,7 +15,7 @@ usage: gpio read PIN
        gpio pwm PIN HZ DUTY      (DUTY 0..1; HZ 0 — off)
        gpio adc PIN              (millivolts)
        gpio list
-PIN: P3 (board), ext4 (extension module), LED
+PIN: P3 (board), ext4 (extension module)
 ]]
 local c = arg[1]
 if c == nil or c == "-h" or c == "--help" then

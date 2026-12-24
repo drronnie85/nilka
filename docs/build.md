@@ -24,6 +24,7 @@ pio device monitor               # консоль пристрою
 | `btbridge/` | прошивка другого чипа Knob — Bluetooth-колонка | `pio run -d btbridge -t upload` (USB-C іншим боком) |
 
 Версія системи має вигляд `2026.12.17.361`: дата збірки й порядковий номер (`tools/build_number.txt` зростає з кожною збіркою).
+Модуль розширення має версію такого ж вигляду, але свій лічильник — `extbridge/tools/build_number.txt`.
 
 ## Симулятор
 

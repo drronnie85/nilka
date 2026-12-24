@@ -122,7 +122,8 @@
   Розділи man: 1 — shell/, 3 — lua/, 7 — hardware.md (`man 3 wifi`); без номера — перший, де щось знайшлось. Порожній опис у таблиці — порожній і в man.
 - Версія: `tools/build_number.py` (pre-script) при справжній збірці (не при індексації IDE) збільшує `tools/build_number.txt`
   і пише `src/system/build_info.h` (у .gitignore) -> `nilkaVersion()` = "РРРР.ММ.ДД.N" (`system/version.cpp`), `nilkaCompiler()`.
-  About -> Program, `uname`, банер оболонки, `sys.version()`.
+  About -> Program, `uname`, банер оболонки, `sys.version()`. extbridge — той самий скрипт, свій лічильник
+  (`extbridge/tools/build_number.txt`) і заголовок (`custom_build_info`); видно в словнику `fw=`: Розширення -> Версія, `ext`.
 - Залізо: `sys::has/satisfies/missing/capabilities` (`system/caps.*`; screen round touch encoder keys audio buzzer vibro btaudio
   wifi sd psram uart|serial ext, "a|b" — будь-що), Lua `sys.has/capabilities`. Пакети: `requires = {...}` в install.lua
   (`pkg::Info::needs` — слово requires зарезервоване в C++20; .info "requires="), pkg::install відмовляє без force; pkg.lua

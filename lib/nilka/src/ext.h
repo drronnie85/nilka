@@ -31,7 +31,7 @@ enum class Mode : uint8_t { Input, Output, PullUp, PullDown, OpenDrain };
 struct Pin {
     uint8_t gpio;
     uint8_t caps; // Caps
-    std::string name; // підпис на платі ("P3", "LED") або ""
+    std::string name; // підпис на платі ("P3") або ""
 };
 
 // Пін у переліку для вибору
@@ -39,7 +39,7 @@ struct PinInfo {
     int id; // для функцій нижче
     uint8_t caps;
     std::string name; // "EXT 4", "P3"
-    std::string label; // ще й підпис на модулі: "EXT 8 LED"
+    std::string label; // ще й підпис на модулі, якщо є
     std::string used; // чим зайнятий: "uart", "i2c", "spi", "pwm", "gpio" або ""
     bool online; // зараз доступний (модуль на зв'язку)
 };
@@ -87,7 +87,7 @@ LinkStats stats();
 bool info(Info& out); // модуль; false — немає зв'язку
 // Усі дозволені піни плати й модуля, що вміють need (Caps); модуль не на зв'язку — останній відомий перелік
 std::vector<PinInfo> pins(uint8_t need = 0);
-int pinByName(const std::string& name); // "P3", "EXT 4", "ext4", "LED", "4" (модуль); -1 — немає такого
+int pinByName(const std::string& name); // "P3", "EXT 4", "ext4", "4" (модуль); -1 — немає такого
 std::string pinName(int id);
 uint64_t micros(); // годинник хоста для міток часу (digitalWrite at, Event::time)
 const char* lastError(); // остання помилка (модуля або зв'язку)

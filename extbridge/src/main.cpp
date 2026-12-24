@@ -7,7 +7,7 @@
 //   USB CDC — кадри A5 5A (для перевірки з ПК: tools/exttool.py); інші байти — текстова консоль (help).
 // Сполучення: утримати BOOT 2 с (або команда pair) — 60 с модуль шукає хост у режимі сполучення (кадр S),
 //   відповідає O; ключ — X25519. Сполучення зберігається, щойно хост озветься шифрованим H.
-// Світлодіод: швидко блимає — сполучення; спалах раз на секунду — шукає хост; горить — сеанс; спалах раз на 3 с — не сполучений.
+// Світлодіод: швидко блимає — сполучення; спалах раз на секунду — шукає хост; не горить — сеанс; спалах раз на 3 с — не сполучений.
 // Хост мовчить 2 с — усі піни в безпечний стан (вхід), шини закриваються.
 #include <Arduino.h>
 #include <Preferences.h>
@@ -20,6 +20,7 @@
 #include <esp_wifi.h>
 
 #include "board.h"
+#include "build_info.h" // пише tools/build_number.py
 #include "extcrypto.h"
 #include "extexec.h"
 #include "extlink.h"
@@ -27,9 +28,10 @@
 
 using namespace extp;
 
-#ifndef EXTBRIDGE_VERSION
-#define EXTBRIDGE_VERSION "1.0"
-#endif
+// Як у nilka: "2026.12.24.17"
+#define EXT_STR2(x) #x
+#define EXT_STR(x) EXT_STR2(x)
+#define EXTBRIDGE_VERSION NILKA_BUILD_DATE "." EXT_STR(NILKA_BUILD_NUMBER)
 
 namespace {
 
@@ -386,7 +388,7 @@ void handleFrame(Tr tr, const uint8_t* f, size_t n) {
             linkOf(tr).reset(s);
             owner = tr;
             if (!pairing.active)
-                ledOff(); // до першої команди хоста: далі світлодіод (C3) — його
+                ledOff();
             sessionData = false;
         }
         lastRx = ms;
@@ -505,8 +507,6 @@ void ledState(uint32_t ms) {
         led(ms % 3000 < 60 ? 0x300000 : 0);
 }
 #else
-// Світлодіод є і в переліку пінів: щойно хост на зв'язку, ним керує хост, тож тут його більше не чіпаємо.
-// Після сеансу shutdownAll() лишає пін входом (не горить) — тому на кожну зміну знову робимо його виходом.
 void led(bool on) {
     static bool last = false;
     if (on == last)
@@ -580,7 +580,7 @@ void setup() {
     setPeer(BROADCAST, nullptr);
     loadPairing();
     Executor::Config ec{PINS, PIN_COUNT, WIRES, I2C_BUSES, SPIS, SPI_BUSES, UARTS, UART_PORTS, EXT_CHIP,
-                        EXTBRIDGE_VERSION " " __DATE__, macStr(myMac).c_str()};
+                        EXTBRIDGE_VERSION, macStr(myMac).c_str()};
     exec = new Executor(ec, execReply, execRoom, nullptr);
     exec->begin();
     if (!host.paired)

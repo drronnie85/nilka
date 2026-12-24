@@ -5,7 +5,7 @@
 
 -- Команда оболонки (вбудована /rom/bin) поверх Lua ext.*. Коди: 0, 1 — помилка, 2 — неправильні аргументи.
 local USAGE = [[
-usage: ext [status|on|off|pair|forget|info]   PIN: P3 (board), ext4 (module), LED
+usage: ext [status|on|off|pair|forget|info]   PIN: P3 (board), ext4 (module)
   ext mode PIN in|out|pullup|pulldown|od [V] | write PIN V | read PIN | pwm PIN HZ [DUTY%]
   ext adc PIN | watch PIN [MS] | stream PIN [MS] | events [SEC] | blink PIN [N] [MS]
   ext i2c SDA SCL [HZ] (prints BUS) | scan BUS | xfer BUS ADDR NREAD [HEX] | i2c-end BUS

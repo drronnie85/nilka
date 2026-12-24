@@ -2,13 +2,13 @@
 
 [Командний рядок](README.md) · [Що таке модуль розширення](../extension.md) · [Те саме з Lua](../lua/pins.md)
 
-Назви: `P3` — пін плати (Лілка), `ext4` або `EXT 4` — пін модуля розширення, `LED` — світлодіод модуля. Перелік — `ext info` або `gpio list`.
+Назви: `P3` — пін плати (Лілка), `ext4` або `EXT 4` — пін модуля розширення. Перелік — `ext info` або `gpio list`.
 
 ## Прості дії
 
 | Команда | Опис |
 |---|---|
-| `gpio read PIN`, `gpio write PIN 0\|1`, `gpio mode PIN in\|out\|pullup\|pulldown\|od` | піни плати (`P3`) і модуля розширення (`ext4`, `LED`); `gpio list` — перелік і чим зайняті |
+| `gpio read PIN`, `gpio write PIN 0\|1`, `gpio mode PIN in\|out\|pullup\|pulldown\|od` | піни плати (`P3`) і модуля розширення (`ext4`); `gpio list` — перелік і чим зайняті |
 | `gpio pwm PIN HZ DUTY`, `gpio adc PIN`, `gpio list` | ШІМ (DUTY 0..1), АЦП у мВ, піни й можливості |
 | `i2cdetect [-y] SDA SCL [HZ]` | таблиця адрес I2C на пінах `ext`: `i2cdetect P5 P6`, `i2cdetect ext6 ext7` |
 | `picocom [-b BAUD] [-e] [-c cr\|lf\|crlf] [--rx PIN --tx PIN] [/dev/ttyS2] [BAUD]` | термінал у UART плати (той самий порт, що Lua `serial`; Knob пінів не має — `--rx/--tx`): прийняте — на екран, клавіші — у порт (`-e` — ще й на екран, `-c` — що шле Enter, за замовч. CR). Вихід — Ctrl-A Ctrl-X (або ^C), Ctrl-A Ctrl-A — сам Ctrl-A |

@@ -1,5 +1,5 @@
 // Lua: ext — піни розширення (nilka::ext): модуль extbridge по ESP-NOW і власні піни плати (Лілка P3-P8), одночасно.
-// PIN — назва: "EXT 4" (модуль; "ext4"), "P3" (плата), "LED" (підпис на модулі) або число — GPIO модуля.
+// PIN — назва: "EXT 4" (модуль; "ext4"), "P3" (плата), підпис на модулі або число — GPIO модуля.
 //   ext.available;  ext.ready([pin]) -> bool — модуль на зв'язку (пін плати — завжди);  ext.state() -> "off"|"searching"|"connected"|"pairing"
 //   ext.wait([sec = 5 [, pin]]) -> bool — дочекатися;  ext.error() -> текст останньої помилки
 //   ext.info() -> {chip, firmware, mac, i2c, spi, uart} модуля | nil
