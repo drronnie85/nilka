@@ -120,6 +120,9 @@ enum Err : uint8_t {
 //   i — вхід, o — вихід, a — АЦП, p — ШІМ, ! — strapping (впливає на завантаження).
 // Будь-який пін з i+o годиться для I2C/SPI/UART (матриця GPIO). Необов'язковий рядок "names=48:P3 47:P4" — підписи на платі.
 enum : uint8_t { CAP_IN = 1, CAP_OUT = 2, CAP_ADC = 4, CAP_PWM = 8, CAP_STRAP = 16 };
+// Лише для виконавця (у словник не йдуть): пін спільної шини плати (extexec.h SharedSpi) — окремо недоступний;
+// у спокої — підтягнутий угору (CS пристрою на такій шині)
+enum : uint8_t { CAP_SHARED = 32, CAP_IDLE_UP = 64 };
 
 struct PinInfo {
     uint8_t gpio;

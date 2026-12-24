@@ -72,6 +72,7 @@ struct Spi {
     int sck = -1, miso = -1, mosi = -1;
     int cs = -1; // опущений зараз
     bool on = false;
+    bool shared = false; // Config::shared
 };
 
 struct Pulse {
@@ -144,7 +145,14 @@ Executor::Executor(const Config& c, ReplyFn r, RoomFn rm, void* x)
 
 void Executor::begin() {
     for (int i = 0; i < cfg.pinCount; i++)
-        pinMode(cfg.pins[i].gpio, INPUT);
+        idlePin(cfg.pins[i].gpio);
+}
+
+void Executor::idlePin(uint8_t gpio) {
+    const PinInfo* pi = pinInfo(gpio);
+    if (pi && (pi->caps & CAP_SHARED))
+        return; // пін працює на екран
+    pinMode(gpio, pi && (pi->caps & CAP_IDLE_UP) ? INPUT_PULLUP : INPUT);
 }
 
 const PinInfo* Executor::pinInfo(uint8_t gpio) const {
@@ -258,7 +266,7 @@ void Executor::releasePin(uint8_t gpio) {
     if (p.use == U_PULSE && s->pulse.pin == gpio)
         closePulse(); // інакше RMT лишився б на піні, а closePulse згодом скинув би чужий режим
     p = PinState{};
-    pinMode(gpio, INPUT);
+    idlePin(gpio);
     for (auto& t : s->timed)
         if (t.used && t.pin == gpio)
             t.used = false;
@@ -281,8 +289,12 @@ void Executor::closeSpi(int b) {
     Spi& spi = s->spis[b];
     if (!spi.on)
         return;
-    if (spi.cs >= 0)
-        digitalWrite(uint8_t(spi.cs), HIGH);
+    spiDeselect(b);
+    if (spi.shared) {
+        cfg.shared->end();
+        spi = Spi{};
+        return;
+    }
     cfg.spis[b]->end();
     for (int g : {spi.sck, spi.miso, spi.mosi})
         if (g >= 0) {
@@ -292,10 +304,20 @@ void Executor::closeSpi(int b) {
     spi = Spi{};
 }
 
+void Executor::spiDeselect(int b) {
+    Spi& spi = s->spis[b];
+    if (spi.cs < 0)
+        return;
+    digitalWrite(uint8_t(spi.cs), HIGH);
+    spi.cs = -1;
+    if (spi.shared)
+        cfg.shared->release();
+}
+
 // Кроки вже перевірені (spiValid); прийняте — в out
 uint8_t Executor::runSpi(int b, const uint8_t* ops, size_t n, Writer& out) {
     Spi& spi = s->spis[b];
-    SPIClass& hw = *cfg.spis[b];
+    SPIClass* const hw = spi.shared ? nullptr : cfg.spis[b];
     uint8_t buf[MAX_MTU];
     Reader r(ops, n);
     SpiStep st;
@@ -311,27 +333,32 @@ uint8_t Executor::runSpi(int b, const uint8_t* ops, size_t n, Writer& out) {
                 res = SPI_BAD_PIN;
                 break;
             }
-            if (spi.cs >= 0 && spi.cs != st.pin)
-                digitalWrite(uint8_t(spi.cs), HIGH);
+            if (spi.cs != st.pin)
+                spiDeselect(b);
+            if (spi.shared && spi.cs < 0)
+                cfg.shared->acquire();
             applyWrite(st.pin, 0);
             spi.cs = st.pin;
             break;
         case SO_DESELECT:
-            if (spi.cs >= 0)
-                digitalWrite(uint8_t(spi.cs), HIGH);
-            spi.cs = -1;
+            spiDeselect(b);
             break;
         case SO_XFER:
-            hw.transferBytes(st.data, buf, st.n);
-            out.bytes(buf, st.n);
-            break;
         case SO_WRITE:
-            hw.writeBytes(st.data, st.n);
-            break;
         case SO_READ:
-            memset(buf, 0, st.n);
-            hw.transfer(buf, st.n);
-            out.bytes(buf, st.n);
+            if (!hw) {
+                if (spi.cs < 0 || !cfg.shared->transfer(st.data, st.op == SO_WRITE ? nullptr : buf, st.n))
+                    res = SPI_BAD_OPS; // без CS шину не зайнято
+            } else if (st.op == SO_XFER) {
+                hw->transferBytes(st.data, buf, st.n);
+            } else if (st.op == SO_WRITE) {
+                hw->writeBytes(st.data, st.n);
+            } else {
+                memset(buf, 0, st.n);
+                hw->transfer(buf, st.n);
+            }
+            if (st.op != SO_WRITE)
+                out.bytes(buf, st.n);
             break;
         case SO_DELAY:
             delayMicroseconds(st.us);
@@ -358,10 +385,10 @@ uint8_t Executor::runSpi(int b, const uint8_t* ops, size_t n, Writer& out) {
         }
         }
     }
-    if (res != SPI_OK && spi.cs >= 0) {
-        digitalWrite(uint8_t(spi.cs), HIGH);
-        spi.cs = -1;
-    }
+    if (res == SPI_OK && spi.shared && spi.cs >= 0)
+        res = SPI_BAD_OPS;
+    if (res != SPI_OK)
+        spiDeselect(b);
     return res;
 }
 
@@ -736,6 +763,18 @@ void Executor::handle(uint8_t id, const uint8_t* body, size_t len) {
         const int pins[3] = {sck, miso == 0xFF ? -1 : miso, mosi == 0xFF ? -1 : mosi};
         if (sck == 0xFF || (pins[1] < 0 && pins[2] < 0) || pins[0] == pins[1] || pins[0] == pins[2] || pins[1] == pins[2]) {
             error(id, E_BAD_ARG, b);
+            break;
+        }
+        if (cfg.shared && pins[0] == cfg.shared->sck) {
+            Spi& spi = s->spis[b];
+            bool taken = pins[1] != cfg.shared->miso || pins[2] != cfg.shared->mosi;
+            for (int i = 0; i < cfg.spiBuses; i++)
+                taken = taken || (s->spis[i].on && s->spis[i].shared);
+            if (taken || !cfg.shared->begin(freq, mode)) {
+                error(id, E_BAD_ARG, b);
+                break;
+            }
+            spi.on = spi.shared = true;
             break;
         }
         int got = 0;

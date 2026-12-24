@@ -141,7 +141,7 @@
   (`tdeck_kbd.*`) і трекбол (`trackball.*`) — джерела `nilka::kbd`, тож стрілки/Enter/Backspace стають кнопками в `ui.cpp fromKeyboard`.
   Клавіатура — сирий режим 0x03 (матриця 5x7), без нього — ASCII. Тач `touch_gt911.cpp`; `NILKA_LCD_BL_STEPS` — підсвітка імпульсами;
   `NILKA_POWER_SHARED` — живлення не вимикати з екраном; `NILKA_LCD_IDLE_CS` — CS сусідів по шині. GPS — Lua `serial` без пінів.
-  Немає: LoRa SX1262, мікрофони ES7210. Підібрати на пристрої: `NILKA_BALL_PULSES`, поворот тачу, інверсія, дільник батареї
+  LoRa SX1262 — Lua-пакет `sx1262` через піни `LORA_*` (спільна шина — docs/dev/14-ext.md). Немає: мікрофони ES7210. Підібрати на пристрої: `NILKA_BALL_PULSES`, поворот тачу, інверсія, дільник батареї
   (Meshtastic множить на 2.11). Sim: `nilka_sim_tdeck` — клавіатура ПК як фізична, миша — дотик.
 - Шрифти теми (`system/themefont.*`, theme.lua `fonts = {[14] = "x.fnt", ...}`): формат NFNT v1 (bpp 1/4), робить `tools/mkfont.py` (TTF/BDF/
   u8g2); чого немає — Montserrat. Увесь UI бере `ui::theme::font(N)`, Lua-полотна застосунків — Montserrat, віджети статусбару — шрифт теми.

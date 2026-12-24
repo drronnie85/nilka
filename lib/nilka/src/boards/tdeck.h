@@ -65,7 +65,7 @@
 #define NILKA_SD_SPI         1
 #define NILKA_SDCARD_CS      39
 
-// LoRa SX1262 (433 МГц), шина дисплея. Драйвера ще немає — лише піни. TCXO на DIO3, 1.8 В; DIO2 — перемикач антени
+// LoRa SX1262 (433 МГц), шина дисплея. Драйвер — Lua (пакет sx1262) через NILKA_EXT_PINS нижче. TCXO на DIO3, 1.8 В; DIO2 — перемикач антени
 #define NILKA_LORA_CS        9
 #define NILKA_LORA_BUSY      13
 #define NILKA_LORA_RST       17
@@ -73,6 +73,14 @@
 
 // Інші пристрої шини дисплея: їхні CS — у HIGH, перш ніж нею піде перша передача
 #define NILKA_LCD_IDLE_CS    {NILKA_SDCARD_CS, NILKA_LORA_CS}
+
+// Власні піни nilka::ext: назовні нічого не виведено, але через них Lua дістається радіо й GPS тим самим API, що й до
+// модуля розширення. 3 — вхід|вихід, 32 — спільна шина (окремо недоступний), 64 — у спокої підтягнутий (CS)
+#define NILKA_EXT_PINS                                                                                    \
+    {{NILKA_LCD_SCK, 32, "LORA_SCK"},   {NILKA_LCD_MISO, 32, "LORA_MISO"}, {NILKA_LCD_MOSI, 32, "LORA_MOSI"}, \
+     {NILKA_LORA_CS, 3 | 64, "LORA_CS"}, {NILKA_LORA_BUSY, 1, "LORA_BUSY"}, {NILKA_LORA_RST, 3 | 64, "LORA_RST"}, \
+     {NILKA_LORA_DIO1, 1, "LORA_DIO1"},  {NILKA_EXT_UART_RX, 3, "GPS_RX"},  {NILKA_EXT_UART_TX, 3, "GPS_TX"}}
+#define NILKA_EXT_SHARED_SPI 1 // LORA_SCK/MISO/MOSI — шина дисплея
 
 // GPS u-blox MIA-M10Q — там, де в T-Deck роз'єм Grove: Lua serial без пінів відкриває саме його (NMEA, 38400; інколи 9600)
 #define NILKA_EXT_UART_RX    44

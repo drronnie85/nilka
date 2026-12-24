@@ -65,6 +65,9 @@ MQTT 3.1.1 поверх TCP (без TLS).
 
 - `crypto.encrypt(text, key) -> hex`, `crypto.decrypt(hex, key) -> text | nil, err` — AES-CBC, PKCS7,
   випадковий IV на початку (сумісно з Keira); ключ — 16/24/32 байти.
+- `crypto.aes_ctr(data, key, iv) -> string` — AES-CTR: той самий виклик шифрує й розшифровує; `iv` — 16 байтів (початковий лічильник).
+- `crypto.x25519(priv) -> pub`, `crypto.x25519(priv, peer) -> secret | nil, err` — обмін ключами X25519; усе — по 32 байти
+  (`priv` — `crypto.random(32)`), секрет перед ужитком варто пропустити через `sha256`.
 - `crypto.md5(s)`, `crypto.sha256(s)` -> hex; `crypto.crc32(s)` -> число.
 - `crypto.hash("sha256" | "md5" | "crc32") -> h` — частинами (великий файл): `h:update(s)` (можна ланцюжком), `h:hex()`.
   Готове для файлу — `require("hashsum").file(path, "sha256") -> hex, розмір | nil, помилка`.

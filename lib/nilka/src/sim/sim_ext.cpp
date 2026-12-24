@@ -562,7 +562,7 @@ void localStart(ReplyFn reply) {
     board = new FakeModule;
     board->own = reply;
     board->gpios.clear();
-    board->gpsPin = 47;
+    board->gpsPin = NILKA_EXT_UART_RX;
     std::string pins = "pins=", names = "names=";
     for (const extp::PinInfo& p : PINS) {
         board->gpios.push_back(p.gpio);

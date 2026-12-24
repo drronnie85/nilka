@@ -36,3 +36,7 @@
   Тест UART — examples/lua/extuart.lua; консоль модуля `spy` (за замовч. on) друкує UART_WRITE/UART_DATA. Модуль бере канал
   з маяка B хоста (сидів на сусідньому каналі — чув із втратами ~30%).
   Статусбар: віджет extension (значок shuffle праворуч перед WiFi; зелений/сірий/синій) — лише коли джерело — модуль.
+- Спільна шина SPI (12.2026, `NILKA_EXT_SHARED_SPI`, T-Deck): SCK/MISO/MOSI з `NILKA_EXT_PINS` — це шина екрана, тож Executor не чіпає
+  її пінів (`CAP_SHARED`), а додає до SPI2 ще один пристрій (`extp::SharedSpi`, `DisplayBus` в ext_esp.cpp) і займає її лише від
+  `select` до `deselect`; список кроків, що лишає CS опущеним, — помилка. `wait` BUSY ставити до `select`, інакше екран чекатиме.
+  `CAP_IDLE_UP` — пін у спокої підтягнутий (CS, RESET). API для Lua те саме, що й з модулем. На залізі не перевірено.

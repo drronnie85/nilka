@@ -56,6 +56,9 @@
 #ifndef NILKA_HAS_TDECK_KBD
 #define NILKA_HAS_TDECK_KBD 0 // вбудована клавіатура T-Deck
 #endif
+#ifndef NILKA_EXT_SHARED_SPI
+#define NILKA_EXT_SHARED_SPI 0 // 1 — ext дістається й до пристрою на шині дисплея (SPI2)
+#endif
 #ifndef NILKA_HAS_TRACKBALL
 #define NILKA_HAS_TRACKBALL 0
 #endif

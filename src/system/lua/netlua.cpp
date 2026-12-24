@@ -18,6 +18,7 @@
 #include <map>
 #include <string>
 
+#include "pkcrypto.h"
 #include "runtime.h"
 
 namespace luart {
@@ -565,6 +566,40 @@ int c_decrypt(lua_State* L) {
     return 1;
 }
 
+// crypto.aes_ctr(data, key, iv) -> string: шифрує й розшифровує; iv — 16 байтів, лічильник — весь блок (big-endian)
+int c_aes_ctr(lua_State* L) {
+    size_t n, kn, ivn;
+    const char* d = luaL_checklstring(L, 1, &n);
+    const char* k = luaL_checklstring(L, 2, &kn);
+    const char* iv = luaL_checklstring(L, 3, &ivn);
+    luaL_argcheck(L, kn == 16 || kn == 24 || kn == 32, 2, "key must be 16, 24 or 32 bytes");
+    luaL_argcheck(L, ivn == 16, 3, "iv must be 16 bytes");
+    luaL_Buffer b;
+    char* out = luaL_buffinitsize(L, &b, n);
+    {
+        nilka::crypto::AesCtr c(reinterpret_cast<const uint8_t*>(k), kn, reinterpret_cast<const uint8_t*>(iv));
+        c.crypt(reinterpret_cast<const uint8_t*>(d), reinterpret_cast<uint8_t*>(out), n);
+    }
+    luaL_pushresultsize(&b, n);
+    return 1;
+}
+
+// crypto.x25519(priv) -> відкритий ключ; crypto.x25519(priv, peer) -> спільний секрет | nil, err. Усе — по 32 байти
+int c_x25519(lua_State* L) {
+    size_t n, pn = 0;
+    const char* priv = luaL_checklstring(L, 1, &n);
+    const char* peer = luaL_optlstring(L, 2, nullptr, &pn);
+    luaL_argcheck(L, n == 32, 1, "key must be 32 bytes");
+    luaL_argcheck(L, !peer || pn == 32, 2, "key must be 32 bytes");
+    uint8_t out[32];
+    if (!peer)
+        nilka::crypto::x25519Public(reinterpret_cast<const uint8_t*>(priv), out);
+    else if (!nilka::crypto::x25519(reinterpret_cast<const uint8_t*>(priv), reinterpret_cast<const uint8_t*>(peer), out))
+        return fail(L, "bad peer key");
+    lua_pushlstring(L, reinterpret_cast<const char*>(out), sizeof out);
+    return 1;
+}
+
 int c_md5(lua_State* L) {
     size_t n;
     const char* d = luaL_checklstring(L, 1, &n);
@@ -784,7 +819,7 @@ void openNet(lua_State* L) {
     lua_setfield(L, -2, "__index");
     lua_pop(L, 1);
     static const luaL_Reg cryptoFns[] = {
-        {"encrypt", c_encrypt}, {"decrypt", c_decrypt}, {"md5", c_md5}, {"sha256", c_sha256}, {"crc32", c_crc32}, {"hash", c_hash},
+        {"encrypt", c_encrypt}, {"decrypt", c_decrypt}, {"aes_ctr", c_aes_ctr}, {"x25519", c_x25519}, {"md5", c_md5}, {"sha256", c_sha256}, {"crc32", c_crc32}, {"hash", c_hash},
         {"base64_encode", c_b64enc}, {"base64_decode", c_b64dec}, {"random", c_random}, {nullptr, nullptr},
     };
     luaL_newlib(L, cryptoFns);

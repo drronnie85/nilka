@@ -4,6 +4,8 @@
 #include <HardwareSerial.h>
 #include <SPI.h>
 #include <Wire.h>
+#include <driver/spi_master.h>
+#include <esp_heap_caps.h>
 #include <esp_mac.h>
 #include <esp_now.h>
 #include <esp_timer.h>
@@ -170,6 +172,65 @@ HardwareSerial* const LOCAL_UARTS[] = {&Serial2}; // UART1 — міст BT; то
 #else
 HardwareSerial* const LOCAL_UARTS[] = {&Serial1}; // UART2 — nilka::uart (Lua serial)
 #endif
+#if NILKA_EXT_SHARED_SPI
+// Ще один пристрій на SPI2 поруч з екраном (esp_lcd) і карткою (sdspi): чергу між ними веде сам spi_master
+class DisplayBus : public extp::SharedSpi {
+public:
+    DisplayBus() : SharedSpi(NILKA_LCD_SCK, NILKA_LCD_MISO, NILKA_LCD_MOSI) {
+    }
+    bool begin(uint32_t freq, uint8_t mode) override {
+        if (!tx) { // стек таску ext — у PSRAM, а DMA потрібна внутрішня пам'ять
+            tx = static_cast<uint8_t*>(heap_caps_calloc(1, SIZE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+            rx = static_cast<uint8_t*>(heap_caps_calloc(1, SIZE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        }
+        if (!tx || !rx)
+            return false;
+        spi_device_interface_config_t c = {};
+        c.mode = mode;
+        c.clock_speed_hz = int(freq);
+        c.spics_io_num = -1; // CS веде Executor
+        c.queue_size = 1;
+        return spi_bus_add_device(SPI2_HOST, &c, &dev) == ESP_OK;
+    }
+    void end() override {
+        if (dev)
+            spi_bus_remove_device(dev);
+        dev = nullptr;
+    }
+    void acquire() override {
+        spi_device_acquire_bus(dev, portMAX_DELAY);
+    }
+    void release() override {
+        spi_device_release_bus(dev);
+    }
+    bool transfer(const uint8_t* wr, uint8_t* rd, size_t n) override {
+        if (n > SIZE)
+            return false;
+        if (wr)
+            memcpy(tx, wr, n);
+        else
+            memset(tx, 0, n);
+        spi_transaction_t t = {};
+        t.length = n * 8;
+        t.tx_buffer = tx;
+        t.rx_buffer = rd ? rx : nullptr;
+        if (spi_device_polling_transmit(dev, &t) != ESP_OK)
+            return false;
+        if (rd)
+            memcpy(rd, rx, n);
+        return true;
+    }
+
+private:
+    static constexpr size_t SIZE = 256; // крок — до 255 байтів
+    spi_device_handle_t dev = nullptr;
+    uint8_t *tx = nullptr, *rx = nullptr;
+};
+DisplayBus displayBus;
+extp::SharedSpi* const SHARED_SPI = &displayBus;
+#else
+extp::SharedSpi* const SHARED_SPI = nullptr;
+#endif
 ReplyFn localReplyFn = nullptr;
 extp::Executor* exec = nullptr;
 
@@ -195,7 +256,7 @@ void localStart(ReplyFn reply) {
     char mac[18];
     snprintf(mac, sizeof mac, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
     extp::Executor::Config c{LOCAL_PINS, int(sizeof LOCAL_PINS / sizeof LOCAL_PINS[0]), LOCAL_WIRES, 1, LOCAL_SPIS, 1, LOCAL_UARTS, 1,
-                             NILKA_BOARD_NAME, "nilka", mac};
+                             NILKA_BOARD_NAME, "nilka", mac, SHARED_SPI};
     exec = new extp::Executor(c, execReply, execRoom, nullptr);
     exec->begin();
 }

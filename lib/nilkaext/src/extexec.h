@@ -15,6 +15,19 @@ class SPIClass;
 
 namespace extp {
 
+// Шина SPI, яку плата вже тримає для свого (екран, SD): додаємось до неї ще одним пристроєм. Займається лише від
+// SO_SELECT до SO_DESELECT, тож лишити CS опущеним до наступного повідомлення тут не можна (SPI_BAD_OPS).
+struct SharedSpi {
+    const int sck, miso, mosi;
+    SharedSpi(int c, int i, int o) : sck(c), miso(i), mosi(o) {}
+    virtual ~SharedSpi() = default;
+    virtual bool begin(uint32_t freq, uint8_t mode) = 0;
+    virtual void end() = 0;
+    virtual void acquire() = 0;
+    virtual void release() = 0;
+    virtual bool transfer(const uint8_t* wr, uint8_t* rd, size_t n) = 0; // wr nullptr — нулі, rd nullptr — не потрібне
+};
+
 class Executor {
 public:
     struct Config {
@@ -29,6 +42,7 @@ public:
         const char* chip;
         const char* firmware;
         std::string mac;
+        SharedSpi* shared = nullptr;
     };
     using ReplyFn = bool (*)(void* ctx, uint8_t id, const uint8_t* body, size_t len); // false — немає місця
     using RoomFn = size_t (*)(void* ctx); // скільки байтів тіла ще влізе у відповіді
@@ -60,8 +74,10 @@ private:
     bool schedule(bool has, uint32_t at, uint8_t msg, uint8_t pin, uint8_t value, uint32_t freq, uint16_t duty);
     void runTimed();
     void releasePin(uint8_t gpio);
+    void idlePin(uint8_t gpio); // вхід — безпечний стан
     void closeI2c(int b);
     void closeSpi(int b);
+    void spiDeselect(int b);
     bool ensurePulseBuf();
     void closePulse();
     void pollPulse();

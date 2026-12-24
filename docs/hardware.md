@@ -71,7 +71,7 @@
 | SD | SDSPI на шині дисплея, CS39 |
 | Звук | I2S: BCLK7 LRCK5 DOUT6 |
 | GPS | u-blox MIA-M10Q, UART: RX44 TX43 — типові піни `serial.open()`; NMEA, 38400 або 9600 бод |
-| LoRa | SX1262, шина дисплея: CS9 BUSY13 RST17 DIO1 45 — **драйвера ще немає** |
+| LoRa | SX1262, шина дисплея: CS9 BUSY13 RST17 DIO1 45; у [`ext`](lua/pins.md) — `LORA_CS`, `LORA_BUSY`… Пакети `sx1262` (драйвер) і `meshtastic` (месенджер) |
 | Мікрофони | ES7210 (I2S: MCLK48 LRCK21 SCK47 DIN14) — **драйвера ще немає** |
 | Батарея | GPIO4, дільник 100k/100k |
 | Живлення периферії | GPIO10 = 1 (екран, ввід, SD, радіо) |
