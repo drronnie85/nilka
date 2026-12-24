@@ -444,6 +444,47 @@ bool click(const Transport* t, uint8_t mods, uint8_t code) {
     return ok;
 }
 
+// Розкладка "alt": символи кодами Alt+цифри (Windows) — байдуже, яка мова ввімкнена на комп'ютері. Лише друковні ASCII:
+// код понад 127 Windows розуміє за мовою вводу. \n і \t — звичайні клавіші
+NOINLINE int typeAlt(const Transport* tr, const char* text, int* missed) {
+    constexpr uint8_t ALT_BIT = 0x04, NUM_LOCK = 0x53, KP_1 = 0x59, KP_0 = 0x62;
+    const bool num = (tr->leds() & 1) != 0; // без Num Lock цифрова частина — стрілки
+    if (!num && !click(tr, 0, NUM_LOCK))
+        return 0;
+    const auto report = [tr](uint8_t mods, uint8_t code) {
+        const bool ok = tr->keys(mods, &code, code ? 1 : 0);
+        nilka::os::sleepMs(8);
+        return ok;
+    };
+    int typed = 0;
+    *missed = 0;
+    for (const std::string& ch : ui::keyboard::split(text)) {
+        if (ch == "\r")
+            continue;
+        if (ch == "\n" || ch == "\t") {
+            if (!click(tr, 0, ch == "\n" ? 0x28 : 0x2B))
+                break;
+            typed++;
+            continue;
+        }
+        if (ch.size() != 1 || ch[0] < 0x20 || ch[0] > 0x7E) {
+            (*missed)++;
+            continue;
+        }
+        char code[4];
+        snprintf(code, sizeof(code), "%d", ch[0]);
+        bool ok = report(ALT_BIT, 0);
+        for (const char* d = code; ok && *d; d++)
+            ok = report(ALT_BIT, *d == '0' ? KP_0 : uint8_t(KP_1 + *d - '1')) && report(ALT_BIT, 0);
+        if (!report(0, 0) || !ok) // Alt відпустити і після збою
+            break;
+        typed++;
+    }
+    if (!num)
+        click(tr, 0, NUM_LOCK); // повернути, як було
+    return typed;
+}
+
 // -1 — немає розкладки; інакше надруковано, у missed — символи, яких у розкладці немає
 NOINLINE int typeText(const Transport* tr, const char* text, const char* layout, int* missed) {
     Typer t;
@@ -475,7 +516,8 @@ int bh_type(lua_State* L) {
     const char* text = luaL_checkstring(L, 1);
     const char* layout = luaL_optstring(L, 2, "en");
     int missed = 0;
-    const int typed = typeText(transport(L), text, layout, &missed);
+    const int typed = strcmp(layout, "alt") == 0 ? typeAlt(transport(L), text, &missed)
+                                                 : typeText(transport(L), text, layout, &missed);
     if (typed < 0)
         return luaL_error(L, "no keyboard layout '%s'", layout);
     lua_pushinteger(L, typed);

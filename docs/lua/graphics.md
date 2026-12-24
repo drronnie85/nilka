@@ -124,7 +124,7 @@ Bluetooth-пристрій». Сполучитись може будь-хто п
 | `blekeyboard.start([name]) -> bool` | увімкнути (ім'я в рекламі, типово `nilka`; ще раз — змінити ім'я). Лишається ввімкненою, доки не `stop` — і після закриття застосунку |
 | `blekeyboard.stop()` | вимкнути й розірвати з'єднання |
 | `blekeyboard.status() -> {state, peer, passkey, num, caps, scroll, revision}` | `state`: off, advertising (чекає комп'ютер), connected (сполучаються), ready (можна друкувати); `peer` — адреса комп'ютера; `passkey` — 6 цифр для комп'ютера (лише під час сполучення); `num`/`caps`/`scroll` — світлодіоди Lock від комп'ютера |
-| `blekeyboard.type(text [, layout]) -> typed, missed` | надрукувати текст. `layout` — розкладка, увімкнена на комп'ютері (`en` типово, `uk`, будь-яка з `/rom/share/keyboards` чи пакетів): з неї nilka знає, яку клавішу натиснути для символу. Символи, яких у ній немає, пропускає (`missed`). Блокує, ~16 мс на символ; Caps Lock на комп'ютері враховує сама |
+| `blekeyboard.type(text [, layout]) -> typed, missed` | надрукувати текст. `layout` — розкладка, увімкнена на комп'ютері (`en` типово, `uk`, будь-яка з `/rom/share/keyboards` чи пакетів): з неї nilka знає, яку клавішу натиснути для символу. Символи, яких у ній немає, пропускає (`missed`). Блокує, ~16 мс на символ; Caps Lock на комп'ютері враховує сама. `layout = "alt"` — коди Alt+цифри: мова на комп'ютері байдужа, але лише Windows і лише ASCII (решта — `missed`), ~70 мс на символ |
 | `blekeyboard.key(spec [, layout]) -> bool` | натиснути й відпустити: `"enter"`, `"ctrl+c"`, `"ctrl+shift+esc"`, `"alt+f4"`, `"gui+r"`, `"ctrl++"`. Модифікатори: ctrl, shift, alt, gui (win, cmd, super), rctrl, rshift, ralt (altgr), rgui. Клавіші: enter, esc, backspace, tab, space, capslock, printscreen, scrolllock, pause, insert, home, pageup, delete, end, pagedown, left, right, up, down, numlock, menu, f1..f24, або символ за розкладкою (`"ctrl+C"` — те саме, що `"ctrl+shift+c"`). Невідома назва — помилка |
 | `blekeyboard.key(code [, mods]) -> bool` | те саме кодом USB HID (Keyboard Page) і бітами модифікаторів: 1 ctrl, 2 shift, 4 alt, 8 gui, 0x10.. — праві |
 | `blekeyboard.send(mods, {codes}) -> bool` | звіт як є: натиснуті зараз (до 6), тримаються до наступного звіту; `send()` — усе відпустити. Для ігор і утримання |
@@ -138,7 +138,7 @@ blekeyboard.start("nilka")
 while blekeyboard.status().state ~= "ready" do sys.sleep(200) end
 blekeyboard.key("gui+r")
 sys.sleep(500)
-blekeyboard.type("notepad\n")
+blekeyboard.type("notepad\n", "alt") -- за будь-якої розкладки (Windows)
 sys.sleep(1000)
 blekeyboard.type("Привіт з nilka!", "uk") -- на комп'ютері має бути українська розкладка
 blekeyboard.media("volume_up")

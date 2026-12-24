@@ -35,7 +35,7 @@
   ble_svc_gap/gatt — ядро їх само не кличе). Сполучна реклама — на тому ж слоті 0, що й передавач (`hidOn`/`spamming`
   розводять), публічна адреса; з'єднання з комп'ютером має свій колбек GAP (`hidev::onGap`: код — DISP, повторне сполучення
   дозволено, обрив — реклама знову). Звіти шле таск застосунку (`notify`, повтор при ENOMEM); `ble_max_act` = 4. Друк тексту —
-  зворотна розкладка `ui::keyboard::find` (settingslua.cpp). sim: комп'ютер «підключається» за 1.5 с, звіти — у журнал.
+  зворотна розкладка `ui::keyboard::find` (settingslua.cpp). `layout "alt"` — Alt+код на цифровій частині (`typeAlt`; Windows, ASCII, Num Lock на час друку). sim: комп'ютер «підключається» за 1.5 с, звіти — у журнал.
   USB-клавіатура (`nilka::usbkbd`, Lua `usbkeyboard`, 12.2026; Knob + Windows: перелік, Caps Lock туди й назад, media, друк (en) — перевірено; кирилиця, BIOS — ні; TinyUSB з BLE — -9 КБ внутрішньої RAM) — у usbdrive_esp.cpp поруч із флешкою:
   спільні `deviceInit`/`deviceRelease`, `usbMode` — флешка або клавіатура до перезапуску. Лінії USB-Serial/JTAG повертає
   `restorePhy`: обробник вимкнення (esp_register_shutdown_handler — будь-який esp_restart; перевірено через sys.reboot) і
