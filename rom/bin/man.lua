@@ -1,9 +1,10 @@
 -- @name    man
 -- @desc    Manual pages from the nilka documentation
 -- @author  nilka
--- @version 1.0
+-- @version 1.1
 
 -- Команда оболонки (вбудована /rom/bin). Довідка — docs/*.md, які збірка кладе в /rom/share/doc:
+-- Мовою системи: DOC/<мова>/... (docs/en), немає перекладу — українською (DOC/...).
 --   man [N] NAME — розділ N: 1 — оболонка (shell/*.md), 3 — Lua API (lua/*.md), 7 — залізо; без N — перший, де щось є,
 --                  про решту — підказка внизу. Рядки таблиць, де NAME — команда, і розділи з NAME у заголовку;
 --                  нема — пункти й абзаци, де згадано `NAME ...` чи NAME(
@@ -26,8 +27,9 @@ end
 local tty = term.isatty(1)
 local BOLD, OFF = tty and "\27[1m" or "", tty and "\27[0m" or ""
 
+local LANG = ui.language()
 local function read(name)
-    local f = io.open(DOC .. "/" .. name, "rb")
+    local f = io.open(DOC .. "/" .. LANG .. "/" .. name, "rb") or io.open(DOC .. "/" .. name, "rb")
     if not f then return nil end
     local s = f:read("a")
     f:close()

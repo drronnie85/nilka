@@ -29,6 +29,10 @@ for d in ("shell", "lua"):
     os.makedirs(os.path.join(doc_out, d), exist_ok=True)
     # first-app.md — навчальний, з картинками: на пристрої його не читають
     DOCS += sorted(d + "/" + n for n in os.listdir(os.path.join(root, "docs", d)) if n.endswith(".md") and n != "first-app.md")
+    en = os.path.join(root, "docs", "en", d)  # переклади: rom/share/doc/en/... (man бере за мовою системи)
+    if os.path.isdir(en):
+        os.makedirs(os.path.join(doc_out, "en", d), exist_ok=True)
+        DOCS += sorted("en/" + d + "/" + n for n in os.listdir(en) if n.endswith(".md"))
 for name in DOCS:
     with open(os.path.join(root, "docs", name), "rb") as f:
         data = f.read().replace(b"\r\n", b"\n")
