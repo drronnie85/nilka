@@ -9,8 +9,8 @@ return {
   ["Time (after it is synchronized)"] = "Час (після синхронізації)",
   ["Seconds"] = "Секунди",
   ["Extension"] = "Розширення",
-  ["Extension module: green — connected, grey — searching, blue — pairing"] =
-    "Модуль розширення: зелений — на зв'язку, сірий — пошук, синій — сполучення",
+  ["Extension module: green — connected (blinks on traffic), grey — searching, blue — pairing"] =
+    "Модуль розширення: зелений — на зв'язку (блимає, коли є обмін), сірий — пошук, синій — сполучення",
   ["Wi-Fi"] = "Wi-Fi",
   ["Signal strength (bars run while connecting)"] = "Рівень сигналу (під час підключення смужки біжать)",
   ["Bluetooth"] = "Bluetooth",

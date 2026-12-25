@@ -2,7 +2,7 @@
 local M = {}
 
 M.META = "nilka-backup" -- опис і налаштування всередині архіву: info.lua, prefs.lua
-M.SOURCES = {"/etc", "/home", "/usr", "/var/lib/pkg"}
+M.SOURCES = {"/etc", "/home", "/usr", "/var/lib/pkg", "/var/lib/service"}
 M.TOPS = {"etc", "home", "usr", "var", "sd", "flash"} -- звідки файли можуть бути в архіві
 
 -- Простори prefs ОС (як у reset): без системних ESP-IDF (з '.'), phy, misc

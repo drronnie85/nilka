@@ -185,7 +185,7 @@ local function page(name)
       if man and man.config > 0 then
         m:add("settings", _("Settings"), function() ui.config(i.main) end)
       end
-      -- state і дані — свої в кожного користувача (~/appdata/...)
+      -- state і дані — свої в кожного користувача (~/appdata/...), із сервісом — спільні (/var/lib/service)
       m:add("refresh", _("Reset state"), function() require("appconfig").reset_state(i.main, t) end)
       m:add("close", _("Clear data"), function() require("appconfig").clear_data(i.main, t) end)
     end

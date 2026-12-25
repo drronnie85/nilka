@@ -11,6 +11,27 @@
 local M = {}
 local tr = ui.tr
 
+-- Застосунок із сервісом: налаштування й дані спільні для пристрою, без sudo — пароль адміністратора
+local function read_config(script)
+  local v = sys.app_config(script)
+  if v then return v end
+  local ok, r = ui.require_admin(sys.app_config, script)
+  return ok and r or nil
+end
+
+local function write_config(script, key, value)
+  local v, err = sys.set_app_config(script, key, value)
+  if v or err ~= "permission denied" then return v end
+  local ok, r = ui.require_admin(sys.set_app_config, script, key, value)
+  return ok and r or nil
+end
+
+local function with_data(script, fn)
+  if fs.app_dir(script):sub(1, 17) ~= "/var/lib/service/" then return fn() end
+  local ok, r = ui.require_admin(fn)
+  return ok and r or false
+end
+
 local TYPE_ICON = {bool = "ok", select = "list", number = "plus", password = "eye_close", color = "tint", pin = "shuffle"}
 
 -- Варіанти select з файлу (from=): {{"значення", "назва" [, {{"значення", "назва"}, ...}]}, ...} — лише дані.
@@ -87,7 +108,8 @@ function M.edit(script)
     ui.notify(tr("Can't open"))
     return false
   end
-  local values = sys.app_config(script)
+  local values = read_config(script)
+  if not values then return false end
   local fields = man.fields
   local changed = false
   local m = ui.Menu(man.title)
@@ -95,7 +117,7 @@ function M.edit(script)
   local function set(i, v)
     local f = fields[i]
     if values[f.key] == v then return end
-    local res, err = sys.set_app_config(script, f.key, v)
+    local res = write_config(script, f.key, v)
     if not res then
       ui.notify(tr("Can't write"))
       return
@@ -232,7 +254,8 @@ function M.edit_text(script)
     io.stderr:write(tr("Can't open"), "\n")
     return false
   end
-  local values = sys.app_config(script)
+  local values = read_config(script)
+  if not values then return false end
   local fields = man.fields
   if #fields == 0 then
     print(man.title .. ": " .. tr("No settings"))
@@ -246,7 +269,7 @@ function M.edit_text(script)
   end
   local function set(f, v)
     if values[f.key] == v then return end
-    local res = sys.set_app_config(script, f.key, v)
+    local res = write_config(script, f.key, v)
     if not res then
       io.stderr:write(tr("Can't write"), "\n")
       return
@@ -351,7 +374,7 @@ function M.menu(script)
   m:show()
 end
 
-function M.reset_state(script, title)
+local function reset_state(script, title)
   local dir = fs.app_dir(script)
   local st = dir ~= "" and dir .. "/state"
   if not st or not fs.exists(st) then -- пункт є завжди; стану ще немає — нічого скидати
@@ -367,7 +390,7 @@ function M.reset_state(script, title)
   return true
 end
 
-function M.clear_data(script, title)
+local function clear_data(script, title)
   local dir = fs.app_dir(script)
   if dir == "" or not fs.exists(dir) then
     ui.notify(tr("No app data"))
@@ -379,6 +402,14 @@ function M.clear_data(script, title)
   end
   ui.notify(tr(fs.remove_all(dir) and "Data cleared" or "Can't delete"))
   return true
+end
+
+function M.reset_state(script, title)
+  return with_data(script, function() return reset_state(script, title) end)
+end
+
+function M.clear_data(script, title)
+  return with_data(script, function() return clear_data(script, title) end)
 end
 
 return M

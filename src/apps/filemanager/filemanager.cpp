@@ -3,6 +3,8 @@
 #include <ctype.h>
 #include <string.h>
 
+#include <algorithm>
+
 #include "apps/textviewer/textviewer.h"
 #include "apps/luarunner/luarunner.h"
 #include "apps/madplayer/madplayer.h"
@@ -11,6 +13,7 @@
 #include "system/dialogs/auth.h"
 #include "system/uiopen.h"
 #include "system/users.h"
+#include "system/perm.h"
 #include "system/appmanager.h"
 #include "system/dialogs/textinput.h"
 #include "system/imagecodec.h"
@@ -93,6 +96,63 @@ private:
     int prev;
 };
 
+// ---------------------------------------------------------------- недавні
+// ~/.config/nilka/recent користувача сеансу: шлях на рядок, новіші вгорі. Пише лише система — коли файл відкрили з Files
+// чи столу; застосункам ~/.config закрита
+constexpr size_t RECENT_MAX = 20;
+
+std::string recentFile() {
+    return users::session().empty() ? std::string() : users::homeOf(users::sessionUid()) + "/.config/nilka/recent";
+}
+
+std::vector<std::string> readRecent() {
+    std::vector<std::string> v;
+    const std::string file = recentFile();
+    const nilka::os::NoAppTag sys;
+    FILE* f = file.empty() ? nullptr : fs::open(file, "r");
+    if (!f)
+        return v;
+    char b[512];
+    while (v.size() < RECENT_MAX && fgets(b, sizeof(b), f)) {
+        b[strcspn(b, "\r\n")] = 0;
+        if (b[0] == '/')
+            v.push_back(b);
+    }
+    fs::close(f);
+    return v;
+}
+
+void writeRecent(const std::vector<std::string>& v) {
+    const std::string file = recentFile();
+    if (file.empty())
+        return;
+    const nilka::os::NoAppTag sys;
+    const std::string dir = fs::parent(file);
+    fs::mkdir(fs::parent(dir));
+    fs::mkdir(dir);
+    FILE* f = fs::open(file, "w");
+    if (!f)
+        return;
+    for (const std::string& p : v)
+        fprintf(f, "%s\n", p.c_str());
+    fs::close(f);
+}
+
+void remember(const std::string& path) {
+    const std::string p = fs::canonical(path);
+    // Програми (/rom, /usr) — не документи: їх відкривають зі столу
+    if (p.size() > 500 || p.compare(0, 5, "/rom/") == 0 || p.compare(0, 5, "/usr/") == 0 || p.compare(0, 5, "/tmp/") == 0)
+        return;
+    std::vector<std::string> v = readRecent();
+    if (!v.empty() && v[0] == p)
+        return; // той самий файл ще раз — не писати на носій
+    v.erase(std::remove(v.begin(), v.end(), p), v.end());
+    v.insert(v.begin(), p);
+    if (v.size() > RECENT_MAX)
+        v.resize(RECENT_MAX);
+    writeRecent(v);
+}
+
 void denied() {
     ui::notify(ui::tr("Permission denied"));
 }
@@ -154,6 +214,25 @@ protected:
         }
         if (ro)
             return; // лише перегляд
+        const std::string user = users::session();
+        if (e.dir && !user.empty() && perm::canTrustDir(user, path)) {
+            devItem = menu->count();
+            menu->add(LV_SYMBOL_EDIT, devText().c_str(), [this] {
+                const std::string u = users::session();
+                if (perm::trustsDir(u, path)) {
+                    perm::trustDir(u, path, false);
+                    menu->setText(devItem, devText().c_str());
+                    return;
+                }
+                ui::ask(ui::tr("Development folder?"), ui::tr("Edited scripts here keep their permissions"), [this, u](bool yes) {
+                    if (!yes)
+                        return;
+                    if (!perm::trustDir(u, path, true))
+                        denied();
+                    menu->setText(devItem, devText().c_str());
+                }, false);
+            });
+        }
         menu->add(LV_SYMBOL_EDIT, ui::tr("Rename"), [this] {
             const std::string p = path;
             ui::post([this, p] {
@@ -183,9 +262,78 @@ protected:
     }
 
 private:
+    std::string devText() const {
+        return std::string(ui::tr("For development")) + "\t" + ui::tr(perm::trustsDir(users::session(), path) ? "on" : "off");
+    }
+
     std::string path;
     std::unique_ptr<ui::Menu> menu;
     bool ro = false;
+    int devItem = -1;
+};
+
+// Недавні файли: Activate — відкрити, Menu — деталі. Видалені й ті, чий носій вийнято, не показуються, але лишаються у файлі
+class RecentApp : public ui::App {
+public:
+    RecentApp() : App("files-recent") {
+    }
+
+protected:
+    void onCreate() override {
+        menu = std::make_unique<ui::Menu>(screen());
+        menu->setTitle(ui::tr("Recent"));
+        menu->setBack([this] {
+            close();
+        });
+        reload();
+    }
+
+    void onShow() override {
+        if (shown++)
+            reload(); // відкритий файл піднявся вгору, видалений — зник
+    }
+
+    bool onEvent(const nilka::Event& e) override {
+        if (e.action == nilka::Action::Menu) {
+            const int i = menu->selected();
+            if (i >= 0 && i < int(paths.size()))
+                FileManagerApp::openDetails(paths[size_t(i)]);
+            return true;
+        }
+        return menu->handle(e);
+    }
+
+private:
+    void reload() {
+        const int sel = menu->selected();
+        menu->clear();
+        paths.clear();
+        for (const std::string& p : readRecent()) {
+            fs::Entry e;
+            if (fs::stat(p, e) && !e.dir)
+                paths.push_back(p);
+        }
+        for (const std::string& p : paths)
+            menu->add(FileManagerApp::typeIcon(p, false), fs::basename(p).c_str(), [p] {
+                if (!FileManagerApp::openPath(p))
+                    ui::notify(ui::tr("Not found"));
+            });
+        if (paths.empty())
+            menu->add(LV_SYMBOL_LIST, ui::tr("Nothing yet"));
+        else
+            menu->add(LV_SYMBOL_TRASH, ui::tr("Clear list"), [this] {
+                writeRecent({});
+                ui::post([this] {
+                    reload();
+                });
+            });
+        if (sel >= 0)
+            menu->select(sel < menu->count() ? sel : menu->count() - 1, false);
+    }
+
+    std::vector<std::string> paths;
+    std::unique_ptr<ui::Menu> menu;
+    int shown = 0;
 };
 
 } // namespace
@@ -209,7 +357,7 @@ void FileManagerApp::onShow() {
 bool FileManagerApp::onEvent(const nilka::Event& e) {
     if (e.action == nilka::Action::Menu) {
         if (path.empty())
-            openVolumeInfo(menu->selected());
+            openVolumeInfo(menu->selected() - places);
         else
             openEntry(menu->selected(), true);
         return true;
@@ -230,6 +378,22 @@ void FileManagerApp::reload() {
 
 void FileManagerApp::buildRoot() {
     menu->setTitle(ui::tr("Files"));
+    // Спершу — швидкі місця користувача сеансу, далі — справжні корені
+    places = 0;
+    const std::string home = users::session().empty() ? std::string() : users::homeOf(users::sessionUid());
+    if (!home.empty()) {
+        menu->add(LV_SYMBOL_HOME, ui::tr("Home"), [home] {
+            {
+                AsFilesUser as;
+                fs::mkdir(home); // новий користувач: теки може ще не бути
+            }
+            ui::AppManager::open(new FileManagerApp(home));
+        });
+        menu->add(LV_SYMBOL_LIST, ui::tr("Recent"), [] {
+            ui::AppManager::open(new RecentApp());
+        });
+        places = 2;
+    }
     // Як у ФС (ls /): home/, sd/, flash/, etc/ і інші bind-цілі в корені; «/» в кінці — папка (як ls -F)
     for (const std::string& p : fs::roots()) {
         fs::Entry st;
@@ -238,7 +402,7 @@ void FileManagerApp::buildRoot() {
         std::string text = p.substr(1) + (dir ? "/" : "");
         if (!ok)
             text += std::string("\t") + ui::tr("none");
-        const char* icon = p == fs::HOME ? LV_SYMBOL_HOME : p == fs::SD ? LV_SYMBOL_SD_CARD : p == fs::FLASH ? LV_SYMBOL_DRIVE
+        const char* icon = p == fs::SD ? LV_SYMBOL_SD_CARD : p == fs::FLASH ? LV_SYMBOL_DRIVE
                          : dir ? LV_SYMBOL_DIRECTORY : LV_SYMBOL_FILE;
         menu->add(icon, text.c_str(), [this, p, dir] {
             if (!fs::mounted(p.c_str()) && !(p == fs::SD && fs::mountSd())) {
@@ -398,6 +562,8 @@ bool FileManagerApp::openPath(const std::string& p) {
         ui::AppManager::open(new TextViewerApp(p));
     else
         ui::AppManager::open(new DetailsApp(p));
+    if (!e.dir && !fs::isLink(p)) // ярлик: ціль уже записав вкладений виклик
+        remember(p);
     return true;
 }
 

@@ -3,7 +3,10 @@
 //   /etc/passwd  name:x:uid:gid:gecos:home:shell
 //   /etc/group   name:x:gid:member,member
 //   /etc/shadow  name:$5$salt$sha256hex  ("!" — вхід заборонено; читає лише root)
-// Немає файлів — типові: root (uid 0), nilka (uid 1000, sudo) і mira (uid 1001, без sudo, вимкнена), пароль усіх "nilka".
+// Немає файлів — типові: root (uid 0) і nilka (uid 1000, sudo), пароль обох "nilka".
+// Ще є системний service (uid 900): від нього працюють сервіси пакетів. Він є завжди, хоч би що було у файлах; без пароля,
+// входу й sudo, видалити чи змінити його не можна. Домашня /var/lib/service закрита для інших: туди ходить лише сам
+// застосунок (його спільна тека appdata, perm::ownDir) і root.
 // Вимкнений користувач — "!" перед хешем у shadow (як usermod -L): не входить ніде (інтерфейс, telnet, FTP, Web, su).
 // Файли з'являються з першою зміною (passwd, useradd...). /etc — на картці, без неї — /flash/etc.
 // Домашні папки: /home/<ім'я> (root — /home/root). Не-root пише в /home лише у своїй (чужі — тільки читати).
@@ -19,7 +22,9 @@ namespace users {
 
 constexpr int ROOT_UID = 0;
 constexpr const char* DEFAULT_USER = "nilka"; // власник пристрою: автовхід за замовчуванням
-constexpr const char* GUEST_USER = "mira"; // третій типовий: без sudo, вимкнений
+constexpr const char* SERVICE_USER = "service"; // системний: сервіси пакетів
+constexpr int SERVICE_UID = 900;
+constexpr const char* SERVICE_HOME = "/var/lib/service";
 
 struct User {
     std::string name;
@@ -39,6 +44,7 @@ std::vector<User> list();
 bool find(const std::string& name, User& out);
 bool byUid(int uid, User& out);
 std::string nameOf(int uid); // невідомий — число
+bool isSystem(const std::string& name); // service: не показувати серед людей
 std::vector<Group> groups();
 std::vector<std::string> groupsOf(const std::string& user); // основна група першою
 bool inGroup(const std::string& user, const std::string& group);
@@ -82,7 +88,10 @@ uint32_t desktopSerial();
 int current(); // uid поточного таску
 std::string currentName();
 bool isRoot();
-bool become(const std::string& name); // поточний таск — від імені name (false — немає такого)
+bool become(const std::string& name); // поточний таск — від імені name (false — немає такого: uid НЕ змінено)
+// Від імені того, хто в інтерфейсі; ще ніхто не ввійшов — service. Root не лишається ніколи
+void becomeSession();
+bool isAdmin(); // поточний таск — root або користувач із sudo (спільні налаштування й дозволи сервісів)
 bool canSudo(const std::string& name); // root, член групи sudo або є рядок у /etc/sudoers, /etc/sudoers.d/*
 // "nilka ALL=(ALL) NOPASSWD: ALL" (чи "%група ... NOPASSWD: ...") — sudo без пароля
 bool sudoNoPassword(const std::string& name);
@@ -110,6 +119,7 @@ bool mayRead(const std::string& path);
 // Куди пише лише root (/etc /var /usr /rom і їхні справжні папки, домашня root): звідси можна запускати код від root —
 // сервіс root з exec= у папці, куди пише звичайний користувач, той підмінив би (або поклав поруч модуль для require)
 bool rootOnlyPath(const std::string& path);
+bool servicePath(const std::string& path); // у домашній service (без читання файлів)
 bool systemPath(const std::string& path); // те саме без домашньої root (без читання файлів — можна з хука ФС)
 
 // Тимчасово root у цьому таску (читання /etc/shadow, запис /etc/passwd)

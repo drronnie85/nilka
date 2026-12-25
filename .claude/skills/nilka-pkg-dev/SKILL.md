@@ -43,7 +43,7 @@ requires author main`. `install`/`upgrade` — функції, `remove` — пр
 
 Мережа, файли поза своєю папкою, мікрофон, BLE, піни, оболонка, координати — лише оголошене:
 `-- @permission net "Download the map"` (види — `net files wifi mic ble pins shell` і дозволи пакетів, як `gps`; свій — `@provides`, `docs/lua/packages.md`; пояснення перекладається в `lang/uk.lua`).
-Без рядка пакет отримає відмову без питання. Сервіси — від `nilka`; від root — лише з полем `root = {en,uk}` (навіщо) і `user = "root"`. Хуки — у пісочниці, лише `pkg.*` і `statusbar.layout/set_layout`. Сервіс сам не питає: в застосунку перед вмиканням — `nilka.request("net")`.
+Без рядка пакет отримає відмову без питання. Сервіси — від системного `service` (`user` не вказувати), їхні config/state/дані/дозволи спільні для пристрою: `/var/lib/service/appdata`; від root — лише з полем `root = {en,uk}` (навіщо) і `user = "root"`. Хуки — у пісочниці, лише `pkg.*` і `statusbar.layout/set_layout`. Сервіс сам не питає: в застосунку перед вмиканням — `nilka.request("net")`.
 Докладно — `docs/lua/app.md`, розділ «Дозволи».
 
 ## Збірка репозиторію

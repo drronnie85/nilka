@@ -961,6 +961,11 @@ int time_synced(lua_State* L) {
 
 int sys_app_config(lua_State* L) {
     const char* path = scriptArg(L, 1);
+    if (!luart::mayReadConfig(path)) { // спільні налаштування сервісу
+        lua_pushnil(L);
+        lua_pushstring(L, "permission denied");
+        return 2;
+    }
     {
         luart::Manifest m;
         luart::readManifest(path, m);
@@ -983,7 +988,9 @@ int sys_set_app_config(lua_State* L) {
     {
         luart::Manifest m;
         luart::readManifest(path, m);
-        if (const luart::ConfigField* f = m.field(key)) {
+        if (!luart::mayChangeConfig(path)) {
+            snprintf(err, sizeof(err), "permission denied");
+        } else if (const luart::ConfigField* f = m.field(key)) {
             luart::ConfigValues v = luart::loadConfig(m);
             v[key] = luart::normalize(*f, value);
             if (luart::saveConfig(m, v))

@@ -683,7 +683,7 @@ void reconcile(std::vector<std::unique_ptr<luart::Widget>>& run, uint32_t gen) {
 void hostTask(void* arg) {
     const uint32_t gen = uint32_t(uintptr_t(arg));
     // Від імені того, хто на екрані: віджети читають його налаштування (~/appdata, ~/.config)
-    users::become(users::session().empty() ? users::DEFAULT_USER : users::session());
+    users::becomeSession();
     std::vector<std::unique_ptr<luart::Widget>> run;
     uint32_t seenLayout = layoutSerial.load() - 1, seenConfig = luart::configSerial();
     while (hostGen.load() == gen) {

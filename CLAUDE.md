@@ -31,6 +31,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 ## Інструменти й скіли
 - Тести на залізі без рук — [`tools/devtest/`](tools/devtest/README.md): `console.py` (USB root-консоль),
   `serial_read.py` (консоль модуля), `contact_sheet.py` (знімки). Порти: Knob COM5, Лілка COM6, модуль COM14.
+- Автотести в симуляторі — [`tests/regress/`](tests/regress/README.md): `python tests/regress/run.py [ІМ'Я...]`. Виправив баг — додай перевірку
+  до сценарію. Повний прогін — лише за командою користувача.
 - Скіли (`.claude/skills/`): `nilka-build-flash` (збірка/прошивка), `nilka-device-test` (тести на залізі),
   `nilka-pkg-dev` (пакети `../nilka_pkgs`), `nilka-reset` (обнулити: бекап, скидання, ключ SSH, пакети). Викликати `/nilka-...` або вони підхопляться за контекстом.
 

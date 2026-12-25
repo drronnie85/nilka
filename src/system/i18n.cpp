@@ -293,6 +293,12 @@ const Pair UK[] = {
     {"No info", "Немає даних"},
     {"Not mounted", "Недоступно"},
     {"New folder", "Нова папка"},
+    {"Recent", "Недавні"},
+    {"Nothing yet", "Поки порожньо"},
+    {"Clear list", "Очистити список"},
+    {"For development", "Для розробки"},
+    {"Development folder?", "Папка для розробки?"},
+    {"Edited scripts here keep their permissions", "Змінені скрипти звідси не питатимуть дозволів знову"},
     {"Can't read file", "Не вдалося прочитати файл"},
     // MadPlayer
     {"Finished", "Кінець"},

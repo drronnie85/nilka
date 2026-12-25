@@ -395,6 +395,37 @@ int p_forget(lua_State* L) {
     return result(L, ok, err);
 }
 
+// perm.trust(dir, on [, user]) -> bool, помилка: папка для розробки
+int p_trust(lua_State* L) {
+    lua_settop(L, 3);
+    const char* dir = luaL_checkstring(L, 1);
+    const bool on = lua_toboolean(L, 2);
+    const char* u = userArg(L, 3);
+    char err[96];
+    bool ok;
+    {
+        std::string e;
+        ok = perm::trustDir(u, dir, on, &e);
+        snprintf(err, sizeof(err), "%s", e.c_str());
+    }
+    return result(L, ok, err);
+}
+
+// perm.trusted([user]) -> {dir, ...}
+int p_trusted(lua_State* L) {
+    lua_settop(L, 1);
+    const char* u = userArg(L, 1);
+    {
+        const std::vector<std::string> v = perm::trustedDirs(u);
+        lua_createtable(L, int(v.size()), 0);
+        for (size_t i = 0; i < v.size(); i++) {
+            lua_pushstring(L, v[i].c_str());
+            lua_rawseti(L, -2, lua_Integer(i + 1));
+        }
+    }
+    return 1;
+}
+
 // perm.stop(id) — закрити застосунок, що працює (забраний дозвіл діє й без цього — з наступного виклику)
 int p_stop(lua_State* L) {
     lua_settop(L, 2);
@@ -429,7 +460,8 @@ int p_kinds(lua_State* L) {
 
 void openPerm(lua_State* L) {
     static const luaL_Reg fns[] = {
-        {"list", p_list}, {"get", p_get}, {"set", p_set}, {"forget", p_forget}, {"stop", p_stop}, {"kinds", p_kinds}, {nullptr, nullptr},
+        {"list", p_list}, {"get", p_get}, {"set", p_set}, {"forget", p_forget}, {"stop", p_stop}, {"kinds", p_kinds},
+        {"trust", p_trust}, {"trusted", p_trusted}, {nullptr, nullptr},
     };
     luaL_newlib(L, fns);
     lua_setglobal(L, "perm");

@@ -101,6 +101,7 @@ Sample samples[8];
 int sampleCount = 0, sampleIdx = 0;
 int64_t offset = 0;
 uint32_t bestRtt = 0;
+uint32_t activity = 0; // LinkStats::activity
 uint8_t clockTag = 0;
 uint64_t clockT0 = 0;
 
@@ -177,6 +178,7 @@ bool post(int target, uint8_t id, const void* body, size_t n) {
         err = "link busy";
         return false;
     }
+    activity++;
     poke();
     return true;
 }
@@ -361,8 +363,11 @@ void replayJournal() {
 // Повідомлення від модуля / власних пінів (під Guard).
 void onMessage(bool local, uint8_t id, const uint8_t* body, size_t len) {
     Reader r(body, len);
-    if (!local)
+    if (!local) {
         lastHeard = os::millis();
+        if (id != M_CLOCK_R && id != M_IDENTIFY_R)
+            activity++;
+    }
     switch (id) {
     case M_IDENTIFY_R: {
         const uint16_t off = r.u16(), total = r.u16();
@@ -932,6 +937,7 @@ LinkStats stats() {
         s.received = link->stats.received;
         s.dropped = link->stats.dropped;
     }
+    s.activity = activity;
     s.rttUs = bestRtt;
     s.channel = radioOn ? b::radioChannel() : 0;
     return s;

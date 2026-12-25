@@ -60,7 +60,7 @@ struct LuaRun {
         std::shared_ptr<LuaRun> r = *holder;
         delete holder;
         nilka::os::setAppTag(0); // новий застосунок — власна мітка (runFile), не того, хто його відкрив
-        users::become(users::session().empty() ? users::DEFAULT_USER : users::session()); // від імені того, хто в інтерфейсі
+        users::becomeSession(); // від імені того, хто в інтерфейсі
 
         // Пам'ять до/після — у Serial (шукати витоки: різниця має бути ~0 після закриття полотна)
         const uint32_t ram0 = nilka::sys::freeHeap(), ps0 = nilka::sys::freePsram();

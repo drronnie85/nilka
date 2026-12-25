@@ -16,7 +16,7 @@
   `readPassword`; таск "cmd" ставить собі `sh->uid`; `needRoot(sh)` у C++-командах (reboot mount umount mkfs usbdrive dmesg -E/-D);
   `su`, `sudo` — C++ (commands.cpp, runAs/pushUser). Terminal: `Terminal(out, autoLogin, name)` — "" -> login:/Password:
   (`users::check`), консоль — "root"; після входу `loggedIn` (домашня папка, procs::setOwner). procs: `uid` власника, ps USER,
-  kill/killall — `procs::mayKill`. GUI (LVGL) — root; luarunner і Lua-шпалери — `users::become("nilka")`; сервіси — `user=`
+  kill/killall — `procs::mayKill`. GUI (LVGL) — root; luarunner і Lua-шпалери — `users::becomeSession()`; сервіси — `user=`
   (svc Unit, AddOptions::user, Lua opts.user), cron — root. Lua `users.*` (userslua.cpp), `term.getpass`; Lua-команди
   whoami id groups passwd useradd userdel usermod (rom/bin); reset.lua видаляє /etc/passwd|group|shadow. Settings -> Користувачі
   (settings.cpp: makeUsersMenu/makeUserMenu — пароль, sudo, додати/видалити). Перевірено в sim: telnet (su/sudo/passwd/права),
@@ -37,7 +37,14 @@
   сеансу (key=value, кеш 2 с, запис через fs — права як у файлів), немає / до входу — спільний prefs "<base>"; так wallpaper, statusbar, sound (feedback), "ui"/"lang". login::switchTo -> applyPersonal (loadLanguage,
   statusbar::reload, feedback::reload) + rebuild + wallpaper::apply. Автовхід «Off» = "". Вимкнений — "!" перед хешем
   (`users::enabled/setEnabled`: не останнього ввімкненого, не сеанс; вимкнули автовхідного — автовхід ""), Lua users.set_enabled(name, bool) /disable,
-  `usermod -L/-U`. Третій типовий — mira (1001, без sudo, вимкнена, пароль nilka; лише без /etc/passwd).
+  `usermod -L/-U`.
+- Системний `service` (uid 900, `/var/lib/service`, 12.2026): сервіси пакетів. `loadFiles` додає його завжди, рядок у /etc/passwd не змінить;
+  без пароля й sudo, `isSystem` — не показувати серед людей. Спільний скрипт (`svc::common`: exec сервісу з user=service) —
+  `luart::appDir` дає /var/lib/service/appdata/..., дозволи пакета — service.conf (`ownerOf` у perm.cpp). Доступ туди: `users::servicePath` у
+  mayRead/mayWrite — root, сам service або застосунок у своїй теці (`perm::ownDir`); для решти застосунків `rule()` — Never. Config міняє
+  `users::isAdmin` (`mayChangeConfig`), інакше Lua — через ui.require_admin; «Запам'ятати» без sudo — лише до закриття.
+  Невідомий `user=` — сервіс не стартує (Failed), root ніколи не підставляється. Екранні таски — `users::becomeSession()`: сеанс, а немає — service.
+  userdel: не того, хто в інтерфейсі; автовхідного — автовхід "".
 - Аудит безпеки (12.2026) — виправлено: Lua без `debug` (знімав обгортки getupvalue), HARDEN у runtime.cpp (після
   protectSystem: io.input/io.output через обгорнутий io.open, load/loadfile/dofile лише "t", require — свій searcher з raw
   loadfile у режимі "t", без C-модулів); `fs::allowed` дає хуку `canonical()` шлях (FAT відкидає крапки/пробіли в кінці
@@ -58,7 +65,8 @@
   би запустити першим (аудіо, BLE, ext, статусбар...), стартують під `os::NoAppTag`. Сервіси (`svc`) — теж. Один таск може вести кілька скриптів (хост
   віджетів) — мітку ставить RAII `Tagged` на кожен вхід у Lua. ui.launch — нова мітка (`LuaRun::task` скидає), чужі /rom/apps —
   лише без аргументів.
-  Хто: `pkg:NAME` або шлях + sha256 (змінений скрипт питає знову). Відповіді — /etc/permissions/USER.conf (пише лише
+  Хто: `pkg:NAME` або шлях + sha256 (змінений скрипт питає знову). Папка для розробки (`perm dev`,
+  розділ `[dev:DIR]` у conf): версія скрипта — `DEV` замість sha256 (`versionOf`, `fits`); прибрали папку — відповіді звідти недійсні. Відповіді — /etc/permissions/USER.conf (пише лише
   root/ядро), без «Запам'ятати» — у записі запуску. Пакет отримує лише оголошене (`@permission` усіх його скриптів), решта — Deny.
   Файли — у хуку ФС: `users::accessHook` -> `perm::mayAccess` -> `rule()`: Allow (своя папка, appdata, /tmp, /usr, /rom, видане
   `perm::grant`), Files (потрібен дозвіл; /etc і /var на читання — теж,

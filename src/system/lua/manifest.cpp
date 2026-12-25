@@ -1,6 +1,7 @@
 #include "manifest.h"
 #include "lang.h"
 #include "system/caps.h"
+#include "system/svc.h"
 #include "system/users.h"
 
 #include <lvgl.h> // лише LV_SYMBOL_*
@@ -10,6 +11,7 @@
 #include <stdint.h>
 
 #include <atomic>
+#include <memory>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -359,8 +361,9 @@ std::string appDir(const std::string& script, bool create, const std::string& ho
         if (prev != std::string::npos && key.compare(prev + 1, slash - prev - 1, key, slash + 1, std::string::npos) == 0)
             key.erase(slash);
     }
-    const std::string home = homeDir.empty() ? users::dataHome() : homeDir;
-    const std::string root = fs::mounted(fs::HOME) ? home + "/appdata" : std::string(fs::FLASH) + "/appdata/" + fs::basename(home);
+    const bool common = homeDir.empty() ? svc::common(script) : homeDir == users::SERVICE_HOME;
+    const std::string home = common ? users::SERVICE_HOME : homeDir.empty() ? users::dataHome() : homeDir;
+    const std::string root = common || fs::mounted(fs::HOME) ? home + "/appdata" : std::string(fs::FLASH) + "/appdata/" + fs::basename(home);
     const std::string dir = root + key;
     if (create)
         mkdirs(dir);
@@ -450,13 +453,34 @@ std::string displayValue(const ConfigField& f, const std::string& value) {
     return value;
 }
 
+bool mayReadConfig(const std::string& script) {
+    return mayChangeConfig(script) || perm::ownDir(appDir(script, false));
+}
+
+bool mayChangeConfig(const std::string& script) {
+    if (!svc::common(script) || users::isRoot())
+        return true;
+    if (perm::restricted() && !perm::ownDir(appDir(script, false)))
+        return false; // чужий застосунок
+    return users::current() == users::SERVICE_UID || users::isAdmin();
+}
+
+namespace {
+// Спільні файли закриті від людей; дозволено — ядро ходить туди саме
+std::unique_ptr<users::AsRoot> asOwner(const std::string& script, bool may) {
+    return std::unique_ptr<users::AsRoot>(may && svc::common(script) ? new users::AsRoot() : nullptr);
+}
+} // namespace
+
 ConfigValues loadConfig(const Manifest& m) {
     ConfigValues v;
     for (const ConfigField& f : m.config)
         v[f.key] = f.def;
     if (m.config.empty())
         return v;
-    FILE* f = fs::open(dataPath(m.script, ".config"), "r");
+    const std::string path = dataPath(m.script, ".config");
+    const auto owner = asOwner(m.script, mayReadConfig(m.script));
+    FILE* f = fs::open(path, "r");
     if (!f)
         return v;
     char buf[512];
@@ -478,7 +502,10 @@ ConfigValues loadConfig(const Manifest& m) {
 std::atomic<uint32_t> configSaves{0};
 
 bool saveConfig(const Manifest& m, const ConfigValues& v) {
+    if (!mayChangeConfig(m.script))
+        return false;
     const std::string path = dataPath(m.script, ".config");
+    const auto owner = asOwner(m.script, true);
     mkdirs(fs::parent(path));
     FILE* f = fs::open(path, "w");
     if (!f)

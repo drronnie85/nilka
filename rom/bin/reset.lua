@@ -81,7 +81,7 @@ for _i, f in ipairs(files) do
 end
 for _i, ns in ipairs(spaces) do prefs.clear(ns) end
 -- Як на новому пристрої (users::begin при старті створює те саме) — щоб і без перезапуску було куди зайти
-for _i, d in ipairs({"/home/root", "/home/nilka", "/home/mira", "/home/public"}) do fs.mkdir(d) end
+for _i, d in ipairs({"/home/root", "/home/nilka", "/home/public", "/var", "/var/lib", "/var/lib/service"}) do fs.mkdir(d) end
 sys.log("[reset] settings cleared" .. (keep_wifi and " (WiFi kept)" or ""))
 
 if reboot then

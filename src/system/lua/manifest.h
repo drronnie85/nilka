@@ -90,6 +90,10 @@ using ConfigValues = std::map<std::string, std::string>;
 // Збережені значення поверх значень за замовчуванням (ключі лише з маніфесту)
 ConfigValues loadConfig(const Manifest& m);
 bool saveConfig(const Manifest& m, const ConfigValues& v);
+// Застосунок зі спільним сервісом (svc::common): налаштування одні на пристрій. Читають сам застосунок і той, хто має
+// sudo; міняє лише той, хто має sudo (решта — false; у Lua — через ui.require_admin)
+bool mayReadConfig(const std::string& script);
+bool mayChangeConfig(const std::string& script);
 // Лічильник збережень налаштувань (будь-якого скрипта): хост статусбару так помічає, що віджет треба перезапустити
 uint32_t configSerial();
 // Привести значення до типу поля (число в межах, select — з options, bool — true/false, color — #RRGGBB)

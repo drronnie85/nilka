@@ -22,7 +22,7 @@ namespace {
 constexpr const char* PASSWD = "/etc/passwd";
 constexpr const char* GROUP = "/etc/group";
 constexpr const char* SHADOW = "/etc/shadow";
-constexpr const char* DEFAULT_PASS = "nilka"; // root, nilka, mira
+constexpr const char* DEFAULT_PASS = "nilka"; // root, nilka
 
 std::recursive_mutex dbMutex;
 
@@ -96,8 +96,10 @@ Db loadFiles() {
     if (d.users.empty()) {
         d.users.push_back({"root", 0, 0, "/home/root", "/bin/sh"});
         d.users.push_back({DEFAULT_USER, 1000, 1000, std::string("/home/") + DEFAULT_USER, "/bin/sh"});
-        d.users.push_back({GUEST_USER, 1001, 1001, std::string("/home/") + GUEST_USER, "/bin/sh"});
     }
+    // Системний — завжди саме такий: рядок у /etc/passwd не зробить із нього root
+    d.users.erase(std::remove_if(d.users.begin(), d.users.end(), [](const User& u) { return isSystem(u.name) || u.uid == SERVICE_UID; }), d.users.end());
+    d.users.push_back({SERVICE_USER, SERVICE_UID, SERVICE_UID, SERVICE_HOME, "/sbin/nologin"});
     lines.clear();
     if (readLines(GROUP, lines)) {
         for (const std::string& l : lines) {
@@ -118,8 +120,11 @@ Db loadFiles() {
         d.groups.push_back({"root", 0, {"root"}});
         d.groups.push_back({"sudo", 27, {DEFAULT_USER}});
         d.groups.push_back({DEFAULT_USER, 1000, {}});
-        d.groups.push_back({GUEST_USER, 1001, {}});
     }
+    d.groups.erase(std::remove_if(d.groups.begin(), d.groups.end(), [](const Group& g) { return g.name == SERVICE_USER || g.gid == SERVICE_UID; }), d.groups.end());
+    for (Group& g : d.groups)
+        g.members.erase(std::remove(g.members.begin(), g.members.end(), SERVICE_USER), g.members.end());
+    d.groups.push_back({SERVICE_USER, SERVICE_UID, {}});
     lines.clear();
     if (readLines(SHADOW, lines)) {
         for (const std::string& l : lines) {
@@ -182,16 +187,15 @@ bool save(const Db& d, std::string* err) {
     return write(PASSWD, p) && write(GROUP, g) && write(SHADOW, s);
 }
 
-// Запис shadow: є — його значення; немає — типовий пароль для root, nilka і mira (mira — вимкнена: "!" перед хешем,
-// як `usermod -L`), решта заблоковані без пароля
+// Запис shadow: є — його значення; немає — типовий пароль для root і nilka, решта заблоковані без пароля
 std::string shadowOf(const Db& d, const std::string& name) {
+    if (isSystem(name))
+        return "!";
     for (const auto& e : d.shadow)
         if (e.first == name)
             return e.second;
     if (name == "root" || name == DEFAULT_USER)
         return "$5$$" + hashPass("", DEFAULT_PASS);
-    if (name == GUEST_USER)
-        return "!$5$$" + hashPass("", DEFAULT_PASS);
     return "!";
 }
 
@@ -221,7 +225,7 @@ bool validName(const std::string& n) {
     if (n.empty() || n.size() > 31 || !(islower((unsigned char)n[0]) || n[0] == '_'))
         return false;
     // Зарезервовані: спільна папка /home/public і системні імена Linux
-    static const char* const RESERVED[] = {"public", "shared", "nobody", "daemon", "bin", "sys", "adm", "admin",
+    static const char* const RESERVED[] = {"public", "shared", SERVICE_USER, "nobody", "daemon", "bin", "sys", "adm", "admin",
                                            "all", "everyone", "users", "sudo", "wheel", "tmp", "etc", "var", "usr"};
     for (const char* r : RESERVED)
         if (n == r)
@@ -270,6 +274,8 @@ bool accessHook(const std::string& path, bool write) {
 
 void begin() {
     fs::setAccessHook(accessHook);
+    fs::mkdir("/var");
+    fs::mkdir("/var/lib");
     // Домашні папки всіх користувачів (старт — таск root): без них nilka не створив би собі ~ сам (/home — лише root)
     fs::mkdir(fs::HOME);
     for (const User& u : list()) {
@@ -308,6 +314,10 @@ std::string nameOf(int uid) {
         return "root";
     User u;
     return byUid(uid, u) ? u.name : std::to_string(uid);
+}
+
+bool isSystem(const std::string& name) {
+    return name == SERVICE_USER;
 }
 
 std::vector<Group> groups() {
@@ -441,6 +451,8 @@ bool enabled(const std::string& name) {
 bool setEnabled(const std::string& name, bool on, std::string* err) {
     if (!isRoot())
         return fail(err, "permission denied");
+    if (isSystem(name))
+        return fail(err, name + ": system user");
     std::lock_guard<std::recursive_mutex> l(dbMutex);
     Db d = load();
     materializeShadow(d);
@@ -481,6 +493,8 @@ bool setPassword(const std::string& name, const std::string& pass, std::string* 
         return fail(err, "permission denied");
     if (pass.empty())
         return fail(err, "empty password");
+    if (isSystem(name))
+        return fail(err, name + ": system user");
     std::lock_guard<std::recursive_mutex> l(dbMutex);
     Db d = load();
     bool known = false;
@@ -527,8 +541,10 @@ bool add(const std::string& name, std::string* err) {
 bool remove(const std::string& name, std::string* err) {
     if (!isRoot())
         return fail(err, "permission denied");
-    if (name == "root")
-        return fail(err, "can't remove root");
+    if (name == "root" || isSystem(name))
+        return fail(err, "can't remove " + name);
+    if (name == session()) // його застосунки ще працюють
+        return fail(err, name + ": logged in now");
     perm::forgetUser(name);
     std::lock_guard<std::recursive_mutex> l(dbMutex);
     Db d = load();
@@ -550,12 +566,18 @@ bool remove(const std::string& name, std::string* err) {
     d.groups.erase(std::remove_if(d.groups.begin(), d.groups.end(), [&](const Group& g) {
         return g.name == name && g.gid == gid && g.members.empty();
     }), d.groups.end());
-    return save(d, err);
+    if (!save(d, err))
+        return false;
+    if (autoLogin() == name)
+        setAutoLogin("");
+    return true;
 }
 
 bool addToGroup(const std::string& user, const std::string& group, std::string* err) {
     if (!isRoot())
         return fail(err, "permission denied");
+    if (isSystem(user))
+        return fail(err, user + ": system user");
     std::lock_guard<std::recursive_mutex> l(dbMutex);
     Db d = load();
     bool known = false;
@@ -686,14 +708,14 @@ std::string homeOf(int uid) {
     User u;
     if (byUid(uid, u))
         return u.home;
-    return uid == ROOT_UID ? std::string(fs::HOME) + "/root" : std::string(fs::HOME) + "/" + DEFAULT_USER;
+    return std::string(fs::HOME) + "/" + nameOf(uid); // невідомий — нічия тека, а не чужа домашня
 }
 
 std::string dataHome() {
-    if (isRoot()) { // інтерфейс, сервіси root — від імені того, хто зараз в інтерфейсі (до входу — nilka)
+    if (isRoot()) { // інтерфейс, сервіси root — від імені того, хто зараз в інтерфейсі (до входу — nilka, видалено — root)
         const std::string s = session();
         User u;
-        return find(s.empty() ? DEFAULT_USER : s, u) ? u.home : std::string(fs::HOME) + "/" + DEFAULT_USER;
+        return find(s.empty() ? DEFAULT_USER : s, u) ? u.home : homeOf(ROOT_UID);
     }
     return homeOf(current());
 }
@@ -725,6 +747,16 @@ bool become(const std::string& name) {
         return false;
     os::setUid(u.uid);
     return true;
+}
+
+void becomeSession() {
+    const std::string s = session();
+    if (s.empty() || !become(s))
+        os::setUid(SERVICE_UID);
+}
+
+bool isAdmin() {
+    return isRoot() || canSudo(currentName());
 }
 
 // Правило sudoers для name: файли /etc/sudoers і /etc/sudoers.d/* (не .приховані, не ~), рядок
@@ -769,6 +801,8 @@ bool sudoersRule(const std::string& name, bool* nopasswd) {
 }
 
 bool canSudo(const std::string& name) {
+    if (isSystem(name)) // і під "ALL ..." у sudoers
+        return false;
     return name == "root" || inGroup(name, "sudo") || sudoersRule(name, nullptr);
 }
 
@@ -782,9 +816,21 @@ bool systemPath(const std::string& path) {
            inside(path, PROTECTED_REAL, sizeof(PROTECTED_REAL) / sizeof(PROTECTED_REAL[0]), false);
 }
 
+bool servicePath(const std::string& path) {
+    static const char* const DIRS[] = {SERVICE_HOME, "/sd/var/lib/service", "/flash/var/lib/service"};
+    return inside(path, DIRS, sizeof(DIRS) / sizeof(DIRS[0]), true);
+}
+
+// Домашня service: він сам і застосунок у своїй спільній теці (хоч би хто його запустив)
+static bool mayService(const std::string& path) {
+    return current() == SERVICE_UID || perm::ownDir(path);
+}
+
 bool mayWrite(const std::string& path) {
     if (isRoot())
         return true;
+    if (servicePath(path))
+        return mayService(path);
     if (systemPath(path))
         return false;
     // /home: лише у своїй домашній папці (справжні шляхи — і через /sd/home...)
@@ -805,6 +851,8 @@ bool rootOnlyPath(const std::string& path) {
 bool mayRead(const std::string& path) {
     if (isRoot())
         return true;
+    if (servicePath(path))
+        return mayService(path);
     // Хеші паролів і резервні копії (у них shadow і паролі WiFi) — лише root
     static const char* const SECRET[] = {SHADOW, "/flash/etc/shadow", "/sd/etc/shadow", "/sd/backup", "/flash/backup"};
     if (inside(path, SECRET, sizeof(SECRET) / sizeof(SECRET[0]), true))

@@ -524,9 +524,9 @@ int e_shutdown(lua_State*) {
 }
 
 // ext.status() -> {enabled, has_local, state, paired, mac, channel, rtt_ms, sent, resent,
-// received, dropped, pairings}
+// received, dropped, activity, pairings}
 int e_status(lua_State* L) {
-    lua_createtable(L, 0, 12);
+    lua_createtable(L, 0, 13);
     lua_pushboolean(L, ext::enabled());
     lua_setfield(L, -2, "enabled");
     lua_pushboolean(L, ext::hasLocal());
@@ -553,6 +553,8 @@ int e_status(lua_State* L) {
     lua_setfield(L, -2, "received");
     lua_pushinteger(L, lua_Integer(st.dropped));
     lua_setfield(L, -2, "dropped");
+    lua_pushinteger(L, lua_Integer(st.activity));
+    lua_setfield(L, -2, "activity");
     lua_pushinteger(L, lua_Integer(ext::pairingCount()));
     lua_setfield(L, -2, "pairings");
     return 1;

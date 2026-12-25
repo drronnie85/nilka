@@ -174,7 +174,8 @@ void completionSource(Shell& sh, const std::string& src, std::vector<std::string
         }
     } else if (src == "@users") {
         for (const ::users::User& u : ::users::list())
-            out.push_back(u.name);
+            if (!::users::isSystem(u.name))
+                out.push_back(u.name);
     }
 }
 } // namespace

@@ -8,7 +8,9 @@ It works as in Linux. Everyone has a name, a password and a home folder that oth
 |---|---|---|
 | `root` | administrator, can do anything | password `nilka` |
 | `nilka` | a regular user with the right to `sudo`; the screen works as this user | password `nilka` |
-| `mira` | a regular user, without `sudo` | disabled |
+| `service` | a system user: services of packages run as it | no password, can't log in |
+
+`nilka` can be deleted once there is another user (`userdel`); `root` and `service` can't.
 
 **Change the passwords of `nilka` and `root` right away**, they are the same on all devices: `passwd`, then `sudo passwd root`.
 
@@ -51,7 +53,7 @@ From the screen: Settings → Device → Users.
 | `usermod -L USER`, `usermod -U USER` | disable (no login) / enable |
 
 A new user: `sudo useradd bob`, `sudo passwd bob`, and if needed `sudo usermod -aG sudo bob`. The last enabled user and the one now on the screen
-can't be disabled. Some names are taken (`public`, `admin`, `bin`…).
+can't be disabled; the one on the screen can't be deleted either. The home folder of a deleted user stays. Some names are taken (`public`, `admin`, `bin`…).
 
 **Autologin** is who appears on the screen after power-on (`nilka` by default). "Off" means a list of users and a password every time.
 
@@ -69,10 +71,11 @@ can't be disabled. Some names are taken (`public`, `admin`, `bin`…).
 The system itself checks this, so it is the same from SSH, from Lua and from the screen. Files on `/sd` and `/flash` are shared: the card's file
 system has no rights for separate files.
 
-**As whom programs run:** those opened on the screen, as whoever is on it; from the command line, as whoever typed them; services by `user=` in the description (root by default; services of packages as `nilka`); the schedule as root.
+**As whom programs run:** those opened on the screen, as whoever is on it; from the command line, as whoever typed them; services by `user=` in the description (root by default; services of packages as `service`); the schedule as root.
 
 **What is yours and what is shared:** the theme, wallpaper, language, volume, status bar, app data and desktop are separate for everyone. WiFi, brightness, time, the
-device name and installed apps are shared.
+device name and installed apps are shared. Apps with a service (GPS, Air alert) also have one set of settings and data for the whole device: the service works for everyone,
+whoever is on the screen. Their settings are changed by a user with `sudo`; others need root's password.
 
 ## App permissions
 
@@ -103,9 +106,20 @@ as text. The screen, sound, its own data and a file you chose yourself in a file
 | `perm APP` | what an app asks for and why; APP is a package name or a script path |
 | `perm allow\|deny\|ask APP PERMISSION...` | allow / deny / ask again |
 | `perm forget APP` | forget all the answers |
+| `perm dev [DIR [off]]` | development folder: an edited script there does not ask again; `off` removes it, no DIR lists them |
 | `lua --trust FILE` | run your own script without restrictions |
 
 A permission taken back stops working at once, from the next use.
+
+**Writing your own script** and uploading it often? Make a development folder (or in Files: long press on a folder → For development):
+
+```
+mkdir ~/work
+perm dev ~/work
+```
+
+A script there asks only once: answer with Remember, and the answer survives your edits. It must be a folder inside your home (not the home itself,
+`appdata` or `desktop`). It does not apply to services.
 
 **Services, widgets and the schedule ask no one.** Without the permission you get a notification; give it in advance:
 
@@ -118,7 +132,8 @@ perm allow airalert net
 rights in a separate window, every time.
 
 What is part of the system (`/rom`), programs run by root and commands you typed yourself work without restrictions. A changed script asks again; an upgraded package doesn't.
-The answers are in `/etc/permissions/USER.conf`; removing the package and `reset` erase them.
+The answers are in `/etc/permissions/USER.conf`; removing the package and `reset` erase them. An app with a service has shared answers (`service.conf`): only a user with `sudo`
+saves them for good, for others they last until the program closes.
 
 A refusal doesn't stop the program: it works without that access. Without `files` it sees only `/rom`, `/usr`, `/tmp`, `/proc`, `/sys`, its own folder and what
 you named when starting it (`lc /sd/music`).
@@ -133,7 +148,8 @@ you named when starting it (`lc /sd/music`).
 ## Details
 
 - The files are as in Linux: `/etc/passwd`, `/etc/group`, `/etc/shadow` (SHA-256 with a salt). They don't exist until something is changed; `reset` returns the initial users.
-- Personal settings are in `~/.config/nilka/*.conf`, the icon is `~/.face`, app data is in `~/appdata`, shortcuts in `~/desktop`.
-- Programs of root (the interface, services) keep app data in the folder of whoever is on the screen.
+- Personal settings are in `~/.config/nilka/*.conf`, the icon is `~/.face`, app data is in `~/appdata` (with a service, in `/var/lib/service/appdata`, open only to the app itself and root), shortcuts in `~/desktop`.
+- If the user in `user=` doesn't exist, the service doesn't start (`service` shows `unknown user`); it never runs as root instead.
+- Programs of root (the interface, services of root) keep app data in the folder of whoever is on the screen.
 - On FAT `/etc./shadow.` is the same file as `/etc/shadow`; the check takes that into account.
 - Web refuses a firmware update sent from another site (CSRF); FTP accepts data only from the address of whoever logged in.

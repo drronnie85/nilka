@@ -34,6 +34,8 @@
 - «Скинути стан» (appconfig.reset_state: лише ~/appdata/.../state) і «Стерти дані» (clear_data: уся папка appDir —
   state, config, data/, напр. тайли трекера) — пункти є завжди: сторінка пакета, довгий тап на робочому столі, деталі Files.
 - `apps/textviewer` — текстові файли (до 64 КБ; `isTextFile` — без NUL, мало керівних), Files відкриває невідоме, якщо текст.
+- Файли, корінь: «Домашня» і «Недавні» (`places` пунктів) перед `fs::roots()`. Недавні — `remember()` в openPath: ~/.config/nilka/recent
+  (20 шляхів, без /rom /usr /tmp); це екран, а не тека у ФС.
 - Файли й pickFile: корені `home/ sd/ flash/`, папки з "/" (як ls -F), заголовок — повний шлях; fs::list — папки першими, за
   іменем без регістру; shell ls — усе разом за іменем (-S розмір, -r навпаки).
 - `nilka::prefs::list(ns)/clear(ns)` (ESP — nvs_entry_find; всі наші значення — рядки). shell `prefs list/get/set/rm/reset`.
@@ -77,7 +79,7 @@
   (Lua `pkg.dep/satisfies/needed_by`), pkg.lua і GUI їх кличуть. RepoApp — «Доступні».
   Безпека (12.2026): install.lua — увесь у пісочниці (`pushSandbox`; хуки ще мають print, _, statusbar.layout/set_layout), ліміт
   інструкцій / часу; `Installer::place` — лише app_dir, /usr/{bin,lib,share}, не чужий файл (`others`) і не вбудована команда;
-  `linkOk` — .link лише на свій файл; `mine` — desktop/desklet/applet/service лише зі свого скрипта; сервіс типово від nilka, root —
+  `linkOk` — .link лише на свій файл; `mine` — desktop/desklet/applet/service лише зі свого скрипта; сервіс від `service` (інший `user`, крім root, — помилка), root —
   поле `root = "навіщо"` + згода `Options::root` (CLI y/N або --root, GUI — питання з «Ні»). `readNeeds` — усі @permission/@provides
   архіву (`.sh` і не-.lua в bin/ = shell); після хука встановлене звіряється з цим списком. build.py пише permissions і root в індекс.
   Обходи перевірено «поганими» пакетами в sim. `pkg::owner` — без регістру і через /sd/usr (інакше скрипт утік би з `pkg:NAME`).

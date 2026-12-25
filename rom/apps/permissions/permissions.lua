@@ -16,6 +16,14 @@ local function kind(name)
   return KIND[name] or KIND[name:match("^[^.]+")] or {title = name, icon = "file"}
 end
 
+-- Дозволи застосунків із сервісами спільні для пристрою: без sudo — пароль адміністратора
+local function change(fn, ...)
+  local ok, err = fn(...)
+  if ok or err ~= "permission denied" then return ok, err end
+  local granted, ok2, err2 = ui.require_admin(fn, ...)
+  return granted and ok2, granted and err2 or err
+end
+
 local function choose(a, p)
   local items = {}
   for i, v in ipairs({_("Allow"), _("Deny"), _("Ask")}) do
@@ -25,7 +33,7 @@ local function choose(a, p)
   local new = i and ORDER[i]
   if not new or new == p.answer then return end
   local was = p.answer
-  local ok, err = perm.set(a.id, p.name, new)
+  local ok, err = change(perm.set, a.id, p.name, new)
   if not ok then return ui.notify(err or "?", 3000, "error") end
   p.answer = new
   local now = perm.get(a.id)
@@ -48,7 +56,7 @@ local function app_menu(a)
   if #a.items > 0 then
     m:separator()
     m:add("refresh", _("Forget answers"), function()
-      local ok, err = perm.forget(a.id)
+      local ok, err = change(perm.forget, a.id)
       if not ok then ui.notify(err or "?", 3000, "error") return end
       return true
     end)

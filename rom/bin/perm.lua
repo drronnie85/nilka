@@ -7,6 +7,7 @@
 -- perm APP                 — докладно: що просить і навіщо
 -- perm allow|deny|ask APP PERMISSION...   ("*" — повна довіра, і до особистих файлів)
 -- perm forget APP          — прибрати всі відповіді
+-- perm dev [DIR [off]]     — папки для розробки: змінений скрипт звідти не питає знову
 -- APP — назва пакета або шлях скрипта; -u USER — чужі (root)
 local args, user = {}, nil
 do
@@ -28,7 +29,7 @@ local function die(...)
   os.exit(1)
 end
 
-local USAGE = "usage: perm [-u USER] [APP] | allow|deny|ask APP PERMISSION... | forget APP"
+local USAGE = "usage: perm [-u USER] [APP] | allow|deny|ask APP PERMISSION... | forget APP | dev [DIR [off]]"
 
 local function get(what)
   -- відносний шлях — від поточної папки; без "/" — назва пакета, а немає такого — файл
@@ -46,6 +47,7 @@ if cmd == "-h" or cmd == "--help" then
 elseif not cmd then
   local list = perm.list(user)
   if #list == 0 then print("no apps with permissions") end
+  for _i, d in ipairs(perm.trusted(user)) do print(string.format("%-20s development folder", d)) end
   for _i, a in ipairs(list) do
     local t = {}
     for _j, p in ipairs(a.items) do t[#t + 1] = p.name .. "=" .. p.answer end
@@ -57,6 +59,15 @@ elseif cmd == "allow" or cmd == "deny" or cmd == "ask" then
   for i = 3, #args do
     local ok, err = perm.set(a.id, args[i], cmd, user)
     if not ok then die(err) end
+  end
+elseif cmd == "dev" then
+  if #args == 1 then
+    for _i, d in ipairs(perm.trusted(user)) do print(d) end
+  elseif #args == 2 or #args == 3 and args[3] == "off" then
+    local ok, err = perm.trust(fs.path(args[2]), #args == 2, user)
+    if not ok then die(args[2], ": ", err) end
+  else
+    die(USAGE)
   end
 elseif cmd == "forget" then
   if #args ~= 2 then die(USAGE) end

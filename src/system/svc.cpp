@@ -246,13 +246,22 @@ struct TaskArg {
     std::shared_ptr<Run> run;
 };
 
+void noUser(Run& r, const std::string& name, const std::string& user) {
+    os::log("[svc] %s: unknown user %s, not started\n", name.c_str(), user.c_str());
+    {
+        Guard g;
+        r.status = "unknown user " + user;
+    }
+    setState(r, State::Failed);
+}
+
 // Таск сервісу: запуск скрипта, перезапуски за політикою
 void task(void* p) {
     std::unique_ptr<TaskArg> a(static_cast<TaskArg*>(p));
     Run* r = a->run.get();
-    if (!users::become(a->user)) { // невідомий користувач — не root, а звичайний
-        os::log("[%s] unknown user %s, running as %s\n", a->name.c_str(), a->user.c_str(), users::DEFAULT_USER);
-        users::become(users::DEFAULT_USER);
+    if (!users::become(a->user)) { // таск успадкував uid того, хто запустив (зазвичай root) — так працювати не можна
+        noUser(*r, a->name, a->user);
+        return;
     }
     uint32_t delay = 5000;
     for (;;) {
@@ -328,7 +337,15 @@ bool startUnit(Unit& u, std::string* err) {
             *err = u.exec + ": not found";
         return false;
     }
-    if (u.user == "root" && !users::rootOnlyPath(u.exec)) {
+    users::User who;
+    if (!users::find(u.user, who)) { // видалили користувача — не запускати ні від кого іншого
+        u.run = std::make_shared<Run>();
+        noUser(*u.run, u.name, u.user);
+        if (err)
+            *err = "unknown user " + u.user;
+        return false;
+    }
+    if (who.uid == users::ROOT_UID && !users::rootOnlyPath(u.exec)) {
         os::log("[svc] %s: %s is writable by non-root users, refusing to run it as root\n", u.name.c_str(), u.exec.c_str());
         if (err)
             *err = u.exec + ": not a system path — root services run only from /usr, /etc, /rom or root's home (or set user=)";
@@ -714,6 +731,40 @@ std::string serviceFor(const std::string& script) {
         if (kv.second.exec == script)
             return kv.first;
     return "";
+}
+
+std::vector<std::string> commonScripts() {
+    {
+        Guard g;
+        static bool loaded = false; // віджети й робочий стіл стартують раніше за svc::begin
+        if (!loaded) {
+            loaded = true;
+            if (units().empty()) {
+                const users::AsRoot r;
+                loadAll();
+            }
+        }
+    }
+    std::vector<std::string> v;
+    Guard g;
+    for (const auto& kv : units())
+        if (kv.second.user == users::SERVICE_USER)
+            v.push_back(kv.second.exec);
+    return v;
+}
+
+bool common(const std::string& script) {
+    auto norm = [](const std::string& p) {
+        std::string s = fs::canonical(p);
+        for (char& c : s)
+            c = char(tolower((unsigned char)c));
+        return s;
+    };
+    const std::string k = norm(script);
+    for (const std::string& s : commonScripts())
+        if (norm(s) == k)
+            return true;
+    return false;
 }
 
 std::vector<std::string> runningLua() {

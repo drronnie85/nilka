@@ -179,7 +179,7 @@ bool transitioning() {
 
 void luaTask(void* arg) {
     std::unique_ptr<LuaStart> st(static_cast<LuaStart*>(arg));
-    users::become(users::session().empty() ? users::DEFAULT_USER : users::session()); // скрипт шпалер — від імені того, хто в інтерфейсі
+    users::becomeSession(); // скрипт шпалер — від імені того, хто в інтерфейсі
     LogOutput out;
     luart::Context ctx;
     ctx.out = &out;

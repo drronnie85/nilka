@@ -19,6 +19,7 @@
   Хост: `nilka::ext` (ext.h/ext.cpp спільне; ext_esp.cpp — ESP-NOW + Executor на `NILKA_EXT_PINS` (Лілка P3-P8: 48 47 21 14 13 12,
   Wire1 / Serial2 — той самий UART2, що nilka::uart); sim/sim_ext.cpp — вигаданий модуль з власним Link). Таск "ext" (6 КБ PSRAM,
   core 0, prio 4) під Guard: маяк B 200 мс, H 300 мс, CLOCK 500 мс (зсув — мін. RTT з 8 вибірок), тиша 3 с — новий сеанс.
+  `LinkStats::activity` — повідомлення без CLOCK/IDENTIFY (вони ходять завжди): ним блимає аплет, кадри sent/received для цього не годяться.
   Радіокадри дорогі (wifi + ext на ядрі 0): UART модуль збирає до паузи 5 мс / 60 мс, ack — до 10 мс або 4 кадри, таск спить `Link::waitMs`
   (GPS 9600 до цього — ~120 кадрів/с, ~35% ядра 0).
   Запити з тегом -> Waiter + os::Signal (0.6 с; ERROR з тим самим pin/bus будить одразу). Журнал налаштувань (map id<<8|pin) —

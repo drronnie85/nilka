@@ -78,7 +78,8 @@ void stopPairing();
 uint32_t pairingCount();
 void forget();
 struct LinkStats {
-    uint32_t sent, resent, received, dropped;
+    uint32_t sent, resent, received, dropped; // кадри; resent — загублені й повторені, dropped — зайві копії
+    uint32_t activity; // корисні повідомлення в обидва боки (без годинника й словника, що ходять завжди)
     uint32_t rttUs; // найкращий RTT за останні ~4 с
     int channel;
 };

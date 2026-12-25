@@ -1,6 +1,6 @@
 // Lua: users (користувачі й групи, src/system/users).
 //   users.current() -> name;  users.uid() -> число;  users.is_root() -> bool
-//   users.list() -> {{name, uid, gid, home, shell}, ...};  users.find(name) -> таблиця | nil
+//   users.list() -> {{name, uid, gid, home, shell, system}, ...} (system — службовий, не людина);  users.find(name) -> таблиця | nil
 //   users.groups() -> {{name, gid, members = {...}}, ...};  users.groups_of(name) -> {group, ...}
 //   users.can_sudo(name) -> bool;  users.has_password(name) -> bool
 //   users.set_password(name, new [, old]) -> true | nil, err  (root — без old; сам користувач — з old)
@@ -46,7 +46,7 @@ void setErr(Result& r, const std::string& e) {
 }
 
 NOINLINE void pushUser(lua_State* L, const users::User& u) {
-    lua_createtable(L, 0, 5);
+    lua_createtable(L, 0, 6);
     lua_pushstring(L, u.name.c_str());
     lua_setfield(L, -2, "name");
     lua_pushinteger(L, u.uid);
@@ -57,6 +57,8 @@ NOINLINE void pushUser(lua_State* L, const users::User& u) {
     lua_setfield(L, -2, "home");
     lua_pushstring(L, u.shell.c_str());
     lua_setfield(L, -2, "shell");
+    lua_pushboolean(L, users::isSystem(u.name));
+    lua_setfield(L, -2, "system");
 }
 
 NOINLINE void pushUsers(lua_State* L) {

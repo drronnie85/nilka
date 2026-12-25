@@ -31,7 +31,7 @@ constexpr const char* DESKTOP_FOLDER = "Apps";
 constexpr const char* NAME_FILE = ".name"; // назва теки стола на екрані (apps/desktop)
 
 struct ServiceDef {
-    std::string name, script, restart = "no", desc, user = users::DEFAULT_USER;
+    std::string name, script, restart = "no", desc, user = users::SERVICE_USER;
     std::vector<std::string> args;
     bool enabled = true, screen = false, mic = false;
 };
@@ -721,6 +721,10 @@ struct Installer {
             err = "service " + id + ": unknown user " + o.user;
             return false;
         }
+        if (u.uid != 0 && u.name != users::SERVICE_USER) { // людей на пристрої пакет не знає, і їх можуть видалити
+            err = "service " + id + ": user = \"" + o.user + "\" - only \"root\" can be set, without it: " + users::SERVICE_USER;
+            return false;
+        }
         if (u.uid == 0 && !root) {
             err = "service " + id + " runs as root: install.lua needs root = \"why\"";
             return false;
@@ -817,7 +821,7 @@ int l_service(lua_State* L) {
     const char* script = luaL_checkstring(L, 2);
     const char* restart = "no";
     const char* desc = "";
-    const char* user = users::DEFAULT_USER;
+    const char* user = users::SERVICE_USER;
     bool screen = false, mic = false;
     const char* argStr = nullptr;
     bool enabled = true;
@@ -1544,6 +1548,9 @@ std::vector<std::string> files(const std::string& name) {
 
 std::vector<std::string> dataDirs(const std::string& name) {
     std::vector<std::string> out;
+    std::unique_ptr<users::AsRoot> sys; // чужі й спільна теки закриті, а видалення пакета стирає всі
+    if (!perm::restricted())
+        sys.reset(new users::AsRoot());
     for (const std::string& r : files(name)) {
         if (r.size() < 7 || r[0] != 'f' || r.compare(r.size() - 4, 4, ".lua") != 0)
             continue;

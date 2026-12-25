@@ -45,7 +45,7 @@ GPIO, ШІМ, АЦП, I2C, SPI, UART — однаково, звідки б не 
 | `ext.uart_begin(rx, tx, baud) -> port`, `ext.uart_end(port)`, `ext.uart_write(port, s)`, `ext.uart_available(port)`, `ext.uart_read(port [, n])` | UART; непотрібний пін — `nil` або `""` |
 | `ext.keep_open()` | не закривати шини й порти з кінцем скрипта |
 | `ext.error()`, `ext.shutdown()` | остання помилка; усі піни — входи |
-| `ext.status()` | `{enabled, has_local, state, paired, mac, channel, rtt_ms, sent, resent, received, dropped, pairings}` |
+| `ext.status()` | `{enabled, has_local, state, paired, mac, channel, rtt_ms, sent, resent, received, dropped, activity, pairings}`: `resent` — загублені кадри, надіслані ще раз; `dropped` — зайві копії; `activity` — корисні повідомлення в обидва боки |
 | `ext.set_enabled(bool)` | модуль увімк./вимк. |
 | `ext.pair()`, `ext.pair_stop()`, `ext.forget()` | сполучення 60 с (успіх — зріс `status().pairings`) / зупинити / забути модуль |
 

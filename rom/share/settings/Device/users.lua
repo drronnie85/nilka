@@ -86,7 +86,7 @@ local function users_menu()
     local auto = users.auto_login()
     m:add("loop", _("Auto login"), auto == "" and _("off") or auto, admin(auto_login_menu))
     for _i, u in ipairs(users.list()) do
-      m:add(ui.user_icon(u.name), u.name, admin(function() user_page(u.name) end))
+      if not u.system then m:add(ui.user_icon(u.name), u.name, admin(function() user_page(u.name) end)) end
     end
     m:add("plus", _("Add user"), admin(function()
       local n = ui.input(_("User name"), "", "plain")

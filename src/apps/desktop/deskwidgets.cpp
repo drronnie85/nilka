@@ -167,7 +167,7 @@ void Host::store(const std::string& id, const void* drawBuf) {
 }
 
 void Host::run() {
-    users::become(users::session().empty() ? users::DEFAULT_USER : users::session());
+    users::becomeSession();
     std::vector<std::unique_ptr<luart::Widget>> ws;
     uint32_t seen = serial.load() - 1, seenConfig = luart::configSerial(), seenRestart = restarts;
     while (!quit) {

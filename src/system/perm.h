@@ -74,6 +74,7 @@ bool firstNotice(int tag, const std::string& name); // true — ще не пов
 bool mayAccess(const std::string& path, bool write);
 bool wantsFiles(const std::string& path); // треба спитати files
 void grant(int tag, const std::string& path, bool folder); // вибрано користувачем (ui.pick_file / pick_folder)
+bool ownDir(const std::string& path); // своя appdata застосунку (сама тека чи всередині)
 bool mkdirOwn(const std::string& path); // тека на шляху до своєї appdata: створити попри заборону; false — не така
 
 // ---------------------------------------------------------------- перегляд і зміна (не для застосунків)
@@ -88,16 +89,25 @@ struct App {
     std::vector<Item> items;
     std::vector<int> pids; // працює зараз
 };
+// Застосунок із сервісом від service: відповіді спільні для пристрою (service.conf), бо фоном працює не людина.
+// Зберігає їх лише той, хто має sudo; в інших діють до закриття. user нижче — людина, підміна всередині
 std::string idOf(const std::string& script); // "" — без обмежень (/rom)
 std::string displayId(const std::string& id); // "pkg:gps" -> "gps"
 std::vector<App> list(const std::string& user); // пакети з дозволами й усе, що збережено
 bool find(const std::string& user, const std::string& idOrScript, App& out);
-// Змінити збережене; root — будь-чиє, решта — своє. Застосунку — ні
+// Змінити збережене; root — будь-чиє, решта — своє, спільне — із sudo. Застосунку — ні
 bool set(const std::string& user, const std::string& id, const std::string& name, Answer a, std::string* err = nullptr);
 bool forget(const std::string& user, const std::string& id, std::string* err = nullptr); // усе про застосунок
 std::vector<std::string> providedBy(const std::string& package); // імена дозволів, що їх оголосив пакет
 // Пакет видалено: його відповіді й усі відповіді на його дозволи (provided) — в усіх користувачів
 void forgetPackage(const std::string& name, const std::vector<std::string>& provided = {});
 void forgetUser(const std::string& user);
+
+// Папки для розробки: скрипт звідти питає один раз, зміна файлу відповідей не скидає (права ті самі, питання — лише нове).
+// Лише підпапки своєї домашньої; у сервісів (відповіді service.conf) не діє
+bool canTrustDir(const std::string& user, const std::string& dir, std::string* err = nullptr);
+bool trustDir(const std::string& user, const std::string& dir, bool on, std::string* err = nullptr);
+std::vector<std::string> trustedDirs(const std::string& user);
+bool trustsDir(const std::string& user, const std::string& dir); // саме ця папка в переліку
 
 } // namespace perm

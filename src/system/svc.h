@@ -77,6 +77,10 @@ bool remove(const std::string& name, std::string* err = nullptr); // зупин�
 bool setBoot(const std::string& name, bool on, std::string* err = nullptr); // лише автозапуск Lua (без start/stop)
 bool setRestart(const std::string& name, const std::string& policy, std::string* err = nullptr);
 std::string serviceFor(const std::string& script); // ім'я Lua-сервісу з цим скриптом ("" — немає)
+// Скрипти сервісів користувача service. Їхні налаштування, стан і дані — спільні для пристрою (/var/lib/service/appdata),
+// хоч би хто відкрив застосунок: інакше сервіс не бачив би того, що змінили на екрані
+std::vector<std::string> commonScripts();
+bool common(const std::string& script);
 
 std::vector<std::string> runningLua(); // імена працюючих Lua-сервісів (Lua service.list(), як у Keira)
 

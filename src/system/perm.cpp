@@ -16,6 +16,7 @@
 #include "system/lua/manifest.h"
 #include "system/pkg/pkg.h"
 #include "system/shell/shell.h"
+#include "system/svc.h"
 #include "system/users.h"
 
 namespace fs = nilka::fs;
@@ -27,6 +28,10 @@ namespace {
 
 constexpr const char* DIR = "/etc/permissions";
 constexpr const char* PKG = "pkg:";
+// Папка для розробки: розділ [dev:/home/USER/...] з trust=allow. Скрипт звідти має DEV замість sha256 — зміна файлу не
+// скидає відповідей. Прибрали папку — DEV не збігається з хешем, і відповіді звідти більше не діють
+constexpr const char* DEV_DIR = "dev:";
+constexpr const char* DEV = "dev";
 
 std::string lower(std::string s) {
     for (char& c : s)
@@ -174,6 +179,32 @@ std::string sha256Of(const std::string& path) {
     return h.hex();
 }
 
+// Чи чинні відповіді, збережені для версії saved, у скрипта версії now
+bool fits(const std::string& saved, const std::string& now) {
+    return now == DEV || saved == now;
+}
+
+// Під mtx, confs[user] завантажено
+bool inDevDir(const std::string& user, const std::string& script) {
+    const std::string k = key(script);
+    for (const auto& c : confs[user])
+        if (starts(c.first, DEV_DIR) && under(k, key(c.first.substr(strlen(DEV_DIR)))))
+            return true;
+    return false;
+}
+
+// Версія скрипта id для user (loadConf — перед цим)
+std::string versionOf(const std::string& user, const std::string& id) {
+    if (starts(id, PKG))
+        return "";
+    {
+        Guard g(mtx);
+        if (inDevDir(user, id))
+            return DEV;
+    }
+    return sha256Of(id);
+}
+
 // net.http -> net -> ""
 std::string parentName(const std::string& n) {
     const size_t dot = n.rfind('.');
@@ -186,7 +217,7 @@ Answer savedAnswer(const std::string& user, const std::string& id, const std::st
     if (u == confs.end())
         return Answer::Ask;
     auto a = u->second.find(id);
-    if (a == u->second.end() || (!a->second.sha.empty() && a->second.sha != sha))
+    if (a == u->second.end() || !fits(a->second.sha, sha))
         return Answer::Ask; // файл змінився — питати знову
     for (std::string n = name; !n.empty(); n = parentName(n)) {
         auto p = a->second.answers.find(n);
@@ -242,6 +273,8 @@ Rule rule(const Running& a, const std::string& path, bool write) {
         for (const std::string& d : a.ownRead)
             if (under(k, d))
                 return Rule::Allow;
+    if (users::servicePath(path))
+        return Rule::Never; // дані інших застосунків із сервісами
     if (users::systemPath(path)) { // запис туди вже заборонив users
         // Програми й модулі (/usr, /rom) — вільно; /etc і /var (журнали, користувачі, сервіси) — під дозволом files.
         // Ядро читає їх для застосунку під NoAppTag
@@ -340,7 +373,7 @@ bool allowedToEdit(const std::string& user, std::string* err) {
     const char* e = nullptr;
     if (os::appTag())
         e = "apps can't change permissions";
-    else if (!users::isRoot() && users::currentName() != user)
+    else if (user == users::SERVICE_USER ? !users::isAdmin() : !users::isRoot() && users::currentName() != user)
         e = "permission denied";
     if (e && err)
         *err = e;
@@ -498,6 +531,23 @@ std::string displayId(const std::string& id) {
     return p.empty() ? id : p;
 }
 
+namespace {
+
+// Застосунки зі спільними відповідями. Не під mtx: читає сервіси й облік пакетів
+std::set<std::string> commonIds() {
+    std::set<std::string> ids;
+    for (const std::string& s : svc::commonScripts())
+        ids.insert(idOf(s));
+    return ids;
+}
+
+// Чиї відповіді діють для id, коли застосунок відкрив user
+std::string ownerOf(const std::string& user, const std::string& id) {
+    return commonIds().count(id) ? std::string(users::SERVICE_USER) : user;
+}
+
+} // namespace
+
 int begin(const Start& s) {
     if (users::isRoot())
         return 0;
@@ -506,7 +556,7 @@ int begin(const Start& s) {
     a.id = idOf(s.script);
     if (a.id.empty())
         return 0;
-    a.user = users::currentName();
+    a.user = ownerOf(users::currentName(), a.id);
     a.script = fs::canonical(shell::resolvePath("/", s.script));
     a.screen = s.screen;
     a.pid = s.pid;
@@ -529,7 +579,8 @@ int begin(const Start& s) {
         const std::string app = pkg::appsRoot() + "/" + pack;
         a.ownWrite.push_back(key(luart::appDir(app + "/" + pack + ".lua", false)));
     } else {
-        a.sha = sha256Of(a.script);
+        loadConf(a.user);
+        a.sha = versionOf(a.user, a.script);
         const std::string dir = fs::parent(a.script), d = key(dir);
         // Своя папка читається без питань (картинки, модулі), але не вся домашня чи картка, якщо скрипт лежить у корені
         const std::string wide[] = {a.home, a.home + "/bin", a.home + "/lib", a.home + "/desktop", a.home + "/appdata",
@@ -611,6 +662,7 @@ bool declared(int tag, const std::string& name) {
 }
 
 void answer(int tag, const std::string& name, bool yes, bool remember) {
+    const bool admin = users::isAdmin();
     std::string user;
     {
         Guard g(mtx);
@@ -619,10 +671,10 @@ void answer(int tag, const std::string& name, bool yes, bool remember) {
             return;
         Running& a = it->second;
         a.session[name] = yes;
-        if (!remember)
+        if (!remember || (a.user == users::SERVICE_USER && !admin)) // за весь пристрій — лише адміністратор
             return;
         Saved& s = confs[a.user][a.id];
-        if (s.sha != a.sha) // інша версія файлу — старі відповіді не для неї
+        if (!fits(s.sha, a.sha)) // інша версія файлу — старі відповіді не для неї
             s.answers.clear();
         s.sha = a.sha;
         s.answers[name] = yes ? Answer::Allow : Answer::Deny;
@@ -667,9 +719,22 @@ void grant(int tag, const std::string& path, bool folder) {
         (folder ? it->second.folders : it->second.files).push_back(k);
 }
 
+bool ownDir(const std::string& path) {
+    if (!restricted())
+        return false;
+    const std::string k = key(path);
+    Guard g(mtx);
+    if (const Running* a = current())
+        for (const std::string& d : a->ownWrite)
+            if (under(k, d))
+                return true;
+    return false;
+}
+
 bool mkdirOwn(const std::string& path) {
     if (!restricted())
         return false;
+    const bool common = users::servicePath(path);
     {
         const std::string k = key(path);
         Guard g(mtx);
@@ -678,9 +743,13 @@ bool mkdirOwn(const std::string& path) {
             return false;
         bool on = false;
         for (const std::string& d : a->ownWrite)
-            on = on || (d != k && under(d, k) && under(k, a->home));
+            on = on || (d != k && under(d, k) && (common || under(k, a->home)));
         if (!on)
             return false;
+    }
+    if (common) { // домашня service: туди не можна й людині, яка відкрила застосунок
+        const Kernel k;
+        return fs::mkdir(path);
     }
     const os::NoAppTag sys;
     return fs::mkdir(path);
@@ -688,14 +757,21 @@ bool mkdirOwn(const std::string& path) {
 
 std::vector<App> list(const std::string& user) {
     const os::NoAppTag sys;
+    const std::set<std::string> common = commonIds();
     loadConf(user);
+    loadConf(users::SERVICE_USER);
     Conf conf;
     std::map<std::string, std::vector<int>> pids;
     {
         Guard g(mtx);
-        conf = confs[user];
+        for (const auto& c : confs[user])
+            if (!starts(c.first, DEV_DIR) && !common.count(c.first) || user == users::SERVICE_USER)
+                conf.insert(c);
+        for (const auto& c : confs[users::SERVICE_USER])
+            if (common.count(c.first))
+                conf.insert(c);
         for (const auto& r : running)
-            if (r.second.user == user && r.second.pid)
+            if (r.second.pid && (r.second.user == user || common.count(r.second.id)))
                 pids[r.second.id].push_back(r.second.pid);
     }
     std::map<std::string, App> apps;
@@ -704,7 +780,7 @@ std::vector<App> list(const std::string& user) {
             if (kind(n.name)) // дозвіл невстановленого пакета — нічого не дає
                 a.items.push_back({n.name, n.reason, Answer::Ask, true});
         auto c = conf.find(a.id);
-        const bool stale = c != conf.end() && !c->second.sha.empty() && c->second.sha != sha256Of(a.id);
+        const bool stale = c != conf.end() && !fits(c->second.sha, versionOf(common.count(a.id) ? std::string(users::SERVICE_USER) : user, a.id));
         if (c != conf.end() && !stale)
             for (const auto& p : c->second.answers) {
                 if (!valid(p.first))
@@ -788,7 +864,8 @@ bool find(const std::string& user, const std::string& what, App& out) {
     return true;
 }
 
-bool set(const std::string& user, const std::string& id, const std::string& name, Answer a, std::string* err) {
+bool set(const std::string& person, const std::string& id, const std::string& name, Answer a, std::string* err) {
+    const std::string user = ownerOf(person, id);
     if (!allowedToEdit(user, err))
         return false;
     if (!valid(name)) {
@@ -797,11 +874,11 @@ bool set(const std::string& user, const std::string& id, const std::string& name
         return false;
     }
     loadConf(user);
-    const std::string sha = starts(id, PKG) ? std::string() : sha256Of(id);
+    const std::string sha = versionOf(user, id);
     {
         Guard g(mtx);
         Saved& s = confs[user][id];
-        if (s.sha != sha)
+        if (!fits(s.sha, sha))
             s.answers.clear();
         s.sha = sha;
         if (a == Answer::Ask)
@@ -819,7 +896,8 @@ bool set(const std::string& user, const std::string& id, const std::string& name
     return false;
 }
 
-bool forget(const std::string& user, const std::string& id, std::string* err) {
+bool forget(const std::string& person, const std::string& id, std::string* err) {
+    const std::string user = ownerOf(person, id);
     if (!allowedToEdit(user, err))
         return false;
     loadConf(user);
@@ -862,6 +940,77 @@ void forgetPackage(const std::string& name, const std::vector<std::string>& prov
         if (had)
             saveConf(user);
     }
+}
+
+bool canTrustDir(const std::string& user, const std::string& dir, std::string* err) {
+    users::User u;
+    const char* e = nullptr;
+    const std::string d = fs::canonical(shell::resolvePath("/", dir));
+    fs::Entry st;
+    if (!users::find(user, u) || u.home.empty()) {
+        e = "no such user";
+    } else if (!fs::stat(d, st) || !st.dir) {
+        e = "no such folder";
+    } else {
+        // Лише власні підпапки домашньої: сюди інші користувачі й застосунки скриптів не пишуть (rule, users::mayWrite)
+        const std::string h = key(u.home), k = key(d);
+        const std::string rel = under(k, h) && k.size() > h.size() ? k.substr(h.size() + 1) : std::string();
+        if (rel.empty() || rel[0] == '.' || rel.find("/.") != std::string::npos || under(rel, "appdata") || under(rel, "desktop"))
+            e = "only a folder inside your home (not appdata, desktop or hidden)";
+    }
+    if (e && err)
+        *err = e;
+    return !e;
+}
+
+bool trustDir(const std::string& user, const std::string& dir, bool on, std::string* err) {
+    if (!allowedToEdit(user, err) || (on && !canTrustDir(user, dir, err)))
+        return false;
+    const std::string d = fs::canonical(shell::resolvePath("/", dir));
+    loadConf(user);
+    {
+        Guard g(mtx);
+        Conf& c = confs[user];
+        if (on) {
+            c[DEV_DIR + d].answers["trust"] = Answer::Allow;
+        } else {
+            bool had = false;
+            const std::string k = key(d);
+            for (auto it = c.begin(); it != c.end();) {
+                const bool his = starts(it->first, DEV_DIR) && key(it->first.substr(strlen(DEV_DIR))) == k;
+                had = had || his;
+                it = his ? c.erase(it) : std::next(it);
+            }
+            if (!had) {
+                if (err)
+                    *err = "not a development folder";
+                return false;
+            }
+        }
+    }
+    if (saveConf(user))
+        return true;
+    if (err)
+        *err = "can't write " + confFile(user);
+    return false;
+}
+
+std::vector<std::string> trustedDirs(const std::string& user) {
+    loadConf(user);
+    std::vector<std::string> v;
+    Guard g(mtx);
+    for (const auto& c : confs[user])
+        if (starts(c.first, DEV_DIR))
+            v.push_back(c.first.substr(strlen(DEV_DIR)));
+    return v;
+}
+
+bool trustsDir(const std::string& user, const std::string& dir) {
+    const std::string k = key(dir);
+    for (const std::string& d : trustedDirs(user))
+        if (key(d) == k)
+            return true;
+    return false;
 }
 
 void forgetUser(const std::string& user) {

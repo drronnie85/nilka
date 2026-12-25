@@ -1,9 +1,11 @@
 # Tab для perm
-: allow deny ask forget -u @packages @files
+: allow deny ask forget dev -u @packages @files
 allow: @packages @files
 deny: @packages @files
 ask: @packages @files
 forget: @packages @files
+dev: @dirs
+dev *: off
 -u: @users
 allow *: @permissions
 deny *: @permissions

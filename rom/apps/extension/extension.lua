@@ -36,11 +36,23 @@ local function count(module)
   return n
 end
 
+-- Рядки обміну: індекси в меню, оновлюються на місці
+local rows = {}
+
+local function traffic(m, s)
+  if not rows.sent then return end
+  m:set_value(rows.sent, tostring(s.sent))
+  m:set_value(rows.received, tostring(s.received))
+  local total = s.sent + s.resent
+  m:set_value(rows.lost, s.resent == 0 and "0" or string.format("%d (%.1f%%)", s.resent, s.resent * 100 / total))
+end
+
 local function build(m)
   local s = ext.status()
   shown = signature(s)
   local sel = m:selected()
   m:clear()
+  rows = {}
   if s.has_local then
     m:add("list", _("Board"), count(false) .. " " .. _("pins"), function() show_pins(_("Board"), false) end)
     m:separator()
@@ -59,6 +71,13 @@ local function build(m)
       if i then
         m:add("list", i.chip, count(true) .. " " .. _("pins"), function() show_pins(_("Module"), true) end)
         m:add("drive", _("Version"), i.firmware)
+        m:add("up", _("Sent"), "")
+        rows.sent = m:count()
+        m:add("down", _("Received"), "")
+        rows.received = m:count()
+        m:add("warning", _("Lost, resent"), "")
+        rows.lost = m:count()
+        traffic(m, s)
       end
       m:add(nil, s.mac)
     end
@@ -74,8 +93,9 @@ end
 
 local m = ui.Menu(_("Extension"))
 build(m)
-m.interval = 300
+m.interval = 500
 m.on_tick = function(m)
-  if signature(ext.status()) ~= shown then build(m) end
+  local s = ext.status()
+  if signature(s) ~= shown then build(m) else traffic(m, s) end
 end
 m:show()
