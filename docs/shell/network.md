@@ -86,7 +86,7 @@ type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh nilka@192.168.1.50 "mkdir -p ~/.
 |---|---|
 | `/` | сторінка |
 | `/info` | відомості у JSON |
-| `/screenshot.png` | знімок екрана |
+| `/screenshot.png` | знімок екрана: тому, хто зараз на екрані, або адміністратору |
 | `/update` (POST) | прошивка: `curl -u root:ПАРОЛЬ --data-binary @firmware.bin http://АДРЕСА/update` |
 
 ## Команди

@@ -188,6 +188,8 @@ void handle(int sock, const std::string& peer) {
         return respond(sock, 200, "application/json", j.data(), j.size());
     }
     if (r.method == "GET" && r.path == "/screenshot.png") {
+        if (!users::maySeeScreen(uid))
+            return respondText(sock, 403, "Screenshot: only for the user on the screen or an administrator");
         std::vector<uint8_t> png;
         if (!ui::screenshotPng(png))
             return respondText(sock, 500, "out of memory");

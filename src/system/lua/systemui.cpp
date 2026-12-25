@@ -213,7 +213,8 @@ int u_set_theme(lua_State* L) {
     if (!themeExists(id))
         return luaL_error(L, "ui.set_theme: no theme '%s'", id);
     std::vector<std::string>* args = argsFrom(L, 2);
-    std::string* script = new std::string(context(L)->script);
+    // Заново — лише застосунок з екрана: команда з оболонки міняла б тему й запускала себе без кінця
+    std::string* script = new std::string(context(L)->gui ? context(L)->script : "");
     std::string* tid = new std::string(id);
     ui::post([script, args, tid] {
         std::string err;

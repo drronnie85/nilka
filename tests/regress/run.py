@@ -195,6 +195,25 @@ class Tester:
         found = [re.match(r"(-?\d+) (-?\d+) (\d+) (\d+) ([01]) (.*)", s) for s in out]
         return [(int(m[1]), int(m[2]), int(m[3]), int(m[4]), m[6], m[5] == "1") for m in found if m]
 
+    def title(self):
+        """Заголовок екрана: найбільший напис (дуга на Knob) чи верхній (Лілка)."""
+        all_ = self.labels()
+        if not all_:
+            return ""
+        return max(all_, key=lambda a: a[2] * a[3])[4] if self.board == "knob" else min(all_, key=lambda a: a[1])[4]
+
+    def items(self):
+        """Усі пункти відкритого меню, згори вниз."""
+        time.sleep(0.6)
+        seen = []
+        for _ in self._scan((-1, 1)):
+            for line in [" ".join(re.sub(r"[\ue000-\uf8ff]", "", s).split()) for s in self.selected().split("\n")]:
+                if line and line not in seen:
+                    seen.append(line)
+                if line:
+                    break
+        return seen
+
     def screen(self):
         return "\n".join(s[4] for s in self.labels())
 
@@ -241,10 +260,10 @@ class Tester:
                 return
         raise Fail(f"у меню немає {pattern!r}:\n{self.screen()}")
 
-    def _scan(self):
+    def _scan(self, ways=(1, -1)):
         """Іти меню вниз до кінця, потім угору до початку; кожен крок — новий вибраний пункт."""
         yield
-        for step in (1, -1):
+        for step in ways:
             same = 0
             while same < 2:
                 was = self.screen(), self.selected()
@@ -402,14 +421,14 @@ def load(path):
     return m
 
 
-def execute(name, board, module, index):
+def execute(name, board, module, variant, index):
     """Один сценарій у своєму симуляторі -> (ім'я, помилка | None, рядок звіту)."""
     t = Tester(name, board, 10000 + index * 500)
     at, error = time.time(), None
     try:
         t.prepare()
         t.start()
-        module.run(t)
+        module.run(t, variant) if variant else module.run(t)
         if not t.alive():
             raise Fail("симулятор упав")
     except Exception as e:  # сценарій не має зупиняти решту
@@ -424,6 +443,10 @@ def execute(name, board, module, index):
     finally:
         t.stop()
     log = (t.work / "sim.log").read_text(encoding="utf-8", errors="replace") if (t.work / "sim.log").exists() else ""
+    if not error and not getattr(module, "ERRORS_EXPECTED", False):
+        bad = [s for s in log.split("\n") if re.search(r"stack traceback|\.lua:\d+: |heap corruption", s)]
+        if bad:
+            error = "помилка в журналі:\n" + "\n".join(bad[:10])
     if "*** crash" in log:
         error = (error or "") + "\n" + log[log.index("*** crash"):][:3000]
     return name, error, f"{t.checks:3} перевірок, {time.time() - at:.1f} с"
@@ -434,17 +457,19 @@ def main():
     ap = argparse.ArgumentParser(description="nilka regression tests")
     ap.add_argument("names", nargs="*", help="частини імен сценаріїв; без них — усі")
     ap.add_argument("--list", action="store_true")
-    ap.add_argument("-j", type=int, default=4, help="скільки сценаріїв водночас")
+    ap.add_argument("-j", type=int, default=16, help="скільки сценаріїв водночас")
     args = ap.parse_args()
     cases = []
     for p in sorted(CASES.glob("*.py")):
         m = load(p)
         for board in getattr(m, "BOARDS", ("knob",)):
             name = p.stem + ("" if board == "knob" else "@" + board)
-            if not args.names or any(n in name for n in args.names):
-                cases.append((name, board, m))
+            for v in getattr(m, "VARIANTS", (None,)):  # той самий сценарій частинами: run(t, частина)
+                full = name if v is None else f"{p.stem}-{v.replace('/', '-')}" + ("" if board == "knob" else "@" + board)
+                if not args.names or any(n in full for n in args.names):
+                    cases.append((full, board, m, v))
     if args.list or not cases:
-        for name, _, m in cases:
+        for name, _, m, _ in cases:
             print(f"{name:24} {(m.__doc__ or '').strip().splitlines()[0]}")
         return 0 if cases else 1
     for board in {c[1] for c in cases}:

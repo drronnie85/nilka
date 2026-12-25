@@ -98,6 +98,8 @@ std::string screenshot(const std::string& path, std::string* err) {
             *err = e;
         return std::string();
     };
+    if (!users::maySeeScreen(users::current()))
+        return fail("permission denied");
     std::string p = path;
     if (p.empty()) {
         if (!fs::mounted(fs::HOME))

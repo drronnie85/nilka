@@ -13,6 +13,7 @@ namespace ui {
 namespace {
 
 constexpr uint32_t SLIDE_MS = 220;
+constexpr uint32_t PROGRESS_MS = 30000; // довші — «Створюється копія...»: триває, доки не прийде наступне (підсумок)
 
 struct Item {
     std::string text;
@@ -23,6 +24,7 @@ struct Item {
 std::deque<Item> queue;
 lv_obj_t* pill = nullptr;
 uint32_t serial = 0;
+bool leaving = false; // pill уже їде вниз (замінюється наступним)
 
 void showNext();
 
@@ -58,6 +60,7 @@ void hidden(lv_anim_t* a) {
         lv_obj_delete(static_cast<lv_obj_t*>(a->var));
     }
     pill = nullptr;
+    leaving = false;
     showNext();
 }
 
@@ -73,6 +76,10 @@ void showNext() {
         return;
     Item it = std::move(queue.front());
     queue.pop_front();
+    while (it.ms >= PROGRESS_MS && !queue.empty()) { // уже скінчилось, показувати нічого
+        it = std::move(queue.front());
+        queue.pop_front();
+    }
     QuietOverlayChange q;
     serial++;
 
@@ -105,6 +112,11 @@ void notify(const std::string& text, uint32_t ms, NotifyKind kind) {
     {
         Lock l;
         queue.push_back({text, ms});
+        if (pill && !leaving && lv_obj_get_user_data(pill) >= reinterpret_cast<void*>(uintptr_t(PROGRESS_MS))) {
+            lv_anim_delete(pill, slideExec);
+            slide(pill, lv_obj_get_style_y(pill, LV_PART_MAIN), lv_obj_get_height(pill) + 4, 0, hidden);
+            leaving = true;
+        }
         showNext();
     }
     if (kind != NotifyKind::Silent)

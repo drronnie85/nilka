@@ -759,6 +759,13 @@ bool isAdmin() {
     return isRoot() || canSudo(currentName());
 }
 
+bool maySeeScreen(int uid) {
+    if (uid == ROOT_UID)
+        return true;
+    const std::string name = nameOf(uid);
+    return name == session() || canSudo(name);
+}
+
 // Правило sudoers для name: файли /etc/sudoers і /etc/sudoers.d/* (не .приховані, не ~), рядок
 // "ХТО ...", ХТО — ім'я або %група; "NOPASSWD:" у рядку — без пароля. # — коментар. Решту полів не розбираємо:
 // рядок дає все (як ALL=(ALL) ALL). -> є правило; nopasswd — хоч одне без пароля

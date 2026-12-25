@@ -86,7 +86,7 @@ press Upload, wait for the restart. Log in as a user of the device; only `root` 
 |---|---|
 | `/` | the page |
 | `/info` | information as JSON |
-| `/screenshot.png` | screenshot |
+| `/screenshot.png` | screenshot: for the user on the screen or an administrator |
 | `/update` (POST) | firmware: `curl -u root:PASSWORD --data-binary @firmware.bin http://ADDRESS/update` |
 
 ## Commands

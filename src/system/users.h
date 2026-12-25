@@ -92,6 +92,8 @@ bool become(const std::string& name); // поточний таск — від і
 // Від імені того, хто в інтерфейсі; ще ніхто не ввійшов — service. Root не лишається ніколи
 void becomeSession();
 bool isAdmin(); // поточний таск — root або користувач із sudo (спільні налаштування й дозволи сервісів)
+// Чи може uid бачити екран (знімок): root, із sudo або той, хто за екраном. Іншим у telnet / web чужий екран — не їхня справа
+bool maySeeScreen(int uid);
 bool canSudo(const std::string& name); // root, член групи sudo або є рядок у /etc/sudoers, /etc/sudoers.d/*
 // "nilka ALL=(ALL) NOPASSWD: ALL" (чи "%група ... NOPASSWD: ...") — sudo без пароля
 bool sudoNoPassword(const std::string& name);

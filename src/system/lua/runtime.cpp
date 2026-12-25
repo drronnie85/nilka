@@ -486,7 +486,8 @@ int msgHandler(lua_State* L) {
     if (!msg)
         msg = lua_pushfstring(L, "(error object is a %s value)", luaL_typename(L, 1));
     Context* c = context(L);
-    if (c->readByte && c->aborted && c->aborted()) { // ^C у терміналі — не помилка скрипта, стек ні до чого
+    // ^C у терміналі, шпалери змінили чи накрили — не помилка скрипта
+    if ((c->readByte || c->wallpaper) && c->aborted && c->aborted()) {
         c->interrupted = true;
         return 1;
     }
