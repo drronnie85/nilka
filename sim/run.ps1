@@ -27,10 +27,9 @@ if ($py) { & $py (Join-Path $root 'tools\romfs.py') | Out-Host }
 
 & $cmake -S (Join-Path $root 'sim') -B $build | Out-Host
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-foreach ($t in $targets) {
-    & $cmake --build $build --config Release --target "nilka_sim_$t" | Out-Host
-    if ($LASTEXITCODE) { exit $LASTEXITCODE }
-}
+$names = $targets | ForEach-Object { "nilka_sim_$_" }
+& $cmake --build $build --config Release --parallel 2 --target $names | Out-Host
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 # data/ -> nilka_fs/flash (аналог uploadfs; існуючі файли перезаписуються, зайві не видаляються)
 $flash = Join-Path $root 'nilka_fs\flash'

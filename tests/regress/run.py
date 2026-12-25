@@ -88,7 +88,7 @@ class Session:
         out = self._until(re.compile(r"[Pp]assword[^\n]*: ?$|" + PROMPT.pattern), timeout)
         if not PROMPT.search(out):
             self._send(self.password)
-            out += self._until(PROMPT, timeout)
+            out = "\n" + self._until(PROMPT, timeout).lstrip("\n")
         return "\n".join(out.split("\n")[1:-1]).strip()
 
     def close(self):
@@ -184,10 +184,13 @@ class Tester:
 
     def labels(self):
         """Видимі написи: [(x, y, w, h, текст)]."""
+        return [a[:5] for a in self._labels()]
+
+    def _labels(self):
         out = self.sim("text")
         out = out[out.index("@text") + 1:] if "@text" in out else []
-        found = [re.match(r"(-?\d+) (-?\d+) (\d+) (\d+) (.*)", s) for s in out]
-        return [(int(m[1]), int(m[2]), int(m[3]), int(m[4]), m[5]) for m in found if m]
+        found = [re.match(r"(-?\d+) (-?\d+) (\d+) (\d+) ([01]) (.*)", s) for s in out]
+        return [(int(m[1]), int(m[2]), int(m[3]), int(m[4]), m[6], m[5] == "1") for m in found if m]
 
     def screen(self):
         return "\n".join(s[4] for s in self.labels())
@@ -197,7 +200,7 @@ class Tester:
         end = time.time() + timeout
         while True:
             all_ = self.labels()
-            for x, y, w, h, text in all_:
+            for x, y, w, h, text in sorted(all_, key=lambda a: a[2] * a[3]):  # заголовок дугою — на весь екран, останнім
                 if re.search(pattern, text):
                     self.checks += 1
                     return x + w // 2, y + h // 2
@@ -214,6 +217,35 @@ class Tester:
         x, y = self.see(pattern, timeout)
         self.sim(f"tap {x} {y}")
         time.sleep(0.3)
+
+    def open(self, pattern):
+        """Знайти пункт меню, прокручуючи вниз, і відкрити його: Knob — дотиком, Лілка — кнопкою A."""
+        time.sleep(0.6)
+        for step in range(60):
+            hits = [a for a in self.labels() if re.search(pattern, a[4]) and a[2] * a[3] < 20000]
+            if hits and self.board == "knob":
+                x, y = hits[0][0] + hits[0][2] // 2, hits[0][1] + hits[0][3] // 2
+                self.sim(f"tap {x} {y}")
+                time.sleep(0.35)
+                if abs(y - 180) > 12:  # сусід каруселі: перший тап лише вибирає
+                    self.sim("tap 180 180")
+                    time.sleep(0.35)
+                self.checks += 1
+                return
+            if self.board != "knob" and re.search(pattern, self.selected()):
+                self.key("a")
+                self.checks += 1
+                return
+            self.down()
+        raise Fail(f"у меню немає {pattern!r}:\n{self.screen()}")
+
+    def down(self):
+        self.sim("enc 1" if self.board == "knob" else "key 1")
+        time.sleep(0.25)
+
+    def selected(self):
+        """Вибраний пункт меню."""
+        return " ".join(a[4] for a in self._labels() if a[5])
 
     def key(self, *names):
         for n in names:

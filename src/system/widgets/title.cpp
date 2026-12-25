@@ -1,4 +1,5 @@
 #include "title.h"
+#include "system/simtext.h"
 
 #include "system/theme.h"
 
@@ -40,6 +41,9 @@ std::vector<uint32_t> decode(const std::string& s) {
 Title::~Title() {
     if (box) // об'єкт ще живий — малювати йому вже нічого
         lv_obj_remove_event_cb_with_user_data(box, nullptr, this);
+#ifdef NILKA_SIM
+        simText(box, nullptr);
+#endif
     if (mask)
         lv_draw_buf_destroy(mask);
 }
@@ -55,6 +59,9 @@ Title::Title(lv_obj_t* parent) : round(screen().round) {
         lv_obj_add_flag(box, LV_OBJ_FLAG_IGNORE_LAYOUT);
         lv_obj_set_size(box, lv_pct(100), lv_pct(100));
         lv_obj_center(box);
+#ifdef NILKA_SIM
+        simText(box, &txt);
+#endif
         lv_obj_add_event_cb(box, onDraw, LV_EVENT_DRAW_MAIN, this);
         lv_obj_add_event_cb(box, [](lv_event_t* e) {
             static_cast<Title*>(lv_event_get_user_data(e))->box = nullptr;

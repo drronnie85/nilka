@@ -1,4 +1,5 @@
 #include "scaledview.h"
+#include "system/simtext.h"
 
 #include <math.h>
 #include <string.h>
@@ -70,6 +71,9 @@ void destroy(lv_draw_buf_t*& b) {
 ScaledView::~ScaledView() {
     if (view) // об'єкт видалить екран (або remove()) — малювати йому вже нічого
         lv_obj_remove_event_cb_with_user_data(view, nullptr, this);
+#ifdef NILKA_SIM
+        simText(view, nullptr);
+#endif
     freeMasks();
 }
 
@@ -203,6 +207,17 @@ void ScaledView::show(lv_obj_t* source, int32_t y, int32_t scale, lv_opa_t opa) 
     const bool again = dirty;
     if (again)
         capture(source);
+#ifdef NILKA_SIM
+    if (again) {
+        text.clear();
+        for (uint32_t i = 0; i < lv_obj_get_child_count(source); i++) {
+            lv_obj_t* c = lv_obj_get_child(source, int32_t(i));
+            if (lv_obj_check_type(c, &lv_label_class) && !lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN))
+                text += (text.empty() ? "" : " ") + std::string(lv_label_get_text(c));
+        }
+    }
+    simText(view, &text);
+#endif
     if (again || scale != curScale) {
         rescale(source, scale);
         lv_obj_invalidate(view);

@@ -22,6 +22,7 @@
 #include "system/wallpaper.h"
 #ifdef NILKA_SIM
 #include <sim/sim.h>
+#include "simtext.h"
 #endif
 
 #include "src/core/lv_obj_draw_private.h"
@@ -982,19 +983,30 @@ void collectText(lv_obj_t* o, std::string& out) {
         lv_obj_get_coords(o, &a);
         const char* t = lv_label_get_text(o);
         if (*t && lv_obj_area_is_visible(o, &a)) { // a — уже лише видима частина
-            char pos[48];
-            snprintf(pos, sizeof pos, "%d %d %d %d ", int(a.x1), int(a.y1), int(lv_area_get_width(&a)), int(lv_area_get_height(&a)));
+            lv_obj_t* parent = lv_obj_get_parent(o);
+            const bool selected = lv_obj_has_flag(parent, SIM_SELECTED_FLAG) || lv_obj_has_state(parent, LV_STATE_FOCUS_KEY);
+            char pos[56];
+            snprintf(pos, sizeof pos, "%d %d %d %d %d ", int(a.x1), int(a.y1), int(lv_area_get_width(&a)), int(lv_area_get_height(&a)), selected);
             out += pos;
             for (; *t; t++)
                 out += *t == '\n' ? ' ' : *t;
             out += '\n';
         }
     }
+    if (lv_obj_has_flag(o, SIM_COPY_FLAG)) { // намальоване картинкою: заголовок дугою, зменшений пункт каруселі
+        lv_area_t a;
+        lv_obj_get_coords(o, &a);
+        if (lv_obj_area_is_visible(o, &a)) {
+            char pos[56];
+            snprintf(pos, sizeof pos, "%d %d %d %d 0 ", int(a.x1), int(a.y1), int(lv_area_get_width(&a)), int(lv_area_get_height(&a)));
+            out += pos + *static_cast<std::string*>(lv_obj_get_user_data(o)) + '\n';
+        }
+    }
     for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++)
         collectText(lv_obj_get_child(o, int32_t(i)), out);
 }
 
-// Написи на екрані — для автотестів (--stdin: команда text)
+// Написи на екрані "x y w h вибрано текст" — для автотестів (--stdin: команда text)
 std::string screenText() {
     Lock l;
     std::string out;

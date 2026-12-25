@@ -3,6 +3,7 @@
 // об'єкт в ARGB-шар і перетворює його попіксельно — на Knob це була більша частина кадру прокрутки. Тут мітки рендеряться
 // один раз у маски A8, під новий масштаб маску стискає update() (білінійно), а LVGL лише накладає її кольором мітки.
 // Сам об'єкт (source) при цьому схований; його розкладка й стилі лишаються джерелом правди.
+#include <string>
 #include <vector>
 
 #include <lvgl.h>
@@ -40,6 +41,10 @@ private:
     bool dirty = true;
     int32_t curScale = -1, curY = INT32_MIN;
     lv_opa_t curOpa = 0;
+
+#ifdef NILKA_SIM
+    std::string text; // написи source (simtext.h)
+#endif
 
     void capture(lv_obj_t* source);
     void addPart(lv_obj_t* source, lv_obj_t* o);
