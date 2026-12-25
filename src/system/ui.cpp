@@ -58,6 +58,7 @@ lv_indev_t* touchDev = nullptr;
 lv_indev_t* encDev = nullptr;
 int32_t encDiff = 0; // накопичене для LVGL encoder-indev
 bool encEnter = false; // A на Лілці = ENTER
+bool encLatched = false; // натискання A, якого LVGL ще не бачив (як touchLatched)
 bool firstFrame = true;
 std::atomic<bool> screenOff{false}; // setScreenPower
 int shownBright = 100; // остання яскравість (повернути після ввімкнення екрана)
@@ -165,7 +166,8 @@ void touchReadCb(lv_indev_t*, lv_indev_data_t* data) {
 void encReadCb(lv_indev_t*, lv_indev_data_t* data) {
     data->enc_diff = int16_t(encDiff);
     encDiff = 0;
-    data->state = encEnter ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    data->state = encEnter || encLatched ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    encLatched = false;
 }
 
 // Клавіатура: спершу — розкладка й застосунок (поля вводу, термінал), що вміє клавіші; решті — кнопки Лілки.
@@ -217,7 +219,7 @@ void dispatchInput() {
         const bool kbdEvent = e.type >= nilka::EventType::KbdDown && e.type <= nilka::EventType::KbdRepeat;
         if (screensaver::onInput(e)) { // ввід, що будить із заставки, далі не йде — і LVGL його не бачить
             touchLatched = false;
-            encEnter = false;
+            encEnter = encLatched = false;
             if (touchDev)
                 lv_indev_wait_release(touchDev);
             if (e.type == nilka::EventType::Rotate)
@@ -296,7 +298,7 @@ void dispatchInput() {
                 else if (e.action == nilka::Action::Prev)
                     encDiff--;
                 else if (e.key == nilka::Key::A)
-                    encEnter = true;
+                    encEnter = encLatched = true;
                 break;
             default:
                 break;
