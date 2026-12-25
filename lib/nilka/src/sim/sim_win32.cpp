@@ -620,7 +620,7 @@ bool Keys::pressed(int index) const {
 // ---------------------------------------------------------------- сценарій (налагодження без людини)
 // --script "wait 500; enc 1; tap 180 180; key 4; shot out.bmp; quit"
 //   wait MS · enc N (кроки енкодера) · tap X Y · drag X1 Y1 X2 Y2 · key I (індекс кнопки, натиснути+відпустити)
-//   shot FILE (кадр у BMP) · quit
+//   shot FILE (кадр у BMP) · text (написи на екрані з координатами) · quit
 namespace {
 
 void saveBmp(const char* path) {
@@ -663,7 +663,6 @@ void saveBmp(const char* path) {
 }
 
 void runScript(std::string script) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(300)); // дати системі стартувати
     size_t i = 0;
     while (i < script.size()) {
         size_t j = script.find(';', i);
@@ -730,6 +729,9 @@ void runScript(std::string script) {
             }
         } else if (!strcmp(cmd, "shot") && sscanf(line.c_str(), " %*s %259s", arg) == 1) {
             saveBmp(arg);
+        } else if (!strcmp(cmd, "text")) {
+            const std::string t = sim::screenText ? sim::screenText() : "";
+            printf("@text\n%s", t.c_str());
         } else if (!strcmp(cmd, "quit")) {
             fflush(stdout);
             std::_Exit(0);
@@ -739,12 +741,25 @@ void runScript(std::string script) {
     }
 }
 
+// --stdin: рядок — сценарій; "@ok" — виконано
+void runStdin() {
+    char line[1024];
+    while (fgets(line, sizeof line, stdin)) {
+        line[strcspn(line, "\r\n")] = 0;
+        runScript(line);
+        printf("@ok\n");
+        fflush(stdout);
+    }
+}
+
 } // namespace
 
 // ---------------------------------------------------------------- вікно
 namespace sim {
 
 // Падіння: код, адреса й стек (з PDB — імена функцій і рядки) у stderr, бо Release-збірка падає мовчки
+std::string (*screenText)() = nullptr;
+
 LONG WINAPI crashFilter(EXCEPTION_POINTERS* ep) {
     HANDLE proc = GetCurrentProcess(), thread = GetCurrentThread();
     fprintf(stderr, "\n*** crash: exception 0x%08lx at %p\n", ep->ExceptionRecord->ExceptionCode,
@@ -829,7 +844,12 @@ void init(int argc, char** argv) {
             keyboard = true;
         }
         else if (!strcmp(argv[i], "--script") && i + 1 < argc)
-            std::thread(runScript, std::string(argv[++i])).detach();
+            std::thread([s = std::string(argv[++i])] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(300)); // дати системі стартувати
+                runScript(s);
+            }).detach();
+        else if (!strcmp(argv[i], "--stdin"))
+            std::thread(runStdin).detach();
     }
     if (zoom < 1)
         zoom = 1;

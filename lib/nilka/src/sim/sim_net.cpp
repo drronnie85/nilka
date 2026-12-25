@@ -7,6 +7,7 @@
 #include <icmpapi.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "../net.h"
 #include "../os.h"
@@ -25,6 +26,12 @@ void init() {
     }
 }
 
+// Кілька симуляторів водночас (автотести): NILKA_SIM_PORTS зсуває порти серверів; 0 — вільний порт, як і був
+uint16_t shifted(uint16_t port) {
+    static const int off = getenv("NILKA_SIM_PORTS") ? atoi(getenv("NILKA_SIM_PORTS")) : 0;
+    return port ? uint16_t(port + off) : 0;
+}
+
 void nonBlocking(SOCKET s) {
     u_long on = 1;
     ioctlsocket(s, FIONBIO, &on);
@@ -39,7 +46,7 @@ int listenTcp(uint16_t port, int backlog) {
         return -1;
     sockaddr_in a = {};
     a.sin_family = AF_INET;
-    a.sin_port = htons(port);
+    a.sin_port = htons(shifted(port));
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == SOCKET_ERROR || listen(s, backlog) == SOCKET_ERROR) {
         closesocket(s);
@@ -177,7 +184,7 @@ int listenUdp(uint16_t port) {
         return -1;
     sockaddr_in a = {};
     a.sin_family = AF_INET;
-    a.sin_port = htons(port);
+    a.sin_port = htons(shifted(port));
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
         closesocket(s);

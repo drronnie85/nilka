@@ -20,6 +20,9 @@
 #include "system/screensaver.h"
 #include "system/users.h"
 #include "system/wallpaper.h"
+#ifdef NILKA_SIM
+#include <sim/sim.h>
+#endif
 
 #include "src/core/lv_obj_draw_private.h"
 #include "src/core/lv_refr_private.h"
@@ -971,8 +974,42 @@ void frameCounters(uint32_t& lvgl, uint32_t& pushed) {
     pushed = directFrames;
 }
 
+#ifdef NILKA_SIM
+namespace {
+void collectText(lv_obj_t* o, std::string& out) {
+    if (lv_obj_check_type(o, &lv_label_class)) {
+        lv_area_t a;
+        lv_obj_get_coords(o, &a);
+        const char* t = lv_label_get_text(o);
+        if (*t && lv_obj_area_is_visible(o, &a)) { // a — уже лише видима частина
+            char pos[48];
+            snprintf(pos, sizeof pos, "%d %d %d %d ", int(a.x1), int(a.y1), int(lv_area_get_width(&a)), int(lv_area_get_height(&a)));
+            out += pos;
+            for (; *t; t++)
+                out += *t == '\n' ? ' ' : *t;
+            out += '\n';
+        }
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++)
+        collectText(lv_obj_get_child(o, int32_t(i)), out);
+}
+
+// Написи на екрані — для автотестів (--stdin: команда text)
+std::string screenText() {
+    Lock l;
+    std::string out;
+    collectText(lv_screen_active(), out);
+    collectText(lv_layer_top(), out);
+    return out;
+}
+} // namespace
+#endif
+
 void begin() {
     mtx = new RecursiveMutex();
+#ifdef NILKA_SIM
+    nilka::sim::screenText = screenText;
+#endif
 
     lv_init();
     lv_tick_set_cb(tickCb);

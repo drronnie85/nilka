@@ -5,27 +5,32 @@
     python tests/regress/run.py perm files   # лише названі (частина імені)
     python tests/regress/run.py --list
 
-Сценарій — tests/regress/cases/NN_name.py з функцією run(t); опис — docstring. Симулятор стартує один раз у чистій теці
-build/regress (свої /sd, /flash, налаштування), команди йдуть через telnet. Спершу зібрати: sim/run.ps1 knob -NoRun.
+Сценарій — tests/regress/cases/NN_name.py з функцією run(t); опис — docstring. Кожен має свій симулятор: чиста тека
+build/regress/ІМ'Я (свої /sd, /flash, налаштування) і свої порти, тож сценарії йдуть паралельно й не заважають один
+одному. Команди — через telnet, екран — через --stdin симулятора. Спершу зібрати: sim/run.ps1 both -NoRun.
 """
 import argparse
+import concurrent.futures
 import importlib.util
 import io
+import os
 import pathlib
+import queue
 import re
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-EXE = ROOT / "build/sim/Release/nilka_sim_knob.exe"
+SIM = ROOT / "build/sim/Release"
 WORK = ROOT / "build/regress"
 CASES = pathlib.Path(__file__).resolve().parent / "cases"
-PORT = 23
+KEYS = {"up": 0, "down": 1, "left": 2, "right": 3, "a": 4, "b": 5, "c": 6, "d": 7, "select": 8, "start": 9}
 PROMPT = re.compile(r"\w+@[\w-]+:[^\n]*[$#] $")
 
 
@@ -36,9 +41,9 @@ class Fail(Exception):
 class Session:
     """Сеанс telnet: run(команда) -> її вивід."""
 
-    def __init__(self, user, password):
+    def __init__(self, port, user, password):
         self.user, self.password = user, password
-        self.sock = socket.create_connection(("127.0.0.1", PORT), 3)
+        self.sock = socket.create_connection(("127.0.0.1", port), 3)
         self.sock.settimeout(0.05)
         self._until(re.compile(r"login: $"), 5)
         self._send(user)
@@ -93,21 +98,46 @@ class Session:
 class Tester:
     """Те, що отримує сценарій."""
 
-    def __init__(self):
+    def __init__(self, name, board, offset):
+        self.name, self.board, self.offset = name, board, offset
+        self.work = WORK / name
         self.proc = None
         self.sessions = {}
         self.checks = 0
+        self.lines = queue.Queue()
+
+    def port(self, n):
+        """Порт сервера пристрою n (23, 21, 80...) на ПК."""
+        return n + self.offset
 
     # --- симулятор
-    def start(self):
-        self.log = open(WORK / "sim.log", "ab")
-        self.proc = subprocess.Popen([str(EXE), "--zoom", "1"], cwd=WORK, stdout=self.log, stderr=self.log)
+    def prepare(self):
+        self.work.mkdir(parents=True)
+        shutil.copytree(ROOT / "rom", self.work / "rom")
+        (self.work / "nilka_fs/sd").mkdir(parents=True)
+        shutil.copytree(ROOT / "data", self.work / "nilka_fs/flash")
+        (self.work / "nilka_prefs.txt").write_text("telnet\tenabled\t1\n", encoding="utf-8")
+
+    def _reader(self, proc):
+        with open(self.work / "sim.log", "ab") as log:
+            for raw in proc.stdout:
+                log.write(raw)
+                log.flush()
+                self.lines.put(raw.decode("utf-8", "replace").rstrip("\r\n"))
+        self.lines.put(None)
+
+    def start(self, user="nilka", password="nilka"):
+        env = dict(os.environ, NILKA_SIM_PORTS=str(self.offset))
+        self.lines = queue.Queue()
+        self.proc = subprocess.Popen([str(SIM / f"nilka_sim_{self.board}.exe"), "--zoom", "1", "--stdin"], cwd=self.work,
+                                     env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
         end = time.time() + 20
         while time.time() < end:
             if self.proc.poll() is not None:
                 raise Fail(f"симулятор завершився: код {self.proc.returncode}")
             try:
-                self.login("nilka", "nilka")
+                self.login(user, password)
                 return
             except (OSError, Fail):
                 time.sleep(0.3)
@@ -120,11 +150,79 @@ class Tester:
         if self.proc and self.proc.poll() is None:  # лише свій процес
             self.proc.kill()
             self.proc.wait()
-        self.log.close()
 
-    def restart(self):
+    def restart(self, user="nilka", password="nilka"):
         self.stop()
-        self.start()
+        self.start(user, password)
+
+    def exited(self, timeout=15):
+        """Дочекатись, поки система сама перезапуститься (у симуляторі — процес завершується)."""
+        try:
+            self.proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            raise Fail("система не перезапустилась")
+        self.stop()
+
+    # --- екран
+    def sim(self, line, timeout=20):
+        """Команда сценарію симулятора (tap, drag, key, enc, type, shot...) -> рядки її відповіді."""
+        while not self.lines.empty():
+            self.lines.get()
+        self.proc.stdin.write(line.encode() + b"\n")
+        self.proc.stdin.flush()
+        out, end = [], time.time() + timeout
+        while True:
+            try:
+                got = self.lines.get(timeout=max(0.01, end - time.time()))
+            except queue.Empty:
+                raise Fail(f"симулятор не відповів на {line!r}")
+            if got is None:
+                raise Fail(f"симулятор завершився на {line!r}")
+            if got == "@ok":
+                return out
+            out.append(got)
+
+    def labels(self):
+        """Видимі написи: [(x, y, w, h, текст)]."""
+        out = self.sim("text")
+        out = out[out.index("@text") + 1:] if "@text" in out else []
+        found = [re.match(r"(-?\d+) (-?\d+) (\d+) (\d+) (.*)", s) for s in out]
+        return [(int(m[1]), int(m[2]), int(m[3]), int(m[4]), m[5]) for m in found if m]
+
+    def screen(self):
+        return "\n".join(s[4] for s in self.labels())
+
+    def see(self, pattern, timeout=8):
+        """Дочекатись напису на екрані -> (x, y) його середини."""
+        end = time.time() + timeout
+        while True:
+            all_ = self.labels()
+            for x, y, w, h, text in all_:
+                if re.search(pattern, text):
+                    self.checks += 1
+                    return x + w // 2, y + h // 2
+            if time.time() > end:
+                raise Fail(f"на екрані немає {pattern!r}:\n" + "\n".join(a[4] for a in all_))
+            time.sleep(0.2)
+
+    def gone(self, pattern, timeout=8):
+        self.wait(lambda: not re.search(pattern, self.screen()), f"зникне {pattern!r} з екрана", timeout)
+
+    def tap(self, pattern, timeout=8):
+        self.see(pattern, timeout)
+        time.sleep(0.5)  # анімація переходу; діалоги перші 500 мс не приймають відповіді
+        x, y = self.see(pattern, timeout)
+        self.sim(f"tap {x} {y}")
+        time.sleep(0.3)
+
+    def key(self, *names):
+        for n in names:
+            self.sim(f"key {KEYS[n]}")
+            time.sleep(0.25)
+
+    def shot(self, name):
+        """Кадр у build/regress/СЦЕНАРІЙ/NAME.bmp."""
+        self.sim(f"shot {name}.bmp")
 
     def alive(self):
         return self.proc.poll() is None
@@ -133,7 +231,7 @@ class Tester:
     def login(self, user, password):
         if user in self.sessions:
             self.sessions.pop(user).close()
-        self.sessions[user] = Session(user, password)
+        self.sessions[user] = Session(self.port(23), user, password)
         return self.sessions[user]
 
     def fresh(self):
@@ -163,7 +261,7 @@ class Tester:
             path = "/sd" + path
         if path.startswith("/tmp/"):
             path = "/sd" + path
-        return WORK / "nilka_fs" / path.lstrip("/")
+        return self.work / "nilka_fs" / path.lstrip("/")
 
     def write(self, path, data):
         p = self.path(path)
@@ -209,22 +307,6 @@ class Tester:
         raise Fail(f"не дочекались ({timeout} с): {what}")
 
 
-def prepare():
-    if not EXE.exists():
-        sys.exit(f"немає {EXE}\nзберіть: powershell -File sim/run.ps1 knob -NoRun")
-    running = subprocess.run(["tasklist", "/FI", "IMAGENAME eq nilka_sim_knob.exe"], capture_output=True, text=True,
-                             errors="replace").stdout
-    if "nilka_sim_knob" in running:
-        sys.exit("симулятор уже запущено — закрийте його: порт 23 один на всіх")
-    if WORK.exists():
-        shutil.rmtree(WORK)
-    WORK.mkdir(parents=True)
-    shutil.copytree(ROOT / "rom", WORK / "rom")
-    (WORK / "nilka_fs/sd").mkdir(parents=True)
-    shutil.copytree(ROOT / "data", WORK / "nilka_fs/flash")
-    (WORK / "nilka_prefs.txt").write_text("telnet\tenabled\t1\n", encoding="utf-8")
-
-
 def load(path):
     spec = importlib.util.spec_from_file_location(path.stem, path)
     m = importlib.util.module_from_spec(spec)
@@ -232,45 +314,68 @@ def load(path):
     return m
 
 
+def execute(name, board, module, index):
+    """Один сценарій у своєму симуляторі -> (ім'я, помилка | None, рядок звіту)."""
+    t = Tester(name, board, 10000 + index * 500)
+    at, error = time.time(), None
+    try:
+        t.prepare()
+        t.start()
+        module.run(t)
+        if not t.alive():
+            raise Fail("симулятор упав")
+    except Exception as e:  # сценарій не має зупиняти решту
+        error = str(e) if isinstance(e, Fail) else traceback.format_exc()
+        if t.proc and t.alive():
+            try:
+                t.shot("fail")
+            except Fail:
+                pass
+        line = next((f.lineno for f in reversed(traceback.extract_tb(e.__traceback__)) if "cases" in f.filename), 0)
+        error = f"рядок {line}: {error}"
+    finally:
+        t.stop()
+    log = (t.work / "sim.log").read_text(encoding="utf-8", errors="replace") if (t.work / "sim.log").exists() else ""
+    if "*** crash" in log:
+        error = (error or "") + "\n" + log[log.index("*** crash"):][:3000]
+    return name, error, f"{t.checks:3} перевірок, {time.time() - at:.1f} с"
+
+
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     ap = argparse.ArgumentParser(description="nilka regression tests")
     ap.add_argument("names", nargs="*", help="частини імен сценаріїв; без них — усі")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("-j", type=int, default=4, help="скільки сценаріїв водночас")
     args = ap.parse_args()
-    paths = [p for p in sorted(CASES.glob("*.py")) if not args.names or any(n in p.stem for n in args.names)]
-    cases = [(p.stem, load(p)) for p in paths]
+    cases = []
+    for p in sorted(CASES.glob("*.py")):
+        m = load(p)
+        for board in getattr(m, "BOARDS", ("knob",)):
+            name = p.stem + ("" if board == "knob" else "@" + board)
+            if not args.names or any(n in name for n in args.names):
+                cases.append((name, board, m))
     if args.list or not cases:
-        for name, m in cases:
-            print(f"{name:20} {(m.__doc__ or '').strip().splitlines()[0]}")
+        for name, _, m in cases:
+            print(f"{name:24} {(m.__doc__ or '').strip().splitlines()[0]}")
         return 0 if cases else 1
+    for board in {c[1] for c in cases}:
+        if not (SIM / f"nilka_sim_{board}.exe").exists():
+            sys.exit(f"немає симулятора {board}\nзберіть: powershell -File sim/run.ps1 {board} -NoRun")
 
-    prepare()
-    t = Tester()
-    failed = []
-    began = time.time()
-    try:
-        t.start()
-        for name, m in cases:
-            at, t.checks = time.time(), 0
-            try:
-                if not t.alive():
-                    t.restart()
-                t.fresh()
-                m.run(t)
-                if not t.alive():
-                    raise Fail("симулятор упав")
-                print(f"ok    {name:20} {t.checks:3} перевірок, {time.time() - at:.1f} с")
-            except Exception as e:  # сценарій не має зупиняти решту
+    if WORK.exists():
+        shutil.rmtree(WORK)
+    failed, began = [], time.time()
+    with concurrent.futures.ThreadPoolExecutor(args.j) as pool:
+        jobs = [pool.submit(execute, *c, i) for i, c in enumerate(cases)]
+        for job in concurrent.futures.as_completed(jobs):
+            name, error, report = job.result()
+            print(f"{'FAIL' if error else 'ok':5} {name:24} {report}" + (f"\n      {error}" if error else ""))
+            if error:
                 failed.append(name)
-                print(f"FAIL  {name:20} {e}")
-                if not isinstance(e, Fail):
-                    traceback.print_exc()
-    finally:
-        t.stop()
-    print(f"\n{len(cases) - len(failed)} з {len(cases)}, {time.time() - began:.0f} с" + (f"; не пройшли: {', '.join(failed)}" if failed else ""))
+    print(f"\n{len(cases) - len(failed)} з {len(cases)}, {time.time() - began:.0f} с" + (f"; не пройшли: {', '.join(sorted(failed))}" if failed else ""))
     if failed:
-        print(f"журнал симулятора: {WORK / 'sim.log'}")
+        print(f"журнали: {WORK}/СЦЕНАРІЙ/sim.log, екран — fail.bmp")
     return 1 if failed else 0
 
 
