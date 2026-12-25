@@ -13,6 +13,9 @@ using Sink = std::function<bool(const uint8_t*, size_t)>;   // false — при�
 // Розпакувати весь потік gzip; false — err ("" — припинив sink)
 bool decompress(const Source& in, const Sink& out, std::string& err);
 
+// Голий deflate (без заголовка й CRC — вміст zip); false — err ("" — припинив sink)
+bool inflate(const Source& in, const Sink& out, std::string& err);
+
 class Compressor {
 public:
     explicit Compressor(Sink out);

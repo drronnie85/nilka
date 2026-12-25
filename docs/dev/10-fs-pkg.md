@@ -105,7 +105,7 @@
   (bin/, бере termui з /rom/lua), у /rom його немає.
 
 - Архіви й резервні копії: `zip::Writer` (system/pkg/zip.*: deflate lodepng до 1 МБ, крім стиснених; більші — stored потоком з
-  дописуванням CRC; Reader розпаковує stored потоком), команди `zip`/`unzip` (`shell/cmd_zip.cpp`, ZIP_COMMANDS; unzip — safeName,
+  дописуванням CRC; і так само, коли на стиснення замало пам'яті; Reader розпаковує все потоком — `gz::inflate`, ~40 КБ), команди `zip`/`unzip` (`shell/cmd_zip.cpp`, ZIP_COMMANDS; unzip — safeName,
   без -o не перезаписує). `rom/bin/{backup,restore}.lua` (root; спільне — rom/lua/backuplib.lua): список файлів складає Lua (без CACHEDIR.TAG — `fs.cache_dir()`,
   bind-монтувань, -x) -> `zip -@`; -k N — ротація; `restore FILE PATH` — без скидання; архів з іншого пристрою (mac) — ssh/ext/host свої; /etc /home /usr /var/lib/pkg + prefs (nilka-backup/
   prefs.lua, info.lua — читаються load з порожнім env); restore = `reset -y` + `unzip -d / ARCH etc home usr var` + prefs.set;

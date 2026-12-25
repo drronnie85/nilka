@@ -1,15 +1,16 @@
 #pragma once
 // Zip-архіви (пакети nilka, команди zip/unzip, резервні копії): центральний каталог, методи stored (0) і deflate (8),
-// CRC32. Deflate — цілком у PSRAM (lodepng зі складу LVGL), тож стиснений файл — до MAX_ENTRY; stored читається
-// і пишеться потоком (будь-якого розміру до 4 ГБ). Zip64, шифрування — ні.
+// CRC32. Розпакування — потоком (gz::inflate, ~40 КБ пам'яті), файл будь-якого розміру до 4 ГБ; стиснення — lodepng
+// цілком у PSRAM, тож лише до DEFLATE_MAX, більші — stored потоком. Zip64, шифрування — ні.
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <vector>
 
 namespace zip {
 
-constexpr uint32_t MAX_ENTRY = 8u * 1024 * 1024;
+constexpr uint32_t MAX_ENTRY = 8u * 1024 * 1024; // Reader::read — файл цілком у пам'ять
 
 struct Entry {
     std::string name; // шлях в архіві ("app/x.lua"; папки закінчуються '/')
@@ -37,7 +38,8 @@ public:
     bool test(const Entry& e, std::string* err = nullptr); // прочитати й звірити CRC, нічого не писати
 
 private:
-    bool readRaw(const Entry& e, uint8_t*& data, size_t& n, std::string* err);
+    using Sink = std::function<bool(const uint8_t*, size_t)>;
+    bool stream(const Entry& e, const Sink& out, std::string* err); // дані шматками; розмір і CRC звірено наприкінці
     FILE* f = nullptr;
     std::vector<Entry> list;
 };

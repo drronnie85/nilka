@@ -129,6 +129,16 @@ public:
         }
     }
 
+    // Один потік deflate без обгортки gzip
+    bool raw(std::string& err) {
+        if (blocks() && flush())
+            return true;
+        if (!stopped)
+            return fail(err, eof ? "unexpected end of file" : "corrupt data");
+        err.clear();
+        return false;
+    }
+
 private:
     static bool fail(std::string& err, const char* e) {
         err = e;
@@ -393,7 +403,9 @@ private:
 
 } // namespace
 
-bool decompress(const Source& in, const Sink& out, std::string& err) {
+namespace {
+
+bool unpack(const Source& in, const Sink& out, std::string& err, bool raw) {
     crcInit();
     // ~40 КБ: у PSRAM, не на стеку
     void* mem = nilka::os::reallocLarge(nullptr, sizeof(Inflater));
@@ -402,10 +414,20 @@ bool decompress(const Source& in, const Sink& out, std::string& err) {
         return false;
     }
     auto* z = new (mem) Inflater(in, out);
-    const bool ok = z->run(err);
+    const bool ok = raw ? z->raw(err) : z->run(err);
     z->~Inflater();
     nilka::os::reallocLarge(mem, 0);
     return ok;
+}
+
+} // namespace
+
+bool decompress(const Source& in, const Sink& out, std::string& err) {
+    return unpack(in, out, err, false);
+}
+
+bool inflate(const Source& in, const Sink& out, std::string& err) {
+    return unpack(in, out, err, true);
 }
 
 // ---------------------------------------------------------------- стиснення

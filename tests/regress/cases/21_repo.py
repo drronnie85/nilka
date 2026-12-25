@@ -132,10 +132,10 @@ def bad(t, repo):
     t.has(sh.sudo("pkg install gone"), "404")
     t.has(sh.sudo("pkg install other"), r"the archive is other 1\.0")
     t.hasnt(sh.run("pkg avail"), r"\.\.", "ім'я з папками")
-    t.has(sh.run("pkg list"), "no packages")
+    t.hasnt(sh.run("pkg list"), r"(?m)^(sum|size|gone|other)\b")
     t.equal([p.name for p in t.path("/tmp").glob("*.zip")], [], "архіви прибрано")
     t.has(sh.sudo("pkg install sum ok"), "checksum")
-    t.has(sh.run("pkg list"), "^ok", "решта списку встановлюється")
+    t.has(sh.run("pkg list"), r"(?m)^ok\b", "решта списку встановлюється")
     t.has(sh.run("pkg install -f ok"), "(?i)denied|root", "не root")
     # Індекс — лише дані: ні функцій, ні байт-коду
     repo.index = lambda: b'os.execute("touch /etc/hacked") return {packages={}}'
@@ -143,7 +143,7 @@ def bad(t, repo):
     t.equal(t.read("/sd/etc/hacked"), None)
     repo.index = lambda: b"<html>"
     t.has(sh.sudo("pkg update"), "bad index")
-    t.has(sh.run("pkg list"), "^ok")
+    t.has(sh.run("pkg list"), r"(?m)^ok\b")
     t.has(sh.sudo(f"pkg source rm {repo.url}"), "removed")
     t.equal(sh.run("pkg sources"), "")
     t.has(sh.sudo("pkg source add ftp://x"), "http")

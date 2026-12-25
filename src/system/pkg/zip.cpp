@@ -10,6 +10,8 @@
 #define LODEPNG_NO_COMPILE_CPP // лише C-функції (C++-обгортки lodepng тут не потрібні)
 #include "src/libs/lodepng/lodepng.h"
 
+#include "../shell/gzstream.h"
+
 namespace zip {
 
 namespace {
@@ -133,97 +135,65 @@ const Entry* Reader::find(const std::string& name) const {
     return nullptr;
 }
 
-bool Reader::readRaw(const Entry& e, uint8_t*& data, size_t& n, std::string* err) {
-    data = nullptr;
-    n = 0;
+bool Reader::stream(const Entry& e, const Sink& out, std::string* err) {
     if (!f)
         return fail(err, "not open");
-    if (e.size > MAX_ENTRY || e.csize > MAX_ENTRY)
-        return fail(err, e.name + ": too big");
+    if (e.method != 0 && e.method != 8)
+        return fail(err, e.name + ": unsupported method " + std::to_string(e.method));
     uint8_t lh[30];
     fseek(f, long(e.local), SEEK_SET);
-    if (fread(lh, 1, 30, f) != 30 || u32(lh) != 0x04034b50)
+    if (fread(lh, 1, 30, f) != 30 || u32(lh) != 0x04034b50 || (e.method == 0 && e.csize != e.size))
         return fail(err, e.name + ": bad local header");
     fseek(f, long(e.local) + 30 + u16(lh + 26) + u16(lh + 28), SEEK_SET);
-    uint8_t* comp = static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, e.csize ? e.csize : 1));
-    if (!comp)
-        return fail(err, "out of memory");
-    if (fread(comp, 1, e.csize, f) != e.csize) {
-        nilka::os::reallocLarge(comp, 0);
-        return fail(err, e.name + ": read error");
-    }
-    if (e.method == 0) {
-        data = comp;
-        n = e.csize;
-    } else if (e.method == 8) {
-        unsigned char* out = nullptr;
-        size_t outN = 0;
-        LodePNGDecompressSettings ds = lodepng_default_decompress_settings;
-        ds.max_output_size = e.size; // «zip-бомба»: більше, ніж заявлено, не розпаковуємо
-        const unsigned r = lodepng_inflate(&out, &outN, comp, e.csize, &ds);
-        nilka::os::reallocLarge(comp, 0);
-        if (r) {
-            lv_free(out);
-            return fail(err, e.name + ": inflate error");
-        }
-        // Своїм алокатором (виклик звільняє reallocLarge)
-        data = static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, outN ? outN : 1));
-        if (!data) {
-            lv_free(out);
-            return fail(err, "out of memory");
-        }
-        if (outN)
-            memcpy(data, out, outN);
-        lv_free(out);
-        n = outN;
+    uint32_t left = e.csize, total = 0, crc = 0;
+    bool writeFailed = false, readFailed = false;
+    const gz::Source source = [&](uint8_t* d, size_t n) -> size_t {
+        n = left < n ? left : n;
+        const size_t got = n ? fread(d, 1, n, f) : 0;
+        readFailed = got != n;
+        left -= uint32_t(got);
+        return got;
+    };
+    const gz::Sink sink = [&](const uint8_t* d, size_t n) {
+        if (n > e.size - total) // «zip-бомба»: більше, ніж заявлено, не розпаковуємо
+            return false;
+        total += uint32_t(n);
+        crc = nilka::crypto::crc32(d, n, crc);
+        writeFailed = !out(d, n);
+        return !writeFailed;
+    };
+    std::string why;
+    bool ok = true;
+    if (e.method == 8) {
+        ok = gz::inflate(source, sink, why);
     } else {
-        nilka::os::reallocLarge(comp, 0);
-        return fail(err, e.name + ": unsupported method " + std::to_string(e.method));
+        std::vector<uint8_t> buf(16384);
+        for (size_t n; ok && (n = source(buf.data(), buf.size())) > 0;)
+            ok = sink(buf.data(), n);
     }
-    if (n != e.size || nilka::crypto::crc32(data, n) != e.crc) {
-        nilka::os::reallocLarge(data, 0);
-        data = nullptr;
+    if (writeFailed)
+        return fail(err, "write error");
+    if (readFailed)
+        return fail(err, e.name + ": read error");
+    if (!ok && !why.empty())
+        return fail(err, e.name + ": " + why);
+    if (!ok || total != e.size || crc != e.crc)
         return fail(err, e.name + ": CRC mismatch");
-    }
     return true;
 }
 
 bool Reader::read(const Entry& e, std::string& out, std::string* err) {
-    uint8_t* d;
-    size_t n;
-    if (!readRaw(e, d, n, err))
-        return false;
-    out.assign(reinterpret_cast<const char*>(d), n);
-    nilka::os::reallocLarge(d, 0);
-    return true;
+    out.clear();
+    if (e.size > MAX_ENTRY)
+        return fail(err, e.name + ": too big");
+    return stream(e, [&](const uint8_t* d, size_t n) {
+        out.append(reinterpret_cast<const char*>(d), n);
+        return true;
+    }, err);
 }
 
 bool Reader::test(const Entry& e, std::string* err) {
-    if (e.dir())
-        return true;
-    if (e.method != 0) {
-        uint8_t* d;
-        size_t n;
-        if (!readRaw(e, d, n, err))
-            return false;
-        nilka::os::reallocLarge(d, 0);
-        return true;
-    }
-    uint8_t lh[30];
-    fseek(f, long(e.local), SEEK_SET);
-    if (fread(lh, 1, 30, f) != 30 || u32(lh) != 0x04034b50 || e.csize != e.size)
-        return fail(err, e.name + ": bad local header");
-    fseek(f, long(e.local) + 30 + u16(lh + 26) + u16(lh + 28), SEEK_SET);
-    std::vector<uint8_t> buf(16384);
-    uint32_t left = e.size, crc = 0;
-    while (left) {
-        const size_t n = left < buf.size() ? left : buf.size();
-        if (fread(buf.data(), 1, n, f) != n)
-            return fail(err, e.name + ": read error");
-        crc = nilka::crypto::crc32(buf.data(), n, crc);
-        left -= uint32_t(n);
-    }
-    return crc == e.crc || fail(err, e.name + ": CRC mismatch");
+    return e.dir() || stream(e, [](const uint8_t*, size_t) { return true; }, err);
 }
 
 bool Reader::extract(const Entry& e, const std::string& dst, std::string* err) {
@@ -231,47 +201,20 @@ bool Reader::extract(const Entry& e, const std::string& dst, std::string* err) {
         mkdirs(dst);
         return true;
     }
-    if (e.method == 0) { // stored — потоком, без обмеження розміру
-        uint8_t lh[30];
-        fseek(f, long(e.local), SEEK_SET);
-        if (fread(lh, 1, 30, f) != 30 || u32(lh) != 0x04034b50 || e.csize != e.size)
-            return fail(err, e.name + ": bad local header");
-        fseek(f, long(e.local) + 30 + u16(lh + 26) + u16(lh + 28), SEEK_SET);
-        mkdirs(fs::parent(dst));
-        FILE* o = fs::open(dst, "wb");
-        if (!o)
-            return fail(err, "can't write " + dst);
-        std::vector<uint8_t> buf(16384);
-        uint32_t left = e.size, crc = 0;
-        bool ok = true;
-        while (ok && left) {
-            const size_t n = left < buf.size() ? left : buf.size();
-            ok = fread(buf.data(), 1, n, f) == n && fwrite(buf.data(), 1, n, o) == n;
-            crc = nilka::crypto::crc32(buf.data(), n, crc);
-            left -= uint32_t(n);
-        }
-        ok = fclose(o) == 0 && ok;
-        if (ok && crc != e.crc)
-            return fs::remove(dst), fail(err, e.name + ": CRC mismatch");
-        if (!ok)
-            return fs::remove(dst), fail(err, "can't write " + dst);
-        return true;
-    }
-    uint8_t* d;
-    size_t n;
-    if (!readRaw(e, d, n, err))
+    fs::Entry st;
+    if (fs::stat(dst, st) && !test(e, err)) // пошкоджений запис не має зіпсувати наявний файл
         return false;
     mkdirs(fs::parent(dst));
     FILE* o = fs::open(dst, "wb");
-    bool ok = o && fwrite(d, 1, n, o) == n;
-    if (o)
-        ok = fclose(o) == 0 && ok;
-    nilka::os::reallocLarge(d, 0);
-    if (!ok) {
-        fs::remove(dst);
+    if (!o)
         return fail(err, "can't write " + dst);
-    }
-    return true;
+    bool wrote = true;
+    bool ok = stream(e, [&](const uint8_t* d, size_t n) { return wrote = fwrite(d, 1, n, o) == n; }, err);
+    wrote = fclose(o) == 0 && wrote;
+    if (ok && wrote)
+        return true;
+    fs::remove(dst);
+    return wrote ? false : fail(err, "can't write " + dst);
 }
 
 // ---------------------------------------------------------------- запис
@@ -394,7 +337,9 @@ bool Writer::addFile(const std::string& name, const std::string& src, bool compr
     FILE* in = fs::open(src, "rb");
     if (!in)
         return fail(err, "can't read " + src);
-    if (compress && st.size && st.size <= DEFLATE_MAX && !precompressed(name)) {
+    // Стиснення: файл, результат і таблиці lodepng водночас у пам'яті; замало — краще stored, ніж відмова
+    const uint64_t room = uint64_t(nilka::sys::freePsram()) + nilka::sys::freeHeap();
+    if (compress && st.size && st.size <= DEFLATE_MAX && !precompressed(name) && room > st.size * 3 + 256 * 1024) {
         std::string data(size_t(st.size), '\0');
         const bool rd = fread(&data[0], 1, data.size(), in) == data.size();
         fclose(in);

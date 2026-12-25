@@ -46,7 +46,7 @@ def edit(t):
 
     # Хто не адміністратор, у /etc нічого не створить (nilka має sudo, тому спершу забрати)
     t.lua('ui.open("files", "/etc/")')
-    t.see("passwd")
+    t.find("passwd")
     t.sh.sudo("usermod -rG sudo nilka")
     t.hasnt(t.sh.run("id"), "sudo")
     t.open("New folder")
