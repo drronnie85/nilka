@@ -168,8 +168,11 @@ class Tester:
         """Команда сценарію симулятора (tap, drag, key, enc, type, shot...) -> рядки її відповіді."""
         while not self.lines.empty():
             self.lines.get()
-        self.proc.stdin.write(line.encode() + b"\n")
-        self.proc.stdin.flush()
+        try:
+            self.proc.stdin.write(line.encode() + b"\n")
+            self.proc.stdin.flush()
+        except OSError:
+            raise Fail(f"симулятор завершився до {line!r}")
         out, end = [], time.time() + timeout
         while True:
             try:
@@ -221,7 +224,7 @@ class Tester:
     def open(self, pattern):
         """Знайти пункт меню, прокручуючи вниз, і відкрити його: Knob — дотиком, Лілка — кнопкою A."""
         time.sleep(0.6)
-        for step in range(60):
+        for step in self._scan():
             hits = [a for a in self.labels() if re.search(pattern, a[4]) and a[2] * a[3] < 20000]
             if hits and self.board == "knob":
                 x, y = hits[0][0] + hits[0][2] // 2, hits[0][1] + hits[0][3] // 2
@@ -232,20 +235,73 @@ class Tester:
                     time.sleep(0.35)
                 self.checks += 1
                 return
-            if self.board != "knob" and re.search(pattern, self.selected()):
+            if self.board != "knob" and re.search(pattern, self.selected(), re.M):
                 self.key("a")
                 self.checks += 1
                 return
-            self.down()
         raise Fail(f"у меню немає {pattern!r}:\n{self.screen()}")
 
-    def down(self):
-        self.sim("enc 1" if self.board == "knob" else "key 1")
-        time.sleep(0.25)
+    def _scan(self):
+        """Іти меню вниз до кінця, потім угору до початку; кожен крок — новий вибраний пункт."""
+        yield
+        for step in (1, -1):
+            same = 0
+            while same < 2:
+                was = self.screen(), self.selected()
+                self.sim(f"enc {step}" if self.board == "knob" else "key 1" if step > 0 else "key 0")
+                time.sleep(0.35)
+                same = same + 1 if (self.screen(), self.selected()) == was else 0
+                yield
 
     def selected(self):
         """Вибраний пункт меню."""
-        return " ".join(a[4] for a in self._labels() if a[5])
+        return "\n".join(a[4] for a in self._labels() if a[5])
+
+    def find(self, pattern):
+        """Зробити пункт меню вибраним, нічого не відкриваючи."""
+        time.sleep(0.6)
+        for step in self._scan():
+            if re.search(pattern, self.selected(), re.M):
+                return
+        raise Fail(f"у меню немає {pattern!r}:\n{self.screen()}")
+
+    def menu(self, pattern):
+        """Меню пункту: Knob — довгий дотик, Лілка — кнопка Start (Меню)."""
+        self.find(pattern)
+        if self.board == "knob":
+            time.sleep(0.4)  # прокрутка
+            self.sim("press 180 180; wait 900; release")
+        else:
+            self.key("start")
+        time.sleep(0.6)
+
+    def answer(self, yes=True):
+        """Відповісти на питання Так / Ні."""
+        self.see("^(Yes|Так)$")
+        time.sleep(0.7)
+        if self.board == "knob":
+            self.tap("^(Yes|Так)$" if yes else "^(No|Ні)$")
+        else:
+            for _ in range(3):
+                if re.search("^(Yes|Так)$" if yes else "^(No|Ні)$", self.selected(), re.M):
+                    break
+                self.key("left" if yes else "right")
+            self.key("a")
+
+    def enter(self, text):
+        """Набрати текст фізичною клавіатурою в полі вводу і підтвердити."""
+        time.sleep(0.7)
+        self.sim("type " + text)
+        self.sim("kbd 28")  # Enter
+        time.sleep(0.5)
+
+    def back(self, n=1):
+        for _ in range(n):
+            if self.board == "knob":
+                self.sim("drag 180 4 180 356")  # повний свайп згори вниз
+            else:
+                self.key("b")
+            time.sleep(0.7)
 
     def key(self, *names):
         for n in names:
