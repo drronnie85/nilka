@@ -507,7 +507,7 @@ private:
             launched = true;
             log("[ssh %s] %s: %s\n", peer.c_str(), user.name.c_str(), cmd.empty() ? "(script)" : printable(cmd).c_str());
             // Стек: shell + fs + Lua, як таск "cmd" термінала
-            nilka::os::startTask("cmd", execTask, new Exec{pipe, cmd, user, pty, cols, rows, sftpMode}, 24 * 1024, 1, -1, true);
+            nilka::os::startTask("cmd", execTask, new Exec{pipe, cmd, user, pty, cols, rows, sftpMode}, shell::STACK, 1, -1, true);
             return true;
         }
         return false; // env, x11-req, auth-agent-req

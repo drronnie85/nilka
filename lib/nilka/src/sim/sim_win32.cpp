@@ -117,6 +117,13 @@ uint32_t stackFree() {
     return 0;
 }
 
+uint32_t stackLeft() {
+    ULONG_PTR low = 0, high = 0;
+    GetCurrentThreadStackLimits(&low, &high);
+    const char probe = 0;
+    return uint32_t(ULONG_PTR(&probe) - low);
+}
+
 uint32_t taskStackSize(const char*) {
     return 0;
 }

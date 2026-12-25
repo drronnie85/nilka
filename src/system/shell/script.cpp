@@ -1660,7 +1660,16 @@ static int parse(const std::string& text, List& prog, std::string& err) {
     return 0;
 }
 
+bool Shell::stackLow() {
+    if (nilka::os::stackLeft() >= STACK_RESERVE)
+        return false;
+    fail("sh: nesting too deep\n");
+    return true;
+}
+
 bool Shell::runProgram(const std::string& text) {
+    if (stackLow())
+        return false;
     List prog;
     std::string err;
     const int r = parse(text, prog, err);
@@ -1689,6 +1698,8 @@ void runFunction(Shell& sh, const std::shared_ptr<Node>& f, const Args& args) {
         sh.fail("sh: %s: function nesting too deep\n", args[0].c_str());
         return;
     }
+    if (sh.stackLow())
+        return;
     Args saved = sh.params;
     sh.params = args;
     sh.funcDepth++;

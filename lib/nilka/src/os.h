@@ -107,6 +107,8 @@ bool onPsramStack();
 bool dmaCopy(void* dst, const void* src, size_t n);
 // Мінімальний запас стеку поточного таску за весь час (байти); 0 — невідомо (sim)
 uint32_t stackFree();
+// Скільки стеку поточного таску вільно просто зараз (байти) — межа рекурсії
+uint32_t stackLeft();
 uint32_t taskStackSize(const char* name); // розмір стеку таску, запущеного startTask (0 — невідомо)
 
 class RecursiveMutex {

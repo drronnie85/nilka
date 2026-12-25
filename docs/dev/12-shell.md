@@ -6,8 +6,8 @@
 - `src/system/shell/` — busybox-подібна оболонка, незалежна від транспорту (`shell::Output` + `Shell::exec(line)`):
   віртуальний корінь "/" з /flash, /sd; `> >>`; лапки. Аплети: `commands.cpp` (COMMANDS) + cmd_text/cmd_proc/cmd_net (див. нижче).
 - Shell-скрипти: `sh FILE [ARG]` (підоболонка — cd не виходить назовні), `. FILE` / `source`; `x.sh`, `./x.sh`, `x.lua` —
-  запуск напряму. Коментарі #, #!, `$0..$9 $# $@`, `\$`; exit завершує лише скрипт; ^C перериває; вкладеність до 8.
-- Задачі термінала (Terminal): кожна команда — таск "cmd" (24 КБ PSRAM, jobTask) зі своєю `shared_ptr<Shell>`; таск сеансу
+  запуск напряму. Коментарі #, #!, `$0..$9 $# $@`, `\$`; exit завершує лише скрипт; ^C перериває; вкладеність до 8; рекурсія функцій і `$( )` — до 64 рівнів або доки у стеку є `STACK_RESERVE` (`Shell::stackLow`, `os::stackLeft`).
+- Задачі термінала (Terminal): кожна команда — таск "cmd" (`shell::STACK`, 48 КБ PSRAM, jobTask) зі своєю `shared_ptr<Shell>`; таск сеансу
   лише читає байти: key() під час команди кладе їх у JobInput (ввід задачі через Shell::setInput), ^Z (0x1a) — `SIG_STOP` у
   sig задачі (Shell::waitStopped у interrupted/readByte — Lua стоїть у хуку) + термінал бере `cloneShell()` (cwd, env, functions).
   fg/bg — Terminal::jobControl (лише цілим рядком; команди fg/bg у таблиці — заглушки для скриптів), `cmd &` у кінці
@@ -55,7 +55,7 @@
   `cmdName`, `runLine` (xargs/find -exec), `readLine`. Таблиці команд: commands.cpp COMMANDS + `TEXT_/PROC_/NET_COMMANDS` з
   cmd_text.cpp (cat head tail wc grep sort uniq cut tr tee xargs find seq basename dirname test read; власний міні-regex),
   cmd_proc.cpp (ps top jobs kill killall crontab), cmd_net.cpp (curl ping nslookup nc hostname date); хелпери —
-  cmdutil.h (parseOpts, Input). `&` -> `shell::jobs::start` (таск "job" 24 КБ PSRAM, своя Shell, вивід у syslog).
+  cmdutil.h (parseOpts, Input). `&` -> `shell::jobs::start` (таск "job" `shell::STACK`, своя Shell, вивід у syslog).
   `procs` (system/procs.*) — таблиця процесів: Lua (`luart::open` реєструє, `close` прибирає, kill -> `ctx->killed`), job, cron, сеанс Terminal ("sh", kill -> `Shell::sig` 2 — закрити) і його команда ("cmd", sig 1 — як ^C; interrupted після setInput бачить sig).
   Віртуальні файли /proc /sys /dev — `fs::addVirtual(path, VirtualFile{read, write, stream})` (addProc — обгортка) +
   virtualList/Stat/Open на початку платформних list/stat/open: read -> ESP fmemopen / sim тимчасовий файл "D"; write і

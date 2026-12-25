@@ -23,6 +23,11 @@
 
 namespace shell {
 
+// Стек тасків, що виконують команди (PSRAM): рівень рекурсії функції з $( ) — кілька КБ.
+// Глибше не заходимо, коли лишилось менше STACK_RESERVE (Shell::stackLow).
+constexpr uint32_t STACK = 48 * 1024;
+constexpr uint32_t STACK_RESERVE = 7 * 1024;
+
 class Output {
 public:
     virtual ~Output() = default;
@@ -176,6 +181,7 @@ public:
     std::string historyFile() const;
     // Команда в новій оболонці (як sh -c; Lua os.execute / io.popen): cwd і env — копії (env порожній — типовий),
     // out — stdout (nullptr — у term), term — помилки, input — stdin (nullptr — немає). -> $?
+    bool stackLow(); // рекурсія майже з'їла стек таску: true — помилку вже виведено, глибше не йти
     void runSub(const std::string& text); // ( ... ) і $(...): cd, змінні й exit назовні не виходять
     int prevStatus = 0; // $? перед поточною командою (exit без аргументу)
     static int runChild(const std::string& cmd, Output& term, Output* out, const std::string* input,

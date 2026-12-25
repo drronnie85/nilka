@@ -975,7 +975,7 @@ void Terminal::startJob(const std::string& l, bool background) {
         fg = j;
     }
     // Стек: shell + fs + Lua (парсер рекурсивний); у PSRAM — flash через проксі fs
-    nilka::os::startTask("cmd", jobTask, new std::shared_ptr<Job>(j), 24 * 1024, 1, -1, true);
+    nilka::os::startTask("cmd", jobTask, new std::shared_ptr<Job>(j), STACK, 1, -1, true);
 }
 
 // fg / bg [%N | N]

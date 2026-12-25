@@ -283,6 +283,11 @@ uint32_t stackFree() {
     return uint32_t(uxTaskGetStackHighWaterMark(nullptr));
 }
 
+uint32_t stackLeft() {
+    const uint8_t probe = 0;
+    return uint32_t(uintptr_t(&probe) - uintptr_t(xTaskGetStackStart(nullptr)));
+}
+
 RecursiveMutex::RecursiveMutex() : h(xSemaphoreCreateRecursiveMutex()) {
 }
 RecursiveMutex::~RecursiveMutex() {

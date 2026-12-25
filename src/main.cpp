@@ -117,6 +117,7 @@ void setup() {
     // встановлення пакета) забирали весь час ядра — і це вважалось зависанням. Справжнє зависання ловимо за 30 с.
     const esp_task_wdt_config_t wdt = {30000, 1, true}; // мс, маска idle-тасків (ядро 0), panic
     esp_task_wdt_reconfigure(&wdt);
+    Serial.setRxBufferSize(2048); // типові 256 Б обрізали довгі вставлені команди
     Serial.begin(115200);
     delay(200);
     Serial.println("\n[nilka] boot");

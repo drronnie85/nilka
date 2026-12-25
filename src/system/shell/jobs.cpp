@@ -101,8 +101,8 @@ int start(const std::string& line, const std::string& cwd, const std::map<std::s
     mtx().lock();
     all().push_back(j);
     mtx().unlock();
-    // Стек у PSRAM (flash — через проксі); 24 КБ — як у консолі: shell + Lua
-    os::startTask("job", jobTask, new std::shared_ptr<Job>(j), 24 * 1024, 1, -1, true);
+    // Стек у PSRAM (flash — через проксі); розмір — shell + Lua
+    os::startTask("job", jobTask, new std::shared_ptr<Job>(j), STACK, 1, -1, true);
     return j->pid;
 }
 
