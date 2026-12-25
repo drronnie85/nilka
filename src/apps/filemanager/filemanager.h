@@ -28,10 +28,13 @@ public:
     static std::string iconOf(const std::string& path, bool dir);
     // Лише за типом (розширенням), без маніфесту — для списків файлів (Files, файлпікер)
     static const char* typeIcon(const std::string& name, bool dir);
+    // Перечитати показаний список: колбек TextInput працює вже після onShow (папку створено, ім'я змінено)
+    static void refresh();
 
 protected:
     void onCreate() override;
     void onShow() override;
+    void onHide() override;
     bool onEvent(const nilka::Event& e) override;
 
 private:

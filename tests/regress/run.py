@@ -205,8 +205,10 @@ class Tester:
     def items(self):
         """Усі пункти відкритого меню, згори вниз."""
         time.sleep(0.6)
+        for _ in self._scan((-1,)):  # на початок
+            pass
         seen = []
-        for _ in self._scan((-1, 1)):
+        for _ in self._scan((1,)):
             for line in [" ".join(re.sub(r"[\ue000-\uf8ff]", "", s).split()) for s in self.selected().split("\n")]:
                 if line and line not in seen:
                     seen.append(line)

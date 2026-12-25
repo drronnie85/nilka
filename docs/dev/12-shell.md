@@ -27,6 +27,10 @@
   `services/serialconsole` — таск "console watch" (2 КБ PSRAM) чекає байт у Serial (`os::consoleAvailable/Read/Write`) і запускає
   "console" (24 КБ) з Terminal без пароля; 15 хв — закривається. Команди: uname -a/-s/-n/-r/-v/-m, lscpu, lshw, neofetch,
   usbdrive (відкриває UsbDriveApp через ui::post).
+- Мова (12.2026, звірено з bash — `tests/regress/shell_cases.txt`): `( ... )` — `Node::Sub`, `( )` і `$( )` виконує `Shell::runSub` (cwd, env,
+  params, traps, set -exu, quit — назад); у конвеєрі стадію з `(` впізнає runSimple. Присвоєння на початку команди (`assignment`, `wordEnd`) розбирається
+  до `split`: значення не ділиться на слова; `X=1 cmd` — env на час команди. `badExpand` — set -u і `${X:?}` не дають виконати команду. `! cmd` — `Node::negate`.
+- Регулярні вирази grep/sed/awk — `regex.{h,cpp}` (Pike VM: без повернень назад, найлівіший і найдовший збіг, групи 1..9). Не заводити своїх.
 - Shell: `env` (HOME PATH USER SHELL; PWD = cwd), `$NAME`/`${NAME}` (expand до split; не в '...'), `NAME=V`, export/unset/
   env/which; не вбудована команда — `Shell::which` по PATH (`Shell::defaultPath` = /rom/bin:/usr/bin:$HOME/bin — вбудовані перші, свої останні; become/sudo/su ставлять PATH заново;
   NAME, NAME.sh, NAME.lua); `sh` відновлює env; Terminal: `profile()` (/etc/profile, $HOME/.profile, $HOME/.shrc) після входу; Tab — і команди з PATH.

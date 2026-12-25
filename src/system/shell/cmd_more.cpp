@@ -9,11 +9,10 @@
 #include <memory>
 
 #include "cmdutil.h"
+#include "regex.h"
 
 namespace shell {
 
-bool reFind(const std::string& re, const std::string& text, size_t from, bool ic, size_t& s, size_t& e);
-bool reMatch(const std::string& re, const std::string& text, bool ic);
 
 namespace fs = nilka::fs;
 
@@ -78,44 +77,11 @@ size_t prevChar(const std::string& s, size_t i) { // початок попере
 
 // ---------------------------------------------------------------- sed
 
-std::string breToEre(const std::string& re) {
-    std::string r;
-    for (size_t i = 0; i < re.size(); i++) {
-        const char c = re[i];
-        if (c == '\\' && i + 1 < re.size()) {
-            const char n = re[i + 1];
-            if (n == '+' || n == '?' || n == '|') {
-                r += n;
-                i++;
-                continue;
-            }
-            r += c;
-            r += n;
-            i++;
-            continue;
-        }
-        if (c == '+' || c == '?' || c == '|') {
-            r += '\\';
-            r += c;
-            continue;
-        }
-        if (c == '[') { // клас — як є
-            const size_t e = re.find(']', i + 2);
-            if (e != std::string::npos) {
-                r.append(re, i, e - i + 1);
-                i = e;
-                continue;
-            }
-        }
-        r += c;
-    }
-    return r;
-}
-
 struct SedAddr {
     char kind = 0; // 0 — немає, 'n' — номер, '$', '/' — regex
     long n = 0;
     std::string re;
+    Regex rx;
 };
 
 struct SedCmd {
@@ -123,6 +89,7 @@ struct SedCmd {
     bool neg = false, inRange = false;
     char cmd = 0;
     std::string re, rep, text;
+    Regex rx;
     bool g = false, ic = false, print = false;
     int nth = 1;
 };
@@ -170,7 +137,8 @@ bool sedAddr(const std::string& s, size_t& i, SedAddr& a, bool ere) {
         if (!sedPart(s, i, d, a.re, false))
             return false;
         if (!ere)
-            a.re = breToEre(a.re);
+            a.re = Regex::fromBasic(a.re);
+        a.rx = Regex(a.re);
         a.kind = '/';
     }
     return true;
@@ -226,7 +194,7 @@ bool sedParse(const std::string& s, std::vector<SedCmd>& cmds, bool ere, std::st
                     break;
                 }
                 if (!ere)
-                    c.re = breToEre(c.re);
+                    c.re = Regex::fromBasic(c.re);
                 while (i < s.size() && !strchr(";\n}", s[i]) && !isspace(uint8_t(s[i]))) {
                     const char f = s[i++];
                     if (f == 'g')
@@ -242,6 +210,7 @@ bool sedParse(const std::string& s, std::vector<SedCmd>& cmds, bool ere, std::st
                         return false;
                     }
                 }
+                c.rx = Regex(c.re, c.ic);
                 break;
             }
             case 'a':
@@ -274,17 +243,25 @@ std::string sedSubst(const SedCmd& c, const std::string& line, bool& did) {
     std::string r;
     size_t pos = 0;
     int count = 0;
+    std::vector<int> cap;
     did = false;
     while (pos <= line.size()) {
-        size_t s, e;
-        if (!reFind(c.re, line, pos, c.ic, s, e))
+        if (!c.rx.find(line, pos, cap))
             break;
+        const size_t s = size_t(cap[0]), e = size_t(cap[1]);
         r.append(line, pos, s - pos);
         count++;
         if (count >= c.nth) {
             for (size_t k = 0; k < c.rep.size(); k++) {
                 if (c.rep[k] == '\\' && k + 1 < c.rep.size()) {
-                    r += c.rep[++k];
+                    const char d = c.rep[++k];
+                    if (!isdigit(uint8_t(d))) {
+                        r += d;
+                        continue;
+                    }
+                    const size_t g = size_t(d - '0') * 2; // \1..\9 — група, \0 — увесь збіг
+                    if (g + 1 < cap.size() && cap[g] >= 0 && cap[g + 1] >= cap[g])
+                        r.append(line, size_t(cap[g]), size_t(cap[g + 1] - cap[g]));
                 } else if (c.rep[k] == '&') {
                     r.append(line, s, e - s);
                 } else {
@@ -314,7 +291,7 @@ bool sedMatch(const SedAddr& a, long n, bool last, const std::string& line) {
     switch (a.kind) {
         case 'n': return n == a.n;
         case '$': return last;
-        case '/': return reMatch(a.re, line, false);
+        case '/': return a.rx.match(line);
     }
     return true;
 }
@@ -1281,7 +1258,8 @@ public:
             return;
         }
         size_t p0 = 0, s, e;
-        while (p0 <= r.size() && reFind(fs, r, p0, false, s, e) && e > s) {
+        const Regex sep(fs);
+        while (p0 <= r.size() && sep.find(r, p0, s, e) && e > s) {
             out.push_back(r.substr(p0, s - p0));
             p0 = e;
         }
@@ -1434,9 +1412,10 @@ public:
         std::string r;
         size_t pos = 0;
         int n = 0;
+        const Regex rx(re);
         while (pos <= t.size()) {
             size_t s, e;
-            if (!reFind(re, t, pos, false, s, e))
+            if (!rx.find(t, pos, s, e))
                 break;
             r.append(t, pos, s - pos);
             for (size_t k = 0; k < rep.size(); k++) {
@@ -1530,7 +1509,7 @@ public:
         if (f == "match") {
             size_t s, en;
             const std::string t = toStr(arg(0));
-            const bool ok = n > 1 && reFind(regexOf(*e.a[1]), t, 0, false, s, en);
+            const bool ok = n > 1 && Regex(regexOf(*e.a[1])).find(t, 0, s, en);
             vars["RSTART"] = AVal(ok ? double(s + 1) : 0.0);
             vars["RLENGTH"] = AVal(ok ? double(en - s) : -1.0);
             return AVal(ok ? double(s + 1) : 0.0);
@@ -1575,7 +1554,7 @@ public:
         switch (e.k) {
             case AExpr::Num: return AVal(e.num);
             case AExpr::Str: return AVal(e.s);
-            case AExpr::Ere: return AVal(reMatch(e.s, rec, false) ? 1.0 : 0.0);
+            case AExpr::Ere: return AVal(Regex(e.s).match(rec) ? 1.0 : 0.0);
             case AExpr::Var: return getVar(e.s);
             case AExpr::Field: return getField(long(toNum(eval(*e.a[0]))));
             case AExpr::Index: return arrays[e.s][key(e)];
@@ -1610,7 +1589,7 @@ public:
                 return AVal(it != arrays.end() && it->second.count(k) ? 1.0 : 0.0);
             }
             case AExpr::Match: {
-                const bool m = reMatch(regexOf(*e.a[1]), toStr(eval(*e.a[0])), false);
+                const bool m = Regex(regexOf(*e.a[1])).match(toStr(eval(*e.a[0])));
                 return AVal((m != (e.s == "!~")) ? 1.0 : 0.0);
             }
             case AExpr::Cat: return AVal(toStr(eval(*e.a[0])) + toStr(eval(*e.a[1])));

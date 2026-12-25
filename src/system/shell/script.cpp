@@ -18,8 +18,8 @@
 namespace shell {
 
 struct Node {
-    enum Kind { Simple, If, While, Until, For, Case, Func, Group } kind = Simple;
-    std::string text; // Simple: команда; For: змінна; Case: слово; Func: ім'я
+    enum Kind { Simple, If, While, Until, For, Case, Func, Group, Sub } kind = Simple;
+    std::string text; // Simple: команда; Sub: текст у ( ); For: змінна; Case: слово; Func: ім'я
     std::string words; // For: слова після in (сирі)
     bool hasIn = false;
     std::string heredoc;
@@ -27,6 +27,7 @@ struct Node {
     // If: умова, тіло, умова, тіло... [, else]; While/Until: умова, тіло; For/Group/Func: тіло; Case: тіло на кожен шаблон
     std::vector<std::vector<std::shared_ptr<Node>>> lists;
     bool hasElse = false;
+    bool negate = false; // ! команда
     std::vector<std::string> patterns; // Case
     std::string head; // конвеєр перед складеною командою: cmd | while ...
     std::string tail; // після done/fi/esac/}: перенаправлення або | конвеєр
@@ -103,6 +104,25 @@ struct Seg {
 
 enum class Lex { Ok, Incomplete };
 
+// Кінець ( ... ), що починається в i; npos — не закрита
+size_t matchParen(const std::string& t, size_t i) {
+    const size_t e = skipSubst("$" + t.substr(i), 0);
+    return e == std::string::npos ? e : e + i - 1;
+}
+
+// Після cur починається нова команда (дужка тут — підоболонка, а не частина слова)
+bool commandStart(const std::string& cur) {
+    const std::string s = trim(cur);
+    if (s.empty() || s.back() == '|')
+        return true;
+    const size_t k = s.find_last_of(" \t\n");
+    const std::string w = k == std::string::npos ? s : s.substr(k + 1);
+    for (const char* kw : {"if", "while", "until", "do", "then", "else", "elif", "!", "{"})
+        if (w == kw)
+            return k == std::string::npos; // саме слово команди, а не "echo if ("
+    return false;
+}
+
 Lex lex(const std::string& t, std::vector<Seg>& out) {
     std::string cur;
     struct Hd {
@@ -158,6 +178,14 @@ Lex lex(const std::string& t, std::vector<Seg>& out) {
         }
         if (c == '`' || (c == '$' && i + 1 < n && t[i + 1] == '(')) {
             const size_t e = skipSubst(t, i);
+            if (e == std::string::npos)
+                return Lex::Incomplete;
+            cur.append(t, i, e - i + 1);
+            i = e;
+            continue;
+        }
+        if (c == '(' && commandStart(cur)) { // ( ... ) — підоболонка: ; і | усередині — її власні
+            const size_t e = matchParen(t, i);
             if (e == std::string::npos)
                 return Lex::Incomplete;
             cur.append(t, i, e - i + 1);
@@ -372,7 +400,34 @@ struct Parser {
     }
 
     NodeP command() {
+        if (s[pos].text[0] == '(') {
+            const std::string t = s[pos].text;
+            const size_t e = matchParen(t, 0);
+            if (e == std::string::npos || blank(t.substr(1, e - 1))) {
+                err = "unexpected ')'";
+                return nullptr;
+            }
+            auto sub = std::make_shared<Node>();
+            sub->kind = Node::Sub;
+            sub->text = t.substr(1, e - 1);
+            sub->tail = trim(t.substr(e + 1));
+            sub->op = s[pos].op;
+            pos++;
+            return sub;
+        }
         const std::string w = firstWord(s[pos].text);
+        if (w == "!") {
+            const size_t at = pos;
+            eat();
+            if (pos != at) {
+                err = "expected a command after '!'";
+                return nullptr;
+            }
+            NodeP c = command();
+            if (c)
+                c->negate = !c->negate;
+            return c;
+        }
         static const char* const closers[] = {"then", "elif", "else", "fi", "do", "done", "esac", "}", nullptr};
         for (int i = 0; closers[i]; i++)
             if (w == closers[i]) {
@@ -447,8 +502,8 @@ struct Parser {
             size_t r;
             firstWord(s[pos].text, &r);
             std::string rest = trim(s[pos].text.substr(r));
-            size_t r2;
-            n->text = firstWord(rest, &r2);
+            const size_t r2 = wordEnd(rest, 0); // слово може мати пробіли: "$a b", $(cmd x)
+            n->text = rest.substr(0, r2);
             rest = trim(rest.substr(r2));
             size_t r3;
             if (firstWord(rest, &r3) != "in") {
@@ -564,7 +619,7 @@ struct Parser {
         const std::vector<std::string> st = splitPipeline(s[pos].text);
         if (st.size() > 1) {
             const std::string lw = firstWord(st.back());
-            if (lw == "while" || lw == "until" || lw == "for" || lw == "if" || lw == "{" || lw == "case") {
+            if (lw == "while" || lw == "until" || lw == "for" || lw == "if" || lw == "{" || lw == "case" || lw[0] == '(') {
                 std::string head;
                 for (size_t k = 0; k + 1 < st.size(); k++)
                     head += (k ? "|" : "") + st[k];
@@ -730,7 +785,7 @@ struct Arith {
             // не плутати < з <=, = з ==
             if (n == 1 && (op[0] == '<' || op[0] == '>' || op[0] == '!' || op[0] == '=') && p[1] == '=')
                 return false;
-            if (n == 1 && (op[0] == '&' || op[0] == '|') && p[1] == op[0])
+            if (n == 1 && (op[0] == '&' || op[0] == '|' || op[0] == '<' || op[0] == '>') && p[1] == op[0])
                 return false;
             if (n == 1 && op[0] == '*' && p[1] == '*')
                 return false;
@@ -738,6 +793,15 @@ struct Arith {
             return true;
         }
         return false;
+    }
+    std::string ident() {
+        const char* s = p;
+        while (nameChar(*p, false))
+            p++;
+        return std::string(s, size_t(p - s));
+    }
+    long long value(const std::string& name) {
+        return strtoll(sh.getenv(name).c_str(), nullptr, 0);
     }
     long long primary() {
         ws();
@@ -749,6 +813,19 @@ struct Arith {
         }
         if (take("!"))
             return !unary();
+        if ((*p == '+' || *p == '-') && p[1] == *p) { // ++x --x
+            const char* q = p + 2;
+            while (*q == ' ' || *q == '\t')
+                q++;
+            if (nameChar(*q, true)) {
+                const int d = *p == '+' ? 1 : -1;
+                p = q;
+                const std::string name = ident();
+                const long long v = value(name) + d;
+                sh.env[name] = std::to_string(v);
+                return v;
+            }
+        }
         if (take("-"))
             return -unary();
         if (take("+"))
@@ -762,18 +839,34 @@ struct Arith {
             return v;
         }
         if (nameChar(*p, true)) {
-            const char* s = p;
-            while (nameChar(*p, false))
-                p++;
-            const std::string name(s, size_t(p - s));
+            const std::string name = ident();
             ws();
+            if ((*p == '+' || *p == '-') && p[1] == *p) { // x++ x--
+                const long long v = value(name);
+                sh.env[name] = std::to_string(*p == '+' ? v + 1 : v - 1);
+                p += 2;
+                return v;
+            }
             if (*p == '=' && p[1] != '=') { // присвоєння i=i+1
                 p++;
                 const long long v = expr();
                 sh.env[name] = std::to_string(v);
                 return v;
             }
-            return strtoll(sh.getenv(name).c_str(), nullptr, 0);
+            if (*p && strchr("+-*/%", *p) && p[1] == '=' && p[2] != '=') { // i+=2
+                const char op = *p;
+                p += 2;
+                const long long d = expr();
+                long long v = value(name);
+                if ((op == '/' || op == '%') && !d) {
+                    bad = true;
+                    return 0;
+                }
+                v = op == '+' ? v + d : op == '-' ? v - d : op == '*' ? v * d : op == '/' ? v / d : v % d;
+                sh.env[name] = std::to_string(v);
+                return v;
+            }
+            return value(name);
         }
         bad = true;
         return 0;
@@ -828,17 +921,28 @@ struct Arith {
                 return v;
         }
     }
-    long long cmp() {
+    long long shift() {
         long long v = add();
         for (;;) {
+            if (take("<<"))
+                v = (long long)((unsigned long long)v << (add() & 63));
+            else if (take(">>"))
+                v >>= add() & 63;
+            else
+                return v;
+        }
+    }
+    long long cmp() {
+        long long v = shift();
+        for (;;) {
             if (take("<="))
-                v = v <= add();
+                v = v <= shift();
             else if (take(">="))
-                v = v >= add();
+                v = v >= shift();
             else if (take("<"))
-                v = v < add();
+                v = v < shift();
             else if (take(">"))
-                v = v > add();
+                v = v > shift();
             else
                 return v;
         }
@@ -962,6 +1066,12 @@ std::vector<std::string> splitPipeline(const std::string& text) {
             cur.append(text, i, end - i + 1);
             i = end;
             continue;
+        } else if (c == '(' && blank(cur)) {
+            const size_t e = matchParen(text, i);
+            const size_t end = e == std::string::npos ? text.size() - 1 : e;
+            cur.append(text, i, end - i + 1);
+            i = end;
+            continue;
         } else if (c == '|') {
             st.push_back(cur);
             cur.clear();
@@ -1001,7 +1111,7 @@ struct Exec {
         sh.out = &so;
         const bool savedPiped = sh.piped;
         sh.piped = true;
-        sh.runProgram(cmd);
+        sh.runSub(cmd);
         sh.out = saved;
         sh.piped = savedPiped;
         std::string r = so.data;
@@ -1035,6 +1145,7 @@ struct Exec {
         if (!sh.nounset || name.empty() || sh.isSet(name))
             return;
         sh.fail("sh: %s: unbound variable\n", name.c_str());
+        sh.badExpand = true;
         if (sh.depth > 0)
             sh.quit = true;
     }
@@ -1167,6 +1278,9 @@ struct Exec {
                     else if (op == '?' && unset) {
                         sh.fail("sh: %s: %s\n", name.c_str(), word.empty() ? "not set" : word.c_str());
                         v.clear();
+                        sh.badExpand = true;
+                        if (sh.depth > 0)
+                            sh.quit = true;
                     }
                 }
                 put(v);
@@ -1211,10 +1325,12 @@ struct Exec {
                 sh.status = pid ? 0 : 1;
             } else {
                 run(sh, n);
+                if (n->negate && !sh.stopping())
+                    sh.status = sh.status ? 0 : 1;
             }
             // set -e: невдала команда (не ліва частина && / ||, не умова) завершує скрипт
             if (sh.errexit && sh.status != 0 && sh.depth > 0 && sh.condDepth == 0 && n->op != 'A' && n->op != 'O' &&
-                !sh.stopping())
+                !n->negate && !sh.stopping())
                 sh.quit = true;
             if (sh.stopping())
                 break;
@@ -1463,10 +1579,8 @@ struct Exec {
             return;
         }
         case Node::Case: {
-            const Args w = split(sh.expand(n.text));
-            std::string word;
-            for (size_t k = 0; k < w.size(); k++)
-                word += (k ? " " : "") + w[k];
+            const Args w = split(sh.expand(n.text), nullptr, nullptr, true);
+            const std::string word = w.empty() ? "" : w[0];
             sh.status = 0;
             for (size_t i = 0; i < n.patterns.size(); i++) {
                 // шаблони через | поза лапками
@@ -1489,6 +1603,9 @@ struct Exec {
             }
             return;
         }
+        case Node::Sub:
+            sh.runSub(n.text);
+            return;
         case Node::Group:
             runList(sh, n.lists[0]);
             return;

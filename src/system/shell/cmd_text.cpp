@@ -7,204 +7,11 @@
 #include <deque>
 
 #include "cmdutil.h"
+#include "regex.h"
 
 namespace shell {
 
 namespace fs = nilka::fs;
-
-namespace {
-
-// ---------------------------------------------------------------- шаблони
-
-bool eqc(unsigned char a, unsigned char b, bool ic) {
-    return a == b || (ic && tolower(a) == tolower(b));
-}
-
-bool classEscape(char e, unsigned char c, bool& handled) {
-    handled = true;
-    switch (e) {
-        case 'd': return isdigit(c);
-        case 'D': return !isdigit(c);
-        case 'w': return isalnum(c) || c == '_' || c >= 0x80;
-        case 'W': return !(isalnum(c) || c == '_' || c >= 0x80);
-        case 's': return isspace(c);
-        case 'S': return !isspace(c);
-        default: handled = false; return false;
-    }
-}
-
-// Довжина атома: символ, '.', \x, [...]
-size_t atomLen(const char* re) {
-    if (re[0] == '\\' && re[1])
-        return 2;
-    if (re[0] == '[') {
-        const char* p = re + 1;
-        if (*p == '^')
-            p++;
-        if (*p == ']')
-            p++;
-        while (*p && *p != ']') {
-            if (*p == '\\' && p[1])
-                p++;
-            p++;
-        }
-        return *p ? size_t(p - re + 1) : 1;
-    }
-    return 1;
-}
-
-bool atomMatch(const char* re, size_t len, unsigned char c, bool ic) {
-    if (!c)
-        return false;
-    if (len == 1)
-        return re[0] == '.' || eqc(uint8_t(re[0]), c, ic);
-    if (re[0] == '\\') {
-        bool h;
-        const bool m = classEscape(re[1], c, h);
-        if (h)
-            return m;
-        const char e = re[1] == 't' ? '\t' : re[1] == 'n' ? '\n' : re[1];
-        return eqc(uint8_t(e), c, ic);
-    }
-    const char* p = re + 1;
-    const char* end = re + len - 1;
-    bool neg = false, m = false;
-    if (*p == '^') {
-        neg = true;
-        p++;
-    }
-    while (p < end) {
-        if (*p == '\\' && p + 1 < end) {
-            bool h;
-            if (classEscape(p[1], c, h))
-                m = true;
-            else if (!h && eqc(uint8_t(p[1]), c, ic))
-                m = true;
-            p += 2;
-        } else if (p + 2 < end && p[1] == '-') {
-            const unsigned char a = uint8_t(p[0]), b = uint8_t(p[2]);
-            if ((c >= a && c <= b) || (ic && tolower(c) >= tolower(a) && tolower(c) <= tolower(b)))
-                m = true;
-            p += 3;
-        } else {
-            if (eqc(uint8_t(*p), c, ic))
-                m = true;
-            p++;
-        }
-    }
-    return m != neg;
-}
-
-// Кінець збігу re з початку t (жадібно); nullptr — немає
-const char* matchEnd(const char* re, const char* t, bool ic) {
-    if (!*re)
-        return t;
-    if (re[0] == '$' && !re[1])
-        return *t ? nullptr : t;
-    const size_t L = atomLen(re);
-    const char q = re[L];
-    if (q == '*' || q == '+' || q == '?') {
-        const char* rest = re + L + 1;
-        size_t n = 0;
-        while (t[n] && atomMatch(re, L, uint8_t(t[n]), ic) && (q != '?' || n < 1))
-            n++;
-        const size_t min = q == '+' ? 1 : 0;
-        for (;;) {
-            if (n >= min)
-                if (const char* e = matchEnd(rest, t + n, ic))
-                    return e;
-            if (n == 0)
-                return nullptr;
-            n--;
-        }
-    }
-    if (*t && atomMatch(re, L, uint8_t(*t), ic))
-        return matchEnd(re + L, t + 1, ic);
-    return nullptr;
-}
-
-bool matchHere(const char* re, const char* t, bool ic) {
-    return matchEnd(re, t, ic) != nullptr;
-}
-
-// Регулярний вираз (. * + ? [] ^ $ | \d \w \s) — є збіг десь у рядку
-bool reSearch(const std::string& re, const std::string& text, bool ic) {
-    // альтернативи верхнього рівня
-    size_t from = 0;
-    int depth = 0;
-    for (size_t i = 0; i <= re.size(); i++) {
-        if (i < re.size()) {
-            if (re[i] == '\\') {
-                i++;
-                continue;
-            }
-            if (re[i] == '[')
-                depth = 1;
-            else if (re[i] == ']')
-                depth = 0;
-            if (re[i] != '|' || depth)
-                continue;
-        }
-        const std::string alt = re.substr(from, i - from);
-        from = i + 1;
-        if (!alt.empty() && alt[0] == '^') {
-            if (matchHere(alt.c_str() + 1, text.c_str(), ic))
-                return true;
-            continue;
-        }
-        const char* t = text.c_str();
-        do {
-            if (matchHere(alt.c_str(), t, ic))
-                return true;
-        } while (*t++);
-    }
-    return false;
-}
-
-} // namespace
-
-// Перший збіг re у text від from: [s, e). Для sed/awk (cmd_more.cpp)
-bool reFind(const std::string& re, const std::string& text, size_t from, bool ic, size_t& s, size_t& e) {
-    std::vector<std::string> alts;
-    size_t a = 0;
-    int depth = 0;
-    for (size_t i = 0; i <= re.size(); i++) {
-        if (i < re.size()) {
-            if (re[i] == '\\') {
-                i++;
-                continue;
-            }
-            if (re[i] == '[')
-                depth = 1;
-            else if (re[i] == ']')
-                depth = 0;
-            if (re[i] != '|' || depth)
-                continue;
-        }
-        alts.push_back(re.substr(a, i - a));
-        a = i + 1;
-    }
-    for (size_t p = from; p <= text.size(); p++) {
-        for (const std::string& alt : alts) {
-            const char* r = alt.c_str();
-            if (*r == '^') {
-                if (p != 0)
-                    continue;
-                r++;
-            }
-            if (const char* end = matchEnd(r, text.c_str() + p, ic)) {
-                s = p;
-                e = size_t(end - text.c_str());
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-bool reMatch(const std::string& re, const std::string& text, bool ic) {
-    return reSearch(re, text, ic);
-}
 
 namespace {
 
@@ -215,32 +22,8 @@ std::string lower(std::string s) {
 }
 
 // Шаблон імен файлів: * ? [...]
-bool glob(const char* p, const char* s, bool ic) {
-    while (*p) {
-        if (*p == '*') {
-            while (*p == '*')
-                p++;
-            if (!*p)
-                return true;
-            for (; *s; s++)
-                if (glob(p, s, ic))
-                    return true;
-            return false;
-        }
-        if (!*s)
-            return false;
-        if (*p == '?') {
-            p++;
-            s++;
-            continue;
-        }
-        const size_t L = *p == '[' ? atomLen(p) : *p == '\\' && p[1] ? 2 : 1;
-        if (L == 1 ? !eqc(uint8_t(*p), uint8_t(*s), ic) : !atomMatch(p, L, uint8_t(*s), ic))
-            return false;
-        p += L;
-        s++;
-    }
-    return !*s;
+bool glob(const std::string& p, const std::string& s, bool ic) {
+    return ic ? globMatch(lower(p), lower(s)) : globMatch(p, s);
 }
 
 std::string quote(const std::string& s) {
@@ -410,7 +193,8 @@ void cmdWc(Shell& sh, const Args& a) {
 
 struct GrepOpts {
     std::string pat;
-    bool ic, inv, num, count, names, fixed, quiet, multi;
+    Regex re;
+    bool ic, inv, num, count, names, fixed, quiet, multi, only;
 };
 
 bool grepMatch(const GrepOpts& g, const std::string& line) {
@@ -418,7 +202,7 @@ bool grepMatch(const GrepOpts& g, const std::string& line) {
     if (g.fixed)
         m = g.ic ? lower(line).find(g.pat) != std::string::npos : line.find(g.pat) != std::string::npos;
     else
-        m = reSearch(g.pat, line, g.ic);
+        m = g.re.match(line);
     return m != g.inv;
 }
 
@@ -442,7 +226,25 @@ long grepOne(Shell& sh, const GrepOpts& g, const std::string& name, Input& in) {
         std::string pre = g.multi ? name + ":" : "";
         if (g.num)
             pre += std::to_string(ln) + ":";
-        sh.o().print(pre + l + "\n");
+        if (g.only && !g.inv) { // -o: кожен збіг окремим рядком
+            const std::string hay = g.fixed && g.ic ? lower(l) : l;
+            size_t at = 0, b, e;
+            while (at <= l.size()) {
+                if (g.fixed) {
+                    b = hay.find(g.pat, at);
+                    e = b + g.pat.size();
+                    if (b == std::string::npos)
+                        break;
+                } else if (!g.re.find(l, at, b, e)) {
+                    break;
+                }
+                if (e > b)
+                    sh.o().print(pre + l.substr(b, e - b) + "\n");
+                at = e > b ? e : e + 1;
+            }
+        } else if (!g.only) {
+            sh.o().print(pre + l + "\n");
+        }
         if (sh.interrupted && sh.interrupted())
             break;
     }
@@ -486,8 +288,11 @@ void cmdGrep(Shell& sh, const Args& a) {
     g.names = o.has('l');
     g.fixed = o.has('F');
     g.quiet = o.has('q');
+    g.only = o.has('o');
     if (g.fixed && g.ic)
         g.pat = lower(g.pat);
+    if (!g.fixed)
+        g.re = Regex(o.has('E') ? g.pat : Regex::fromBasic(g.pat, true), g.ic);
     const bool rec = o.has('r') || o.has('R');
     if (files.empty() && rec)
         files.push_back(".");
@@ -818,9 +623,9 @@ bool findTests(const Find& f, const std::string& path, const fs::Entry& e) {
     for (const FindTest& t : f.tests) {
         bool r = false;
         switch (t.kind) {
-            case FindTest::Name: r = glob(t.s.c_str(), e.name.c_str(), false); break;
-            case FindTest::IName: r = glob(t.s.c_str(), e.name.c_str(), true); break;
-            case FindTest::Path: r = glob(t.s.c_str(), path.c_str(), false); break;
+            case FindTest::Name: r = glob(t.s, e.name, false); break;
+            case FindTest::IName: r = glob(t.s, e.name, true); break;
+            case FindTest::Path: r = glob(t.s, path, false); break;
             case FindTest::Type: r = (t.s == "d") == e.dir; break;
             case FindTest::Size: {
                 const long long sz = (long long)e.size;
@@ -1015,13 +820,16 @@ bool isNum(const std::string& s) {
 }
 
 // test EXPR / [ EXPR ]: -e -f -d -s FILE, -z -n STR, = != , -eq -ne -lt -le -gt -ge, !
-void cmdTest(Shell& sh, const Args& a0) {
-    Args a(a0.begin() + 1, a0.end());
-    if (a0[0] == "[") {
-        if (a.empty() || a.back() != "]")
-            return (void)sh.fail("[: missing ]\n");
-        a.pop_back();
-    }
+// -a (і), -o (або; слабше за -a). ok = false — помилку вже повідомлено
+bool testExpr(Shell& sh, Args a, bool& ok) {
+    if (a.size() > 3)
+        for (const char* op : {"-o", "-a"})
+            for (size_t k = 1; k + 1 < a.size(); k++)
+                if (a[k] == op) {
+                    const bool x = testExpr(sh, Args(a.begin(), a.begin() + long(k)), ok);
+                    const bool y = ok && testExpr(sh, Args(a.begin() + long(k) + 1, a.end()), ok);
+                    return op[1] == 'o' ? x || y : x && y;
+                }
     bool neg = false;
     if (!a.empty() && a[0] == "!") {
         neg = true;
@@ -1049,7 +857,7 @@ void cmdTest(Shell& sh, const Args& a0) {
         else if (op == "-n")
             r = !a[1].empty();
         else
-            return (void)sh.fail("test: unknown operator %s\n", op.c_str());
+            return ok = false, sh.fail("test: unknown operator %s\n", op.c_str()), false;
     } else if (a.size() == 3) {
         const std::string &x = a[0], &op = a[1], &y = a[2];
         if (op == "=" || op == "==")
@@ -1064,14 +872,26 @@ void cmdTest(Shell& sh, const Args& a0) {
             else if (op == "-le") r = p <= q;
             else if (op == "-gt") r = p > q;
             else if (op == "-ge") r = p >= q;
-            else return (void)sh.fail("test: unknown operator %s\n", op.c_str());
+            else return ok = false, sh.fail("test: unknown operator %s\n", op.c_str()), false;
         } else {
-            return (void)sh.fail("test: bad expression\n");
+            return ok = false, sh.fail("test: bad expression\n"), false;
         }
     } else {
-        return (void)sh.fail("test: too many arguments\n");
+        return ok = false, sh.fail("test: too many arguments\n"), false;
     }
-    sh.status = (r != neg) ? 0 : 1;
+    return r != neg;
+}
+
+void cmdTest(Shell& sh, const Args& a0) {
+    Args a(a0.begin() + 1, a0.end());
+    if (a0[0] == "[") {
+        if (a.empty() || a.back() != "]")
+            return (void)sh.fail("[: missing ]\n");
+        a.pop_back();
+    }
+    bool ok = true;
+    const bool r = testExpr(sh, a, ok);
+    sh.status = !ok ? 2 : r ? 0 : 1;
 }
 
 // read [-p PROMPT] VAR... — рядок з термінала (або перший рядок stdin)
@@ -1119,7 +939,7 @@ extern const Command TEXT_COMMANDS[] = {
     {"head", "head [-n N | -N | -c BYTES] [FILE...]", cmdHead},
     {"tail", "tail [-n N | -N | -c BYTES] [-f] [FILE]  (-f - follow, ^C stops)", cmdTail},
     {"wc", "wc [-lwc] [FILE...]", cmdWc},
-    {"grep", "grep [-ivncloqFr] PATTERN [FILE...]  (regex: . * + ? [] ^ $ | \\d \\w \\s)", cmdGrep},
+    {"grep", "grep [-ivncloqEFr] PATTERN [FILE...]  (regex: . * + ? [] ^ $ | \\d \\w \\s; -E: () {N,M})", cmdGrep},
     {"sort", "sort [-rnuf] [-k N] [-t SEP] [FILE...]", cmdSort},
     {"uniq", "uniq [-cdui] [FILE]", cmdUniq},
     {"cut", "cut -f LIST [-d SEP] [-s] | -c LIST [FILE...]  (LIST: 1,3-5,7-)", cmdCut},
@@ -1132,7 +952,7 @@ extern const Command TEXT_COMMANDS[] = {
     {"dirname", "dirname PATH", cmdDirname},
     {"true", "true", cmdTrue},
     {"false", "false", cmdFalse},
-    {"test", "test EXPR  (-e -f -d -s FILE, -z -n STR, = !=, -eq -ne -lt -le -gt -ge, !)", cmdTest},
+    {"test", "test EXPR  (-e -f -d -s FILE, -z -n STR, = !=, -eq -ne -lt -le -gt -ge, !, -a -o)", cmdTest},
     {"[", "[ EXPR ]", cmdTest},
     {"read", "read [-p PROMPT] [VAR...]", cmdRead},
 };

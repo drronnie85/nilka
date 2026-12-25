@@ -35,7 +35,7 @@ What the folders `/sd`, `/home`, `/etc` are is explained [here](README.md#folder
 | `cat [FILE...]` | without a file, stdin |
 | `head [-n N \| -N \| -c BYTES]`, `tail [-n N \| -N \| -c BYTES] [-f]` | `tail -f` follows the file (^C to quit) |
 | `wc [-lwc]` | lines / words / bytes |
-| `grep [-ivncloqFr] [-e] PAT [FILE...]` | regular expressions: `. * + ? ^ $ [...] \| \d \w \s`; `-F` a plain string, `-r` in folders |
+| `grep [-ivncloqEFr] [-e] PAT [FILE...]` | regular expressions: `. * + ? ^ $ [...] \| \d \w \s \b \< \>`, groups and repeats `\(...\)`, `\{2,3\}`, with `-E` `(...)`, `{2,3}`; `-o` only the matches, one per line, `-F` a plain string, `-r` in folders |
 | `sort [-rnuf] [-k N] [-t SEP]` | sort lines: `-r` reversed, `-n` as numbers, `-u` without repeats, `-f` ignoring case, `-k` by field N, `-t` field separator |
 | `uniq [-cdui]`, `cut -f LIST [-d SEP] [-s]` / `cut -c LIST`, `tr [-d] SET1 [SET2]` | drop consecutive repeats (`-c` with a count, `-d` only repeated, `-u` only unique, `-i` ignoring case) / cut out fields or characters / replace or delete (`-d`) characters, ranges like `a-z` are fine |
 | `tee [-a] FILE...` | copy the stream to files |
@@ -44,7 +44,7 @@ What the folders `/sd`, `/home`, `/etc` are is explained [here](README.md#folder
 | `seq [FIRST [STEP]] LAST`, `basename PATH [SUFFIX]`, `dirname PATH` | numbers from FIRST to LAST / the file name of a path (without SUFFIX) / the folder of a path |
 | `test EXPR`, `[ EXPR ]` | `-e -f -d -s -z -n`, `= !=`, `-eq -ne -lt -le -gt -ge`, `!` |
 | `true`, `false`, `read [-p PROMPT] NAME...` | `read` takes a line from the terminal (or stdin) into variables |
-| `sed [-n] [-E] [-i] [-e S] S [FILE...]` | `s/re/to/[g i p N]` (`&` is the match), `p d q = y/abc/xyz/`, `a/i/c TEXT`; addresses `N`, `$`, `/re/`, `N,M`, `!`. Without `-E`, BRE (`\+ \? \|`); no `\(...\)` groups |
+| `sed [-n] [-E] [-i] [-e S] S [FILE...]` | `s/re/to/[g i p N]` (`&` is the match), `p d q = y/abc/xyz/`, `a/i/c TEXT`; addresses `N`, `$`, `/re/`, `N,M`, `!`. Groups `(...)` are `\1`..`\9` in the replacement. Without `-E`, BRE: `\( \) \{ \} \+ \? \|` |
 | `awk [-F SEP] [-v X=Y] 'PROG' [FILE...]` | `BEGIN/END`, `pattern {action}`, `a,b {}`; `$0 $1 NF NR FS OFS`; arrays `a[k]`, `for (k in a)`, `delete`; `if while do for`, `next exit`; `print`, `printf`; `length substr index split sub gsub match sprintf tolower toupper int sqrt ...`. No `getline` and no redirections inside |
 | `printf FORMAT [ARG...]` | `%s %d %x %f %c %%`, `\n \t \e`; the format repeats while there are arguments |
 | `diff [-U N] F1 F2` | unified format (coloured in a terminal); code 1 means there are differences |

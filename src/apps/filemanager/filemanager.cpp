@@ -241,6 +241,7 @@ protected:
                     AsFilesUser as;
                     if (validName(name) && name != fs::basename(p) && !fs::rename(p, fs::join(fs::parent(p), name)))
                         denied();
+                    FileManagerApp::refresh();
                 }));
             });
         });
@@ -348,7 +349,20 @@ void FileManagerApp::onCreate() {
     reload();
 }
 
+static FileManagerApp* onTop = nullptr; // список, який зараз видно
+
+void FileManagerApp::refresh() {
+    if (onTop)
+        onTop->reload();
+}
+
+void FileManagerApp::onHide() {
+    if (onTop == this)
+        onTop = nullptr;
+}
+
 void FileManagerApp::onShow() {
+    onTop = this;
     // Повернулись із деталей / вводу — вміст міг змінитись
     if (shown++) // перший onShow — одразу після onCreate
         reload();
@@ -483,6 +497,7 @@ void FileManagerApp::buildDir() {
             AsFilesUser as;
             if (validName(n) && !fs::mkdir(fs::join(dir, n)))
                 denied();
+            refresh();
         }));
     });
 }

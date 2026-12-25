@@ -88,3 +88,4 @@
   текстовими (term.readline/getpass; є Context::readByte) або nil + sys.log (немає термінала). Сервіс зі screen — "[ім'я] "
   у заголовках. ui.config без екрана — appconfig.edit_text. ui.launch/open — screen або root (`needScreenOrRoot`).
   `nilka.need_gui()` лишився як рання перевірка (за nilka.screen).
+- Чужий екран: `users::maySeeScreen(uid)` — root, хто має sudo, або користувач сеансу; перевіряють `ui::screenshot()` і `/screenshot.png` вебсервера.

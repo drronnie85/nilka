@@ -29,7 +29,7 @@ void Output::printf(const char* fmt, ...) {
         write(buf, size_t(n) < sizeof(buf) ? size_t(n) : sizeof(buf) - 1);
 }
 
-Args split(const std::string& line, std::vector<bool>* wild, std::vector<bool>* quoted) {
+Args split(const std::string& line, std::vector<bool>* wild, std::vector<bool>* quoted, bool whole) {
     Args out;
     std::string cur;
     bool any = false, w = false, q = false;
@@ -64,7 +64,7 @@ Args split(const std::string& line, std::vector<bool>* wild, std::vector<bool>* 
                 q = true;
             cur += line[++i];
             any = true;
-        } else if (c == ' ' || c == '\t' || c == '\n') {
+        } else if (!whole && (c == ' ' || c == '\t' || c == '\n')) {
             if (any || !cur.empty())
                 push();
             cur.clear();
@@ -583,25 +583,160 @@ static std::string applyAliases(const Shell& sh, const std::string& text) {
     return t;
 }
 
-void Shell::runSimple(const std::string& text, const std::string* input, Output* target, bool last) {
-    std::vector<bool> wild, quoted;
-    Args args = split(expand(applyAliases(*this, text)), &wild, &quoted);
-    if (args.empty())
-        return;
-    // NAME=VALUE — змінна оболонки
-    if (args.size() == 1) {
-        const size_t eq = args[0].find('=');
-        if (eq != std::string::npos && eq > 0) {
-            bool ok = true;
-            for (size_t i = 0; i < eq; i++)
-                ok = ok && nameChar(args[0][i], i == 0);
-            if (ok) {
-                env[args[0].substr(0, eq)] = args[0].substr(eq + 1);
-                status = 0;
-                return;
-            }
+// Слово від i до пробілу поза лапками й підстановками -> де закінчилось
+size_t wordEnd(const std::string& s, size_t i) {
+    char quote = 0;
+    for (; i < s.size(); i++) {
+        const char c = s[i];
+        if (quote == '\'') {
+            if (c == quote)
+                quote = 0;
+            continue;
+        }
+        if (c == '\\') {
+            i++;
+            continue;
+        }
+        if (c == '`' || (c == '$' && i + 1 < s.size() && s[i + 1] == '(')) {
+            const size_t e = skipSubst(s, i);
+            if (e == std::string::npos)
+                return s.size();
+            i = e;
+            continue;
+        }
+        if (c == '$' && i + 1 < s.size() && s[i + 1] == '{') {
+            const size_t e = s.find('}', i);
+            if (e == std::string::npos)
+                return s.size();
+            i = e;
+            continue;
+        }
+        if (quote) {
+            if (c == quote)
+                quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (strchr(" \t\n<>", c)) {
+            return i;
         }
     }
+    return s.size();
+}
+
+// NAME=VALUE на початку команди: у name — ім'я, у end — кінець слова
+static bool assignment(const std::string& s, size_t i, std::string& name, size_t& end) {
+    size_t e = i;
+    while (e < s.size() && nameChar(s[e], e == i))
+        e++;
+    if (e == i || e >= s.size() || s[e] != '=')
+        return false;
+    name = s.substr(i, e - i);
+    end = wordEnd(s, e + 1);
+    return true;
+}
+
+void Shell::runSub(const std::string& text) {
+    if (funcDepth >= 64)
+        return fail("sh: nesting too deep\n");
+    const std::string savedCwd = cwd;
+    const auto savedEnv = env;
+    const Args savedParams = params;
+    const auto savedTraps = traps;
+    const auto savedLocals = locals;
+    const auto savedFns = functions;
+    const auto savedAliases = aliases;
+    const bool savedE = errexit, savedX = xtrace, savedU = nounset, savedQuit = quit, savedRet = returning;
+    const int savedBreak = breakN, savedCont = continueN, savedLoop = loopDepth;
+    traps.clear();
+    breakN = continueN = loopDepth = 0;
+    depth++;
+    funcDepth++;
+    runProgram(text);
+    runTrap("EXIT");
+    funcDepth--;
+    depth--;
+    cwd = savedCwd;
+    env = savedEnv;
+    params = savedParams;
+    traps = savedTraps;
+    locals = savedLocals;
+    functions = savedFns;
+    aliases = savedAliases;
+    errexit = savedE;
+    xtrace = savedX;
+    nounset = savedU;
+    quit = savedQuit;
+    returning = savedRet;
+    breakN = savedBreak;
+    continueN = savedCont;
+    loopDepth = savedLoop;
+}
+
+void Shell::runSimple(const std::string& text0, const std::string* input, Output* target, bool last) {
+    std::string text = applyAliases(*this, text0);
+    badExpand = false;
+    size_t at = text.find_first_not_of(" \t\n");
+    if (at != std::string::npos && text[at] == '(') { // стадія конвеєра — підоболонка
+        Output* savedOut = out;
+        const std::string* savedIn = in;
+        const bool savedPiped = piped;
+        out = target;
+        in = input;
+        piped = target != termOut;
+        runProgram(text);
+        out = savedOut;
+        in = savedIn;
+        piped = savedPiped;
+        return;
+    }
+    // NAME=VALUE ... — змінні оболонки (значення не ділиться на слова); далі команда — лише для неї
+    std::vector<std::pair<std::string, std::string>> vars;
+    bool subst = false;
+    std::string name;
+    size_t end = 0;
+    while (at < text.size() && assignment(text, at, name, end)) {
+        const std::string raw = text.substr(at + name.size() + 1, end - at - name.size() - 1);
+        const Args v = split(expand(raw), nullptr, nullptr, true);
+        if (badExpand) {
+            status = 1;
+            return;
+        }
+        for (size_t k = 0; k < raw.size(); k++)
+            subst = subst || raw[k] == '`' || (raw[k] == '$' && raw[k + 1] == '(' && raw[k + 2] != '(');
+        vars.emplace_back(name, v.empty() ? "" : v[0]);
+        at = text.find_first_not_of(" \t\n", end);
+        if (at == std::string::npos) {
+            for (const auto& nv : vars)
+                env[nv.first] = nv.second;
+            if (!subst) // X=$(cmd) — код cmd
+                status = 0;
+            return;
+        }
+    }
+    if (!vars.empty()) { // X=1 cmd
+        std::vector<std::pair<bool, std::string>> old;
+        for (const auto& nv : vars) {
+            const auto it = env.find(nv.first);
+            old.emplace_back(it != env.end(), it != env.end() ? it->second : "");
+            env[nv.first] = nv.second;
+        }
+        runSimple(text.substr(at), input, target, last);
+        for (size_t k = vars.size(); k-- > 0;) {
+            if (old[k].first)
+                env[vars[k].first] = old[k].second;
+            else
+                env.erase(vars[k].first);
+        }
+        return;
+    }
+    std::vector<bool> wild, quoted;
+    Args args = split(expand(text), &wild, &quoted);
+    if (badExpand) {
+        status = 1;
+        return;
+    }
+    if (args.empty())
+        return;
 
     // Перенаправлення: > >> < 2> 2>> 2>&1 (і злитно: >file, 2>/dev/null)
     FILE* outFile = nullptr;
@@ -609,6 +744,7 @@ void Shell::runSimple(const std::string& text, const std::string* input, Output*
     NullOutput nullOut;
     std::string inData;
     bool haveIn = false, errToOut = false, outNull = false, errNull = false;
+    prevStatus = status;
     status = 0;
     for (size_t i = 0; i < args.size();) {
         const std::string& t = args[i];

@@ -21,6 +21,7 @@ done
 | `a \| b \| c` | the output of `a` goes to the input of `b` (stages run one after another, the data between them is in memory, up to 4 MB) |
 | `a; b` | one after another |
 | `a && b`, `a \|\| b` | `b` only if `a` succeeded / failed |
+| `! a` | the opposite: success if `a` failed |
 | `a &` | in the background: in a terminal, a job that prints to the terminal (`[1] PID`, and `[1] Done` at the end); in a script, in cron or inside a line (`a & b`), a separate task that prints to `dmesg` |
 | `> F`, `>> F`, `< F` | stdout to a file / append / stdin from a file |
 | `2> F`, `2>> F`, `2>&1` | errors to a file / append / to the same place as stdout |
@@ -43,9 +44,10 @@ As in sh (POSIX), both in the terminal and in scripts. While a construct is unfi
 | `case $X in a\|b) ...;; *.lua) ...;; *) ...;; esac` | patterns as in file masks |
 | `f() { ...; }`, `function f { ...; }` | functions: `$1..$9 $# $@`, `return N`, `local X[=...]` lasts until the end of the function, then the previous value returns |
 | `{ a; b; }` | a group: `{ a; b; } \| wc -l`, `> file` |
+| `( a; b )` | a subshell: `cd`, variables and `exit` stay inside; `( ... ) \| cmd`, `cmd \| ( ... )` |
 | `... done < F`, `... done \| cmd`, `cmd \| while read L; do ...; done` | redirections and pipelines for loops, if, groups; `read` reads line by line |
-| `$(cmd)`, `` `cmd` `` | substitutes the output (without the final line breaks) |
-| `$((1 + x * 2))` | integer arithmetic: `+ - * / % **`, comparisons, `&& \|\| !`, `?:`, `x=...` |
+| `$(cmd)`, `` `cmd` `` | substitutes the output (without the final line breaks), also a subshell; after `X=$(cmd)`, `$?` is the exit code of `cmd` |
+| `$((1 + x * 2))` | integer arithmetic: `+ - * / % **`, `<< >> & \| ~`, comparisons, `&& \|\| !`, `?:`, `x=...`, `x+=2`, `x++`, `--x` |
 | `${X:-def}`, `${X:=def}`, `${X:+alt}`, `${#X}` | default value / assign it / alternative / length |
 | `* ? [a-z] [!x]` | file name masks (outside quotes); without a match the text stays as it is; `.files` only with `.` in the mask |
 | `cmd <<EOF` ... `EOF` | here-doc (with substitutions; `<<'EOF'` without them, `<<-EOF` strips tabs) |
@@ -74,7 +76,7 @@ To show it on the screen use `lua --screen FILE` (root only). How to write comma
 
 ## Variables and PATH
 
-- `NAME=VALUE`, `export NAME=VALUE`, `unset NAME`, `env`; in a line `$NAME` / `${NAME}` (not in `'...'` and not after `\`).
+- `NAME=VALUE` (the value is not split into words: `X=$(ls)` keeps the line breaks), `NAME=VALUE cmd` for that command only, `export NAME=VALUE`, `unset NAME`, `env`; in a line `$NAME` / `${NAME}` (not in `'...'` and not after `\`).
   There are `HOME`, `PATH`, `USER`, `SHELL`, `PWD`. With `sh FILE` the script's variables stay inside, with `source` they come out.
 - `PATH` = `/rom/bin:/usr/bin:$HOME/bin`: a command that is not a built-in is looked up there as `NAME`, `NAME.sh`,
   `NAME.lua`. `/usr/bin` holds the commands of packages (only root writes there), `/rom` the files built into the firmware (read-only):

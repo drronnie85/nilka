@@ -26,7 +26,7 @@ elseif a == "-l" then
     io.write(d)
 elseif a == "-r" then
     if not os.remove(TAB) then
-        io.stderr:write("crontab: no ", TAB, "\n")
+        io.stderr:write("crontab: ", fs.exists(TAB) and "can't remove " or "no ", TAB, "\n")
         os.exit(1)
     end
 else

@@ -850,6 +850,8 @@ void cmdExit(Shell& sh, const Args& a) {
     sh.quit = true;
     if (a.size() > 1)
         sh.status = atoi(a[1].c_str());
+    else
+        sh.status = sh.prevStatus;
 }
 
 // exec CMD [ARG...] — виконати замість оболонки: після команди — вихід

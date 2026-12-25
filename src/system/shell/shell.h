@@ -8,7 +8,7 @@
 // Змінні: $NAME / ${NAME} (не в '...'), NAME=VALUE, export, unset, env. PATH — де шукати команди-файли
 // (NAME, NAME.sh, NAME.lua): /usr/bin (пакети), /rom/bin (вбудовані), ~/bin. Вхід (Terminal) — source /etc/profile і $HOME/.profile.
 // Мова (script.cpp): if/elif/else/fi, for/while/until ... do/done, case/esac, функції f() { }, { ...; }, break/continue/
-// return/shift/local; $(...) `...` $((...)), $0..$9 $# $@ $*, ${X:-y} ${#X}; маски * ? [...]; here-doc <<EOF.
+// return/shift/local, ( ... ), ! cmd; $(...) `...` $((...)), $0..$9 $# $@ $*, ${X:-y} ${#X}; маски * ? [...]; here-doc <<EOF.
 // Незакінчена конструкція в терміналі — рядки збираються далі (запрошення "> ").
 #include <stdarg.h>
 #include <stddef.h>
@@ -176,6 +176,8 @@ public:
     std::string historyFile() const;
     // Команда в новій оболонці (як sh -c; Lua os.execute / io.popen): cwd і env — копії (env порожній — типовий),
     // out — stdout (nullptr — у term), term — помилки, input — stdin (nullptr — немає). -> $?
+    void runSub(const std::string& text); // ( ... ) і $(...): cd, змінні й exit назовні не виходять
+    int prevStatus = 0; // $? перед поточною командою (exit без аргументу)
     static int runChild(const std::string& cmd, Output& term, Output* out, const std::string* input,
                         const std::string& cwd, const std::map<std::string, std::string>& env,
                         std::function<bool()> interrupted, std::function<int(int)> tty = nullptr);
@@ -187,6 +189,7 @@ private:
     std::string pending; // незакінчена конструкція в терміналі (рядки до done/fi/...)
     int breakN = 0, continueN = 0, loopDepth = 0, funcDepth = 0;
     bool returning = false;
+    bool badExpand = false; // set -u, ${X:?...}: команду не виконувати
     const std::string* cursorFor = nullptr; // readInputLine: для якого in рахується позиція
     size_t cursorPos = 0;
     bool stopping();
@@ -214,10 +217,12 @@ private:
 
 // Розбити рядок на слова (лапки "..." і '...', \ екранує). wild — на кожне слово: є * ? [ поза лапками
 // wild — слово з масками поза лапками; quoted — перший символ слова в лапках чи екранований ('>' '\>' — не перенаправлення)
-Args split(const std::string& line, std::vector<bool>* wild = nullptr, std::vector<bool>* quoted = nullptr);
+Args split(const std::string& line, std::vector<bool>* wild = nullptr, std::vector<bool>* quoted = nullptr,
+           bool whole = false); // whole — не ділити на слова, лише зняти лапки (значення змінної)
 
 // script.cpp
 size_t skipSubst(const std::string& s, size_t i); // кінець $(...) / $((...)) / `...` від i; npos — не закрита
+size_t wordEnd(const std::string& s, size_t i); // кінець слова від i (пробіл, < > поза лапками й підстановками)
 std::vector<std::string> splitPipeline(const std::string& text); // за | поза лапками й підстановками
 Args globArgs(Shell& sh, const Args& args, const std::vector<bool>& wild); // маски -> файли (нема збігу — як є)
 bool globMatch(const std::string& pattern, const std::string& s); // * ? [...]

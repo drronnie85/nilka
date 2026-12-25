@@ -86,7 +86,7 @@ Commands that run by themselves at a given time. For example, to make a backup e
 
 `/etc/crontab` holds lines `MIN HOUR DAY MONTH WEEKDAY COMMAND` (`*`, `1,5`, `1-5`, `*/15`; Sunday is 0 or 7), or
 `@reboot` / `@hourly` / `@daily` / `@weekly` / `@monthly` / `@yearly COMMAND`; `NAME=VALUE` sets variables for the commands; `#` is a comment.
-A command is a background shell with `cd /home` (seen in `ps` as `cron`), its output goes to `dmesg`. The time must be synchronized
+A command is a background shell started in `/` as root (seen in `ps` as `cron`), its output goes to `dmesg`. The time must be synchronized
 (WiFi + SNTP); `@reboot` runs 3 s after startup. The table is reread every minute. To switch it off, `service cron stop`.
 
 ## System settings: prefs

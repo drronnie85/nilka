@@ -25,7 +25,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - ПК-симулятор: `powershell -File sim/run.ps1 [knob|lilka|lilka_enc|tdeck|both] [-Zoom 2]` — CMake + MSVC (VS C++ workload),
   LVGL з `.pio/libdeps/knob/lvgl`. Вивід у `build/sim`.
   Сценарій без людини: `nilka_sim_knob.exe --zoom 1 --script "wait 1500; enc 1; tap X Y; drag X1 Y1 X2 Y2; press X Y; release; key I; shot f.bmp; quit"`
-  (кадр у BMP — для налагодження UI Claude-ом).
+  (кадр у BMP — для налагодження UI Claude-ом). `--stdin` — ті самі команди рядками зі stdin (відповідь `@ok`), `text` — видимі написи з
+  координатами; `NILKA_SIM_PORTS=N` — зсув портів серверів (telnet — 23+N): кілька симуляторів водночас.
   Після оновлення LVGL — видалити `build/sim` (у пакета старі дати файлів, MSBuild не перекомпілює -> LNK2019).
 
 ## Інструменти й скіли
@@ -72,6 +73,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - ФС + файловий менеджер: збирається (sim + обидва ESP), не перевірено.
 - WiFi: збирається (sim + обидва ESP), не перевірено ні в симуляторі, ні на залізі.
 - Lua: збирається (sim + обидва ESP), не перевірено.
+- Велика перевірка в симуляторі (25.12.2026, обидві плати, `tests/regress`, 113 сценаріїв): копії/відновлення/скидання, пакети й репозиторій, стіл,
+  Параметри, вхід, дозволи, Файли, сервери, розклад, мова оболонки (звірено з bash). На залізі ці виправлення не перевірено.
 - УВАГА: НЕ перезаписувати файли через PowerShell Get-Content/Set-Content (UTF-8 без BOM читається як cp1252 —
   кракозябри). Правки — Edit або python з encoding=utf-8.
 - Симулятор: MSVC розкручує longjmp помилок Lua через кадри з C++-об'єктами (навіть у вкладеному блоці до lua_call) — псує

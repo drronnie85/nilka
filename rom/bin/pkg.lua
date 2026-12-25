@@ -144,7 +144,7 @@ local function available()
         local idx = loadIndex(u)
         for _j, p in ipairs(idx and idx.packages or {}) do
             if type(p) == "table" and type(p.name) == "string" and type(p.version) == "string"
-                and type(p.file) == "string" then
+                and type(p.file) == "string" and not (p.name .. p.version):find("[^%w%._+%-]") then -- ім'я стає іменем файлу
                 local cur = all[p.name]
                 if not cur or pkg.compare(p.version, cur.version) > 0 then
                     p.url = u .. "/" .. p.file
