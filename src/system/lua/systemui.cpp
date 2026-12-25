@@ -13,7 +13,9 @@
 //   ui.can_open(what) -> bool (напр. "usbdrive" — є лише з TinyUSB MSC)
 //   ui.user_icon(name) -> іконка користувача для пункту меню (символ або шлях картинки)
 //   ui.inject(kind, ...) — подія вводу, як від заліза (root): "rotate" n | "key" name (натиснути й відпустити) |
-//     "gesture" name [x y] (назви — як у controller: "tap", "from_top"...) | "kbd" code [mods] (USB HID, натиснути й відпустити)
+//     "gesture" name [x y] (назви — як у controller: "tap", "from_top"...) | "kbd" code [mods] (USB HID, натиснути й відпустити) |
+//     "touch" x y (палець на екрані; без координат — підняти)
+//   ui.screen_text() -> написи на екрані, рядок "x y w h вибрано текст" на кожен (root)
 //   ui.render_stats() -> frames, avg_ms, max_ms — рендер LVGL з попереднього виклику (і скидає)
 #include "runtime.h"
 
@@ -27,6 +29,12 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+#ifdef _MSC_VER
+#define NOINLINE __declspec(noinline)
+#else
+#define NOINLINE __attribute__((noinline))
+#endif
 
 #include "apps/filemanager/filemanager.h"
 #include "apps/desktop/desktop.h"
@@ -386,7 +394,21 @@ int u_inject(lua_State* L) {
         nilka::kbd::report(0, nullptr, 0);
         return 0;
     }
+    if (!strcmp(kind, "touch")) { // x, y — палець на екрані; без них — підняти
+        nilka::input.injectTouch(int16_t(luaL_optinteger(L, 2, 0)), int16_t(luaL_optinteger(L, 3, 0)), !lua_isnoneornil(L, 2));
+        return 0;
+    }
     return luaL_error(L, "unknown event kind: %s", kind);
+}
+
+NOINLINE void pushScreenText(lua_State* L) { // std::string — не в кадрі, крізь який може йти помилка Lua
+    const std::string s = ui::screenText();
+    lua_pushlstring(L, s.data(), s.size());
+}
+
+int u_screen_text(lua_State* L) {
+    pushScreenText(L);
+    return 1;
 }
 
 int u_render_stats(lua_State* L) {
@@ -406,7 +428,7 @@ void openSystemUi(lua_State* L) {
         {"spin_gestures", u_spin_gestures}, {"set_spin_gestures", u_set_spin_gestures},
         {"set_rotation", u_set_rotation}, {"language", u_language}, {"languages", u_languages},
         {"set_language", u_set_language}, {"theme", u_theme}, {"colors", u_colors}, {"themes", u_themes}, {"set_theme", u_set_theme}, {"launch", u_launch}, {"open", u_open},
-        {"can_open", u_can_open}, {"user_icon", u_user_icon}, {"inject", u_inject},
+        {"can_open", u_can_open}, {"user_icon", u_user_icon}, {"inject", u_inject}, {"screen_text", u_screen_text},
         {"render_stats", u_render_stats}, {nullptr, nullptr},
     };
     if (lua_getglobal(L, "ui") == LUA_TTABLE)

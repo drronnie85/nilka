@@ -28,11 +28,17 @@
 #include "system/ui.h"
 #include "system/romfs.h"
 
+#ifdef NILKA_NO_PSRAM // дослід: плата з PSRAM поводиться, як без неї (ядро Arduino тоді не додає її до купи)
+extern "C" bool testSPIRAM(void) {
+    return false;
+}
+#endif
+
 namespace {
 
-// Внутрішня RAM після кожного кроку старту (шукати, хто її з'їдає)
+// Пам'ять після кожного кроку старту (шукати, хто її з'їдає)
 void memStep(const char* step) {
-    nilka::os::log("[mem] %-10s RAM %u KB free\n", step, unsigned(nilka::sys::freeHeap() / 1024));
+    nilka::os::log("[mem] %-10s RAM %u KB, PSRAM %u KB free\n", step, unsigned(nilka::sys::freeHeap() / 1024), unsigned(nilka::sys::freePsram() / 1024));
 }
 
 void startOs() {

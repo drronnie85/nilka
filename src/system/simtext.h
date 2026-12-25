@@ -1,7 +1,6 @@
 #pragma once
-// Лише симулятор: текст об'єкта, що малює себе сам (не lv_label), — для автотестів (ui.cpp screenText).
+// Текст об'єкта, що малює себе сам (не lv_label), — для автотестів (ui::screenText).
 // text має жити, доки не викликано simText(o, nullptr) чи об'єкт не видалено.
-#ifdef NILKA_SIM
 #include <lvgl.h>
 
 #include <string>
@@ -19,4 +18,3 @@ inline void simText(lv_obj_t* o, std::string* text) {
 }
 
 } // namespace ui
-#endif

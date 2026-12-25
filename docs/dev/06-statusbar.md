@@ -58,6 +58,6 @@
   `Display::setPower`: Knob — підсвітка 0 + DISPOFF; Лілка — GPIO46 = 0 (екран, підсвітка і звук), після ввімкнення — `panelInit()`
   заново; `NILKA_POWER_AUDIO` — поки щось звучить, не вимикати. Lua `screensaver.get().off/screen`, `.screen_off()`; Settings -> Екран -> Гасити екран.
 
-- Заставка (`system/splash.*`): `/flash/boot.gif` (data/boot.gif — своя, `tools/gen_boot.py`; більшою за 1:1 не робиться; `splash::wait` — рівно один цикл, не менше 1 с) на чорному екрані від ui::begin до робочого столу
+- Заставка (`system/splash.*`): `/flash/boot.gif` (data/boot.gif — своя, `tools/gen_boot.py`: періодична таблиця -> плитка [Ni]lka, 240x240; більшою за 1:1 не робиться; `splash::wait` — рівно один цикл, не менше 1 с) на чорному екрані від ui::begin до робочого столу
   (statusbar схований; hide — lv_obj_delete_delayed 600 мс).
 - Довге повідомлення (від 30 с, `PROGRESS_MS` у notify.cpp) — перебіг («Створюється копія…»): наступне замінює його одразу, а не чекає.

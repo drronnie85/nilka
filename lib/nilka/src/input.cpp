@@ -39,6 +39,7 @@ constexpr uint32_t KEY_REPEAT_RATE_MS = 80;
 os::Queue* queue = nullptr;
 std::atomic<bool> spinGestures{true};
 volatile uint32_t touchPacked = 0; // bit31 = pressed, [30:16] = x, [15:0] = y
+volatile uint32_t touchInjected = 0; // те саме від injectTouch
 
 Action actionFor(const Event& e) {
     switch (e.type) {
@@ -316,9 +317,14 @@ Gesture classifySwipe(int x0, int y0, int x1, int y1) {
 
 void pollTouch() {
     int16_t x, y;
-    const bool pressed = touch.read(x, y);
-    if (pressed)
+    bool pressed = touch.read(x, y);
+    if (pressed) {
         display.touchToLogical(x, y);
+    } else if (const uint32_t v = touchInjected; v & 0x80000000u) {
+        pressed = true;
+        x = int16_t((v >> 16) & 0x7FFF);
+        y = int16_t(v & 0xFFFF);
+    }
     const uint32_t now = os::millis();
 
     if (pressed) {
@@ -461,6 +467,10 @@ void Input::setSpinGestures(bool on) {
 void Input::inject(const Event& e) {
     if (queue)
         push(e);
+}
+
+void Input::injectTouch(int16_t x, int16_t y, bool down) {
+    touchInjected = down ? 0x80000000u | (uint32_t(x & 0x7FFF) << 16) | uint16_t(y) : 0;
 }
 
 bool Input::touchState(int16_t& x, int16_t& y) const {

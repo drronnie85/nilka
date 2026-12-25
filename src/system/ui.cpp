@@ -20,9 +20,9 @@
 #include "system/screensaver.h"
 #include "system/users.h"
 #include "system/wallpaper.h"
+#include "simtext.h"
 #ifdef NILKA_SIM
 #include <sim/sim.h>
-#include "simtext.h"
 #endif
 
 #include "src/core/lv_obj_draw_private.h"
@@ -977,7 +977,6 @@ void frameCounters(uint32_t& lvgl, uint32_t& pushed) {
     pushed = directFrames;
 }
 
-#ifdef NILKA_SIM
 namespace {
 void collectText(lv_obj_t* o, std::string& out) {
     if (lv_obj_check_type(o, &lv_label_class)) {
@@ -1008,7 +1007,8 @@ void collectText(lv_obj_t* o, std::string& out) {
         collectText(lv_obj_get_child(o, int32_t(i)), out);
 }
 
-// Написи на екрані "x y w h вибрано текст" — для автотестів (--stdin: команда text)
+} // namespace
+
 std::string screenText() {
     Lock l;
     std::string out;
@@ -1016,8 +1016,6 @@ std::string screenText() {
     collectText(lv_layer_top(), out);
     return out;
 }
-} // namespace
-#endif
 
 void begin() {
     mtx = new RecursiveMutex();

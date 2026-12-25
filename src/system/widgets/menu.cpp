@@ -520,9 +520,7 @@ int Menu::itemAt(int32_t y) const {
 }
 
 void Menu::setTone(int index, Tone t) {
-#ifdef NILKA_SIM
     lv_obj_set_flag(items[size_t(index)].obj, SIM_SELECTED_FLAG, t != Normal);
-#endif
     Item& it = items[size_t(index)];
     if (it.sep || it.tone == t)
         return; // без змін — не інвалідуємо

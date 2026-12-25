@@ -42,9 +42,7 @@ private:
     int32_t curScale = -1, curY = INT32_MIN;
     lv_opa_t curOpa = 0;
 
-#ifdef NILKA_SIM
     std::string text; // написи source (simtext.h)
-#endif
 
     void capture(lv_obj_t* source);
     void addPart(lv_obj_t* source, lv_obj_t* o);

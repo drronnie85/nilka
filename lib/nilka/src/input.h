@@ -107,6 +107,8 @@ public:
     void setSpinGestures(bool on);
     // Подія ззовні (тести, віддалене керування): у ту саму чергу, Action — як у справжньої
     void inject(const Event& e);
+    // Дотик ззовні: палець у (x, y), доки не down = false; жести розпізнаються, як у справжнього
+    void injectTouch(int16_t x, int16_t y, bool down);
 };
 
 // Подія кнопки з її Action, повз чергу (ui: клавіша, якої застосунок не взяв, -> кнопка)

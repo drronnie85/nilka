@@ -107,5 +107,6 @@ struct RenderStats {
     uint32_t frames, totalMs, maxMs;
 };
 RenderStats takeRenderStats();
+std::string screenText(); // написи на екрані: рядки "x y w h вибрано текст" (автотести: симулятор, Lua ui.screen_text)
 
 } // namespace ui

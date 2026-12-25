@@ -71,9 +71,7 @@ void destroy(lv_draw_buf_t*& b) {
 ScaledView::~ScaledView() {
     if (view) // об'єкт видалить екран (або remove()) — малювати йому вже нічого
         lv_obj_remove_event_cb_with_user_data(view, nullptr, this);
-#ifdef NILKA_SIM
         simText(view, nullptr);
-#endif
     freeMasks();
 }
 
@@ -207,7 +205,6 @@ void ScaledView::show(lv_obj_t* source, int32_t y, int32_t scale, lv_opa_t opa) 
     const bool again = dirty;
     if (again)
         capture(source);
-#ifdef NILKA_SIM
     if (again) {
         text.clear();
         for (uint32_t i = 0; i < lv_obj_get_child_count(source); i++) {
@@ -217,7 +214,6 @@ void ScaledView::show(lv_obj_t* source, int32_t y, int32_t scale, lv_opa_t opa) 
         }
     }
     simText(view, &text);
-#endif
     if (again || scale != curScale) {
         rescale(source, scale);
         lv_obj_invalidate(view);

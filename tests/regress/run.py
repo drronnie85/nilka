@@ -460,7 +460,13 @@ def main():
     ap.add_argument("names", nargs="*", help="частини імен сценаріїв; без них — усі")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("-j", type=int, default=16, help="скільки сценаріїв водночас")
+    ap.add_argument("--device", metavar="PORT", help="на справжньому Knob через USB (device.py), а не в симуляторі")
+    ap.add_argument("--keep", action="store_true", help="з --device: не повертати стан наприкінці (далі буде ще прогін)")
     args = ap.parse_args()
+    if args.device:
+        sys.modules["run"] = sys.modules["__main__"]
+        import device
+        return device.main(args.device, args.names, args.keep)
     cases = []
     for p in sorted(CASES.glob("*.py")):
         m = load(p)
