@@ -3,6 +3,7 @@
 
 #include <thread>
 
+#include "sim.h"
 #include "../config.h"
 #include "../os.h"
 #include "../sysinfo.h"
@@ -27,11 +28,11 @@ uint32_t totalPsram() {
 }
 
 uint32_t freePsram() {
-    return 7 * 1024 * 1024 + 300 * 1024; // вигадане, як і freeHeap
+    return sim::freePsramKb ? sim::freePsramKb * 1024 : 7 * 1024 * 1024 + 300 * 1024; // вигадане, як і freeHeap
 }
 
 uint32_t freeHeap() {
-    return 190 * 1024; // вигадане — щоб статусбар у симуляторі виглядав як на залізі
+    return sim::freeRamKb ? sim::freeRamKb * 1024 : 190 * 1024; // вигадане — щоб статусбар у симуляторі виглядав як на залізі
 }
 
 Heap heapInternal() {

@@ -16,6 +16,7 @@
 #include "services/ssh/ssh.h"
 #include "services/telnet/telnet.h"
 #include "services/web/web.h"
+#include "system/memguard.h"
 #include "system/lua/manifest.h"
 #include "system/lua/runtime.h"
 #include "system/procs.h"
@@ -286,7 +287,8 @@ void task(void* p) {
                 Guard g;
                 r->status = s;
             };
-            if (lua_State* L = luart::open(&ctx)) {
+            lua_State* L = memguard::enough(memguard::Kind::Service, a->name) ? luart::open(&ctx) : nullptr;
+            if (L) {
                 r->pid = ctx.pid;
                 procs::rename(ctx.pid, "service " + a->name);
                 ok = luart::runFile(L, a->exec, a->args);

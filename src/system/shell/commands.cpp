@@ -15,6 +15,7 @@
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/appmanager.h"
 #endif
+#include "system/memguard.h"
 #include "system/perm.h"
 #include "system/procs.h"
 #include "system/users.h"
@@ -667,7 +668,8 @@ void cmdLua(Shell& sh, const Args& args) {
     vm->ctx.userArgs = true;
     if (onScreen)
         vm->ctx.keepAwake = std::make_shared<ui::KeepAwake>();
-    vm->L = luart::open(&vm->ctx);
+    if (memguard::enough(memguard::Kind::Command, a.size() > 1 ? a[1] : "lua"))
+        vm->L = luart::open(&vm->ctx);
     if (!vm->L)
         return sh.fail("lua: out of memory\n");
     {

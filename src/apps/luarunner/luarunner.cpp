@@ -6,6 +6,8 @@
 #include <nilka.h>
 
 #include "system/lua/runtime.h"
+#include "system/i18n.h"
+#include "system/memguard.h"
 #include "system/notify.h"
 #include "system/screensaver.h"
 #include "system/ui.h"
@@ -76,12 +78,13 @@ struct LuaRun {
         ctx.aborted = [raw] {
             return raw->abort.load();
         };
-        if (lua_State* L = luart::open(&ctx)) {
+        lua_State* L = r->quiet || memguard::enough(memguard::Kind::App, r->path) ? luart::open(&ctx) : nullptr; // quiet — перевірив launch
+        if (L) {
             r->ok = luart::runFile(L, r->path, r->args);
             luart::close(L);
             r->killed = ctx.killed.load() || ctx.display; // гра (полотно) — консоль після неї не потрібна
         } else {
-            out.print("out of memory\n");
+            out.printf("%s\n", ui::tr("out of memory"));
         }
         nilka::os::log("[lua] end: RAM %u KB (%+d), PSRAM %u KB (%+d)\n", unsigned(nilka::sys::freeHeap() / 1024),
                        int(nilka::sys::freeHeap() / 1024) - int(ram0 / 1024), unsigned(nilka::sys::freePsram() / 1024),
@@ -172,7 +175,13 @@ void LuaRunnerApp::launch(const std::string& path, std::vector<std::string> args
     run->args = std::move(args);
     run->quiet = true;
     run->userArgs = userArgs;
-    nilka::os::startTask("lua app", LuaRun::task, new std::shared_ptr<LuaRun>(run), STACK, 1, 0, true);
+    auto* own = new std::shared_ptr<LuaRun>(run);
+    if (memguard::enough(memguard::Kind::App, path) && nilka::os::startTask("lua app", LuaRun::task, own, STACK, 1, 0, true))
+        return;
+    delete own;
+    std::vector<std::string> dropped;
+    LuaRun::launched().remove(path, &dropped);
+    ui::notify(nilka::fs::basename(path) + ": " + ui::tr("out of memory"), 5000, ui::NotifyKind::Error);
 }
 
 LuaRunnerApp::LuaRunnerApp(std::string path, std::vector<std::string> args)
@@ -213,7 +222,12 @@ void LuaRunnerApp::onCreate() {
     setKeepAwake(run->keep);
     // Ядро 1: на ядрі 0 таск-відправник кадрів display (крутиться в очікуванні DMA) і WiFi
     // Ядро 0: ядро 1 зайняте LVGL і передачею кадрів ("lua push") — малювання йде паралельно з передачею
-    nilka::os::startTask("lua", LuaRun::task, new std::shared_ptr<LuaRun>(run), STACK, 1, 0, true); // стек у PSRAM: flash — через os::runInternal
+    auto* own = new std::shared_ptr<LuaRun>(run);
+    if (!nilka::os::startTask("lua", LuaRun::task, own, STACK, 1, 0, true)) { // стек у PSRAM: flash — через os::runInternal
+        delete own;
+        run->pending = std::string(ui::tr("out of memory")) + "\n";
+        run->finished = true;
+    }
     timer = lv_timer_create(onTimer, 100, this);
 }
 

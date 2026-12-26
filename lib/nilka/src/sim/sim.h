@@ -12,6 +12,7 @@
 // --script "..." — сценарій, --stdin — ті самі команди рядками зі stdin, після кожного рядка у stdout "@ok" (автотести).
 // NILKA_SIM_PORTS=N (оточення) — усі порти серверів зсунуто на N: кілька симуляторів водночас.
 
+#include <cstdint>
 #include <string>
 
 namespace nilka {
@@ -20,6 +21,9 @@ namespace sim {
 void init(int argc, char** argv); // створює вікно; викликати з головного потоку до nilka::begin()
 // Текст на екрані для сценаріїв (команда text): рядки "x y w h ВИБРАНО(0|1) ТЕКСТ" видимих написів. Ставить ui.
 extern std::string (*screenText)();
+
+// Команда ram: вдаване вільне, КБ (0 — звичайне) — для memguard
+inline volatile uint32_t freeRamKb = 0, freePsramKb = 0;
 
 int run(); // цикл повідомлень вікна; повертається, коли вікно закрито
 

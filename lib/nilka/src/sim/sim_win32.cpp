@@ -737,6 +737,9 @@ void runScript(std::string script) {
             }
         } else if (!strcmp(cmd, "shot") && sscanf(line.c_str(), " %*s %259s", arg) == 1) {
             saveBmp(arg);
+        } else if (!strcmp(cmd, "ram") && sscanf(line.c_str(), " %*s %d %d", &a, &b) == 2) { // вільно КБ: внутрішня, PSRAM; 0 — як завжди
+            sim::freeRamKb = uint32_t(a);
+            sim::freePsramKb = uint32_t(b);
         } else if (!strcmp(cmd, "text")) {
             const std::string t = sim::screenText ? sim::screenText() : "";
             printf("@text\n%s", t.c_str());

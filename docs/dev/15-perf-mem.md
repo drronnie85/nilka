@@ -29,6 +29,9 @@
       LWIP_IRAM_OPTIMIZATION=n — десятки КБ купи, ціна — пропускна здатність WiFi.
   (в) рендер LVGL у PSRAM + малі DMA-буфери передачі (~20 КБ на Knob, повільніші анімації).
   (г) таск "audio feed" (12 КБ внутр., лише поки грає) — стек у PSRAM: декодування MP3 повільніше (перевірити на хрипи).
+- Брак пам'яті (`system/memguard.*`, 12.2026): перед запуском Lua — застосунок (RAM 20 КБ, блок 8, PSRAM 300), сервіс (16/6/200), команда (10/4/150);
+  менше — спершу `http::closeIdle()`, потім відмова «бракує пам'яті» і рядок `[mem] ... not started` у журналі. Сервіс — `failed` (restart= діє).
+  sim: команда сценарію `ram RAM PSRAM` (КБ; 0 0 — як завжди) вдає брак.
 - Мови UI (`system/i18n.*`): `ui::tr("English")` — gettext-подібно, таблиця UK у i18n.cpp (нема — англійський рядок);
   `trPair(name, value)` для "назва\tзначення". prefs "ui"/"lang". Settings -> System -> Language: вибір -> `AppManager::rebuild({...})`
   (заміна всього стеку без анімації; showNow — lv_screen_load, бо screen_load_anim перемикає із затримкою).

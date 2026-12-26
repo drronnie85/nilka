@@ -26,7 +26,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   LVGL з `.pio/libdeps/knob/lvgl`. Вивід у `build/sim`.
   Сценарій без людини: `nilka_sim_knob.exe --zoom 1 --script "wait 1500; enc 1; tap X Y; drag X1 Y1 X2 Y2; press X Y; release; key I; shot f.bmp; quit"`
   (кадр у BMP — для налагодження UI Claude-ом). `--stdin` — ті самі команди рядками зі stdin (відповідь `@ok`), `text` — видимі написи з
-  координатами; `NILKA_SIM_PORTS=N` — зсув портів серверів (telnet — 23+N): кілька симуляторів водночас.
+  координатами, `ram RAM PSRAM` — вдавана вільна пам'ять, КБ; `NILKA_SIM_PORTS=N` — зсув портів серверів (telnet — 23+N): кілька симуляторів водночас.
   Після оновлення LVGL — видалити `build/sim` (у пакета старі дати файлів, MSBuild не перекомпілює -> LNK2019).
 
 ## Інструменти й скіли
