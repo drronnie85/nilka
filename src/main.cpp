@@ -28,12 +28,6 @@
 #include "system/ui.h"
 #include "system/romfs.h"
 
-#ifdef NILKA_NO_PSRAM // дослід: плата з PSRAM поводиться, як без неї (ядро Arduino тоді не додає її до купи)
-extern "C" bool testSPIRAM(void) {
-    return false;
-}
-#endif
-
 namespace {
 
 // Пам'ять після кожного кроку старту (шукати, хто її з'їдає)
