@@ -490,15 +490,21 @@ elseif cmd == "autoremove" then
     local n = 0
     repeat
         local list, removed = pkg.list(), false
-        local lib = pkg.dirs().lib .. "/"
+        local lib, man = pkg.dirs().lib .. "/", pkg.dirs().man .. "/"
         for _i, p in ipairs(list) do
             if #pkg.needed_by(p.name) == 0 and not p.app_dir then
-                local onlyLib = true
+                local onlyLib, hasLib = true, false -- сторінки man бібліотеці не завада
                 for _j, r in ipairs(pkg.files(p.name)) do
-                    if r:sub(1, 1) == "f" and r:sub(3, 2 + #lib) ~= lib then onlyLib = false end
+                    if r:sub(1, 1) == "f" then
+                        if r:sub(3, 2 + #lib) == lib then
+                            hasLib = true
+                        elseif r:sub(3, 2 + #man) ~= man then
+                            onlyLib = false
+                        end
+                    end
                     if r:sub(1, 1) == "s" then onlyLib = false end
                 end
-                if onlyLib and pkg.remove(p.name, false) then
+                if onlyLib and hasLib and pkg.remove(p.name, false) then
                     n, removed = n + 1, true
                 end
             end

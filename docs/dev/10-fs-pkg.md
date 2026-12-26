@@ -85,7 +85,7 @@
   архіву (`.sh` і не-.lua в bin/ = shell); після хука встановлене звіряється з цим списком. build.py пише permissions і root в індекс.
   Обходи перевірено «поганими» пакетами в sim. `pkg::owner` — без регістру і через /sd/usr (інакше скрипт утік би з `pkg:NAME`).
   Збирання — `tools/mkpkg.py DIR` (NAME-VERSION.zip), приклад `packages/hello`.
-  bin/ архіву -> `pkg::binDir()` (/usr/bin; pkg.dirs() — і в хуках). Віджети — у app/, поля install.lua `desklets` / `applets`
+  bin/ архіву -> `pkg::binDir()` (/usr/bin; pkg.dirs() — і в хуках), man/ -> `manDir()` (/usr/share/man). Віджети — у app/, поля install.lua `desklets` / `applets`
   (хуки — `pkg.desklet` / `pkg.applet`) пишуть ярлик `ID.link` у `pkg::deskletsDir()` / `appletsDir()` (/usr/share/{desklets,applets}),
   записаний у файли пакета (видалення прибирає).
   Репозиторії (rom/bin/pkg.lua): /etc/pkg/sources.list (немає — https://raw.githubusercontent.com/drronnie85/nilka_pkgs/main),

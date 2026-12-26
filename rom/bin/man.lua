@@ -1,23 +1,36 @@
 -- @name    man
 -- @desc    Manual pages from the nilka documentation
 -- @author  nilka
--- @version 1.1
+-- @version 2.0
 
--- Команда оболонки (вбудована /rom/bin). Довідка — docs/*.md, які збірка кладе в /rom/share/doc:
--- Мовою системи: DOC/<мова>/... (docs/en), немає перекладу — українською (DOC/...).
---   man [N] NAME — розділ N: 1 — оболонка (shell/*.md), 3 — Lua API (lua/*.md), 7 — залізо; без N — перший, де щось є,
---                  про решту — підказка внизу. Рядки таблиць, де NAME — команда, і розділи з NAME у заголовку;
---                  нема — пункти й абзаци, де згадано `NAME ...` чи NAME(
---   man -k WORD  — короткий список команд, де трапляється WORD (як apropos)
+-- Команда оболонки (вбудована /rom/bin). Сторінки ставлять пакети (папка man/ архіву) у /usr/share/man/<мова>/:
+--   КОМАНДА.md — розділ 1; самі команди ОС — у пакеті `man` (docs/man, збирає tools/manpkg.py)
+--   lua/*.md   — розділ 3, Lua API (docs/lua); guide/*.md — розділ 7, теми й залізо (docs/shell, hardware.md)
+-- Мовою системи; немає перекладу — en, далі uk.
+--   man [N] NAME — без N — перший розділ, де щось є. У розділах 3 і 7: рядки таблиць, де NAME — команда чи функція,
+--                  і розділи з NAME у заголовку; нема — пункти й абзаци, де згадано `NAME ...` чи NAME(
+--   man -k WORD  — сторінки й функції, де трапляється WORD (як apropos)
 -- У термінал — через less, якщо не влазить на екран. Коди: 0, 1 — нічого не знайдено, 2 — аргументи.
-local DOC = "/rom/share/doc"
-local DOCS = {}
-for _i, dir in ipairs({"shell", "lua"}) do
-    for _j, e in ipairs(fs.list(DOC .. "/" .. dir) or {}) do
-        if e.name ~= "README.md" or dir == "shell" then DOCS[#DOCS + 1] = dir .. "/" .. e.name end
-    end
+local DOC = pkg.dirs().man
+local LANGS = {}
+for _i, l in ipairs({ui.language(), "en", "uk"}) do
+    if l ~= LANGS[1] and l ~= LANGS[2] then LANGS[#LANGS + 1] = l end
 end
-DOCS[#DOCS + 1] = "hardware.md"
+local SECTIONS = {[3] = "lua", [7] = "guide"}
+local SAME = {["["] = "test", ["."] = "source"} -- імена, що не годяться для файлу
+
+-- Імена сторінок у теці розділу (dir "" — команди), за всіма мовами разом
+local function pagesIn(dir)
+    local t, seen = {}, {}
+    for _i, l in ipairs(LANGS) do
+        for _j, e in ipairs(fs.list(DOC .. "/" .. l .. dir) or {}) do
+            local n = e.name:match("^(.+)%.md$")
+            if n and not e.dir and not seen[n] then t[#t + 1], seen[n] = n, true end
+        end
+    end
+    table.sort(t)
+    return t
+end
 
 local function usage(code)
     io.stderr:write("usage: man [1|3|7] NAME | man -k WORD\n")
@@ -27,13 +40,15 @@ end
 local tty = term.isatty(1)
 local BOLD, OFF = tty and "\27[1m" or "", tty and "\27[0m" or ""
 
-local LANG = ui.language()
 local function read(name)
-    local f = io.open(DOC .. "/" .. LANG .. "/" .. name, "rb") or io.open(DOC .. "/" .. name, "rb")
-    if not f then return nil end
-    local s = f:read("a")
-    f:close()
-    return s
+    for _i, l in ipairs(LANGS) do
+        local f = io.open(DOC .. "/" .. l .. "/" .. name .. ".md", "rb")
+        if f then
+            local s = f:read("a")
+            f:close()
+            return (s:gsub("\r\n", "\n"))
+        end
+    end
 end
 
 local function lower(s) -- ASCII: кирилицю string.lower не чіпає, але імена команд — латиницею
@@ -174,7 +189,11 @@ local function emitLines(lines, from, to)
             flush()
             code = not code
         elseif code then
-            out[#out + 1] = "    " .. l
+            if width(l) + 4 > cols - 1 then
+                wrap(l, 4, out, 4)
+            else
+                out[#out + 1] = "    " .. l
+            end
         elseif l:match("^#+%s") then
             flush()
             out[#out + 1] = ""
@@ -207,47 +226,76 @@ local a1 = arg[1]
 if a1 == nil then usage(2) end
 if a1 == "-h" or a1 == "--help" then usage(0) end
 
-local docs = {}
-for _i, name in ipairs(DOCS) do
-    local s = read(name)
-    if s then
-        local d = {sec = name:match("^shell/") and 1 or name:match("^lua/") and 3 or 7, lines = splitLines(s), code = {}}
-        local fenced = false -- рядки в ```: приклади, «# коментар» там — не заголовок
-        for k, l in ipairs(d.lines) do
-            if l:match("^%s*```") then fenced = not fenced end
-            d.code[k] = fenced
+-- Документи розділу 3 чи 7 (читаються, лише коли знадобились)
+local loaded = {}
+local function docsOf(sec)
+    if loaded[sec] then return loaded[sec] end
+    local docs = {}
+    for _i, name in ipairs(pagesIn("/" .. SECTIONS[sec])) do
+        if name ~= "README" or sec == 7 then
+            local d = {name = name, lines = splitLines(read(SECTIONS[sec] .. "/" .. name) or ""), code = {}}
+            local fenced = false -- рядки в ```: приклади, «# коментар» там — не заголовок
+            for k, l in ipairs(d.lines) do
+                if l:match("^%s*```") then fenced = not fenced end
+                d.code[k] = fenced
+            end
+            docs[#docs + 1] = d
         end
-        docs[#docs + 1] = d
     end
+    loaded[sec] = docs
+    return docs
 end
-if #docs == 0 then
-    io.stderr:write("man: no documentation in " .. DOC .. "\n")
-    os.exit(1)
+
+-- Сторінка команди; сторінка з одного посилання («Те саме, що less») — та, на яку вона вказує
+local function page(name)
+    name = SAME[name] or name
+    if name:find("/", 1, true) then return nil end
+    local s = read(name)
+    local other = s and s:match("^# [^\n]*\n+[^\n%[]*%[[^%]\n]+%]%(([%w_%-]+)%.md%)%.?%s*$")
+    return other and read(other) or s
+end
+
+local function describe(s) -- перший рядок під заголовком
+    return s:match("^# [^\n]*\n+([^\n]+)") or ""
+end
+
+-- Без пакета man сторінок команд ОС немає
+local function hint()
+    if read("man") then return end
+    io.stderr:write("The manual is a separate package: sudo pkg install man\nShort help: help, COMMAND --help\n")
 end
 
 -- apropos
 if a1 == "-k" then
     local word = arg[2] and lower(arg[2]) or usage(2)
     local seen = {}
-    for _i, d in ipairs(docs) do
-        for _k, l in ipairs(d.lines) do
-            if isRow(l) and lower(l):find(word, 1, true) then
-                local c = cells(l)
-                local key = table.concat(keysOf(c[1] or ""), ", ")
-                if key ~= "" and not seen[key] then
-                    seen[key] = true
-                    local desc = inline(c[2] or ""):gsub("\27%[[%d;]*m", "")
-                    local room = math.max(10, cols - 1 - #key - 3)
-                    if width(desc) > room then
-                        desc = desc:sub(1, (utf8.offset(desc, room - 2) or #desc + 1) - 1) .. "..."
-                    end
-                    out[#out + 1] = BOLD .. key .. OFF .. (desc ~= "" and " - " .. desc or "")
+    local function add(key, desc)
+        if key == "" or seen[key] then return end
+        seen[key] = true
+        desc = inline(desc):gsub("\27%[[%d;]*m", "")
+        local room = math.max(10, cols - 1 - #key - 3)
+        if width(desc) > room then
+            desc = desc:sub(1, (utf8.offset(desc, room - 2) or #desc + 1) - 1) .. "..."
+        end
+        out[#out + 1] = BOLD .. key .. OFF .. (desc ~= "" and " - " .. desc or "")
+    end
+    for _i, n in ipairs(pagesIn("")) do
+        local s = read(n)
+        if s and lower(s):find(word, 1, true) then add(n, describe(s)) end
+    end
+    for _i, sec in ipairs({3, 7}) do
+        for _j, d in ipairs(docsOf(sec)) do
+            for _k, l in ipairs(d.lines) do
+                if isRow(l) and lower(l):find(word, 1, true) then
+                    local c = cells(l)
+                    add(table.concat(keysOf(c[1] or ""), ", "), c[2] or "")
                 end
             end
         end
     end
     if #out == 0 then
         io.stderr:write(arg[2] .. ": nothing appropriate.\n")
+        hint()
         os.exit(1)
     end
     print(table.concat(out, "\n"))
@@ -264,12 +312,18 @@ local function wordIn(text, w)
     return text:find(" " .. w .. " ", 1, true) ~= nil
 end
 
--- Рядки таблиць, де NAME — одна з команд першої комірки, і розділи з NAME у заголовку; dry — лише чи є
-local function entries(sec, dry)
+-- Рядки таблиць, де NAME — одна з команд першої комірки, і розділи з NAME у заголовку; NAME — назва документа — увесь
+local function entries(sec)
     local hit = false
     local ranges = {}
-    for _i, d in ipairs(docs) do
-        if d.sec == sec then
+    for _i, d in ipairs(docsOf(sec)) do
+        if d.name == name and only then
+            emitLines(d.lines, 1, #d.lines)
+            return true
+        end
+    end
+    for _i, d in ipairs(docsOf(sec)) do
+        do
             local lines, last = d.lines, 0
             local inside = {}
             for k, l in ipairs(lines) do
@@ -293,7 +347,7 @@ local function entries(sec, dry)
                     for _j, n in ipairs(namesOf(cells(l)[1] or "")) do
                         if n == name then
                             hit = true
-                            if not dry then emitRow(l) end
+                            emitRow(l)
                             break
                         end
                     end
@@ -301,9 +355,7 @@ local function entries(sec, dry)
             end
         end
     end
-    if not dry then
-        for _i, r in ipairs(ranges) do emitLines(r[1], r[2], r[3]) end
-    end
+    for _i, r in ipairs(ranges) do emitLines(r[1], r[2], r[3]) end
     return hit
 end
 
@@ -323,10 +375,10 @@ end
 
 local function mentions(sec)
     local n = 0
-    for _i, d in ipairs(docs) do
+    for _i, d in ipairs(docsOf(sec)) do
         local lines = d.lines
         local done = 0 -- останній надрукований рядок
-        for k, l in ipairs(d.sec == sec and lines or {}) do
+        for k, l in ipairs(lines) do
             if n >= 12 then return true end
             if k > done and not d.code[k] and not l:match("^#") and mentioned(lower(l)) then
                 if l:match("^|") then
@@ -351,20 +403,27 @@ local function mentions(sec)
 end
 
 local found = false
-for _i, sec in ipairs(only and {only} or {1, 3, 7}) do
-    if not found then
-        found = entries(sec)
-    elseif entries(sec, true) then
-        out[#out + 1] = ""
-        out[#out + 1] = "  " .. (sec == 3 and "Lua" or "Hardware") .. ": " .. BOLD .. "man " .. sec .. " " .. name .. OFF
+if only ~= 3 and only ~= 7 then
+    local s = page(name)
+    if s then
+        local lines = splitLines(s)
+        emitLines(lines, 1, #lines)
+        found = true
+        -- Є й модуль Lua з таким ім'ям
+        if type(_G[name]) == "table" and #pagesIn("/lua") > 0 then
+            out[#out + 1] = "  Lua: " .. BOLD .. "man 3 " .. name .. OFF
+        end
     end
 end
-for _i, sec in ipairs(only and {only} or {1, 3, 7}) do
-    found = found or mentions(sec)
+for _i, find in ipairs({entries, mentions}) do
+    for _j, sec in ipairs({3, 7}) do
+        if not found and (not only or only == sec) then found = find(sec) end
+    end
 end
 
 if not found then
     io.stderr:write("No manual entry for " .. a1 .. "\n")
+    hint()
     os.exit(1)
 end
 

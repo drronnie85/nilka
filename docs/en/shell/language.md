@@ -125,8 +125,7 @@ everything is in place.
 
 | Command | Description |
 |---|---|
-| `screen [-S NAME] [CMD...]` | a shell (or a command) that doesn't depend on the connection: **Ctrl-A d** detaches and it goes on by itself (the same if ssh / telnet drops); Ctrl-A k ends it, Ctrl-A a sends Ctrl-A itself |
-| `screen -ls`, `screen -r [ID\|NAME]`, `screen -d -r ID` | list / attach (shows the last 16 KB of output) / take it from another session; `-d ID` detach, `-k ID` end, `-d -m CMD` start already detached. Up to 4 per device; other users see only their own, root sees all |
+| [`screen`](../../man/en/screen.md) | a session that survives a lost connection |
 
 ### Sessions
 

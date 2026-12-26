@@ -24,9 +24,11 @@ sudo pkg install lc
 
 | Команда | Опис |
 |---|---|
-| `su [-] [USER] [-c CMD]` | стати USER (за замовч. root; пароль USER, root — без); `-c` — лише одна команда; `exit` — назад |
-| `sudo CMD...`, `sudo -u USER CMD`, `sudo -s`, `sudo -k` | команда від root (члени групи `sudo` або з рядком у `/etc/sudoers`; пароль — свій, пам'ятається 5 хв у сеансі); `-s` — оболонка root до `exit`; `-k` — забути пароль |
-| `whoami`, `id [-u\|-g\|-G] [-n] [USER]`, `groups [USER]` | хто я / uid, gid, групи |
+| [`su`](../man/uk/su.md) | стати іншим користувачем |
+| [`sudo`](../man/uk/sudo.md) | виконати команду від root |
+| [`whoami`](../man/uk/whoami.md) | хто я |
+| [`id`](../man/uk/id.md) | номери користувача й груп |
+| [`groups`](../man/uk/groups.md) | групи користувача |
 
 З екрана так само: користувачу з `sudo` системні розділи відкриваються одразу, іншому — після пароля root.
 
@@ -47,10 +49,10 @@ sudo sh -c 'echo "nilka ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers'
 
 | Команда | Опис |
 |---|---|
-| `passwd [USER]` | змінити пароль: свій — зі старим, чужий — root |
-| `useradd [-G GROUP,...] NAME`, `userdel NAME` | додати (пароль — потім `passwd NAME`) / видалити |
-| `usermod -aG GROUP,... USER`, `usermod -rG GROUP,... USER` | додати до груп / прибрати з груп |
-| `usermod -L USER`, `usermod -U USER` | вимкнути (вхід заборонено) / увімкнути |
+| [`passwd`](../man/uk/passwd.md) | змінити пароль |
+| [`useradd`](../man/uk/useradd.md) | додати користувача |
+| [`userdel`](../man/uk/userdel.md) | видалити користувача |
+| [`usermod`](../man/uk/usermod.md) | змінити групи або заблокувати користувача |
 
 Новий користувач: `sudo useradd bob`, `sudo passwd bob`, за потреби `sudo usermod -aG sudo bob`. Останнього ввімкненого і того, хто зараз на екрані,
 вимкнути не можна; того, хто на екрані, — і видалити. Домашня папка видаленого лишається. Деякі імена зайняті (`public`, `admin`, `bin`…).
@@ -102,12 +104,8 @@ sudo sh -c 'echo "nilka ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers'
 
 | Команда | Опис |
 |---|---|
-| `perm` | усі застосунки й відповіді |
-| `perm APP` | що просить застосунок і навіщо; APP — назва пакета або шлях скрипта |
-| `perm allow\|deny\|ask APP ДОЗВІЛ...` | дозволити / заборонити / питати знову |
-| `perm forget APP` | забути всі відповіді |
-| `perm dev [DIR [off]]` | папка для розробки: змінений скрипт звідти не питає знову; `off` — прибрати, без DIR — перелік |
-| `lua --trust FILE` | запустити свій скрипт без обмежень |
+| [`perm`](../man/uk/perm.md) | дозволи застосунків |
+| [`lua`](../man/uk/lua.md) | програма на Lua |
 
 Забраний дозвіл діє одразу, з наступного звернення.
 

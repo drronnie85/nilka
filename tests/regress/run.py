@@ -382,12 +382,12 @@ class Tester:
         return p.read_text(encoding="utf-8") if p.exists() else None
 
     def package(self, name, install, files):
-        """Зібрати пакет /sd/NAME.zip: install — текст install.lua, files — {ім'я в теці застосунку: текст}."""
+        """Зібрати пакет /sd/NAME.zip: install — текст install.lua, files — {ім'я в теці застосунку: текст}; з "/" — від кореня архіву."""
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("install.lua", install)
             for f, text in files.items():
-                z.writestr("app/" + f, text)
+                z.writestr(f[1:] if f[0] == "/" else "app/" + f, text)
         self.write(f"/sd/{name}.zip", buf.getvalue())
         return f"/sd/{name}.zip"
 

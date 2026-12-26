@@ -881,6 +881,10 @@ void Shell::runSimple(const std::string& text0, const std::string* input, Output
     } else if (!cmd) {
         fail("sh: %s: not found\n", args[0].c_str());
         status = 127;
+    } else if (fileArgs.empty() && args.size() == 2 && args[1] == "--help" && strcmp(cmd->name, "echo") && strcmp(cmd->name, "test") &&
+               strcmp(cmd->name, "[")) { // програми з PATH показують довідку самі
+        this->out->printf("usage: %s\n", cmd->usage);
+        status = 0;
     } else {
         cmd->fn(*this, run);
     }

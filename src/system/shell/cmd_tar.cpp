@@ -624,6 +624,7 @@ void gzipOne(Shell& sh, const std::string& name, bool unpack, bool toOut, bool k
         sh.fail("%s: %s: %s\n", me, std_ ? "stdin" : name.c_str(), why);
         return;
     }
+    in.close(); // відкритий файл не видаляти
     if (f && !keep)
         fs::remove(path);
 }

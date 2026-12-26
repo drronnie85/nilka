@@ -38,7 +38,7 @@
 Стандартні бібліотеки Lua 5.4 (`string`, `table`, `math`, `io`, `os`, `utf8`, `coroutine`) теж є. Програми для
 KeiraOS здебільшого працюють без змін — [сумісність](keira.md).
 
-На пристрої ця ж довідка: `man ui.ask`, `man screensaver`, пошук — `man -k mqtt`.
+На пристрої ця ж довідка — у пакеті `man` (`sudo pkg install man`): `man ui.ask`, `man screensaver`, пошук — `man -k mqtt`.
 
 ## Як читати опис функцій
 

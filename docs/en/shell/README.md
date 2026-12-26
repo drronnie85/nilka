@@ -15,7 +15,8 @@ bash, you already know most of the commands; if not, start with the [first few](
 | [Backup](backup.md) | `backup`, `restore` |
 | [Pins](pins.md) | `ext`, `gpio`, `i2cdetect` |
 
-On the device itself this documentation is `man ls`, `man cron`; to search, `man -k wifi`; for the list of commands, `help`.
+Every command has [its own page](../../man/en). To read them on the device itself, install the manual: `sudo pkg install man`; then `man ls`,
+`man cron`, and `man -k wifi` to search. `help` lists the commands and `COMMAND --help` gives a short hint: these are always there.
 
 ## How to log in
 
@@ -86,7 +87,7 @@ In this documentation `[...]` is optional, `A\|B` is one of the two, `FILE...` c
 
 ## Other
 
-`help`, `clear`, `sleep SECONDS` (^C interrupts), `time CMD...`, `watch [-n SEC] CMD...` (^C to quit), `exit` / `logout`.
+[`help`](../../man/en/help.md), [`man`](../../man/en/man.md), [`clear`](../../man/en/clear.md), [`sleep`](../../man/en/sleep.md), [`time`](../../man/en/time.md), [`watch`](../../man/en/watch.md), [`history`](../../man/en/history.md), [`exit`](../../man/en/exit.md).
 
 ### Completion for your own commands
 

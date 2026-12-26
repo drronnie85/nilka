@@ -21,25 +21,6 @@ no_rom = os.environ.get("NILKA_NO_ROM", "") not in ("", "0") or "NILKA_NO_ROM" i
 src = os.path.join(root, "rom")
 header = os.path.join(root, "src", "system", "romfs_data.h")
 
-# Документація для man (rom/share/doc — не в git): docs/shell, docs/lua і те, що корисно на самому пристрої
-doc_out = os.path.join(src, "share", "doc")
-shutil.rmtree(doc_out, ignore_errors=True)  # файли могли перейменувати
-DOCS = ["hardware.md"]
-for d in ("shell", "lua"):
-    os.makedirs(os.path.join(doc_out, d), exist_ok=True)
-    # first-app.md — навчальний, з картинками: на пристрої його не читають
-    DOCS += sorted(d + "/" + n for n in os.listdir(os.path.join(root, "docs", d)) if n.endswith(".md") and n != "first-app.md")
-    en = os.path.join(root, "docs", "en", d)  # переклади: rom/share/doc/en/... (man бере за мовою системи)
-    if os.path.isdir(en):
-        os.makedirs(os.path.join(doc_out, "en", d), exist_ok=True)
-        DOCS += sorted("en/" + d + "/" + n for n in os.listdir(en) if n.endswith(".md"))
-for name in DOCS:
-    with open(os.path.join(root, "docs", name), "rb") as f:
-        data = f.read().replace(b"\r\n", b"\n")
-    dst = os.path.join(doc_out, name)
-    with open(dst, "wb") as f:
-        f.write(data)
-
 files = []
 for d, dirs, names in os.walk(src):
     dirs.sort()

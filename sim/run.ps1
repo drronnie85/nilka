@@ -21,10 +21,6 @@ if (-not $cmake) {
 
 $targets = if ($Board -eq 'both') { @('knob', 'lilka') } else { @($Board) }
 
-# /rom у симуляторі — сама папка rom/: документація для man копіюється туди з docs/ (як у збірці ESP)
-$py = (Get-Command python -ErrorAction SilentlyContinue).Source
-if ($py) { & $py (Join-Path $root 'tools\romfs.py') | Out-Host }
-
 & $cmake -S (Join-Path $root 'sim') -B $build | Out-Host
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $names = $targets | ForEach-Object { "nilka_sim_$_" }

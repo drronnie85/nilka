@@ -81,8 +81,12 @@ inline bool isDir(const std::string& p) {
 class Input {
 public:
     ~Input() {
+        close();
+    }
+    void close() {
         if (f)
             fclose(f);
+        f = nullptr;
     }
     bool open(Shell& sh, const std::string& name) {
         if (name.empty() || name == "-") {

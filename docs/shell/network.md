@@ -16,16 +16,11 @@
 
 | Команда | Опис |
 |---|---|
-| `wifi`, `wifi on\|off`, `wifi scan` | стан / увімкнути, вимкнути / які мережі поруч |
-| `wifi connect SSID [PASS]` | підключитись; пароль запам'ятається, наступного разу не потрібен |
-| `wifi disconnect`, `wifi forget SSID` | від'єднатись / забути |
-| `wifi txpower [DBM\|default]` | потужність передавача, 2–19,5 дБм |
-| `wifi setup [on\|off]`, `wifi setup password [PASS]` | [своя мережа](../hardware.md#перше-підключення-до-wifi) для налаштування з телефона |
-| `wifi fallback on\|off` | піднімати її самій, коли немає жодної знайомої (типово — лише плати без екрана) |
-| `ifconfig` | адреси коротко |
-| `hostname [NAME]` | ім'я пристрою (mDNS, DHCP) |
-| `ip [addr\|link\|route]` | адреси, інтерфейси, маршрути (як iproute2) |
-| `iwlist [wlan0] scan` | мережі поруч: ESSID, канал, якість, шифрування |
+| [`wifi`](../man/uk/wifi.md) | мережі WiFi |
+| [`ifconfig`](../man/uk/ifconfig.md) | стан мережі коротко |
+| [`hostname`](../man/uk/hostname.md) | ім'я пристрою в мережі |
+| [`ip`](../man/uk/ip.md) | адреси, інтерфейси, маршрути |
+| [`iwlist`](../man/uk/iwlist.md) | докладно про мережі поруч |
 
 Поки працює мережа для налаштування, веб-сервер мовчить: порт 80 один.
 
@@ -93,18 +88,19 @@ type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh nilka@192.168.1.50 "mkdir -p ~/.
 
 | Команда | Опис |
 |---|---|
-| `wget [-q] [-O FILE\|-] URL...` | завантажити у файл (за замовчуванням — ім'я з URL у поточній папці), `-O -` — у stdout; повідомлення — у stderr; помилка чи код >= 400 — `$?` = 1 |
-| `curl [-o FILE] [-X METHOD] [-d DATA\|@-] [-i] [-f] URL` | HTTP(S)-запит, тіло — у stdout; `-d @-` — тіло зі stdin; `-i` — код і розмір; `-f` — помилка при коді >= 400 |
-| `traceroute [-m HOPS] [-q N] [-w SEC] HOST` | вузли на шляху до HOST (ICMP) |
-| `netstat [-a] [-l] [-n]` | TCP-з'єднання пристрою; `-l` — порти, що слухають, `-a` — усе |
-| `httpd [-p PORT] [-q] [DIR]` | показати папку в браузері (порт 8000, лише читання) до ^C. Без пароля — бачить кожен у мережі |
-| `ping [-c N] [-W SEC] HOST` | ICMP echo (`-c 0` — до ^C) |
-| `nslookup HOST...`, `host HOST...` | IPv4-адреса за іменем |
-| `nc [-w SEC] HOST PORT`, `nc -l PORT` | TCP: рядки з термінала — у сокет, отримане — на екран (^C / ^D — кінець); зі stdin — надіслати і вивести відповідь (`echo QUIT \| nc host 21`) |
+| [`wget`](../man/uk/wget.md) | завантажити файл |
+| [`curl`](../man/uk/curl.md) | HTTP-запит |
+| [`traceroute`](../man/uk/traceroute.md) | вузли на шляху до HOST |
+| [`netstat`](../man/uk/netstat.md) | TCP-з'єднання пристрою |
+| [`httpd`](../man/uk/httpd.md) | показати папку в браузері |
+| [`ping`](../man/uk/ping.md) | чи відповідає вузол |
+| [`nslookup`](../man/uk/nslookup.md) | адреса за іменем |
+| [`host`](../man/uk/host.md) | те саме, що `nslookup` |
+| [`nc`](../man/uk/nc.md) | TCP-з'єднання напряму |
 
 ### MQTT
 
 | Команда | Опис |
 |---|---|
-| `mosquitto_pub [-h HOST] [-p PORT] [-u U -P P] -t TOPIC -m MSG [-q QOS] [-r]` | MQTT: надіслати (`-s` — зі stdin, `-n` — порожнє) |
-| `mosquitto_sub [-h HOST] ... -t TOPIC... [-v] [-C N] [-W SEC]` | MQTT: підписатися й друкувати (`-v` — з топіком; ^C — вийти) |
+| [`mosquitto_pub`](../man/uk/mosquitto_pub.md) | надіслати повідомлення MQTT |
+| [`mosquitto_sub`](../man/uk/mosquitto_sub.md) | отримувати повідомлення MQTT |

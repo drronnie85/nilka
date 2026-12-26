@@ -257,12 +257,12 @@ int pkg_needed_by(lua_State* L) {
     return 1;
 }
 
-// pkg.dirs() -> {apps, bin, lib, themes, desklets, applets, keyboards, settings} — куди ставиться вміст пакетів
+// pkg.dirs() -> {apps, bin, lib, themes, desklets, applets, keyboards, settings, man} — куди ставиться вміст пакетів
 int pkg_dirs(lua_State* L) {
     lua_newtable(L);
-    const std::string d[] = {pkg::appsRoot(), pkg::binDir(), pkg::libDir(), pkg::themesDir(), pkg::deskletsDir(), pkg::appletsDir(), pkg::keyboardsDir(), pkg::settingsDir()};
-    const char* k[] = {"apps", "bin", "lib", "themes", "desklets", "applets", "keyboards", "settings"};
-    for (int i = 0; i < 8; i++) {
+    const std::string d[] = {pkg::appsRoot(), pkg::binDir(), pkg::libDir(), pkg::themesDir(), pkg::deskletsDir(), pkg::appletsDir(), pkg::keyboardsDir(), pkg::settingsDir(), pkg::manDir()};
+    const char* k[] = {"apps", "bin", "lib", "themes", "desklets", "applets", "keyboards", "settings", "man"};
+    for (int i = 0; i < 9; i++) {
         lua_pushlstring(L, d[i].data(), d[i].size());
         lua_setfield(L, -2, k[i]);
     }

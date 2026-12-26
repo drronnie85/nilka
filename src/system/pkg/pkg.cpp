@@ -755,13 +755,13 @@ int result(lua_State* L, bool ok, Installer* in) {
     return 2;
 }
 
-// pkg.dirs() -> {apps, bin, lib, themes, desklets, applets, keyboards, settings} — куди ставиться вміст архіву
+// pkg.dirs() -> {apps, bin, lib, themes, desklets, applets, keyboards, settings, man} — куди ставиться вміст архіву
 int l_dirs(lua_State* L) {
     static const struct {
         const char* key;
         std::string (*dir)();
-    } DIRS[] = {{"apps", appsRoot}, {"bin", binDir}, {"lib", libDir}, {"themes", themesDir}, {"desklets", deskletsDir}, {"applets", appletsDir}, {"keyboards", keyboardsDir}, {"settings", settingsDir}};
-    lua_createtable(L, 0, 6);
+    } DIRS[] = {{"apps", appsRoot}, {"bin", binDir}, {"lib", libDir}, {"themes", themesDir}, {"desklets", deskletsDir}, {"applets", appletsDir}, {"keyboards", keyboardsDir}, {"settings", settingsDir}, {"man", manDir}};
+    lua_createtable(L, 0, 9);
     for (const auto& k : DIRS) {
         {
             const std::string d = k.dir();
@@ -1228,6 +1228,10 @@ std::string keyboardsDir() {
     return std::string(fs::USR) + "/share/keyboards";
 }
 
+std::string manDir() {
+    return std::string(fs::USR) + "/share/man";
+}
+
 std::string settingsDir() {
     return std::string(fs::USR) + "/share/settings";
 }
@@ -1388,6 +1392,11 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
                 return e.name.rfind("settings/", 0) == 0;
             }))
             ok = in.copy("settings", settingsDir());
+        // man/ -> сторінки довідки: /usr/share/man/<мова>/<команда>.md
+        if (ok && std::any_of(z.entries().begin(), z.entries().end(), [](const zip::Entry& e) {
+                return e.name.rfind("man/", 0) == 0;
+            }))
+            ok = in.copy("man", manDir());
         for (size_t i = 0; ok && i < m.desktop.size(); i++)
             ok = in.desktop(m.desktop[i], "");
         // Віджети — ярлики в каталогах (файли лежать у застосунку); один — під назвою пакета

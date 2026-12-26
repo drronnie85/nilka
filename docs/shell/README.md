@@ -15,7 +15,8 @@ bash, більшість команд уже знаєте; якщо ні — [к
 | [Резервна копія](backup.md) | `backup`, `restore` |
 | [Піни](pins.md) | `ext`, `gpio`, `i2cdetect` |
 
-На самому пристрої ця довідка — `man ls`, `man cron`, пошук — `man -k wifi`; список команд — `help`.
+Кожна команда має [свою сторінку](../man/uk). Щоб читати їх на самому пристрої, поставте довідку: `sudo pkg install man`; далі — `man ls`,
+`man cron`, пошук — `man -k wifi`. Список команд — `help`, коротка підказка — `КОМАНДА --help`: вони є завжди.
 
 ## Як увійти
 
@@ -86,7 +87,7 @@ sudo reboot                  # перезапустити
 
 ## Інше
 
-`help`, `clear`, `sleep SECONDS` (^C перериває), `time CMD...`, `watch [-n SEC] CMD...` (^C — вийти), `exit` / `logout`.
+[`help`](../man/uk/help.md), [`man`](../man/uk/man.md), [`clear`](../man/uk/clear.md), [`sleep`](../man/uk/sleep.md), [`time`](../man/uk/time.md), [`watch`](../man/uk/watch.md), [`history`](../man/uk/history.md), [`exit`](../man/uk/exit.md).
 
 ### Доповнення для своїх команд
 

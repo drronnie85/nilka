@@ -24,9 +24,11 @@ sudo pkg install lc
 
 | Command | Description |
 |---|---|
-| `su [-] [USER] [-c CMD]` | become USER (root by default; with USER's password, root needs none); `-c` only one command; `exit` goes back |
-| `sudo CMD...`, `sudo -u USER CMD`, `sudo -s`, `sudo -k` | a command as root (for members of the group `sudo` or those with a line in `/etc/sudoers`; the password is your own, remembered for 5 min in the session); `-s` a root shell until `exit`; `-k` forget the password |
-| `whoami`, `id [-u\|-g\|-G] [-n] [USER]`, `groups [USER]` | who am I / uid, gid, groups |
+| [`su`](../../man/en/su.md) | become another user |
+| [`sudo`](../../man/en/sudo.md) | run a command as root |
+| [`whoami`](../../man/en/whoami.md) | who am I |
+| [`id`](../../man/en/id.md) | user and group numbers |
+| [`groups`](../../man/en/groups.md) | a user's groups |
 
 The same on the screen: for a user with `sudo` system sections open at once, for others after root's password.
 
@@ -47,10 +49,10 @@ From the screen: Settings → Device → Users.
 
 | Command | Description |
 |---|---|
-| `passwd [USER]` | change a password: your own with the old one, someone else's as root |
-| `useradd [-G GROUP,...] NAME`, `userdel NAME` | add (then set the password with `passwd NAME`) / delete |
-| `usermod -aG GROUP,... USER`, `usermod -rG GROUP,... USER` | add to groups / remove from groups |
-| `usermod -L USER`, `usermod -U USER` | disable (no login) / enable |
+| [`passwd`](../../man/en/passwd.md) | change a password |
+| [`useradd`](../../man/en/useradd.md) | add a user |
+| [`userdel`](../../man/en/userdel.md) | delete a user |
+| [`usermod`](../../man/en/usermod.md) | change groups or lock a user |
 
 A new user: `sudo useradd bob`, `sudo passwd bob`, and if needed `sudo usermod -aG sudo bob`. The last enabled user and the one now on the screen
 can't be disabled; the one on the screen can't be deleted either. The home folder of a deleted user stays. Some names are taken (`public`, `admin`, `bin`…).
@@ -102,12 +104,8 @@ as text. The screen, sound, its own data and a file you chose yourself in a file
 
 | Command | Description |
 |---|---|
-| `perm` | all apps and answers |
-| `perm APP` | what an app asks for and why; APP is a package name or a script path |
-| `perm allow\|deny\|ask APP PERMISSION...` | allow / deny / ask again |
-| `perm forget APP` | forget all the answers |
-| `perm dev [DIR [off]]` | development folder: an edited script there does not ask again; `off` removes it, no DIR lists them |
-| `lua --trust FILE` | run your own script without restrictions |
+| [`perm`](../../man/en/perm.md) | app permissions |
+| [`lua`](../../man/en/lua.md) | a program in Lua |
 
 A permission taken back stops working at once, from the next use.
 

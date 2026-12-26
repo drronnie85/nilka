@@ -49,6 +49,7 @@ std::string deskletsDir(); // каталог віджетів стола (ярл
 std::string appletsDir(); // каталог віджетів статусбару (install.lua applets, pkg.applet): /usr/share/applets
 std::string keyboardsDir(); // розкладки клавіатури (keyboards/ архіву, pkg.dirs().keyboards; system/keyboard.h)
 std::string settingsDir(); // пункти Параметрів (settings/ архіву, pkg.dirs().settings; доповнює /rom/share/settings)
+std::string manDir(); // сторінки man (man/МОВА/КОМАНДА.md архіву, pkg.dirs().man; rom/bin/man.lua): /usr/share/man
 std::string themesDir(); // теми інтерфейсу (themes/ архіву, pkg.dirs().themes; system/theme.h): /usr/share/themes
 // <0 / 0 / >0 — як strcmp, по числах через крапку ("1.10" > "1.9")
 int compareVersions(const std::string& a, const std::string& b);

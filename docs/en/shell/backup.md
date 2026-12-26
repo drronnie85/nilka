@@ -28,16 +28,8 @@ If you need something that is not included, add it with `-i`.
 
 | Command | Description |
 |---|---|
-| `backup [FILE]` | make a backup. Without FILE: `/sd/backup/nilka-NAME-DATE-TIME.zip`, without a card `/flash/backup` |
-| `backup -i PATH` | add a file or folder (from `/sd` or `/flash`); can be repeated |
-| `backup -x PATTERN` | skip by pattern: `-x '*.gif'`, `-x /home/nilka/video`; can be repeated |
-| `backup -k N` | afterwards keep the N newest backups and delete the older ones |
-| `backup -n`, `-v`, `-q` | only show / name every file / stay silent if all is well |
-| `backup -l` | list of backups |
-| `restore FILE` | bring everything back; asks for confirmation. FILE without a path is also looked up in the backup folder |
-| `restore FILE PATH...` | bring back only these files or folders; the rest is untouched |
-| `restore -l FILE [PATH...]` | what is inside |
-| `restore -y`, `-r`, `-n` | don't ask / restart at the end / only show |
+| [`backup`](../../man/en/backup.md) | back up the device |
+| [`restore`](../../man/en/restore.md) | restore from a backup |
 
 A backup every night, keeping the last seven, is one line in the [schedule](system.md#schedule-cron): `0 3 * * * backup -q -k 7`.
 
