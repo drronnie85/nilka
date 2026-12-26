@@ -23,7 +23,8 @@
 - `/tmp` (`fs::TMP`) — вбудований bind, як /etc: `/sd/tmp` (без картки `/flash/tmp`); кожен том очищується при першому
   зверненні після старту (`prepareTmp` у ensureLoaded). Lua `os.tmpname()`; Lua resolve лишає як є шляхи під `fs::roots()`.
 - Лог: `nilka::syslog` (lib, спільний): os::log (і ESP_LOGx через esp_log_set_vprintf) -> кільце 32 КБ PSRAM з часом
-  "[  12.345] " + хвіст 3 КБ у RTC_NOINIT (переживає panic/reboot -> `previousBoot()`), `crashReport()` — coredump з flash
+  "[  12.345] " + хвіст 3 КБ у RTC_NOINIT (переживає panic/reboot -> `previousBoot()`), `crashReport()` — причина, таск і стек викликів з RTC (`onPanic`, гачок
+  `set_arduino_panic_handler`; потрібен `-Wl,--wrap=esp_panic_handler` у platformio.ini) + coredump з flash, коли він записався
   (розділ coredump є в default_16MB, ядро пише ELF; summary + panic reason), `eraseCrash()`. Після старту (кінець startOs, лише ESP) `syslog::setConsole(false)` —
   os::log і ESP_LOGx більше не йдуть у Serial (shell `dmesg -E/-D`, `dmesg -w` — стежити). `/var` — вбудований bind як /tmp,
   не очищується. `services/syslogd` (таск PSRAM-стек; coredump — os::runInternal): старт після падіння / є coredump ->

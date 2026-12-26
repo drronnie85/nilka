@@ -122,7 +122,7 @@ at the end. Make a [backup](backup.md) first. To erase the card itself, `mkfs /s
 | `dmesg [-c] [-p] [-w] [-D\|-E]` | system log of this run with the time since startup (`-c` clears it afterwards); `-p` the last lines before the previous reset (after a panic / watchdog / reboot; not after power-off); `-w` follow new ones (^C to quit). Once the OS has started, the log isn't printed to USB-COM (only `dmesg`): `-E` prints it again, `-D` turns that off (until restart) |
 
 - `/var/log/messages` is everything from `dmesg`, appended every 5 s (every 30 s without a card); above 256 KB it moves to `messages.1`.
-- `/var/log/crash.log`: after a crash (panic, watchdog, brownout), the reason, task, PC and backtrace from the coredump and
+- `/var/log/crash.log`: after a crash (panic, watchdog, brownout), the reason, task, backtrace and
   the last log lines before the reset. The screen says that the previous run crashed. Backtrace addresses are
   decoded by `xtensa-esp32s3-elf-addr2line -pfiaCe .pio/build/knob/firmware.elf 0x...` (of the same build).
 

@@ -9,11 +9,17 @@
 #include "os.h"
 
 #ifndef NILKA_SIM
+#include <esp32-hal.h>
 #include <esp_attr.h>
 #include <esp_core_dump.h>
 #include <esp_log.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
+
+#ifndef NILKA_SIM
+extern "C" char* g_panic_abort_details; // ESP-IDF: текст abort() / assert
 #endif
 
 namespace nilka {
@@ -39,6 +45,37 @@ struct RtcLog {
     char buf[RTC_SIZE];
 };
 RTC_NOINIT_ATTR RtcLog rtc;
+
+// Падіння — у RTC-пам'ять (onPanic): coredump часто не вміщується в розділ 64 КБ (стеки тасків у PSRAM)
+constexpr uint32_t PANIC_MAGIC = 0x6E70616E; // "npan"
+struct RtcPanic {
+    uint32_t magic;
+    uint32_t core, depth;
+    uint32_t bt[24]; // [0] — місце падіння
+    char task[16];
+    char reason[96];
+};
+RTC_NOINIT_ATTR RtcPanic panic;
+
+void copyText(char* dst, size_t n, const char* src) {
+    size_t i = 0;
+    for (; src && i + 1 < n && src[i]; i++)
+        dst[i] = src[i];
+    dst[i] = 0;
+}
+
+void onPanic(arduino_panic_info_t* info, void*) {
+    if (panic.magic == PANIC_MAGIC) // попереднє ще не записане у файл або впав сам цей запис
+        return;
+    panic.core = uint32_t(info->core);
+    panic.depth = info->backtrace_len < 24 ? info->backtrace_len : 24;
+    for (uint32_t i = 0; i < panic.depth; i++)
+        panic.bt[i] = info->backtrace[i];
+    panic.task[0] = panic.reason[0] = 0;
+    panic.magic = PANIC_MAGIC;
+    copyText(panic.reason, sizeof(panic.reason), g_panic_abort_details ? g_panic_abort_details : info->reason);
+    copyText(panic.task, sizeof(panic.task), pcTaskGetName(nullptr));
+}
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 struct Guard {
     Guard() {
@@ -91,6 +128,7 @@ void init() {
     rtc.head = 0;
     rtc.len = 0;
     idfVprintf = esp_log_set_vprintf(idfLog);
+    set_arduino_panic_handler(onPanic, nullptr);
 #endif
 }
 
@@ -207,11 +245,21 @@ bool crashed() {
 
 std::string crashReport() {
 #ifndef NILKA_SIM
-    size_t addr = 0, size = 0;
-    if (esp_core_dump_image_get(&addr, &size) != ESP_OK || size == 0)
-        return "";
     std::string r;
     char b[160];
+    if (panic.magic == PANIC_MAGIC) {
+        panic.task[sizeof(panic.task) - 1] = panic.reason[sizeof(panic.reason) - 1] = 0;
+        snprintf(b, sizeof(b), "panic: %s\ntask: %s  core: %u\nbacktrace:", panic.reason, panic.task, unsigned(panic.core));
+        r += b;
+        for (uint32_t i = 0; i < panic.depth && i < 24; i++) {
+            snprintf(b, sizeof(b), " 0x%08x", unsigned(panic.bt[i]));
+            r += b;
+        }
+        r += "\n";
+    }
+    size_t addr = 0, size = 0;
+    if (esp_core_dump_image_get(&addr, &size) != ESP_OK || size == 0)
+        return r;
     char reason[200] = "";
     if (esp_core_dump_get_panic_reason(reason, sizeof(reason)) == ESP_OK) {
         r += "panic: ";
@@ -244,6 +292,7 @@ std::string crashReport() {
 
 void eraseCrash() {
 #ifndef NILKA_SIM
+    panic.magic = 0;
     esp_core_dump_image_erase();
 #endif
 }

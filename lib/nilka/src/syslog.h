@@ -3,7 +3,7 @@
 //   кільце поточного запуску — 32 КБ у PSRAM (найстаріше витісняється);
 //   хвіст — ще й у RTC-пам'яті (ESP, ~3 КБ): переживає перезапуск без вимкнення живлення (panic, watchdog,
 //   reboot) — previousBoot() після старту віддає останні рядки перед скиданням;
-//   crashReport() — coredump з flash (ESP: причина panic, таск, PC, backtrace), стирається eraseCrash().
+//   crashReport() — падіння попереднього запуску (ESP): причина, таск, стек викликів — з RTC-пам'яті, і coredump, якщо вліз у flash, стирається eraseCrash().
 // /var/log (services/syslogd) дописує кільце у файл. Спільний код; ESP-частина — під #ifndef NILKA_SIM.
 #include <stddef.h>
 #include <stdint.h>
@@ -24,7 +24,7 @@ void clear();
 void readFrom(uint64_t& pos, std::string& out);
 std::string previousBoot(); // "" — немає (вимкнення живлення, симулятор)
 bool crashed(); // старт після panic / watchdog / brownout
-std::string crashReport(); // "" — coredump немає; читає flash — з таску з внутрішнім стеком або через os::runInternal
+std::string crashReport(); // "" — падіння не було; читає flash — з таску з внутрішнім стеком або через os::runInternal
 void eraseCrash();
 
 } // namespace syslog

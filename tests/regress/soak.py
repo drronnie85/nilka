@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-import run  # noqa: F401 (device імпортує з нього)
+import run
 import device
 from run import Fail
 
@@ -26,7 +26,6 @@ def actions(d, i):
     app = APPS[i % len(APPS)]
 
     def launch():
-        d.sim(f"wait 1")
         d.lua(f'ui.launch("/rom/apps/{app}/{app}.lua") sys.sleep(1500) for k = 1, 6 do ui.inject("rotate", 1) sys.sleep(120) end')
 
     def files():
@@ -59,8 +58,20 @@ def actions(d, i):
     def scripts():
         con.root("for i in 1 2 3 4 5 6 7 8; do lua -e 'local t = {} for i = 1, 20000 do t[i] = i .. \"x\" end' ; done", 60)
 
-    return [("app " + app, launch), ("files", files), ("settings", settings), ("shell", shell), ("backup", backup), ("shot", shot),
+    def pkg():
+        name = ("theme-starwars", "asteroids", "theme-it", "climate")[i % 4]
+        d.write(f"/sd/{name}.zip", newest(name).read_bytes())
+        out = con.root(f"pkg install -f /sd/{name}.zip && pkg purge -f {name}; rm -f /sd/{name}.zip", 90)
+        if "error" in out.lower() or "fail" in out.lower():
+            raise Fail("pkg: " + out[-400:])
+
+    return [("pkg", pkg), ("app " + app, launch), ("files", files), ("settings", settings), ("shell", shell), ("backup", backup), ("shot", shot),
             ("look", look), ("ssh", ssh), ("scripts", scripts)]
+
+
+def newest(name):
+    found = [p for p in (run.ROOT.parent / "nilka_pkgs/pkgs").glob(name + "-*.zip")]
+    return max(found, key=lambda p: [int(x) for x in re.findall(r"\d+", p.stem[len(name):])])
 
 
 def memory(con):
@@ -107,7 +118,7 @@ def main():
                     m, up = memory(con), d.uptime()
                 if up < last:
                     problems.append(f"{time.strftime('%H:%M')} {name}: перезавантаження")
-                    print("!", problems[-1], con.root("grep -aE 'panic|Backtrace|backtrace|task|PC' /var/log/crash.log | head -n 12"))
+                    print("!", problems[-1], con.root("grep -E '^(====|panic|task|backtrace)' /var/log/crash.log | tail -n 4"))
                 last = up
                 key = name.split()[0]
                 seen[key].append(m)
