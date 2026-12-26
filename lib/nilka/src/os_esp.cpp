@@ -86,6 +86,8 @@ struct TaskStart {
     int tag;
 };
 
+void deletePsramTask(); // себе, через таск "flashio"
+
 // Задача FreeRTOS не може просто повернутись — видаляємо себе
 void taskTrampoline(void* p) {
     TaskStart s = *static_cast<TaskStart*>(p);
@@ -94,7 +96,7 @@ void taskTrampoline(void* p) {
     tlsTag = s.tag;
     s.fn(s.arg);
     if (s.caps)
-        vTaskDeleteWithCaps(nullptr);
+        deletePsramTask();
     else
         vTaskDelete(nullptr);
 }
@@ -197,6 +199,7 @@ struct FlashJob {
     SemaphoreHandle_t done;
     int uid; // перевірки прав у fn — від імені того, хто кличе
     int tag;
+    TaskHandle_t victim; // не nullptr — прибрати цей таск (fn, done немає)
 };
 QueueHandle_t volatile flashJobs = nullptr;
 
@@ -206,6 +209,10 @@ void flashWorker(void* arg) {
     for (;;) {
         if (xQueueReceive(q, &j, portMAX_DELAY) != pdTRUE)
             continue;
+        if (j.victim) {
+            vTaskDeleteWithCaps(j.victim);
+            continue;
+        }
         tlsUid = j.uid;
         tlsTag = j.tag;
         (*j.fn)();
@@ -215,11 +222,7 @@ void flashWorker(void* arg) {
     }
 }
 
-} // namespace
-
-void runInternal(const std::function<void()>& fn) {
-    if (!onPsramStack())
-        return fn();
+QueueHandle_t flashQueue() {
     static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
     static bool starting = false;
     portENTER_CRITICAL(&mux);
@@ -236,13 +239,29 @@ void runInternal(const std::function<void()>& fn) {
     }
     while (!flashJobs) // хтось інший саме створює
         vTaskDelay(1);
-    FlashJob j{&fn, xSemaphoreCreateBinary(), tlsUid, tlsTag};
-    xQueueSend(flashJobs, &j, portMAX_DELAY);
+    return flashJobs;
+}
+
+// vTaskDeleteWithCaps(nullptr) створює для цього тимчасовий таск зі стеком ~1 КБ: переривання в ту мить переповнювало
+// його (panic у prvTaskDeleteWi, раз на кілька сотень завершень), а без пам'яті на нього стек таску губився (esp-idf #19559)
+void deletePsramTask() {
+    const FlashJob j{nullptr, nullptr, 0, 0, xTaskGetCurrentTaskHandle()};
+    xQueueSend(flashQueue(), &j, portMAX_DELAY);
+    vTaskSuspend(nullptr);
+}
+
+} // namespace
+
+void runInternal(const std::function<void()>& fn) {
+    if (!onPsramStack())
+        return fn();
+    FlashJob j{&fn, xSemaphoreCreateBinary(), tlsUid, tlsTag, nullptr};
+    xQueueSend(flashQueue(), &j, portMAX_DELAY);
     xSemaphoreTake(j.done, portMAX_DELAY);
     vSemaphoreDelete(j.done);
 }
 
-void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack) {
+bool startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack) {
     rememberStack(name, stackBytes);
     psramStack = psramStack && heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
     auto* s = new TaskStart{fn, arg, psramStack, tlsUid, tlsTag};
@@ -254,6 +273,7 @@ void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int 
         log("[os] can't start task %s\n", name);
         delete s;
     }
+    return ok == pdPASS;
 }
 
 int uid() {

@@ -170,6 +170,8 @@ public:
     // set -e (скрипт завершується на першій невдалій команді поза умовами if/while/&&/||), -x (друк команд), -u (помилка
     // на незаданій змінній)
     bool errexit = false, xtrace = false, nounset = false;
+    std::vector<int> children; // PID команд, запущених через & (wait)
+    int lastBg = 0; // $!
     int condDepth = 0; // всередині умови if/while — errexit не діє
     std::map<std::string, std::string> traps; // trap 'CMD' EXIT|INT
     void runTrap(const char* sig); // виконати й (EXIT) прибрати

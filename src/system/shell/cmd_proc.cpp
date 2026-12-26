@@ -80,6 +80,30 @@ void cmdJobs(Shell& sh, const Args&) {
     }
 }
 
+// wait [PID...] — без PID: усі, запущені через & цією оболонкою (рядком, скриптом)
+void cmdWait(Shell& sh, const Args& a) {
+    std::vector<int> pids;
+    for (size_t i = 1; i < a.size(); i++)
+        pids.push_back(atoi(a[i].c_str()));
+    const bool all = pids.empty();
+    if (all)
+        pids = sh.children;
+    for (int p : pids) {
+        while (procs::alive(p)) {
+            if (sh.interrupted && sh.interrupted()) {
+                sh.status = 130;
+                return;
+            }
+            nilka::os::sleepMs(10);
+        }
+        sh.status = jobs::status(p);
+    }
+    if (all) {
+        sh.children.clear();
+        sh.status = 0;
+    }
+}
+
 void cmdKill(Shell& sh, const Args& a) {
     if (!need(sh, a, 1))
         return;
@@ -194,6 +218,7 @@ extern const Command PROC_COMMANDS[] = {
     {"bg", "bg [%N]  (continue a stopped job in the background)", cmdNoJobControl},
     {"ps", "ps [-T]  (processes; -T - FreeRTOS tasks)", cmdPs},
     {"jobs", "jobs  (this terminal: CMD &, ^Z; others: started with & inside scripts, nohup, cron)", cmdJobs},
+    {"wait", "wait [PID...]  (until background commands started with & finish)", cmdWait},
     {"nohup", "nohup CMD [ARGS]  (in background, survives the session; output -> dmesg)", cmdNohup},
     {"who", "who  (open terminal sessions)", cmdWho},
     {"wall", "wall TEXT  (message to all terminals)", cmdWall},

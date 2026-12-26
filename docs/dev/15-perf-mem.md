@@ -13,6 +13,7 @@
   (викор. 0.5К), network/btlink 4К (викор. ~2.3К) — урізати наші стеки нема куди (~2 КБ).
   Flash-проксі: LittleFS змонтовано в "/lfs", на "/flash" — свій VFS (filesystem_esp.cpp, esp_vfs_t з CONTEXT_PTR, ctx не NULL),
   кожна операція — `os::runInternal` (стек поточного таску в PSRAM -> виконати таском "flashio", 4 КБ внутр. (використано ~2.6), prio 3; інакше напряму).
+  "flashio" ж і видаляє завершені таски зі стеком у PSRAM (`deletePsramTask`; тимчасовий таск ESP-IDF зі стеком 1 КБ переповнювався — panic).
   Так само prefs (NVS), wifi::setEnabled/connect/disconnect/setTxPower (esp_wifi_init читає NVS), fs::info flash, ESP.getFlashChipSize.
   Тому стеки в PSRAM: telnet, console, lua (luarunner), autorun, wallpaper-Lua, ftp. НЕ в PSRAM: web (OTA пише flash напряму), lvgl,
   network, btlink. Новий код, що звертається до flash повз fs/prefs/wifi, з таску зі стеком у PSRAM — обгорнути в os::runInternal.

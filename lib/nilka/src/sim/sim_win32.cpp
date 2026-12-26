@@ -168,12 +168,13 @@ bool requireRoot(const char* what) {
     return false;
 }
 
-void startTask(const char*, TaskFn fn, void* arg, uint32_t, int, int, bool) {
+bool startTask(const char*, TaskFn fn, void* arg, uint32_t, int, int, bool) {
     std::thread([fn, arg, u = tlsUid, t = tlsTag] {
         tlsTag = t;
         tlsUid = u; // успадковано від того, хто запустив
         fn(arg);
     }).detach();
+    return true;
 }
 
 RecursiveMutex::RecursiveMutex() : h(new std::recursive_timed_mutex) {

@@ -1305,7 +1305,7 @@ bool Terminal::expandHistory(const std::string& in, std::string& res, std::strin
             quote = quote ? 0 : c;
         else if (c == '"' && quote != '\'')
             quote = quote ? 0 : c;
-        if (c != '!' || quote == '\'' || i + 1 >= in.size() || strchr(" \t=(\"", in[i + 1])) {
+        if (c != '!' || quote == '\'' || (i && in[i - 1] == '$') || i + 1 >= in.size() || strchr(" \t=(\"", in[i + 1])) {
             res += c;
             continue;
         }

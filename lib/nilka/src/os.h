@@ -93,10 +93,10 @@ private:
 bool requireRoot(const char* what);
 
 using TaskFn = void (*)(void*);
-// core: -1 — будь-яке ядро. fn може повернутись — таск завершиться сам.
+// false — не вистачило пам'яті (arg не забрано). core: -1 — будь-яке ядро. fn може повернутись — таск завершиться сам.
 // psramStack — стек у PSRAM (береже внутрішню RAM). Під час операцій з flash кеш вимкнено і PSRAM недоступна,
 // тож такий таск сам flash не чіпає: /flash (VFS-проксі), prefs і WiFi передають роботу таску "flashio" (runInternal).
-void startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack = false);
+bool startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack = false);
 // Виконати fn на таску з внутрішнім стеком ("flashio"), якщо стек поточного — у PSRAM; інакше просто викликати.
 // Для всього, що читає / пише вбудовану flash (LittleFS, NVS, esp_wifi_init) з тасків зі стеком у PSRAM.
 // Блокує до завершення. sim — просто виклик.

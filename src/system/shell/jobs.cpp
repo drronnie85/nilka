@@ -1,5 +1,6 @@
 #include "jobs.h"
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 
@@ -14,6 +15,10 @@ namespace jobs {
 namespace {
 
 namespace os = nilka::os;
+
+constexpr size_t KEEP_DONE = 16;
+// Менше вільної внутрішньої RAM — нових фонових команд не запускати: далі відмовляють картка, WiFi і fopen (abort)
+constexpr uint32_t MIN_RAM = 32 * 1024;
 
 struct Job {
     int pid = 0;
@@ -32,6 +37,22 @@ os::RecursiveMutex& mtx() {
 std::vector<std::shared_ptr<Job>>& all() {
     static std::vector<std::shared_ptr<Job>> v;
     return v;
+}
+
+// Завершених пам'ятаємо небагато (для jobs і wait PID): інакше скрипт, що довго запускає щось через &, з'їдав усю RAM
+void forgetOld() {
+    auto& v = all();
+    size_t done = 0;
+    for (const auto& j : v)
+        done += j->done;
+    for (size_t i = 0; i < v.size() && done > KEEP_DONE;) {
+        if (v[i]->done) {
+            v.erase(v.begin() + long(i));
+            done--;
+        } else {
+            i++;
+        }
+    }
 }
 
 // Вивід фонової команди — у лог, по рядку
@@ -77,14 +98,23 @@ void jobTask(void* arg) {
         j->status = j->stop ? 130 : sh.status;
     }
     os::log("[job %d] done (%d): %s\n", j->pid, j->status, j->cmd.c_str());
-    procs::remove(j->pid);
+    // Копія змінних (~0,6 КБ внутрішньої RAM) завершеному не потрібна, а показує його лише команда jobs
+    std::map<std::string, std::string>().swap(j->env);
+    mtx().lock();
     j->done = true;
+    forgetOld();
+    mtx().unlock();
+    procs::remove(j->pid);
 }
 
 } // namespace
 
 int start(const std::string& line, const std::string& cwd, const std::map<std::string, std::string>& env,
           const char* kind) {
+    if (nilka::sys::freeHeap() < MIN_RAM) {
+        os::log("[jobs] not enough memory: %s\n", line.c_str());
+        return 0;
+    }
     auto j = std::make_shared<Job>();
     j->cmd = line;
     while (!j->cmd.empty() && (j->cmd.back() == ' ' || j->cmd.back() == '\t'))
@@ -102,8 +132,26 @@ int start(const std::string& line, const std::string& cwd, const std::map<std::s
     all().push_back(j);
     mtx().unlock();
     // Стек у PSRAM (flash — через проксі); розмір — shell + Lua
-    os::startTask("job", jobTask, new std::shared_ptr<Job>(j), STACK, 1, -1, true);
-    return j->pid;
+    auto* arg = new std::shared_ptr<Job>(j);
+    if (os::startTask("job", jobTask, arg, STACK, 1, -1, true))
+        return j->pid;
+    delete arg;
+    procs::remove(j->pid);
+    mtx().lock();
+    auto& v = all();
+    v.erase(std::remove(v.begin(), v.end(), j), v.end());
+    mtx().unlock();
+    return 0;
+}
+
+int status(int pid) {
+    mtx().lock();
+    int r = 127;
+    for (const auto& j : all())
+        if (j->pid == pid)
+            r = j->status;
+    mtx().unlock();
+    return r;
 }
 
 std::vector<Info> list() {

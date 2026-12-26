@@ -27,6 +27,7 @@ done
 | `2> F`, `2>> F`, `2>&1` | errors to a file / append / to the same place as stdout |
 | `/dev/null` | an empty file that swallows what is written: `cmd 2>/dev/null` |
 | `$?` | exit code of the last command (0 success, 1 error, 127 no such command); `exit N` |
+| `$!` | PID of the last command started with `&` |
 | `# ...` | comment to the end of the line |
 
 Errors go to the terminal past the pipeline (like stderr). A Lua script in a pipeline reads its input with `io.read`.
@@ -110,6 +111,7 @@ A long command can go to the background while you carry on.
 | `fg [%N]` | continue a job in the foreground (the last one without a number) |
 | `bg [%N]` | continue a stopped one in the background (it prints to the terminal) |
 | `jobs` | jobs of this terminal (`[1]+ Stopped ...`), then background ones from elsewhere (`&` in scripts, `nohup`, cron) |
+| `wait [PID...]` | wait for the background commands started with `&` in this line or script; `wait PID` waits for that one only and puts its exit code in `$?` |
 | `kill PID` | interrupt a job (the PID is from `[1] PID` or `ps`), a stopped one too |
 | `nohup CMD [ARGS]` | in the background, independent of the session (prints to `dmesg`) |
 

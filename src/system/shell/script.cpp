@@ -13,6 +13,7 @@
 #include <nilka.h>
 
 #include "jobs.h"
+#include "system/procs.h"
 #include "system/users.h"
 
 namespace shell {
@@ -1129,6 +1130,8 @@ struct Exec {
             return std::to_string(sh.params.empty() ? 0 : sh.params.size() - 1);
         if (name == "?")
             return std::to_string(sh.status);
+        if (name == "!")
+            return sh.lastBg ? std::to_string(sh.lastBg) : std::string();
         if (name == "@" || name == "*") {
             std::string r;
             for (size_t k = 1; k < sh.params.size(); k++)
@@ -1292,7 +1295,7 @@ struct Exec {
                 i++;
                 continue;
             }
-            if (isdigit(uint8_t(d)) || strchr("#?@*$", d)) {
+            if (isdigit(uint8_t(d)) || strchr("#?@*$!", d)) {
                 put(param(sh, std::string(1, d)));
                 i++;
                 continue;
@@ -1320,9 +1323,16 @@ struct Exec {
                 continue;
             if (n->op == '&' && n->kind == Node::Simple && n->head.empty()) {
                 const int pid = jobs::start(n->text, sh.cwd, sh.env);
-                if (pid)
+                if (pid) {
                     sh.termOut->printf("[%d]\n", pid);
-                sh.status = pid ? 0 : 1;
+                    sh.children.erase(std::remove_if(sh.children.begin(), sh.children.end(), [](int p) { return !procs::alive(p); }),
+                                      sh.children.end());
+                    sh.children.push_back(pid);
+                    sh.lastBg = pid;
+                    sh.status = 0;
+                } else {
+                    sh.fail("sh: fork: not enough memory\n");
+                }
             } else {
                 run(sh, n);
                 if (n->negate && !sh.stopping())

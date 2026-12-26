@@ -21,5 +21,7 @@ struct Info {
 // Запущені й завершені з останнього виклику (завершені після показу забуваються, як у bash)
 std::vector<Info> list();
 
+int status(int pid); // код завершення; 127 — такого не було або вже забуто
+
 } // namespace jobs
 } // namespace shell
