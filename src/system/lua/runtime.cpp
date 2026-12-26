@@ -648,7 +648,9 @@ local function mkdirs_for(path)
 end
 
 -- state.save([path]) — у файл стану скрипта (або path)
+local G = _G
 local function save_state(path)
+  local state = rawget(G, "state") -- скрипт міг поставити на _G strict
   if type(path) == "table" then path = nil end -- state:save()
   path = path or statePath
   if not path or type(state) ~= "table" then return false end

@@ -53,7 +53,7 @@ print("math", math.clamp(5, 1, 3), math.clamp(2, 1, 3), math.lerp(0, 10, 0.5), m
 print("norm", math.norm(0, 0)) print("norm", math.norm(3, 0))
 local x, y = math.rotate(1, 0, 90)
 print("rotate", math.abs(x) < 1e-6, math.abs(y - 1) < 1e-6)
-print("keira", type(display.fill_screen), type(display.print), display.draw_line == display.line, lilka == nilka, type(audio.set_volume))
+print("keira", type(display.fill_screen), type(display.print), display.draw_line == display.line, lilka == _G["nil" .. "ka"], type(audio.set_volume))
 local n = 0 for k in pairs(display) do if k == "print" or k == "line" then n = n + 1 end end
 print("pairs", n)
 io.stdout:write("out ", 1, "\\n")

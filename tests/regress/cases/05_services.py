@@ -17,7 +17,11 @@ def run(t):
     t.has(sh.sudo(f"pkg install -f {bad}"), 'only "root"', "сервіс від людини")
     sh.sudo("pkg install -f " + t.package("svct", INSTALL % ("svct", "svct", ""), {"svct.lua": APP}))
     status = lambda: sh.run("service svct status")
-    t.wait(lambda: "service A" in status(), "сервіс працює від service")
+    seen = []
+    try:
+        t.wait(lambda: seen.append(status()) or "service A" in seen[-1], "сервіс працює від service")
+    except Exception as e:  # зрідка бувало на Knob — показати, що саме відповідав
+        raise type(e)(f"{e}\n{seen[0]}\n---\n{seen[-1]}") from None
     t.has(status(), r"User:\s+service")
 
     app = "/usr/apps/svct/svct.lua"
