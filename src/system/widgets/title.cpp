@@ -39,9 +39,10 @@ std::vector<uint32_t> decode(const std::string& s) {
 } // namespace
 
 Title::~Title() {
-    if (box) // об'єкт ще живий — малювати йому вже нічого
+    if (box) { // об'єкт ще живий — малювати йому вже нічого
         lv_obj_remove_event_cb_with_user_data(box, nullptr, this);
         simText(box, nullptr);
+    }
     if (mask)
         lv_draw_buf_destroy(mask);
 }
@@ -115,13 +116,15 @@ void Title::set(const char* text) {
 }
 
 void Title::layoutArc() {
+    // Спершу розкладка: вона шле SIZE_CHANGED — вкладений виклик цієї ж функції, і маска, створена ним, губилась би
+    // (так кожне відкрите меню втрачало 5-13 КБ)
+    lv_obj_update_layout(box);
     letters.clear();
     if (mask)
         lv_draw_buf_destroy(mask);
     mask = nullptr;
     if (txt.empty())
         return;
-    lv_obj_update_layout(box);
     const int32_t w = lv_obj_get_width(box), h = lv_obj_get_height(box);
     const float r = float(LV_MIN(w, h) / 2 - ARC_INSET);
     if (r <= 0)

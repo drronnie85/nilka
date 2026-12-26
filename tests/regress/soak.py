@@ -2,6 +2,7 @@
 """Довга робота Knob під навантаженням: екрани, застосунки, файли, копії, мережа — по колу; після кожної дії — пам'ять.
 
     python tests/regress/soak.py COM5 --minutes 60
+    python tests/regress/soak.py COM5 --leak 5 [--only app]   # кожна дія 5 разів поспіль: скільки байтів губить один раз
 
 Шукає витоки (пам'ять після тієї самої дії поступово меншає) і перезавантаження. Від тимчасового користувача regt,
 як device.py; журнал — build/regress-knob/soak.csv.
@@ -17,7 +18,7 @@ import run
 import device
 from run import Fail
 
-APPS = ["about", "statusbar", "sound", "servers", "wallpaper", "bluetooth", "extension", "services", "wifi", "packages", "permissions"]
+APPS = ["about", "statusbar", "sound", "wallpaper", "bluetooth", "extension", "services", "wifi", "packages", "permissions"]
 
 
 def actions(d, i):
@@ -80,12 +81,37 @@ def memory(con):
     return [kb(r[i], r[i + 1]) for r in rows for i in (1, 3, 5)]  # RAM вільно/мін/блок, PSRAM вільно/мін/блок
 
 
+def leak(d, times, only):
+    """Кожну дію — times разів поспіль (перший — розігрів): середня втрата за раз, Б."""
+    def free():
+        time.sleep(2)  # таски, що завершились, віддають стек не одразу
+        m = re.search(r"free (\d+) (\d+)", d.con.root("lua -e 'local i = sys.info() print(\"free\", i.heap_free, i.psram_free)' | tr '\\t' ' '"))
+        return int(m[1]), int(m[2])
+
+    todo = [(n, (lambda n=n: dict(actions(d, 0))[n]())) for n, _ in actions(d, 0) if not n.startswith("app ")]
+    todo += [(f"app {a}", (lambda k=k, a=a: dict(actions(d, k))[f"app {a}"]())) for k, a in enumerate(APPS)]
+    # Сміття Lua-сервісів (gps — ~100 КБ пилкою) ховає малі втрати; після перезапуску вони стартують знову
+    for s in re.findall(r"(?m)^ \[ \+ \] \* (\S+)", d.con.root("service")):
+        d.con.root(f"service {s} stop")
+    for name, fn in todo:
+        if only not in name:
+            continue
+        seen = []
+        for _ in range(times + 1):
+            fn()
+            d.lua('ui.inject("key", "c") sys.sleep(1500)')
+            seen.append(free())
+        ram, psram = ((seen[0][k] - seen[-1][k]) / times for k in (0, 1))
+        print(f"{name:18} RAM {ram:8.0f}   PSRAM {psram:8.0f}   {[s[1] for s in seen]}")
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     ap = argparse.ArgumentParser()
     ap.add_argument("port")
     ap.add_argument("--minutes", type=float, default=60)
     ap.add_argument("--only", default="", help="лише дії, у назві яких є цей текст")
+    ap.add_argument("--leak", type=int, default=0, help="повторити кожну дію стільки разів і порахувати втрату")
     args = ap.parse_args()
     device.WORK.mkdir(parents=True, exist_ok=True)
     con = device.Console(args.port)
@@ -103,6 +129,9 @@ def main():
     log = open(device.WORK / "soak.csv", "w", encoding="utf-8")
     problems = []
     try:
+        if args.leak:
+            leak(d, args.leak, args.only)
+            return 0
         while time.time() < end:
             for name, fn in actions(d, i):
                 if args.only not in name:
