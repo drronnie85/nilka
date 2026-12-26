@@ -7,12 +7,34 @@
 #include <esp_cache.h>
 #include <esp_heap_caps.h>
 #include <esp_memory_utils.h>
+#include <esp_private/cache_utils.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
 #include <stdarg.h>
 #include <string.h>
+
+// malloc/new до 64 Б іде у внутрішню RAM (heap_caps_malloc_extmem_enable у main.cpp), а в PSRAM — лише коли внутрішньої не
+// лишилось зовсім. Тоді програма з тисячами коротких рядків (sed на журналі 256 КБ) забирала все, і падали інші: DMA
+// картки, WiFi, fopen (abort: немає пам'яті на замок). Тому останні 40 КБ — лише тим, хто просить саме внутрішню.
+// В IRAM, як і оригінал: поки пишеться flash, кеш вимкнено — тоді ні PSRAM, ні heap_caps_get_free_size чіпати не можна.
+extern "C" {
+void* __real_heap_caps_malloc_default(size_t size);
+void* IRAM_ATTR __wrap_heap_caps_malloc_default(size_t size) {
+    constexpr size_t RESERVE = 40 * 1024;
+    static uint32_t calls = 0; // гонка тасків нешкідлива: перевірка трохи раніше чи пізніше
+    static bool low = false;
+    if (size > 0 && size <= 64 && spi_flash_cache_enabled()) {
+        if (calls++ % 16 == 0)
+            low = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < RESERVE;
+        if (low)
+            if (void* p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT))
+                return p;
+    }
+    return __real_heap_caps_malloc_default(size);
+}
+}
 
 namespace nilka {
 namespace os {

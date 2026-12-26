@@ -8,6 +8,10 @@
   TLS падав abort). mbedTLS -> PSRAM (`mbedtls_platform_set_calloc_free` у http_esp). `os::startTask(..., psramStack)` —
   стек у PSRAM (WithCaps), лише для тасків без запису у flash ("lua push"). Лог старту `[mem]` (main.cpp), Lua start/end — RAM/PSRAM. Стеки в PSRAM: input, audio (мікшер), buzzer, "lua push"; btlink — ні (пише NVS). loopTask Arduino видаляється в loop().
   Після WiFi: Лілка 149 КБ (було 109).
+  Запас RAM (12.2026): malloc до 64 Б іде у внутрішню, а коли її < 40 КБ — у PSRAM (`__wrap_heap_caps_malloc_default`, os_esp.cpp). Без цього
+  `sed` на журналі 262 КБ (тисячі рядків до 64 Б) забирав усю внутрішню: DMA картки без пам'яті, fopen -> abort у syslogd.
+  Обгортка — в IRAM і при вимкненому кеші (запис flash) іде в оригінал. Knob, збірка 511: той самий sed 0,8 с, sed | sort 3,3 с, мінімум RAM 33 КБ.
+  Після panic вільно стільки ж, як після звичайного перезапуску (107 КБ, збірка 509, 2+2 старти); 84 КБ на 505 більше не відтворюється.
   Діагностика: shell `free` (total/free/min/найбільший блок), `ps` (таски: стек/використано/запас, RAM чи PSRAM; розміри —
   з os::startTask або sdkconfig). Knob після WiFi (12.2026): вільно ~136 КБ, блок 86 КБ; lvgl 16К (викор. 8.6К), esp_timer 8К
   (викор. 0.5К), network/btlink 4К (викор. ~2.3К) — урізати наші стеки нема куди (~2 КБ).
@@ -123,8 +127,11 @@
   кроки), `guide.md` (інтерфейс), `extension.md` (піни, модуль), `build.md` (збірка, симулятор), `development.md` (архітектура), `hardware.md`, `docs/shell/*.md` і `docs/lua/*.md` (за темами;
   `lua/first-app.md` — навчальний приклад), `ext-protocol.md`, `credits.md`, знімки — `docs/img` (симулятор), `LICENSE` (GPL-3.0-or-later).
   ПІДТРИМУВАТИ: нова Lua-функція/команда/плата/бібліотека — одразу правити відповідний docs/*.md. Сторінка: для чого -> приклад -> довідник.
-  `man` читає shell/ і lua/ з /rom/share/doc: команда — рядок таблиці, перша комірка якого починається з `` `назва ``; тема — заголовок `##`.
-  Розділи man: 1 — shell/, 3 — lua/, 7 — hardware.md (`man 3 wifi`); без номера — перший, де щось знайшлось. Порожній опис у таблиці — порожній і в man.
+  `man` (12.2026): у прошивці лише `rom/bin/man.lua`, сторінки — пакети, `/usr/share/man/МОВА/`. Розділ 1 — `КОМАНДА.md` (вбудовані команди —
+  `docs/man/{uk,en}`, свої — папка `man/` будь-якого пакета: nano, lc), 3 — `lua/` (docs/lua), 7 — `guide/` (docs/shell, hardware.md); у 3 і 7 —
+  пошук рядків таблиць і заголовків `##`. Пакет `man` збирає `tools/manpkg.py` -> ../nilka_pkgs/packages/man (версію піднімає сам), далі
+  `tools/build.py` там. НОВА чи ЗМІНЕНА команда — одразу docs/man/uk і docs/man/en (перший рядок під заголовком — короткий опис для `man -k`,
+  сторінка «Те саме, що [x](x.md)» веде на x); таблиця в docs/shell — лише назва й посилання. Стежить сценарій 30_man.
 - Версія: `tools/build_number.py` (pre-script) при справжній збірці (не при індексації IDE) збільшує `tools/build_number.txt`
   і пише `src/system/build_info.h` (у .gitignore) -> `nilkaVersion()` = "РРРР.ММ.ДД.N" (`system/version.cpp`), `nilkaCompiler()`.
   About -> Program, `uname`, банер оболонки, `sys.version()`. extbridge — той самий скрипт, свій лічильник
