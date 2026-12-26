@@ -37,5 +37,5 @@ def run(t):
     sh.sudo("service u restart")
     t.wait(lambda: "unknown user eve" in sh.run("service u status"), "сервіс видаленого користувача стоїть")
     sh.sudo("service remove u")
-    sh.sudo("pkg remove svct")
+    sh.sudo("pkg purge svct")  # разом із val: інакше наступний прогін на пристрої почав би з B
     t.hasnt(sh.run("service"), "svct")

@@ -100,6 +100,6 @@ end
 - `btaudio.supported` (поле: плата з мостом), `btaudio.available` (поле: міст відповів), `btaudio.status() -> {state, state_name, peer, peer_name, scanning, revision}` (`state`: idle
   connecting connected streaming; `revision` змінюється з кожною зміною стану чи списку);
 - `btaudio.scan()` (~10 с), `btaudio.devices() -> {{addr, name, rssi}, ...}`;
-- `btaudio.enabled` (поле), `btaudio.set_enabled(on)` — root, зберігається: вимкнений не тримає таска й порту моста (~10 КБ внутрішньої
+- `btaudio.enabled` (поле), `btaudio.set_enabled(on)` — root, зберігається: вимкнений не тримає таска й порту моста (~4,6 КБ внутрішньої
   RAM). Міст, що мовчить 30 с, вимикається сам до перезапуску (або `set_enabled(true)`);
 - `btaudio.connect(addr [, name])`, `btaudio.connect_last()`, `btaudio.disconnect()`, `btaudio.forget()` — лише root.

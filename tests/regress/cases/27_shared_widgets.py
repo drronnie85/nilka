@@ -4,7 +4,8 @@ import re
 MINE = """-- @name Mine
 -- @type applet
 info, onoff = "mine", nil -- глобальні чужого віджета не видно вбудованим
-function nilka.draw() display.clear() display.text("M", 0, 0, 0xFFFFFF, 14) end
+local app = _G["nil" .. "ka"] -- на пристрої каркас замінює слово на ім'я користувача
+function app.draw() display.clear() display.text("M", 0, 0, 0xFFFFFF, 14) end
 """
 
 

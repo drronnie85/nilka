@@ -38,7 +38,7 @@ local function audio_page()
     btaudio.scan() -- одразу шукаємо: найчастіше сюди заходять підключити новий пристрій
   end
   page(_("Audio"), btaudio, function(m, st)
-    -- Вимкнено — без таска й порту моста (~10 КБ внутрішньої RAM)
+    -- Вимкнено — без таска й порту моста (~4,6 КБ внутрішньої RAM)
     m:add("power", _("BT audio"), btaudio.enabled and _("on") or _("off"), function()
       admin(function() btaudio.set_enabled(not btaudio.enabled) end)
     end)
