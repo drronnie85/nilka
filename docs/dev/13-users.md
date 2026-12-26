@@ -45,7 +45,7 @@
   `users::isAdmin` (`mayChangeConfig`), інакше Lua — через ui.require_admin; «Запам'ятати» без sudo — лише до закриття.
   Невідомий `user=` — сервіс не стартує (Failed), root ніколи не підставляється. Екранні таски — `users::becomeSession()`: сеанс, а немає — service.
   userdel: не того, хто в інтерфейсі; автовхідного — автовхід "".
-- Аудит безпеки (12.2026) — виправлено: Lua без `debug` (знімав обгортки getupvalue), HARDEN у runtime.cpp (після
+- Аудит безпеки (12.2026) — виправлено: Lua без `debug` (знімав обгортки getupvalue), `harden` у runtime.cpp (на C++, після
   protectSystem: io.input/io.output через обгорнутий io.open, load/loadfile/dofile лише "t", require — свій searcher з raw
   loadfile у режимі "t", без C-модулів); `fs::allowed` дає хуку `canonical()` шлях (FAT відкидає крапки/пробіли в кінці
   частин: `/sd/etc./shadow.`), `zip::safeName` теж; `ui.launch/ui.open` — лише Context::gui або root (`needScreen`),

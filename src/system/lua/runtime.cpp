@@ -85,6 +85,25 @@ void unwatch(lua_State* L) {
     statesMtx().unlock();
 }
 
+} // namespace
+
+// Без PSRAM: Lua, якій бракує пам'яті, прибирає сама й пробує ще раз, а C++ (меню, списки) — std::bad_alloc і перезапуск.
+// Тому прибрати до того, як пам'ять скінчиться; не частіше ніж раз на 300 мс — інакше скрипт лише прибирав би
+void tidy(lua_State* L) {
+#if NILKA_LITE
+    Context* c = context(L);
+    const uint32_t now = nilka::os::millis();
+    if (nilka::sys::freeHeap() >= 40 * 1024 || now - c->lastTidy < 300)
+        return;
+    lua_gc(L, LUA_GCCOLLECT);
+    c->lastTidy = nilka::os::millis();
+#else
+    (void)L;
+#endif
+}
+
+namespace {
+
 void hook(lua_State* L, lua_Debug*) {
     lua_sethook(L, nullptr, 0, 0); // одноразовий
     Context* c = context(L);
@@ -103,6 +122,7 @@ void hook(lua_State* L, lua_Debug*) {
             c->abortThrown = now | 1;
         luaL_error(L, "interrupted");
     }
+    tidy(L);
 }
 
 int l_print(lua_State* L) {
@@ -566,7 +586,40 @@ void identify(lua_State* L, const std::string& path, const std::vector<std::stri
     c->tag = perm::begin(s);
 }
 
-char PRELUDE_KEY; // реєстр: таблиця службових функцій з PRELUDE
+char PRELUDE_KEY; // реєстр: таблиця вже завантажених службових функцій (PARTS)
+
+struct DumpBuf {
+    char* p = nullptr;
+    size_t n = 0, cap = 0;
+};
+
+int dumpWriter(lua_State*, const void* p, size_t n, void* out) {
+    DumpBuf* b = static_cast<DumpBuf*>(out);
+    if (b->n + n > b->cap) {
+        const size_t cap = b->n + n + 1024;
+        char* np = static_cast<char*>(realloc(b->p, cap));
+        if (!np)
+            return 1;
+        b->p = np;
+        b->cap = cap;
+    }
+    memcpy(b->p + b->n, p, n);
+    b->n += n;
+    return 0;
+}
+
+// Замінити функцію на вершині такою ж без зневаджувальних даних (рядки, імена): код — на 20-30 % менший. Бракує пам'яті на копію —
+// лишається як є. Байткод тут власний, щойно скомпільований: заборони чужого це не обходить
+int stripTop(lua_State* L, const char* name) {
+    DumpBuf b;
+    int st = LUA_OK;
+    if (lua_dump(L, dumpWriter, &b, 1) == 0 && b.n) {
+        lua_pop(L, 1);
+        st = luaL_loadbufferx(L, b.p, b.n, name, "b");
+    }
+    free(b.p);
+    return st;
+}
 
 // Тека для state: ~/appdata застосунку закрита, крім своєї теки, тож батьківські створює ядро (без питань про files)
 int l_makeDir(lua_State* L) {
@@ -583,22 +636,12 @@ int l_makeDir(lua_State* L) {
     return 0;
 }
 
-// Службова частина на Lua: таблиця nilka (цикл init/update/draw) і збережуваний state.
-// Повертає {load_state, save_state, loop} для runFile.
-const char PRELUDE[] = R"lua(
-local make_dir = ...
-nilka = {fps = 30, fullscreen = false, lang = "en", gui = false, screen = false}
--- Необов'язкова рання перевірка: без права на екран (nilka.screen) — повідомлення й вихід з кодом 1 ще до побічних
--- дій. Без неї ядро однаково не відкриє полотно / ui.Menu (помилка), а діалоги ui.* підуть текстом у термінал.
-function nilka.need_gui()
-  if nilka.screen then return end
-  local name = (arg and arg[0] or "script"):match("([^/]+)$") or "script"
-  io.stderr:write(name .. ": graphical app, start it from the screen\n")
-  os.exit(1)
-end
--- Як у Keira: service.name (ім'я скрипта), service.interval (с між update; замість nilka.fps), service.list().
--- Сервіси nilka (svc): service.stopping(), service.on_stop, service.set_status(), керування — modules.cpp
-service = {name = ""}
+// Службові частини на Lua. Кожна вантажиться з першим зверненням до її функції (pushPart): разом вони коштували кожному стану
+// 9 КБ, а програмі без state, кадрів і рядка не потрібна жодна. Код частин може виконуватись уже після скрипта — глобальні тут
+// беруться, як і раніше, у мить виклику, а make_dir (дозвіл на теку стану) скрипту не передається.
+// state: save_state / read_state / methods (метатаблиця); аргументи — make_dir, _G, шлях файлу стану
+const char STATE_LUA[] = R"lua(
+local make_dir, G, statePath = ...
 
 -- Серіалізація state: рядки, числа, булеві, вкладені таблиці (без циклів); решта пропускається
 local function ser(v, out, depth, seen)
@@ -639,8 +682,6 @@ local function ser(v, out, depth, seen)
   return true
 end
 
-local statePath
-
 -- Папка файлу стану створюється лише при записі (порожніх папок в appdata не лишати)
 local function mkdirs_for(path)
   local dir = path:match("^(.*)/[^/]*$")
@@ -648,7 +689,6 @@ local function mkdirs_for(path)
 end
 
 -- state.save([path]) — у файл стану скрипта (або path)
-local G = _G
 local function save_state(path)
   local state = rawget(G, "state") -- скрипт міг поставити на _G strict
   if type(path) == "table" then path = nil end -- state:save()
@@ -669,7 +709,7 @@ end
 local read_state
 
 local function methods()
-  return {
+  return {__index = {
     save = save_state,
     -- state.load([path]) — замінити state вмістом файлу; false, якщо файлу немає / він зіпсований
     load = function(path)
@@ -683,7 +723,7 @@ local function methods()
       state = setmetatable({}, getmetatable(state))
       if statePath then os.remove(statePath) end
     end,
-  }
+  }}
 end
 
 read_state = function(path)
@@ -695,23 +735,10 @@ read_state = function(path)
   return nil
 end
 
--- Як у Keira: немає файлу стану — state = nil (скрипт пише state = state or {...}); зберігається, якщо став таблицею.
-local function load_state(path)
-  statePath = path
-  local t = read_state(path)
-  state = t and setmetatable(t, {__index = methods()}) or nil
-  -- state = state or {...}: нова таблиця теж отримує save/load/reset (глобальний state ще порожній — спрацює __newindex)
-  local mt = getmetatable(_G) or {}
-  local prev = mt.__newindex
-  mt.__newindex = function(g, k, v)
-    if k == "state" and type(v) == "table" and getmetatable(v) == nil then
-      setmetatable(v, {__index = methods()})
-    end
-    if prev then prev(g, k, v) else rawset(g, k, v) end
-  end
-  setmetatable(_G, mt)
-end
+return {save_state = save_state, read_state = read_state, methods = methods}
+)lua";
 
+const char LOOP_LUA[] = R"lua(
 -- Цикл кадрів nilka.update/draw (сервіс — до зупинки)
 local function frames()
   local last = sys.millis()
@@ -739,6 +766,10 @@ local function loop()
   if service.stopping() and service.on_stop then service.on_stop() end
 end
 
+return {loop = loop}
+)lua";
+
+const char WIDGET_LUA[] = R"lua(
 -- Віджет-рядок (desklet без draw): скрипт повернув {icon, name, value, open, admin, visible, slider, change, interval,
 -- tick, done}; рядки й значення — рядком або функцією. Стан — у nilka._row (читає хост); -> мс до наступного
 local function val(x)
@@ -802,21 +833,183 @@ local function widget_tap(_, n)
   if f then f() end
 end
 
-return {load_state = load_state, save_state = save_state, loop = loop, widget_frame = widget_frame, row_change = row_change,
-        row_done = row_done, row_open = row_open, widget_tap = widget_tap}
+return {widget_frame = widget_frame, row_change = row_change, row_done = row_done, row_open = row_open, widget_tap = widget_tap}
 )lua";
 
-// Викликати службову функцію з PRELUDE (через call: помилки друкуються)
-bool callPrelude(lua_State* L, const char* name, const std::string* arg = nullptr) {
+struct Part {
+    const char* code;
+    size_t size;
+    const char* name;
+    const char* fns[6];
+};
+const Part PARTS[] = {
+    {STATE_LUA, sizeof(STATE_LUA) - 1, "=state", {"save_state", "read_state", "methods", nullptr}},
+    {LOOP_LUA, sizeof(LOOP_LUA) - 1, "=loop", {"loop", nullptr}},
+    {WIDGET_LUA, sizeof(WIDGET_LUA) - 1, "=widget", {"widget_frame", "row_change", "row_done", "row_open", "widget_tap", nullptr}},
+};
+
+// Службова функція — на стек. Не вийшло (пам'ять) — там рядок помилки: виклик його дасть звичайну помилку Lua
+void pushPart(lua_State* L, const char* fn) {
     lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
-    lua_getfield(L, -1, name);
+    const int t = lua_gettop(L);
+    if (lua_getfield(L, t, fn) != LUA_TNIL) {
+        lua_remove(L, t);
+        return;
+    }
+    lua_pop(L, 1);
+    for (const Part& p : PARTS)
+        for (const char* const* n = p.fns; *n; n++) {
+            if (strcmp(*n, fn) != 0)
+                continue;
+            if (loadBuiltin(L, p.code, p.size, p.name) == LUA_OK) {
+                lua_pushcfunction(L, l_makeDir);
+                lua_pushglobaltable(L);
+                lua_pushstring(L, context(L)->statePath.c_str());
+                if (lua_pcall(L, 3, 1, 0) == LUA_OK)
+                    for (const char* const* k = p.fns; *k; k++) {
+                        lua_getfield(L, -1, *k);
+                        lua_setfield(L, t, *k);
+                    }
+            }
+            if (lua_istable(L, -1)) {
+                lua_getfield(L, -1, fn);
+                lua_remove(L, -2);
+            }
+            lua_remove(L, t);
+            return;
+        }
+    lua_pushnil(L);
+    lua_remove(L, t);
+}
+
+// nilka.need_gui() — необов'язкова рання перевірка: без права на екран — повідомлення й вихід з кодом 1 ще до побічних
+// дій. Без неї ядро однаково не відкриє полотно / ui.Menu (помилка), а діалоги ui.* підуть текстом у термінал.
+int l_needGui(lua_State* L) {
+    lua_settop(L, 0);
+    if (lua_getglobal(L, "nilka") == LUA_TTABLE && lua_getfield(L, -1, "screen") != LUA_TNIL && lua_toboolean(L, -1))
+        return 0;
+    Context* c = context(L);
+    if (shell::Output* out = c->err ? c->err : c->out)
+        out->printf("%s: graphical app, start it from the screen\n",
+                    c->script.empty() ? "script" : c->script.c_str() + c->script.rfind('/') + 1);
+    lua_settop(L, 0);
+    lua_pushinteger(L, 1);
+    return l_exit(L);
+}
+
+// Таблиця nilka (цикл init/update/draw) і service: як у Keira — service.name (ім'я скрипта), service.interval (с між update;
+// замість nilka.fps), service.list(); сервіси nilka (svc): service.stopping(), on_stop, set_status(), керування — modules.cpp
+void openPrelude(lua_State* L) {
+    lua_createtable(L, 0, 8);
+    lua_pushinteger(L, 30);
+    lua_setfield(L, -2, "fps");
+    for (const char* k : {"fullscreen", "gui", "screen"}) {
+        lua_pushboolean(L, false);
+        lua_setfield(L, -2, k);
+    }
+    lua_pushliteral(L, "en");
+    lua_setfield(L, -2, "lang");
+    lua_pushcfunction(L, l_needGui);
+    lua_setfield(L, -2, "need_gui");
+    lua_setglobal(L, "nilka");
+    lua_createtable(L, 0, 4);
+    lua_pushliteral(L, "");
+    lua_setfield(L, -2, "name");
+    lua_setglobal(L, "service");
+    lua_newtable(L);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
+}
+
+// _G.__newindex (upvalue 1 — попередній): state = state or {...} — нова таблиця теж отримує save/load/reset
+int l_newGlobal(lua_State* L) {
+    lua_settop(L, 3);
+    if (lua_type(L, 2) == LUA_TSTRING && strcmp(lua_tostring(L, 2), "state") == 0 && lua_istable(L, 3)) {
+        if (lua_getmetatable(L, 3)) {
+            lua_pop(L, 1);
+        } else {
+            pushPart(L, "methods");
+            lua_call(L, 0, 1);
+            lua_setmetatable(L, 3);
+        }
+    }
+    if (lua_isnil(L, lua_upvalueindex(1))) {
+        lua_rawset(L, 1);
+        return 0;
+    }
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_call(L, 3, 0);
+    return 0;
+}
+
+// Перед скриптом (арг. 1 — чи є файл стану). Як у Keira: немає — state = nil (скрипт пише state = state or {...})
+int l_loadState(lua_State* L) {
+    lua_pushnil(L);
+    if (lua_toboolean(L, 1)) {
+        pushPart(L, "read_state");
+        lua_pushstring(L, context(L)->statePath.c_str());
+        lua_call(L, 1, 1);
+        if (lua_istable(L, -1)) {
+            pushPart(L, "methods");
+            lua_call(L, 0, 1);
+            lua_setmetatable(L, -2);
+        }
+    }
+    lua_setglobal(L, "state");
+    lua_pushglobaltable(L);
+    if (!lua_getmetatable(L, -1))
+        lua_newtable(L);
+    lua_getfield(L, -1, "__newindex");
+    lua_pushcclosure(L, l_newGlobal, 1);
+    lua_setfield(L, -2, "__newindex");
+    lua_setmetatable(L, -2);
+    return 0;
+}
+
+// Після скрипта: він міг поставити на _G чи nilka будь-яку метатаблицю — поза pcall лише raw
+int rawGlobal(lua_State* L, const char* name) {
+    lua_pushglobaltable(L);
+    lua_pushstring(L, name);
+    const int type = lua_rawget(L, -2);
     lua_remove(L, -2);
-    if (arg)
-        lua_pushlstring(L, arg->data(), arg->size());
-    return call(L, arg ? 1 : 0, 0);
+    return type;
+}
+
+bool hasState(lua_State* L) {
+    const bool r = rawGlobal(L, "state") == LUA_TTABLE;
+    lua_pop(L, 1);
+    return r;
+}
+
+// Чи є що робити циклу кадрів (nilka.init / update / draw) або зупинці сервісу
+bool needsLoop(lua_State* L) {
+    if (!context(L)->service.empty() || context(L)->stopRequested)
+        return true;
+    const int top = lua_gettop(L);
+    bool r = rawGlobal(L, "nilka") != LUA_TTABLE || lua_getmetatable(L, -1);
+    for (const char* k : {"init", "update", "draw"}) {
+        if (r)
+            break;
+        lua_pushstring(L, k);
+        r = lua_rawget(L, top + 1) != LUA_TNIL;
+        lua_pop(L, 1);
+    }
+    lua_settop(L, top);
+    return r;
+}
+
+// Викликати службову функцію (PARTS; через call: помилки друкуються)
+bool callPrelude(lua_State* L, const char* name) {
+    pushPart(L, name);
+    return call(L, 0, 0);
 }
 
 } // namespace
+
+int loadBuiltin(lua_State* L, const char* code, size_t n, const char* name) {
+    const int st = luaL_loadbufferx(L, code, n, name, "t");
+    return st == LUA_OK ? stripTop(L, name) : st;
+}
 
 void protectModule(lua_State* L, const char* table) {
     for (const RootRule& r : ROOT_RULES) {
@@ -844,9 +1037,7 @@ Context* context(lua_State* L) {
 
 bool rowCall(lua_State* L, const char* fn, const int* arg) {
     const Tagged tagged(context(L));
-    lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
-    lua_getfield(L, -1, fn);
-    lua_remove(L, -2);
+    pushPart(L, fn);
     if (arg)
         lua_pushinteger(L, *arg);
     return call(L, arg ? 1 : 0, 0);
@@ -1011,7 +1202,7 @@ bool sharedOpen(lua_State* L, const std::string& path, int& slot) {
     slot = luaL_ref(L, LUA_REGISTRYINDEX);
 
     const std::string native = nilka::fs::native(path);
-    bool ok = report(L, luaL_loadfile(L, native.c_str()));
+    bool ok = report(L, luaL_loadfilex(L, native.c_str(), "t"));
     if (ok) {
         lua_pushvalue(L, env);
         lua_setupvalue(L, -2, 1); // _ENV
@@ -1045,9 +1236,7 @@ bool sharedIsRow(lua_State* L, int slot) {
 bool sharedCall(lua_State* L, int slot, const std::string& path, const char* fn, const int* arg) {
     context(L)->script = path;
     const SlotCanvas canvas(L, slot);
-    lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
-    lua_getfield(L, -1, fn);
-    lua_remove(L, -2);
+    pushPart(L, fn);
     if (arg)
         lua_pushinteger(L, *arg);
     else
@@ -1067,9 +1256,7 @@ bool sharedTap(lua_State* L, int slot, const std::string& path, bool& has) {
 bool sharedFrame(lua_State* L, int slot, const std::string& path, bool first, uint32_t dtMs, uint32_t& periodMs, RowState& row) {
     context(L)->script = path;
     const SlotCanvas canvas(L, slot);
-    lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
-    lua_getfield(L, -1, "widget_frame");
-    lua_remove(L, -2);
+    pushPart(L, "widget_frame");
     lua_pushboolean(L, first);
     lua_pushnumber(L, dtMs / lua_Number(1000));
     pushSlot(L, slot, SLOT_NILKA);
@@ -1086,9 +1273,7 @@ bool sharedFrame(lua_State* L, int slot, const std::string& path, bool first, ui
 
 bool frame(lua_State* L, bool first, uint32_t dtMs, uint32_t& periodMs) {
     const Tagged tagged(context(L));
-    lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
-    lua_getfield(L, -1, "widget_frame");
-    lua_remove(L, -2);
+    pushPart(L, "widget_frame");
     lua_pushboolean(L, first);
     lua_pushnumber(L, dtMs / 1000.0);
     if (!call(L, 2, 1))
@@ -1122,47 +1307,121 @@ int l_private(lua_State* L) {
     return 1;
 }
 
-// Закрити обходи перевірки прав (виконується останнім, коли io.open/loadfile уже обгорнуті):
+// Закрити обходи перевірки прав (harden — останнім, коли io.open/loadfile уже обгорнуті):
 // io.input/io.output з іменем файлу відкривали fopen напряму — тепер через обгорнутий io.open;
 // load/loadfile/dofile/require — лише текст (байткод Lua 5.4 не перевіряється: зламаний байткод псує пам'ять);
 // require шукає по package.path тим самим, але вантажить raw loadfile з режимом "t" (шляхи там — справжні).
-const char HARDEN[] = R"lua(
-local raw_loadfile, private = ...
-local open, input, output, load0, loadfile0 = io.open, io.input, io.output, load, loadfile
-local select, type, error = select, type, error
-io.input = function(f)
-    if type(f) == "string" then f = assert(open(f, "r")) end
-    return input(f)
-end
-io.output = function(f)
-    if type(f) == "string" then f = assert(open(f, "w")) end
-    return output(f)
-end
-load = function(...)
-    local c, name, _m, env = ...
-    if select("#", ...) >= 4 then return load0(c, name, "t", env) end
-    return load0(c, name, "t")
-end
-loadfile = function(...)
-    local f, _m, env = ...
-    if select("#", ...) >= 3 then return loadfile0(f, "t", env) end
-    return loadfile0(f, "t")
-end
-dofile = function(f)
-    local fn = assert(loadfile(f))
-    return fn()
-end
-package.searchers[2] = function(name)
-    local p, err = package.searchpath(name, package.path)
-    if not p then return "\n\t" .. err end
-    if private(p) then return "\n\tpermission denied: " .. p end
-    local fn, e = raw_loadfile(p, "t")
-    if not fn then error(string.format("error loading module '%s' from file '%s':\n\t%s", name, p, e), 2) end
-    return fn, p
-end
-package.searchers[3], package.searchers[4] = nil, nil -- C-модулі не вантажимо
-package.loadlib = nil
-)lua";
+
+// io.input / io.output: upvalue 1 — io.open, 2 — оригінал, 3 — режим
+int l_ioDefault(lua_State* L) {
+    lua_settop(L, 1);
+    if (lua_isstring(L, 1)) {
+        lua_pushvalue(L, lua_upvalueindex(1));
+        lua_pushvalue(L, 1);
+        lua_pushvalue(L, lua_upvalueindex(3));
+        lua_call(L, 2, 2);
+        if (!lua_toboolean(L, -2))
+            return lua_error(L); // як assert: саме повідомлення io.open
+        lua_pop(L, 1);
+        lua_replace(L, 1);
+    }
+    lua_pushvalue(L, lua_upvalueindex(2));
+    lua_insert(L, 1);
+    lua_call(L, 1, LUA_MULTRET);
+    return lua_gettop(L);
+}
+
+// load(код, ім'я, _, env) / loadfile(файл, _, env): upvalue 1 — оригінал, 2 — місце режиму; env передається, лише коли він заданий
+int l_loadText(lua_State* L) {
+    const int mode = int(lua_tointeger(L, lua_upvalueindex(2))), n = lua_gettop(L);
+    lua_settop(L, n > mode ? mode + 1 : mode);
+    lua_pushliteral(L, "t");
+    lua_replace(L, mode);
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
+    return lua_gettop(L);
+}
+
+int dofileDone(lua_State* L, int, lua_KContext) {
+    return lua_gettop(L) - 1;
+}
+
+int l_dofile(lua_State* L) {
+    lua_settop(L, 1);
+    lua_getglobal(L, "loadfile");
+    lua_pushvalue(L, 1);
+    lua_call(L, 1, 2);
+    if (!lua_toboolean(L, -2))
+        return lua_error(L);
+    lua_pop(L, 1);
+    lua_callk(L, 0, LUA_MULTRET, 0, dofileDone); // з продовженням, як у Lua: файл може робити coroutine.yield
+    return dofileDone(L, LUA_OK, 0);
+}
+
+// package.searchers[2]
+int l_searcher(lua_State* L) {
+    lua_settop(L, 1);
+    lua_getglobal(L, "package");
+    lua_getfield(L, 2, "searchpath");
+    lua_pushvalue(L, 1);
+    lua_getfield(L, 2, "path");
+    lua_call(L, 2, 2); // 3 — шлях, 4 — де шукали
+    if (!lua_toboolean(L, 3)) {
+        lua_settop(L, 4);
+        return 1;
+    }
+    lua_pushcfunction(L, l_private);
+    lua_pushvalue(L, 3);
+    lua_call(L, 1, 1);
+    if (lua_toboolean(L, -1)) {
+        lua_pushfstring(L, "permission denied: %s", lua_tostring(L, 3));
+        return 1;
+    }
+    lua_settop(L, 3);
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &RAW_LOADFILE_KEY);
+    lua_pushvalue(L, 3);
+    lua_pushliteral(L, "t");
+    lua_call(L, 2, 2);
+    if (!lua_toboolean(L, 4))
+        return luaL_error(L, "error loading module '%s' from file '%s':\n\t%s", lua_tostring(L, 1), lua_tostring(L, 3), lua_tostring(L, 5));
+    lua_settop(L, 4);
+    lua_pushvalue(L, 3);
+    return 2;
+}
+
+void harden(lua_State* L) {
+    lua_getglobal(L, "io");
+    const int io = lua_gettop(L);
+    for (const char* n : {"input", "output"}) {
+        lua_getfield(L, io, "open");
+        lua_getfield(L, io, n);
+        lua_pushstring(L, n[0] == 'i' ? "r" : "w");
+        lua_pushcclosure(L, l_ioDefault, 3);
+        lua_setfield(L, io, n);
+    }
+    lua_getglobal(L, "load");
+    lua_pushinteger(L, 3);
+    lua_pushcclosure(L, l_loadText, 2);
+    lua_setglobal(L, "load");
+    lua_getglobal(L, "loadfile");
+    lua_pushinteger(L, 2);
+    lua_pushcclosure(L, l_loadText, 2);
+    lua_setglobal(L, "loadfile");
+    lua_register(L, "dofile", l_dofile);
+    lua_getglobal(L, "package");
+    lua_getfield(L, -1, "searchers");
+    lua_pushcfunction(L, l_searcher);
+    lua_rawseti(L, -2, 2);
+    for (int i : {4, 3}) { // C-модулі не вантажимо
+        lua_pushnil(L);
+        lua_rawseti(L, -2, i);
+    }
+    lua_pop(L, 1);
+    lua_pushnil(L);
+    lua_setfield(L, -2, "loadlib");
+    lua_settop(L, io - 1);
+}
 
 void needScreen(lua_State* L, const char* fn) {
     const Context* ctx = context(L);
@@ -1212,11 +1471,7 @@ int setup(lua_State* L) {
 
     openTermIo(L);
     openProcIo(L);
-    if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK ||
-        (lua_pushcfunction(L, l_makeDir), lua_pcall(L, 1, 1, 0)) != LUA_OK) {
-        return luaL_error(L, "prelude: %s", lua_tostring(L, -1));
-    }
-    lua_rawsetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
+    openPrelude(L);
     if (ctx->gui)
         ctx->screen = true;
     if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
@@ -1229,11 +1484,11 @@ int setup(lua_State* L) {
     openService(L); // modules.cpp: service.list/stopping/set_status/start/stop/...
     openKeira(L); // після прелюдії: lilka = nilka
     openPerm(L);
-    if (luaL_loadbuffer(L, HARDEN, sizeof(HARDEN) - 1, "=harden") != LUA_OK ||
-        (lua_rawgetp(L, LUA_REGISTRYINDEX, &RAW_LOADFILE_KEY), lua_pushcfunction(L, l_private), lua_pcall(L, 2, 0, 0)) != LUA_OK) {
-        return luaL_error(L, "harden: %s", lua_tostring(L, -1));
-    }
+    harden(L);
     openLazy(L); // ui, fs, net, display...
+    // Покоління замість поступового: той чекав, доки пам'ять стану подвоїться. Knob, 12000 дрібних таблиць при 44 КБ живих: пік
+    // 93 -> 56 КБ, 1620 -> 1488 мс. Перехід — повне прибирання: ще -9 КБ сміття від самого створення стану
+    lua_gc(L, LUA_GCGEN, 0, 0);
     return 0;
 }
 
@@ -1411,12 +1666,19 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
     setConfig(L, path);
 
     // Стан: appdata/<шлях скрипта без розширення>/state — переживає перезапис flash
-    const std::string statePath = dataPath(path, ".state");
-    callPrelude(L, "load_state", &statePath);
+    context(L)->statePath = dataPath(path, ".state");
+    {
+        nilka::fs::Entry e;
+        lua_pushcfunction(L, l_loadState);
+        lua_pushboolean(L, nilka::fs::stat(context(L)->statePath, e) && !e.dir);
+        call(L, 1, 0);
+    }
 
     const std::string native = nilka::fs::native(path);
     const int top = lua_gettop(L);
-    bool ok = report(L, luaL_loadfile(L, native.c_str()));
+    bool ok = report(L, luaL_loadfilex(L, native.c_str(), "t"));
+    if (NILKA_LITE && ok && path.compare(0, 5, "/rom/") == 0)
+        ok = report(L, stripTop(L, "=rom"));
     bool row = false;
     // Без цього стек Lua має лише 20 вільних комірок: `md5sum *` на 150 файлів писав за його межі
     if (ok && !lua_checkstack(L, int(args.size()) + LUA_MINSTACK)) {
@@ -1446,28 +1708,29 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
     if (ok && row && !c->exited && !c->killed)
         ok = callPrelude(L, "row_open");
     if (ok && !c->exited && !c->killed)
-        ok = callPrelude(L, "loop"); // nilka.init / update / draw, якщо скрипт їх визначив
+        ok = !needsLoop(L) || callPrelude(L, "loop"); // nilka.init / update / draw, якщо скрипт їх визначив
 
     // Зберегти state навіть після помилки чи переривання — без хука, щоб його не перервало
     c->hookOff = true;
     lua_sethook(L, nullptr, 0, 0);
-    callPrelude(L, "save_state");
+    if (hasState(L))
+        callPrelude(L, "save_state");
     c->hookOff = false;
     return ok || c->killed; // закриття полотна (Back) — звичайний вихід
 }
 
 bool runString(lua_State* L, const std::string& code, const char* chunkName) {
     const Tagged tagged(context(L));
-    if (!report(L, luaL_loadbuffer(L, code.data(), code.size(), chunkName)))
+    if (!report(L, luaL_loadbufferx(L, code.data(), code.size(), chunkName, "t")))
         return false;
     return call(L, 0, 0);
 }
 
 void replLine(lua_State* L, const std::string& line) {
     const std::string ret = "return " + line;
-    if (luaL_loadbuffer(L, ret.data(), ret.size(), "=stdin") != LUA_OK) {
+    if (luaL_loadbufferx(L, ret.data(), ret.size(), "=stdin", "t") != LUA_OK) {
         lua_pop(L, 1);
-        if (!report(L, luaL_loadbuffer(L, line.data(), line.size(), "=stdin")))
+        if (!report(L, luaL_loadbufferx(L, line.data(), line.size(), "=stdin", "t")))
             return;
     }
     const int base = lua_gettop(L) - 1;

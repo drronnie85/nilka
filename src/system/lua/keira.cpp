@@ -118,7 +118,7 @@ end
 )lua";
 
 void run(lua_State* L, const char* code, size_t n, const char* name) {
-    if (luaL_loadbuffer(L, code, n, name) != LUA_OK)
+    if (loadBuiltin(L, code, n, name) != LUA_OK)
         lua_error(L);
     lua_call(L, 0, 0);
 }
@@ -255,7 +255,7 @@ const char* const KEIRA_DISPLAY[] = {"color565", "fill_screen", "queue_draw", "d
                                      "set_text_color", "set_text_size", "set_text_bound", "print", nullptr};
 
 int keiraDisplay(lua_State* L) {
-    if (luaL_loadbuffer(L, KEIRA_DISPLAY_LUA, sizeof(KEIRA_DISPLAY_LUA) - 1, "=keira") != LUA_OK)
+    if (loadBuiltin(L, KEIRA_DISPLAY_LUA, sizeof(KEIRA_DISPLAY_LUA) - 1, "=keira") != LUA_OK)
         return lua_error(L);
     lua_call(L, 0, 1);
     return 1;

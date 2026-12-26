@@ -62,7 +62,7 @@ for _i, f in ipairs(fs.list("/sd")) do print(f.name, f.dir and "папка" or f
 ### Що програмі заборонено
 
 Обмеження середовища (щоб скрипт не обійшов права): бібліотеки
-`debug` немає; `load`/`loadfile`/`dofile`/`require` — лише текст (байткод — помилка), C-модулів і `package.loadlib` немає;
+`debug` немає; `load`/`loadfile`/`dofile`/`require` і сам скрипт (застосунок, сервіс, віджет, `lua -e`) — лише текст (байткод — помилка), C-модулів і `package.loadlib` немає;
 `io.input`/`io.output` з іменем файлу — через ту саму перевірку, що й `io.open`; `ui.launch`/`ui.open` — лише застосунки,
 запущені з екрана (`nilka.gui`), або root; `ui.open("text", path)` — лише файл, який скрипт може прочитати. Скрипт працює від імені того, хто його запустив (оболонка —
 користувач сеансу; застосунок з екрана — `nilka`; сервіс — `user=`). Системні дії (`sys.reboot`, `prefs.set/remove/clear`,

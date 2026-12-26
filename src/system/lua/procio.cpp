@@ -202,7 +202,7 @@ const char* const STREAM_FIELDS[] = {"stdout", "stderr", nullptr};
 char POPEN_KEY; // реєстр: popen на Lua (створює перший виклик)
 
 int loadStreams(lua_State* L) {
-    if (luaL_loadbuffer(L, STREAMS, sizeof(STREAMS) - 1, "=stdio") != LUA_OK)
+    if (loadBuiltin(L, STREAMS, sizeof(STREAMS) - 1, "=stdio") != LUA_OK)
         return lua_error(L);
     lua_pushcfunction(L, l_writeFd);
     lua_call(L, 1, 1);
@@ -210,7 +210,7 @@ int loadStreams(lua_State* L) {
 }
 
 int loadPopen(lua_State* L) {
-    if (luaL_loadbuffer(L, POPEN, sizeof(POPEN) - 1, "=popen") != LUA_OK)
+    if (loadBuiltin(L, POPEN, sizeof(POPEN) - 1, "=popen") != LUA_OK)
         return lua_error(L);
     lua_pushcfunction(L, l_exec);
     lua_call(L, 1, 1);

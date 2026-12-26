@@ -22,7 +22,9 @@ namespace shell {
 
 namespace {
 constexpr size_t MAX_LINE = 1024;
-constexpr size_t HISTORY = 64; // у пам'яті (↑↓)
+constexpr size_t HISTORY = NILKA_LITE ? 16 : 64; // у пам'яті (↑↓)
+// Без PSRAM довгі команди з файлу не беремо: 64 рядки по кілобайту на старті консолі забирали всю пам'ять (перезапуск)
+constexpr size_t HISTORY_LINE = NILKA_LITE ? 200 : size_t(-1);
 constexpr size_t HISTFILE_KEEP = 300; // у файлі після обрізання
 constexpr size_t HISTFILE_MAX = 600; // довший — обрізати при вході
 constexpr int MAX_LOGIN_TRIES = 3;
@@ -1153,7 +1155,7 @@ void Terminal::loadHistory() {
         if (!n)
             continue;
         total++;
-        if (last.empty() || last.back() != buf) {
+        if (n <= HISTORY_LINE && (last.empty() || last.back() != buf)) {
             last.emplace_back(buf);
             if (last.size() > HISTORY)
                 last.pop_front();

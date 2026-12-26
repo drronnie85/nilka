@@ -839,7 +839,7 @@ static void openCrypto(lua_State* L) {
 
 // Модуль на Lua: код сам кладе глобальні (у закрите оточення — lazy.cpp)
 static void chunk(lua_State* L, const char* code, size_t n, const char* name) {
-    if (luaL_loadbuffer(L, code, n, name) != LUA_OK)
+    if (loadBuiltin(L, code, n, name) != LUA_OK)
         lua_error(L);
     lua_call(L, 0, 0);
 }

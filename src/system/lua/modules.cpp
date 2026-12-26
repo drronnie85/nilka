@@ -573,6 +573,7 @@ void pushInfo(lua_State* L, const svc::Info& i, bool ask) {
 
 // service.all() -> {{name, desc, status, state, builtin, enabled, running, script, restart, restarts, uptime}, ...}
 int svc_all(lua_State* L) {
+    tidy(L);
     std::vector<svc::Info>* v = new std::vector<svc::Info>(svc::list());
     lua_createtable(L, int(v->size()), 0);
     for (size_t i = 0; i < v->size(); i++) {
@@ -2022,6 +2023,7 @@ int menu_move(lua_State* L) {
 
 // h:open() — показати (події, що лишились з минулого разу, відкидаються)
 int menu_open(lua_State* L) {
+    tidy(L);
     auto& m = lmenu(L);
     ui::Lock lock;
     if (m->app)
@@ -2440,7 +2442,7 @@ return F
 const char* const UIMENU_FIELDS[] = {"Menu", "config", nullptr};
 
 int loadUiMenu(lua_State* L) {
-    if (luaL_loadbuffer(L, UIMENU, sizeof(UIMENU) - 1, "=uimenu") != LUA_OK)
+    if (loadBuiltin(L, UIMENU, sizeof(UIMENU) - 1, "=uimenu") != LUA_OK)
         return lua_error(L);
     lua_call(L, 0, 1);
     return 1;

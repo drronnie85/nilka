@@ -391,7 +391,7 @@ class Device(Tester):
 def load(path, ip, pc):
     """Сценарій, де людина — regt, а сервери — справжні адреси."""
     text = path.read_text(encoding="utf-8")
-    text = re.sub(r"(?<!\.config/)(?<!\^)\bnilka\b(?!\.need|-| backup)", USER, text)
+    text = re.sub(r"(?<!\.config/)(?<!\^)\bnilka\b(?!\.(?:need|fps|init|update|draw)|-| backup)", USER, text)
     text = text.replace("127.0.0.1", pc if "repo" in path.stem else ip)
     spec = importlib.util.spec_from_loader(path.stem, loader=None)
     m = importlib.util.module_from_spec(spec)

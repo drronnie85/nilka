@@ -44,3 +44,11 @@ def run(t):
     t.hasnt(out, r"W\s+file")
     t.equal(sh.run("perm dev"), "")
     t.equal(t.read(path), SCRIPT % 3, "чужий скрипт цілий")
+
+    # Байткод Lua не перевіряє — зламаний псує пам'ять і обходить дозволи: головний скрипт, #!, require — лише текст
+    t.write("/home/nilka/work/bin.lua", b"\x1bLuaT\x00")
+    t.has(sh.run("lua /home/nilka/work/bin.lua"), "binary chunk", "байткод не запускається")
+    t.write("/home/nilka/work/bin2.lua", b"#!/bin/lua\n\x1bLuaT\x00")
+    t.has(sh.run("lua /home/nilka/work/bin2.lua"), "binary chunk", "байткод після #! — теж ні")
+    t.write("/home/nilka/work/req.lua", 'print(pcall(require, "bin"))\n')
+    t.has(sh.run("lua /home/nilka/work/req.lua"), "binary chunk", "require")

@@ -75,7 +75,7 @@ void watchTask(void*) {
 
 void begin() {
 #ifndef NILKA_SIM
-    os::startTask("console watch", watchTask, nullptr, 2048, 1, -1, true);
+    os::startTask("console watch", watchTask, nullptr, 3072, 1, -1, true); // 2 КБ переповнював запис у журнал, коли консоль не стартувала
 #endif
 }
 

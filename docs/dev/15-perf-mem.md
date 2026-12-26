@@ -79,7 +79,7 @@
   rom/lua/setting.lua: app/admin/onoff/size_text/server/repo_has/info). Зміна теми — `AppManager::rebuild(DesktopApp::reopen())`
   (ті самі теки й вибір) + повторний запуск скрипта пункту. Зміна мови — на місці: `AppManager::retranslate()` ->
   `App::onLanguage` (стіл: підписи одразу, рядки перезапускає `Host::restart` у фоні; чужі меню нижче верхнього закриваються).
-  Кожен рядок відкритої теки тримає свій Lua-стан (~100 КБ PSRAM).
+  Кожен рядок відкритої теки тримає свій Lua-стан (з `/rom/share` — один спільний на теку).
   Екрани зі сталим набором пунктів — теж теки: Device/{About,Storage}, Apps/Servers, Screen & sound/Screensaver; великі
   сторінки лишаються в rom/apps з аргументом (`about program|board`, `sound sounds|microphone`). Екрани, де пункти залежать від стану (WiFi, пакети, шпалери, статусбар…), — застосунки.
   Скидання з GUI — `sys.factory_reset` -> модальна консоль `TerminalApp(cmd, "root")` (Back/додому/налаштування — ні; команда

@@ -42,6 +42,8 @@ struct Context {
     bool screen = false;
     bool mic = false; // сервіс із mic=yes: може слухати мікрофон (решті скриптів дозвіл не потрібен)
     uint32_t lastYield = 0;
+    std::string statePath; // файл state скрипта
+    uint32_t lastTidy = 0; // tidy()
     std::atomic<bool> hookOff{false}; // не взводити хук (збереження state наприкінці)
     // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted
     std::atomic<bool> killed{false};
@@ -79,6 +81,9 @@ struct Context {
 
 lua_State* open(Context* ctx);
 void close(lua_State* L);
+// Вбудований Lua-код: як luaL_loadbuffer, але без зневаджувальних даних (на 20-30 % менший)
+int loadBuiltin(lua_State* L, const char* code, size_t n, const char* name);
+void tidy(lua_State* L); // полегшена: пам'яті мало — прибрати сміття (кликати перед великим у C++)
 Context* context(lua_State* L);
 
 // Виконати файл/рядок; помилку (з traceback) друкує в ctx->out. os.exit() — нормальне завершення.

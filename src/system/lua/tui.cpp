@@ -214,7 +214,7 @@ void openTextUi(lua_State* L) {
     const Context* ctx = context(L);
     if (ctx && ctx->screen && ctx->service.empty())
         return; // звичайна програма на екрані: діалоги — як є
-    if (luaL_loadbuffer(L, TUI, sizeof(TUI) - 1, "=tui") != LUA_OK) {
+    if (loadBuiltin(L, TUI, sizeof(TUI) - 1, "=tui") != LUA_OK) {
         nilka::os::log("[lua] tui: %s\n", lua_tostring(L, -1));
         lua_pop(L, 1);
         return;
