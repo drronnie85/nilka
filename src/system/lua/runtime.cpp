@@ -1418,6 +1418,12 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
     const int top = lua_gettop(L);
     bool ok = report(L, luaL_loadfile(L, native.c_str()));
     bool row = false;
+    // Без цього стек Lua має лише 20 вільних комірок: `md5sum *` на 150 файлів писав за його межі
+    if (ok && !lua_checkstack(L, int(args.size()) + LUA_MINSTACK)) {
+        lua_settop(L, top);
+        lua_pushliteral(L, "too many arguments");
+        ok = report(L, LUA_ERRRUN);
+    }
     if (ok) {
         for (auto& a : args)
             lua_pushlstring(L, a.data(), a.size());
