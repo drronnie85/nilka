@@ -431,8 +431,10 @@ void openSystemUi(lua_State* L) {
         {"can_open", u_can_open}, {"user_icon", u_user_icon}, {"inject", u_inject}, {"screen_text", u_screen_text},
         {"render_stats", u_render_stats}, {nullptr, nullptr},
     };
-    if (lua_getglobal(L, "ui") == LUA_TTABLE)
+    if (lua_getglobal(L, "ui") == LUA_TTABLE) {
         luaL_setfuncs(L, fns, 0);
+        uiFrames(L);
+    }
     lua_pop(L, 1);
 }
 

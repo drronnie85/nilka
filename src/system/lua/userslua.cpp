@@ -270,7 +270,7 @@ int u_set_enabled(lua_State* L) {
 
 } // namespace
 
-void openUsers(lua_State* L) {
+static void openUsers(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"current", u_current},
         {"uid", u_uid},
@@ -296,5 +296,11 @@ void openUsers(lua_State* L) {
     luaL_newlib(L, fns);
     lua_setglobal(L, "users");
 }
+
+extern const Module USERS_MODULES[];
+const Module USERS_MODULES[] = {
+    {"users", openUsers},
+    {nullptr, nullptr},
+};
 
 } // namespace luart

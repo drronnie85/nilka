@@ -1514,7 +1514,7 @@ int d_image(lua_State* L) {
     return 0;
 }
 
-void openImage(lua_State* L) {
+static void openImage(lua_State* L) {
     luaL_newmetatable(L, IMAGE);
     lua_pushcfunction(L, img_index);
     lua_setfield(L, -2, "__index");
@@ -1531,7 +1531,7 @@ void openImage(lua_State* L) {
     lua_setglobal(L, "image");
 }
 
-void openDisplay(lua_State* L) {
+static void openDisplay(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"rgb", d_rgb},
         {"clear", d_clear},
@@ -1555,13 +1555,13 @@ void openDisplay(lua_State* L) {
     luaL_setfuncs(L, fns, 0);
     lua_pushboolean(L, ui::screen().round);
     lua_setfield(L, -2, "round");
-    // width/height — через __index: висота залежить від nilka.fullscreen (на прямокутному — смужка статусбару)
-    lua_createtable(L, 0, 1);
-    lua_pushcfunction(L, d_index);
-    lua_setfield(L, -2, "__index");
-    lua_setmetatable(L, -2);
+    // width/height — через __index: висота залежить від nilka.fullscreen (на прямокутному — смужка статусбару);
+    // імена KeiraOS (fill_screen, print...) — за потребою
+    lazyFields(L, KEIRA_DISPLAY, keiraDisplay, d_index);
     lua_setglobal(L, "display");
+}
 
+static void openController(lua_State* L) {
     static const luaL_Reg ctl[] = {
         {"get_state", c_get_state},
         {"caps", c_caps},
@@ -1570,7 +1570,14 @@ void openDisplay(lua_State* L) {
     lua_newtable(L);
     luaL_setfuncs(L, ctl, 0);
     lua_setglobal(L, "controller");
-    openImage(L);
 }
+
+extern const Module DISPLAY_MODULES[];
+const Module DISPLAY_MODULES[] = {
+    {"display", openDisplay},
+    {"controller", openController},
+    {"image", openImage},
+    {nullptr, nullptr},
+};
 
 } // namespace luart

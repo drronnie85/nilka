@@ -75,14 +75,8 @@ int l_exec(lua_State* L) {
     return 2;
 }
 
-const char PROCIO[] = R"lua(
-local exec, write = ...
-
-local function status(code)
-    if code == 0 then return true, "exit", 0 end
-    return nil, "exit", code
-end
-
+const char STREAMS[] = R"lua(
+local write = ...
 local function stream(fd, name)
     local s = {}
     function s:write(...) write(fd, ...) return self end
@@ -92,13 +86,15 @@ local function stream(fd, name)
     function s:close() return nil, "cannot close standard file" end
     return setmetatable(s, {__name = "FILE*", __tostring = function() return "file (" .. name .. ")" end})
 end
-io.stdout = stream(1, "stdout")
-io.stderr = stream(2, "stderr")
+return {stdout = stream(1, "stdout"), stderr = stream(2, "stderr")}
+)lua";
 
-os.execute = function(cmd)
-    if cmd == nil then return true end -- оболонка є
-    local _, code = exec(tostring(cmd))
-    return status(code)
+const char POPEN[] = R"lua(
+local exec = ...
+
+local function status(code)
+    if code == 0 then return true, "exit", 0 end
+    return nil, "exit", code
 end
 
 -- Файл для читання з рядка (вивід команди)
@@ -193,7 +189,7 @@ local function writer(cmd)
     return setmetatable(f, {__name = "FILE*", __tostring = function() return closed and "file (closed)" or "file (popen)" end})
 end
 
-io.popen = function(cmd, mode)
+return function(cmd, mode)
     cmd, mode = tostring(cmd), mode or "r"
     if mode == "w" then return writer(cmd) end
     if mode ~= "r" then error("bad argument #2 to 'popen' (invalid mode)", 2) end
@@ -202,17 +198,72 @@ io.popen = function(cmd, mode)
 end
 )lua";
 
+const char* const STREAM_FIELDS[] = {"stdout", "stderr", nullptr};
+char POPEN_KEY; // реєстр: popen на Lua (створює перший виклик)
+
+int loadStreams(lua_State* L) {
+    if (luaL_loadbuffer(L, STREAMS, sizeof(STREAMS) - 1, "=stdio") != LUA_OK)
+        return lua_error(L);
+    lua_pushcfunction(L, l_writeFd);
+    lua_call(L, 1, 1);
+    return 1;
+}
+
+int loadPopen(lua_State* L) {
+    if (luaL_loadbuffer(L, POPEN, sizeof(POPEN) - 1, "=popen") != LUA_OK)
+        return lua_error(L);
+    lua_pushcfunction(L, l_exec);
+    lua_call(L, 1, 1);
+    return 1;
+}
+
+int l_popen(lua_State* L) {
+    if (lua_rawgetp(L, LUA_REGISTRYINDEX, &POPEN_KEY) != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        lua_pushcfunction(L, loadPopen);
+        lazyCall(L, 0, 1);
+        lua_pushvalue(L, -1);
+        lua_rawsetp(L, LUA_REGISTRYINDEX, &POPEN_KEY);
+    }
+    lua_insert(L, 1);
+    lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
+    return lua_gettop(L);
+}
+
+int l_execute(lua_State* L) {
+    lua_settop(L, 1);
+    if (lua_isnil(L, 1)) { // оболонка є
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    luaL_tolstring(L, 1, nullptr);
+    lua_replace(L, 1);
+    l_exec(L);
+    const lua_Integer code = lua_tointeger(L, -1);
+    if (code == 0)
+        lua_pushboolean(L, 1);
+    else
+        lua_pushnil(L);
+    lua_pushliteral(L, "exit");
+    lua_pushinteger(L, code);
+    return 3;
+}
+
 } // namespace
 
 void openProcIo(lua_State* L) {
-    if (luaL_loadbuffer(L, PROCIO, sizeof(PROCIO) - 1, "=procio") != LUA_OK) {
-        lua_pop(L, 1);
-        return;
+    lua_getglobal(L, "os");
+    lua_pushcfunction(L, l_execute);
+    lua_setfield(L, -2, "execute");
+    lua_getglobal(L, "io");
+    lua_pushcfunction(L, l_popen);
+    lua_setfield(L, -2, "popen");
+    for (const char* const* n = STREAM_FIELDS; *n; n++) { // стандартні — у Serial, не в термінал скрипта
+        lua_pushnil(L);
+        lua_setfield(L, -2, *n);
     }
-    lua_pushcfunction(L, l_exec);
-    lua_pushcfunction(L, l_writeFd);
-    if (lua_pcall(L, 2, 0, 0) != LUA_OK)
-        lua_pop(L, 1);
+    lazyFields(L, STREAM_FIELDS, loadStreams);
+    lua_pop(L, 2);
 }
 
 } // namespace luart

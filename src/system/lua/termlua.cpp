@@ -546,7 +546,7 @@ int t_gc(lua_State* L) {
 
 } // namespace
 
-void openTerm(lua_State* L) {
+void openTermIo(lua_State* L) {
     // стан term з __gc — спрацює при lua_close
     lua_newtable(L);
     lua_newtable(L);
@@ -562,7 +562,9 @@ void openTerm(lua_State* L) {
     lua_pushcclosure(L, io_lines, 1);
     lua_setfield(L, -2, "lines");
     lua_pop(L, 1);
+}
 
+static void openTerm(lua_State* L) {
     static const luaL_Reg fns[] = {{"getkey", t_getkey}, {"readline", t_readline}, {"getpass", t_getpass}, {"write", t_write}, {"size", t_size},
                                    {"clear", t_clear}, {"clear_line", t_clear_line}, {"move", t_move},
                                    {"cursor", t_cursor}, {"alt_screen", t_alt}, {"color", t_color}, {"style", t_style},
@@ -572,5 +574,11 @@ void openTerm(lua_State* L) {
     lua_setfield(L, -2, "available");
     lua_setglobal(L, "term");
 }
+
+extern const Module TERM_MODULES[];
+const Module TERM_MODULES[] = {
+    {"term", openTerm},
+    {nullptr, nullptr},
+};
 
 } // namespace luart

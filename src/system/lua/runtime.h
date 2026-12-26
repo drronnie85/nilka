@@ -45,6 +45,7 @@ struct Context {
     std::atomic<bool> hookOff{false}; // не взводити хук (збереження state наприкінці)
     // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted
     std::atomic<bool> killed{false};
+    bool closing = false; // close(): __gc скрипта ще працюють, але нових модулів із сокетами не створювати
     bool exited = false; // скрипт викликав os.exit()
     uint32_t abortThrown = 0; // коли вперше кинули "interrupted": секунда на завершення в pcall (підсумок ping)
     bool interrupted = false; // ^C у терміналі: про помилку не повідомляти
@@ -125,22 +126,32 @@ bool aborted(lua_State* L);
 std::string randomName(const char* prefix = "", const char* ext = "");
 void sleep(lua_State* L, uint32_t ms); // з перевіркою переривання (кидає Lua-помилку)
 
-void openModules(lua_State* L); // modules.cpp
+// Модуль за потребою (lazy.cpp): open створює глобальну name (можна кілька — кожна своїм рядком з тим самим open)
+struct Module {
+    const char* name;
+    void (*open)(lua_State* L);
+    bool closes = false; // має __gc, що закриває сокети / порти: під час lua_close не створювати
+};
+void openLazy(lua_State* L); // останнім у setup: __index для _G і закрите оточення модулів
+// Викликати функцію (як lua_call) у закритому оточенні: глобальні — не скрипта, __gc скрипта не виконуються
+void lazyCall(lua_State* L, int nargs, int nresults);
+// Таблиці на вершині стеку — поля names, які loader() (-> таблиця) створить при першому зверненні; index — її власний __index
+void lazyFields(lua_State* L, const char* const* names, int (*loader)(lua_State*), int (*index)(lua_State*) = nullptr);
+void protectModule(lua_State* L, const char* table); // runtime.cpp: системні дії — лише root
+void guardModule(lua_State* L, const char* table); // permlua.cpp: обгортки дозволів
 void openService(lua_State* L); // modules.cpp — функції таблиці service (після прелюдії)
-void openPkg(lua_State* L); // pkglua.cpp — pkg (пакети), desktop (ярлики)
-void openUsers(lua_State* L); // userslua.cpp — users (користувачі й групи)
-void openSettings(lua_State* L); // settingslua.cpp — statusbar (хост віджетів, порядок), feedback, wallpaper (особисті)
 void openProcIo(lua_State* L); // procio.cpp — io.stdout/stderr, os.execute, io.popen
-void openDisplay(lua_State* L); // display.cpp
-void openSound(lua_State* L); // sound.cpp — audio, buzzer, vibro, notes
-void openMic(lua_State* L); // miclua.cpp — mic
+void openTermIo(lua_State* L); // termlua.cpp — io.read / io.lines() з термінала
+void openSystemUi(lua_State* L); // systemui.cpp — решта функцій ui
+void uiFrames(lua_State* L); // settingslua.cpp — ui.frames; statusbar / desktop: віджети (таблиця — на вершині стеку)
+void statusbarHost(lua_State* L);
+void desktopHost(lua_State* L);
 void stopSound(Context* ctx); // sound.cpp — зупинити звук, який почав цей скрипт
-bool openKeira(lua_State* L); // keira.cpp — імена Lua API KeiraOS поверх nilka
-void openComm(lua_State* L); // comm.cpp — serial, http
-void openExt(lua_State* L); // extlua.cpp — ext (піни розширення)
-void openNet(lua_State* L); // netlua.cpp — net, mqtt, crypto, httpserver, transforms, geometry
-void openTerm(lua_State* L); // termlua.cpp — io.read / io.lines() з термінала, term
-void openPerm(lua_State* L); // permlua.cpp — nilka.permission/request, perm, обгортки дозволів (після всіх модулів)
+void openKeira(lua_State* L); // keira.cpp — lilka, math.clamp... (решта імен KeiraOS — модулі)
+int keiraDisplay(lua_State* L); // keira.cpp — loader полів display (KEIRA_DISPLAY)
+extern const char* const KEIRA_DISPLAY[];
+void keiraAudio(lua_State* L); // keira.cpp — audio.set_volume... (таблиця audio вже є)
+void openPerm(lua_State* L); // permlua.cpp — nilka.permission/request, дозволи os.execute / io.popen
 // Чи є в поточного застосунку дозвіл; ще не питали — спитати (екран / термінал). Не кидає Lua-помилок
 bool permit(lua_State* L, const char* name);
 int readPath(lua_State* L); // Lua-функція (prompt [, dir]) -> шлях, набраний у терміналі (доступний без files) | nil

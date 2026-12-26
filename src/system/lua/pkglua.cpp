@@ -364,7 +364,7 @@ int desk_has(lua_State* L) {
 
 } // namespace
 
-void openPkg(lua_State* L) {
+static void openPkg(lua_State* L) {
     static const luaL_Reg pkgFns[] = {
         {"list", pkg_list},       {"info", pkg_info},       {"files", pkg_files},     {"install", pkg_install},
         {"remove", pkg_remove},   {"compare", pkg_compare}, {"dep", pkg_dep}, {"satisfies", pkg_satisfies}, {"needed_by", pkg_needed_by}, {"owner", pkg_owner},
@@ -372,11 +372,24 @@ void openPkg(lua_State* L) {
     };
     luaL_newlib(L, pkgFns);
     lua_setglobal(L, "pkg");
+}
+
+static void openDesktop(lua_State* L) {
     static const luaL_Reg deskFns[] = {
         {"add", desk_add}, {"remove", desk_remove}, {"list", desk_list}, {"has", desk_has}, {nullptr, nullptr},
     };
     luaL_newlib(L, deskFns);
+#if NILKA_HAS_DISPLAY
+    desktopHost(L);
+#endif
     lua_setglobal(L, "desktop");
 }
+
+extern const Module PKG_MODULES[];
+const Module PKG_MODULES[] = {
+    {"pkg", openPkg},
+    {"desktop", openDesktop},
+    {nullptr, nullptr},
+};
 
 } // namespace luart

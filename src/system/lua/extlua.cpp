@@ -583,7 +583,7 @@ int e_forget(lua_State* L) {
 
 } // namespace
 
-void openExt(lua_State* L) {
+static void openExt(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"status", e_status},
         {"set_enabled", e_set_enabled},
@@ -638,5 +638,11 @@ void openExt(lua_State* L) {
     lua_setfield(L, LUA_REGISTRYINDEX, "nilka.ext.guard");
     lua_setglobal(L, "ext");
 }
+
+extern const Module EXT_MODULES[];
+const Module EXT_MODULES[] = {
+    {"ext", openExt, true},
+    {nullptr, nullptr},
+};
 
 } // namespace luart

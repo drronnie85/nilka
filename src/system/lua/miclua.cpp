@@ -233,7 +233,7 @@ void metatable(lua_State* L, const char* name, const luaL_Reg* methods, lua_CFun
 
 } // namespace
 
-void openMic(lua_State* L) {
+static void openMic(lua_State* L) {
     static const luaL_Reg lm[] = {
         {"level", l_level}, {"spectrum", l_spectrum}, {"read", l_read}, {"close", l_close}, {nullptr, nullptr},
     };
@@ -255,5 +255,11 @@ void openMic(lua_State* L) {
     lua_setfield(L, -2, "gain_max");
     lua_setglobal(L, "mic");
 }
+
+extern const Module MIC_MODULES[];
+const Module MIC_MODULES[] = {
+    {"mic", openMic},
+    {nullptr, nullptr},
+};
 
 } // namespace luart

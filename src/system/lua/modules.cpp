@@ -2335,8 +2335,9 @@ int ui_require_admin(lua_State* L) {
 // m:move(i) — перенесення пункту енкодером / ↑↓ (Menu::startMove): m.on_move(m, from, to) після кожного кроку
 // (пункти вже переставлено), m.on_move_end(m) — готово.
 const char UIMENU[] = R"lua(
+local F = {} -- поля ui (lazyFields)
 -- ui.config([script]) -> changed — екран налаштувань @config (rom/lua/appconfig.lua); свої — config перечитано
-function ui.config(script)
+function F.config(script)
   local changed = require("appconfig").edit(script)
   ui._reload_config(script)
   return changed
@@ -2347,7 +2348,7 @@ local function label(it)
   if it.value ~= nil then return it.text .. "\t" .. tostring(it.value) end
   return it.text
 end
-function ui.Menu(title)
+function F.Menu(title)
   return setmetatable({h = ui._menu(title), items = {}}, Menu)
 end
 function Menu:add(icon, text, value, fn)
@@ -2433,7 +2434,17 @@ function Menu:show()
     error(err, 0)
   end
 end
+return F
 )lua";
+
+const char* const UIMENU_FIELDS[] = {"Menu", "config", nullptr};
+
+int loadUiMenu(lua_State* L) {
+    if (luaL_loadbuffer(L, UIMENU, sizeof(UIMENU) - 1, "=uimenu") != LUA_OK)
+        return lua_error(L);
+    lua_call(L, 0, 1);
+    return 1;
+}
 
 // ---------------------------------------------------------------- statusbar
 
@@ -2496,6 +2507,7 @@ void openStatusbar(lua_State* L) {
     };
     lua_newtable(L);
     luaL_setfuncs(L, fns, 0);
+    statusbarHost(L);
     lua_setglobal(L, "statusbar");
 }
 
@@ -2557,9 +2569,12 @@ void lib(lua_State* L, const char* name, const luaL_Reg* fns) {
 
 } // namespace
 
-void openService(lua_State* L) {
+namespace {
+const char* const SERVICE_FIELDS[] = {"set_status", "list", "all", "info", "start", "stop", "restart", "enable", "disable", "add",
+                                      "remove", "set_restart", "reload", "wait_stopped", nullptr};
+
+int loadService(lua_State* L) {
     static const luaL_Reg fns[] = {
-        {"stopping", svc_stopping},
         {"set_status", svc_set_status},
         {"list", svc_list},
         {"all", svc_all},
@@ -2576,8 +2591,24 @@ void openService(lua_State* L) {
         {"wait_stopped", svc_wait_stopped},
         {nullptr, nullptr},
     };
-    if (lua_getglobal(L, "service") == LUA_TTABLE)
-        luaL_setfuncs(L, fns, 0);
+    // Захист — ще в закритому оточенні: там service — ця таблиця
+    lua_getglobal(L, "service");
+    luaL_newlib(L, fns);
+    lua_pushvalue(L, -1);
+    lua_setglobal(L, "service");
+    protectModule(L, "service");
+    lua_insert(L, -2);
+    lua_setglobal(L, "service");
+    return 1;
+}
+} // namespace
+
+void openService(lua_State* L) {
+    if (lua_getglobal(L, "service") == LUA_TTABLE) {
+        lua_pushcfunction(L, svc_stopping);
+        lua_setfield(L, -2, "stopping");
+        lazyFields(L, SERVICE_FIELDS, loadService);
+    }
     lua_pop(L, 1);
 }
 
@@ -2671,7 +2702,9 @@ int prefs_spaces(lua_State* L) {
     return 1;
 }
 
-void openModules(lua_State* L) {
+namespace {
+
+void openSys(lua_State* L) {
     static const luaL_Reg sys[] = {
         {"millis", sys_millis},
         {"sleep", sys_sleep},
@@ -2695,6 +2728,10 @@ void openModules(lua_State* L) {
         {"factory_reset", sys_factory_reset},
         {nullptr, nullptr},
     };
+    lib(L, "sys", sys);
+}
+
+void openFs(lua_State* L) {
     static const luaL_Reg fsl[] = {
         {"list", fs_list},
         {"exists", fs_exists},
@@ -2718,6 +2755,10 @@ void openModules(lua_State* L) {
         {"set_home", fs_set_home},
         {nullptr, nullptr},
     };
+    lib(L, "fs", fsl);
+}
+
+void openWifi(lua_State* L) {
     static const luaL_Reg wifil[] = {
         {"state", wifi_state},
         {"ip", wifi_ip},
@@ -2747,6 +2788,42 @@ void openModules(lua_State* L) {
         {"set_setup_password", wifi_set_setup_password},
         {nullptr, nullptr},
     };
+    lib(L, "wifi", wifil);
+}
+
+void openBattery(lua_State* L) {
+    static const luaL_Reg batl[] = {
+        {"level", bat_level}, {"usb", bat_usb}, {"computer", bat_computer}, {"mv", bat_mv}, {"status", bat_status}, {nullptr, nullptr},
+    };
+    lib(L, "battery", batl);
+    lua_getglobal(L, "battery");
+    lua_pushboolean(L, nilka::battery::level() >= 0 || nilka::battery::external());
+    lua_setfield(L, -2, "available");
+    lua_pop(L, 1);
+}
+
+void openTime(lua_State* L) {
+    static const luaL_Reg timel[] = {
+        {"now", time_now}, {"synced", time_synced}, {"sync", time_sync}, {"zone", time_zone},
+        {"set_zone", time_set_zone}, {"zones", time_zones}, {nullptr, nullptr},
+    };
+    lib(L, "time", timel);
+}
+
+void openPrefs(lua_State* L) {
+    static const luaL_Reg prefsl[] = {
+        {"get", prefs_get},
+        {"set", prefs_set},
+        {"remove", prefs_remove},
+        {"clear", prefs_clear},
+        {"list", prefs_list},
+        {"spaces", prefs_spaces},
+        {nullptr, nullptr},
+    };
+    lib(L, "prefs", prefsl);
+}
+
+void openUi(lua_State* L) {
     static const luaL_Reg uil[] = {
         {"alert", ui_alert},
         {"ask", ui_ask},
@@ -2766,41 +2843,23 @@ void openModules(lua_State* L) {
 #endif
         {nullptr, nullptr},
     };
-    lib(L, "sys", sys);
-    lib(L, "fs", fsl);
-    lib(L, "wifi", wifil);
-    static const luaL_Reg batl[] = {
-        {"level", bat_level}, {"usb", bat_usb}, {"computer", bat_computer}, {"mv", bat_mv}, {"status", bat_status}, {nullptr, nullptr},
-    };
-    lib(L, "battery", batl);
-    lua_getglobal(L, "battery");
-    lua_pushboolean(L, nilka::battery::level() >= 0 || nilka::battery::external());
-    lua_setfield(L, -2, "available");
-    lua_pop(L, 1);
-    static const luaL_Reg timel[] = {
-        {"now", time_now}, {"synced", time_synced}, {"sync", time_sync}, {"zone", time_zone},
-        {"set_zone", time_set_zone}, {"zones", time_zones}, {nullptr, nullptr},
-    };
-    lib(L, "time", timel);
     lib(L, "ui", uil);
 #if NILKA_HAS_DISPLAY
     openMenuMeta(L);
-    if (luaL_loadbuffer(L, UIMENU, sizeof(UIMENU) - 1, "=uimenu") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
-        nilka::os::log("[lua] uimenu: %s\n", lua_tostring(L, -1));
-        lua_pop(L, 1);
-    }
+    openSystemUi(L);
+    lua_getglobal(L, "ui");
+    lazyFields(L, UIMENU_FIELDS, loadUiMenu);
+    lua_pop(L, 1);
 #endif
-    static const luaL_Reg prefsl[] = {
-        {"get", prefs_get},
-        {"set", prefs_set},
-        {"remove", prefs_remove},
-        {"clear", prefs_clear},
-        {"list", prefs_list},
-        {"spaces", prefs_spaces},
-        {nullptr, nullptr},
-    };
-    lib(L, "prefs", prefsl);
-    openStatusbar(L);
+    openTextUi(L);
 }
+
+} // namespace
+
+extern const Module CORE_MODULES[];
+const Module CORE_MODULES[] = {
+    {"sys", openSys}, {"fs", openFs}, {"wifi", openWifi}, {"battery", openBattery}, {"time", openTime}, {"prefs", openPrefs},
+    {"ui", openUi}, {"statusbar", openStatusbar}, {nullptr, nullptr},
+};
 
 } // namespace luart

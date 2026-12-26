@@ -714,7 +714,7 @@ void openKeyboard(lua_State* L, const char* global, const Transport* t, const lu
     lua_setglobal(L, global);
 }
 
-void openBlekeyboard(lua_State* L) {
+void openHidKeyboards(lua_State* L) {
     static const luaL_Reg ble[] = {
         {"start", bh_start}, {"stop", bh_stop}, {"status", bh_status}, {"forget", bh_forget}, {nullptr, nullptr},
     };
@@ -1099,7 +1099,6 @@ void pushList(lua_State* L, const char* const* names) {
 }
 } // namespace
 
-void openSystemUi(lua_State* L); // systemui.cpp
 int keyboardRead(lua_State* L); // display.cpp: події клавіатури отримує полотно
 
 static int kb_connected(lua_State* L) {
@@ -1107,47 +1106,47 @@ static int kb_connected(lua_State* L) {
     return 1;
 }
 
-void openSettings(lua_State* L) {
-    openBtaudio(L);
-    openBtkeyboard(L);
-    openBle(L);
-    openBlekeyboard(L);
-    openSystemUi(L);
-    if (lua_getglobal(L, "statusbar") == LUA_TTABLE) {
-        static const luaL_Reg sbl[] = {
-            {"widgets", sb_widgets}, {"layout", sb_layout}, {"set_layout", sb_set_layout}, {"reload", sb_reload},
-            {nullptr, nullptr},
-        };
-        luaL_setfuncs(L, sbl, 0);
-    }
-    lua_pop(L, 1);
-    if (lua_getglobal(L, "desktop") == LUA_TTABLE) {
-        static const luaL_Reg dw[] = {{"widgets", dw_widgets}, {nullptr, nullptr}};
-        luaL_setfuncs(L, dw, 0);
-    }
-    lua_pop(L, 1);
-    if (lua_getglobal(L, "ui") == LUA_TTABLE) {
-        lua_pushcfunction(L, ui_frames);
-        lua_setfield(L, -2, "frames");
-    }
-    lua_pop(L, 1);
+// Поля хоста віджетів — у таблиці на вершині стеку
+void statusbarHost(lua_State* L) {
+    static const luaL_Reg sbl[] = {
+        {"widgets", sb_widgets}, {"layout", sb_layout}, {"set_layout", sb_set_layout}, {"reload", sb_reload}, {nullptr, nullptr},
+    };
+    luaL_setfuncs(L, sbl, 0);
+}
 
+void desktopHost(lua_State* L) {
+    static const luaL_Reg dw[] = {{"widgets", dw_widgets}, {nullptr, nullptr}};
+    luaL_setfuncs(L, dw, 0);
+}
+
+void uiFrames(lua_State* L) {
+    lua_pushcfunction(L, ui_frames);
+    lua_setfield(L, -2, "frames");
+}
+
+static void openFeedback(lua_State* L) {
     static const luaL_Reg fb[] = {
         {"volume", fb_volume}, {"set_volume", fb_set_volume}, {"vibro", fb_vibro}, {"set_vibro", fb_set_vibro}, {nullptr, nullptr},
     };
     luaL_newlib(L, fb);
     lua_setglobal(L, "feedback");
+}
 
+static void openScreensaver(lua_State* L) {
     static const luaL_Reg ssl[] = {{"get", ss_get}, {"set", ss_set}, {"show", ss_show}, {"screen_off", ss_off}, {"wake", ss_wake}, {"keep_on", ss_keep},
                                     {"inhibit", ss_inhibit}, {nullptr, nullptr}};
     luaL_newlib(L, ssl);
     lua_setglobal(L, "screensaver");
+}
 
+static void openKeyboardModule(lua_State* L) {
     static const luaL_Reg kbl[] = {{"layouts", kb_layouts}, {"set_enabled", kb_set_enabled}, {"read", keyboardRead},
                                     {"connected", kb_connected}, {nullptr, nullptr}};
     luaL_newlib(L, kbl);
     lua_setglobal(L, "keyboard");
+}
 
+static void openWallpaper(lua_State* L) {
     static const luaL_Reg wpl[] = {{"get", wp_get}, {"set", wp_set}, {"_luma", wp_luma}, {nullptr, nullptr}};
     luaL_newlib(L, wpl);
     pushList(L, WP_MODES);
@@ -1158,16 +1157,32 @@ void openSettings(lua_State* L) {
     lua_setfield(L, -2, "image_exts");
     lua_setglobal(L, "wallpaper");
 }
+
+extern const Module SETTINGS_MODULES[];
+const Module SETTINGS_MODULES[] = {
+    {"btaudio", openBtaudio},
+    {"btkeyboard", openBtkeyboard},
+    {"ble", openBle},
+    {"blekeyboard", openHidKeyboards},
+    {"usbkeyboard", openHidKeyboards},
+    {"feedback", openFeedback},
+    {"screensaver", openScreensaver},
+    {"keyboard", openKeyboardModule},
+    {"wallpaper", openWallpaper},
+    {nullptr, nullptr},
+};
 } // namespace luart
 
 #else
 
 namespace luart {
-void openSettings(lua_State* L) {
-    openBtaudio(L);
-    openBtkeyboard(L);
-    openBle(L);
-}
+extern const Module SETTINGS_MODULES[];
+const Module SETTINGS_MODULES[] = {
+    {"btaudio", openBtaudio},
+    {"btkeyboard", openBtkeyboard},
+    {"ble", openBle},
+    {nullptr, nullptr},
+};
 } // namespace luart
 
 #endif

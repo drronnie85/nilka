@@ -81,7 +81,7 @@ namespace luart {
 
 // display / controller / image: будь-яка функція — помилка «немає екрана» (Keira-обгортки над display.* лишаються
 // працездатними як таблиця); width/height 0, available false
-void openDisplay(lua_State* L) {
+static void openDisplay(lua_State* L) {
     static const char* const names[] = {"display", "controller", "image"};
     for (const char* name : names) {
         lua_newtable(L);
@@ -105,6 +105,14 @@ void openDisplay(lua_State* L) {
         lua_setglobal(L, name);
     }
 }
+
+extern const Module DISPLAY_MODULES[];
+const Module DISPLAY_MODULES[] = {
+    {"display", openDisplay},
+    {"controller", openDisplay},
+    {"image", openDisplay},
+    {nullptr, nullptr},
+};
 
 } // namespace luart
 

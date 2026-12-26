@@ -494,7 +494,7 @@ void lib(lua_State* L, const char* name, const luaL_Reg* fns, bool available) {
 
 } // namespace
 
-void openSound(lua_State* L) {
+static void openAudio(lua_State* L) {
     luaL_newmetatable(L, SOUND);
     lua_pushcfunction(L, s_index);
     lua_setfield(L, -2, "__index");
@@ -508,6 +508,10 @@ void openSound(lua_State* L) {
         {"pause", a_pause}, {"position", a_position}, {"duration", a_duration}, {"_route", a_route}, {nullptr, nullptr},
     };
     lib(L, "audio", al, audio::available());
+    keiraAudio(L);
+}
+
+static void openBuzzer(lua_State* L) {
 
     static const luaL_Reg bl[] = {
         {"play", b_play}, {"play_melody", b_melody}, {"stop", b_stop}, {"playing", b_playing}, {nullptr, nullptr},
@@ -517,23 +521,31 @@ void openSound(lua_State* L) {
     lua_pushboolean(L, buzzer::hardware() && buzzer::available());
     lua_setfield(L, -2, "hardware");
     lua_pop(L, 1);
+}
 
+static void openVibro(lua_State* L) {
     static const luaL_Reg vl[] = {
         {"play", v_play}, {"pulse", v_pulse}, {"stop", v_stop}, {"_reg", v_reg}, {nullptr, nullptr},
     };
     lib(L, "vibro", vl, vibro::available());
+}
 
+static void openRtttl(lua_State* L) {
     static const luaL_Reg rl[] = {
         {"play", r_play}, {"parse", r_parse}, {"stop", r_stop}, {"playing", r_playing}, {nullptr, nullptr},
     };
     lib(L, "rtttl", rl, nilka::rtttl::available());
+}
 
+static void openSounds(lua_State* L) {
     static const luaL_Reg sl[] = {
         {"events", so_events}, {"get", so_get}, {"set", so_set}, {"builtin", so_builtin}, {"output", so_output},
         {"set_output", so_set_output}, {"play", so_play}, {"preview", so_preview}, {nullptr, nullptr},
     };
     lib(L, "sounds", sl, nilka::rtttl::available());
+}
 
+static void openNotes(lua_State* L) {
     // notes.C4 = 262 ... (рівномірна темперація, як Arduino pitches.h: B0..DS8), notes.REST = 0
     static const char* const NAMES[] = {"C", "CS", "D", "DS", "E", "F", "FS", "G", "GS", "A", "AS", "B"};
     lua_newtable(L);
@@ -557,5 +569,16 @@ void stopSound(Context* ctx) {
     if (ctx->usedVibro)
         vibro::stop();
 }
+
+extern const Module SOUND_MODULES[];
+const Module SOUND_MODULES[] = {
+    {"audio", openAudio},
+    {"buzzer", openBuzzer},
+    {"vibro", openVibro},
+    {"rtttl", openRtttl},
+    {"sounds", openSounds},
+    {"notes", openNotes},
+    {nullptr, nullptr},
+};
 
 } // namespace luart

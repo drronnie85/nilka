@@ -266,7 +266,7 @@ int j_gc(lua_State* L) {
 
 } // namespace
 
-void openComm(lua_State* L) {
+static void openSerial(lua_State* L) {
     static const luaL_Reg serial[] = {
         {"begin", s_begin},       {"end", s_end},     {"available", s_available}, {"read", s_read},
         {"peek", s_peek},         {"write", s_write}, {"print", s_print},         {"println", s_println},
@@ -283,7 +283,9 @@ void openComm(lua_State* L) {
     lua_setmetatable(L, -2);
     lua_setfield(L, -2, "_guard");
     lua_setglobal(L, "serial");
+}
 
+static void openHttp(lua_State* L) {
     static const luaL_Reg job[] = {
         {"done", j_done}, {"result", j_result}, {"cancel", j_cancel}, {"__gc", j_gc}, {nullptr, nullptr},
     };
@@ -301,5 +303,12 @@ void openComm(lua_State* L) {
     luaL_newlib(L, http);
     lua_setglobal(L, "http");
 }
+
+extern const Module COMM_MODULES[];
+const Module COMM_MODULES[] = {
+    {"serial", openSerial, true},
+    {"http", openHttp},
+    {nullptr, nullptr},
+};
 
 } // namespace luart

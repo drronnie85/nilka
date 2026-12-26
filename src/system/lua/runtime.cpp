@@ -443,41 +443,28 @@ int l_rootOnly(lua_State* L) {
     return lua_gettop(L);
 }
 
-void rootOnly(lua_State* L, const char* table, std::initializer_list<const char*> names) {
-    if (lua_getglobal(L, table) != LUA_TTABLE) {
-        lua_pop(L, 1);
-        return;
-    }
-    for (const char* n : names) {
-        if (lua_getfield(L, -1, n) != LUA_TFUNCTION) {
-            lua_pop(L, 1);
-            continue;
-        }
-        lua_pushfstring(L, "%s.%s", table, n);
-        lua_pushcclosure(L, l_rootOnly, 2);
-        lua_setfield(L, -2, n);
-    }
-    lua_pop(L, 1);
-}
-
-void protectSystem(lua_State* L) {
-    rootOnly(L, "sys", {"reboot", "factory_reset"});
-    rootOnly(L, "time", {"sync", "set_zone"});
-    rootOnly(L, "fs", {"set_home"});
-    rootOnly(L, "ui", {"inject", "screen_text", "set_buffer_lines"});
-    rootOnly(L, "wifi", {"set_enabled", "connect", "disconnect", "forget", "set_hostname", "set_txpower", "set_setup",
-                       "set_fallback", "set_setup_password"});
-    rootOnly(L, "prefs", {"set", "remove", "clear"});
-    rootOnly(L, "service", {"start", "stop", "restart", "enable", "disable", "add", "remove", "set_restart", "reload"});
-    rootOnly(L, "ext", {"set_enabled", "pair", "pair_stop", "forget"});
-    rootOnly(L, "btaudio", {"connect", "connect_last", "disconnect", "forget"});
-    rootOnly(L, "btkeyboard", {"set_enabled", "scan", "connect", "forget"});
-    rootOnly(L, "ble", {"set_enabled"}); // advertise — дія GUI-застосунку з попередженням, не системна операція
-    rootOnly(L, "usbkeyboard", {"start", "stop"}); // забирає USB (консоль, прошивку) до перезапуску; stop — перезапуск
-    rootOnly(L, "mic", {"set_enabled", "set_gain"});
-    rootOnly(L, "pkg", {"install", "remove"});
-    rootOnly(L, "users", {"add", "remove", "add_to_group", "remove_from_group", "set_enabled", "set_auto_login"});
-}
+// Системні дії модулів
+struct RootRule {
+    const char* table;
+    const char* names[12];
+};
+const RootRule ROOT_RULES[] = {
+    {"sys", {"reboot", "factory_reset"}},
+    {"time", {"sync", "set_zone"}},
+    {"fs", {"set_home"}},
+    {"ui", {"inject", "screen_text", "set_buffer_lines"}},
+    {"wifi", {"set_enabled", "connect", "disconnect", "forget", "set_hostname", "set_txpower", "set_setup", "set_fallback", "set_setup_password"}},
+    {"prefs", {"set", "remove", "clear"}},
+    {"service", {"start", "stop", "restart", "enable", "disable", "add", "remove", "set_restart", "reload"}},
+    {"ext", {"set_enabled", "pair", "pair_stop", "forget"}},
+    {"btaudio", {"connect", "connect_last", "disconnect", "forget"}},
+    {"btkeyboard", {"set_enabled", "scan", "connect", "forget"}},
+    {"ble", {"set_enabled"}}, // advertise — дія GUI-застосунку з попередженням, не системна операція
+    {"usbkeyboard", {"start", "stop"}}, // забирає USB (консоль, прошивку) до перезапуску; stop — перезапуск
+    {"mic", {"set_enabled", "set_gain"}},
+    {"pkg", {"install", "remove"}},
+    {"users", {"add", "remove", "add_to_group", "remove_from_group", "set_enabled", "set_auto_login"}},
+};
 
 int msgHandler(lua_State* L) {
     if (lua_touserdata(L, 1) == &EXIT_KEY)
@@ -586,6 +573,9 @@ int l_makeDir(lua_State* L) {
     const char* dir = luaL_checkstring(L, 1);
     {
         const std::string d = dir;
+        nilka::fs::Entry e;
+        if (nilka::fs::stat(d, e) && e.dir)
+            return 0;
         for (size_t i = 1; i <= d.size(); i++)
             if ((i == d.size() || d[i] == '/') && !perm::mkdirOwn(d.substr(0, i)))
                 nilka::fs::mkdir(d.substr(0, i));
@@ -650,12 +640,11 @@ local function ser(v, out, depth, seen)
 end
 
 local statePath
-local fs_ = fs
 
 -- Папка файлу стану створюється лише при записі (порожніх папок в appdata не лишати)
 local function mkdirs_for(path)
   local dir = path:match("^(.*)/[^/]*$")
-  if dir and fs_ and not fs_.is_dir(dir) then make_dir(dir) end
+  if dir then make_dir(dir) end
 end
 
 -- state.save([path]) — у файл стану скрипта (або path)
@@ -819,6 +808,26 @@ bool callPrelude(lua_State* L, const char* name, const std::string* arg = nullpt
 }
 
 } // namespace
+
+void protectModule(lua_State* L, const char* table) {
+    for (const RootRule& r : ROOT_RULES) {
+        if (strcmp(r.table, table) != 0)
+            continue;
+        if (lua_getglobal(L, table) == LUA_TTABLE)
+            for (const char* n : r.names) {
+                if (!n)
+                    break;
+                if (lua_getfield(L, -1, n) != LUA_TFUNCTION) {
+                    lua_pop(L, 1);
+                    continue;
+                }
+                lua_pushfstring(L, "%s.%s", table, n);
+                lua_pushcclosure(L, l_rootOnly, 2);
+                lua_setfield(L, -2, n);
+            }
+        lua_pop(L, 1);
+    }
+}
 
 Context* context(lua_State* L) {
     return *static_cast<Context**>(lua_getextraspace(L));
@@ -1024,17 +1033,7 @@ int setup(lua_State* L) {
     wrap(L, "os", "rename", 3, WRITE);
     setPackagePath(L);
 
-    openModules(L);
-    openDisplay(L);
-    openSound(L);
-    openMic(L);
-    openComm(L);
-    openExt(L);
-    openNet(L);
-    openTerm(L);
-    openPkg(L);
-    openUsers(L);
-    openSettings(L);
+    openTermIo(L);
     openProcIo(L);
     if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=prelude") != LUA_OK ||
         (lua_pushcfunction(L, l_makeDir), lua_pcall(L, 1, 1, 0)) != LUA_OK) {
@@ -1052,13 +1051,12 @@ int setup(lua_State* L) {
     lua_pop(L, 1);
     openService(L); // modules.cpp: service.list/stopping/set_status/start/stop/...
     openKeira(L); // після прелюдії: lilka = nilka
-    openTextUi(L);
-    protectSystem(L);
     openPerm(L);
     if (luaL_loadbuffer(L, HARDEN, sizeof(HARDEN) - 1, "=harden") != LUA_OK ||
         (lua_rawgetp(L, LUA_REGISTRYINDEX, &RAW_LOADFILE_KEY), lua_pushcfunction(L, l_private), lua_pcall(L, 2, 0, 0)) != LUA_OK) {
         return luaL_error(L, "harden: %s", lua_tostring(L, -1));
     }
+    openLazy(L); // ui, fs, net, display...
     return 0;
 }
 
@@ -1089,6 +1087,8 @@ void close(lua_State* L) {
         Context* ctx = context(L);
         {
             const Tagged t(ctx);
+            if (ctx)
+                ctx->closing = true;
             lua_close(L); // __gc — теж код скрипта
         }
         if (ctx && ctx->tag) {

@@ -693,14 +693,14 @@ int c_random(lua_State* L) {
 
 // ---------------------------------------------------------------- Lua-частина
 
-const char NETLUA[] = R"lua(
+const char HTTPSERVER[] = R"lua(
 -- httpserver: простий HTTP/1.0-сервер поверх net (запит — таблиця, відповідь закриває з'єднання)
 local STATUS = {[200]="OK", [201]="Created", [204]="No Content", [301]="Moved Permanently", [302]="Found",
   [304]="Not Modified", [400]="Bad Request", [401]="Unauthorized", [403]="Forbidden", [404]="Not Found",
   [405]="Method Not Allowed", [500]="Internal Server Error", [503]="Service Unavailable"}
 httpserver = {}
 function httpserver.listen(port, backlog) return net.listen(port, backlog) end
-httpserver.close = net.close
+function httpserver.close(fd) return net.close(fd) end
 function httpserver.accept(server, timeout_ms)
   local fd, ip = net.accept(server, timeout_ms)
   if not fd then return nil, ip end
@@ -737,6 +737,9 @@ function httpserver.respond(fd, status, headers, body)
   net.close(fd)
 end
 
+)lua";
+
+const char TRANSFORMS[] = R"lua(
 -- transforms: лінійне перетворення 2x2 (масштаб, поворот за годинниковою в градусах); display.image(img, x, y, t)
 local T = {}
 T.__index = T
@@ -761,7 +764,9 @@ function T:vtransform(x, y) return self.a * x + self.b * y, self.c * x + self.d 
 function T:get() return {{self.a, self.b}, {self.c, self.d}} end
 function T:set(m) self.a, self.b, self.c, self.d = m[1][1], m[1][2], m[2][1], m[2][2] end
 
--- geometry
+)lua";
+
+const char GEOMETRY[] = R"lua(
 geometry = {}
 local function orient(ax, ay, bx, by, cx, cy) return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) end
 local function onSeg(ax, ay, bx, by, px, py)
@@ -784,7 +789,7 @@ function geometry.intersect_circles(ax, ay, ar, bx, by, br) return (ax - bx) ^ 2
 
 } // namespace
 
-void openNet(lua_State* L) {
+static void openNet(lua_State* L) {
     // Сокети скрипта: закриваються збирачем сміття при lua_close
     auto** p = static_cast<Sockets**>(lua_newuserdatauv(L, sizeof(Sockets*), 0));
     *p = new Sockets();
@@ -800,6 +805,9 @@ void openNet(lua_State* L) {
     };
     luaL_newlib(L, netFns);
     lua_setglobal(L, "net");
+}
+
+static void openMqtt(lua_State* L) {
 
     luaL_newmetatable(L, MQTT);
     lua_pushcfunction(L, m_gc);
@@ -811,6 +819,9 @@ void openNet(lua_State* L) {
     };
     luaL_newlib(L, mqttFns);
     lua_setglobal(L, "mqtt");
+}
+
+static void openCrypto(lua_State* L) {
 
     static const luaL_Reg hashFns[] = {{"update", h_update}, {"hex", h_hex}, {"__gc", h_gc}, {nullptr, nullptr}};
     luaL_newmetatable(L, HASH);
@@ -824,11 +835,37 @@ void openNet(lua_State* L) {
     };
     luaL_newlib(L, cryptoFns);
     lua_setglobal(L, "crypto");
-
-    if (luaL_loadbuffer(L, NETLUA, sizeof(NETLUA) - 1, "=netlua") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
-        nilka::os::log("[lua] netlua: %s\n", lua_tostring(L, -1));
-        lua_pop(L, 1);
-    }
 }
+
+// Модуль на Lua: код сам кладе глобальні (у закрите оточення — lazy.cpp)
+static void chunk(lua_State* L, const char* code, size_t n, const char* name) {
+    if (luaL_loadbuffer(L, code, n, name) != LUA_OK)
+        lua_error(L);
+    lua_call(L, 0, 0);
+}
+
+static void openHttpserver(lua_State* L) {
+    chunk(L, HTTPSERVER, sizeof(HTTPSERVER) - 1, "=httpserver");
+}
+
+static void openTransforms(lua_State* L) {
+    chunk(L, TRANSFORMS, sizeof(TRANSFORMS) - 1, "=transforms");
+}
+
+static void openGeometry(lua_State* L) {
+    chunk(L, GEOMETRY, sizeof(GEOMETRY) - 1, "=geometry");
+}
+
+extern const Module NET_MODULES[];
+const Module NET_MODULES[] = {
+    {"net", openNet, true},
+    {"mqtt", openMqtt},
+    {"crypto", openCrypto},
+    {"httpserver", openHttpserver},
+    {"transforms", openTransforms},
+    {"transform", openTransforms},
+    {"geometry", openGeometry},
+    {nullptr, nullptr},
+};
 
 } // namespace luart

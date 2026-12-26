@@ -12,6 +12,8 @@
 //   serial, http     — comm.cpp (ті самі імена й поведінка, що в Keira)
 //   audio            — nilka audio + play(sound) / stop() / set_volume(0..1) / get_volume / is_playing / pause / resume
 // Кольори — 0xRRGGBB, як у nilka (color565 повертає той самий формат).
+#include <cmath>
+
 #include <lua.hpp>
 #include <nilka.h>
 
@@ -21,20 +23,19 @@ namespace luart {
 
 namespace {
 
-const char KEIRA[] = R"lua(
-lilka = nilka
-
-local d = display
-d.color565 = function(r, g, b) return d.rgb(math.floor(r), math.floor(g), math.floor(b)) end
-d.fill_screen = function(c) d.clear(c) end
-d.queue_draw = function() d.render() end
-d.draw_pixel = d.pixel
-d.draw_line = d.line
-d.draw_rect = d.rect
-d.draw_circle = d.circle
-d.draw_image = d.image
-d.draw_image_transformed = d.image
-d.draw_arc = function(x, y, r1, r2, a1, a2, c) d.arc(x, y, r2, a1, a2, c, math.max(1, r2 - r1)) end
+const char KEIRA_DISPLAY_LUA[] = R"lua(
+-- Під час створення нічого зі скрипта не викликати: display він уже міг змінити (rawget; див. lazy.cpp)
+local d = {}
+d.color565 = function(r, g, b) return display.rgb(math.floor(r), math.floor(g), math.floor(b)) end
+d.fill_screen = function(c) display.clear(c) end
+d.queue_draw = function() display.render() end
+d.draw_pixel = rawget(display, "pixel")
+d.draw_line = rawget(display, "line")
+d.draw_rect = rawget(display, "rect")
+d.draw_circle = rawget(display, "circle")
+d.draw_image = rawget(display, "image")
+d.draw_image_transformed = rawget(display, "image")
+d.draw_arc = function(x, y, r1, r2, a1, a2, c) display.arc(x, y, r2, a1, a2, c, math.max(1, r2 - r1)) end
 d.fill_arc = d.draw_arc
 
 -- Текст із курсором (Adafruit GFX): y — базова лінія; шрифти Keira -> найближчий наш розмір
@@ -59,12 +60,16 @@ d.print = function(...)
     end
     first = false
     if #line > 0 then
-      d.text(line, cur.x, cur.y - math.floor(size * 0.8), cur.color, size)
-      cur.x = cur.x + (d.text_size(line, size))
+      display.text(line, cur.x, cur.y - math.floor(size * 0.8), cur.color, size)
+      cur.x = cur.x + (display.text_size(line, size))
     end
   end
 end
 
+return d
+)lua";
+
+const char RESOURCES[] = R"lua(
 resources = {
   load_image = function(path, transparent) return image.load(path, transparent) end,
   rotate_image = function(img, deg, blank) return image.rotate(img, deg, blank) end,
@@ -83,8 +88,13 @@ resources = {
   end,
 }
 
-console = {print = function(...) sys.log(...) end}
+)lua";
 
+const char CONSOLE[] = R"lua(
+console = {print = function(...) sys.log(...) end}
+)lua";
+
+const char UTIL[] = R"lua(
 util = {
   time = function() return sys.millis() / 1000 end,
   sleep = function(s) sys.sleep(math.floor(s * 1000)) end,
@@ -93,27 +103,9 @@ util = {
   total_ram = function() return sys.info().heap_total end,
 }
 
-local m = math
-m.clamp = m.clamp or function(v, lo, hi) return v < lo and lo or (v > hi and hi or v) end
-m.lerp = m.lerp or function(a, b, t) return a + (b - a) * t end
-m.map = m.map or function(v, a1, b1, a2, b2) return a2 + (v - a1) * (b2 - a2) / (b1 - a1) end
-m.sign = m.sign or function(v) return v > 0 and 1 or (v < 0 and -1 or 0) end
-m.round = m.round or function(v) return m.floor(v + 0.5) end
-m.len = m.len or function(x, y) return m.sqrt(x * x + y * y) end
-m.dist = m.dist or function(x1, y1, x2, y2) return m.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) end
-m.norm = m.norm or function(x, y)
-  local l = m.sqrt(x * x + y * y)
-  if l == 0 then return 0, 0 end
-  return x / l, y / l
-end
-m.rotate = m.rotate or function(x, y, deg)
-  local r = m.rad(deg)
-  local c, s = m.cos(r), m.sin(r)
-  return x * c - y * s, x * s + y * c
-end
-m.sum = m.sum or function(t) local s = 0 for _, v in ipairs(t) do s = s + v end return s end
-m.avg = m.avg or function(t) return #t > 0 and m.sum(t) / #t or 0 end
+)lua";
 
+const char AUDIO[] = R"lua(
 audio.set_volume = function(g) audio.volume(math.floor(g * 100 + 0.5)) end
 audio.get_volume = function() return audio.volume() / 100 end
 audio.is_playing = function() return audio.playing() end
@@ -125,15 +117,172 @@ do
 end
 )lua";
 
+void run(lua_State* L, const char* code, size_t n, const char* name) {
+    if (luaL_loadbuffer(L, code, n, name) != LUA_OK)
+        lua_error(L);
+    lua_call(L, 0, 0);
+}
+
+void openResources(lua_State* L) {
+    run(L, RESOURCES, sizeof(RESOURCES) - 1, "=resources");
+}
+
+void openConsole(lua_State* L) {
+    run(L, CONSOLE, sizeof(CONSOLE) - 1, "=console");
+}
+
+void openUtil(lua_State* L) {
+    run(L, UTIL, sizeof(UTIL) - 1, "=util");
+}
+
+// math.* Keira — на C: у кожному стані, але без замикань. Арифметика — lua_arith (цілі лишаються цілими)
+int m_clamp(lua_State* L) {
+    luaL_checknumber(L, 1);
+    luaL_checknumber(L, 2);
+    luaL_checknumber(L, 3);
+    lua_pushvalue(L, lua_compare(L, 1, 2, LUA_OPLT) ? 2 : lua_compare(L, 3, 1, LUA_OPLT) ? 3 : 1);
+    return 1;
+}
+
+int m_lerp(lua_State* L) { // a + (b - a) * t
+    for (int i = 1; i <= 3; i++)
+        luaL_checknumber(L, i);
+    lua_pushvalue(L, 1);
+    lua_pushvalue(L, 2);
+    lua_pushvalue(L, 1);
+    lua_arith(L, LUA_OPSUB);
+    lua_pushvalue(L, 3);
+    lua_arith(L, LUA_OPMUL);
+    lua_arith(L, LUA_OPADD);
+    return 1;
+}
+
+int m_map(lua_State* L) { // a2 + (v - a1) * (b2 - a2) / (b1 - a1)
+    for (int i = 1; i <= 5; i++)
+        luaL_checknumber(L, i);
+    lua_pushvalue(L, 4);
+    lua_pushvalue(L, 1);
+    lua_pushvalue(L, 2);
+    lua_arith(L, LUA_OPSUB);
+    lua_pushvalue(L, 5);
+    lua_pushvalue(L, 4);
+    lua_arith(L, LUA_OPSUB);
+    lua_arith(L, LUA_OPMUL);
+    lua_pushvalue(L, 3);
+    lua_pushvalue(L, 2);
+    lua_arith(L, LUA_OPSUB);
+    lua_arith(L, LUA_OPDIV);
+    lua_arith(L, LUA_OPADD);
+    return 1;
+}
+
+int m_sign(lua_State* L) {
+    const lua_Number v = luaL_checknumber(L, 1);
+    lua_pushinteger(L, v > 0 ? 1 : v < 0 ? -1 : 0);
+    return 1;
+}
+
+int m_round(lua_State* L) {
+    const lua_Number v = std::floor(luaL_checknumber(L, 1) + lua_Number(0.5));
+    lua_Integer i;
+    if (lua_numbertointeger(v, &i))
+        lua_pushinteger(L, i);
+    else
+        lua_pushnumber(L, v);
+    return 1;
+}
+
+int m_len(lua_State* L) {
+    const lua_Number x = luaL_checknumber(L, 1), y = luaL_checknumber(L, 2);
+    lua_pushnumber(L, std::sqrt(x * x + y * y));
+    return 1;
+}
+
+int m_dist(lua_State* L) {
+    const lua_Number x = luaL_checknumber(L, 3) - luaL_checknumber(L, 1), y = luaL_checknumber(L, 4) - luaL_checknumber(L, 2);
+    lua_pushnumber(L, std::sqrt(x * x + y * y));
+    return 1;
+}
+
+int m_norm(lua_State* L) {
+    const lua_Number x = luaL_checknumber(L, 1), y = luaL_checknumber(L, 2), l = std::sqrt(x * x + y * y);
+    if (l == 0) {
+        lua_pushinteger(L, 0);
+        lua_pushinteger(L, 0);
+    } else {
+        lua_pushnumber(L, x / l);
+        lua_pushnumber(L, y / l);
+    }
+    return 2;
+}
+
+int m_rotate(lua_State* L) {
+    const lua_Number x = luaL_checknumber(L, 1), y = luaL_checknumber(L, 2);
+    const lua_Number r = luaL_checknumber(L, 3) * lua_Number(3.14159265358979323846 / 180.0);
+    const lua_Number c = std::cos(r), s = std::sin(r);
+    lua_pushnumber(L, x * c - y * s);
+    lua_pushnumber(L, x * s + y * c);
+    return 2;
+}
+
+int m_sum(lua_State* L) {
+    luaL_checkany(L, 1);
+    lua_settop(L, 1);
+    lua_pushinteger(L, 0);
+    for (lua_Integer i = 1; lua_geti(L, 1, i) != LUA_TNIL; i++)
+        lua_arith(L, LUA_OPADD);
+    lua_pop(L, 1);
+    return 1;
+}
+
+int m_avg(lua_State* L) {
+    luaL_checkany(L, 1);
+    const lua_Integer n = luaL_len(L, 1);
+    if (n <= 0) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+    m_sum(L);
+    lua_pushinteger(L, n);
+    lua_arith(L, LUA_OPDIV);
+    return 1;
+}
+
 } // namespace
 
-bool openKeira(lua_State* L) {
-    if (luaL_loadbuffer(L, KEIRA, sizeof(KEIRA) - 1, "=keira") != LUA_OK || lua_pcall(L, 0, 0, 0) != LUA_OK) {
-        nilka::os::log("[lua] keira: %s\n", lua_tostring(L, -1));
-        lua_pop(L, 1);
-        return false;
-    }
-    return true;
+const char* const KEIRA_DISPLAY[] = {"color565", "fill_screen", "queue_draw", "draw_pixel", "draw_line", "draw_rect", "draw_circle",
+                                     "draw_image", "draw_image_transformed", "draw_arc", "fill_arc", "set_cursor", "set_font",
+                                     "set_text_color", "set_text_size", "set_text_bound", "print", nullptr};
+
+int keiraDisplay(lua_State* L) {
+    if (luaL_loadbuffer(L, KEIRA_DISPLAY_LUA, sizeof(KEIRA_DISPLAY_LUA) - 1, "=keira") != LUA_OK)
+        return lua_error(L);
+    lua_call(L, 0, 1);
+    return 1;
 }
+
+void keiraAudio(lua_State* L) {
+    run(L, AUDIO, sizeof(AUDIO) - 1, "=keira");
+}
+
+void openKeira(lua_State* L) {
+    lua_getglobal(L, "nilka");
+    lua_setglobal(L, "lilka");
+    static const luaL_Reg fns[] = {
+        {"clamp", m_clamp}, {"lerp", m_lerp}, {"map", m_map}, {"sign", m_sign}, {"round", m_round}, {"len", m_len},
+        {"dist", m_dist}, {"norm", m_norm}, {"rotate", m_rotate}, {"sum", m_sum}, {"avg", m_avg}, {nullptr, nullptr},
+    };
+    lua_getglobal(L, "math");
+    luaL_setfuncs(L, fns, 0);
+    lua_pop(L, 1);
+}
+
+extern const Module KEIRA_MODULES[];
+const Module KEIRA_MODULES[] = {
+    {"resources", openResources},
+    {"console", openConsole},
+    {"util", openUtil},
+    {nullptr, nullptr},
+};
 
 } // namespace luart

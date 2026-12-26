@@ -5,6 +5,8 @@
 //     скрипту з міткою застосунку perm.set / perm.forget відмовляють.
 // Функції, що вимагають дозволу (net.*, mic.*, ext.*...), загорнуті тут: перше звернення питає; відмова —
 // nil, "permission denied: net" без помилки. Обгортка — C-замикання, оригінал зі скрипта не дістати.
+#include <string.h>
+
 #include <lua.hpp>
 #include <nilka.h>
 
@@ -243,20 +245,30 @@ int l_permitted(lua_State* L) {
     return lua_gettop(L);
 }
 
-void guard(lua_State* L, const char* name, const char* table, std::initializer_list<const char*> fns, OnDeny deny = NIL) {
-    if (lua_getglobal(L, table) == LUA_TTABLE)
-        for (const char* f : fns) {
-            if (lua_getfield(L, -1, f) != LUA_TFUNCTION) {
-                lua_pop(L, 1);
-                continue;
-            }
-            lua_pushstring(L, name);
-            lua_pushinteger(L, deny);
-            lua_pushcclosure(L, l_permitted, 3);
-            lua_setfield(L, -2, f);
-        }
-    lua_pop(L, 1);
-}
+struct Guard {
+    const char* name; // дозвіл
+    const char* table;
+    OnDeny deny;
+    const char* fns[24];
+};
+// http.execute / request — у comm.cpp (відмова — таблиця з error, як інші помилки запиту)
+const Guard GUARDS[] = {
+    {"net", "net", NIL, {"connect", "listen", "accept", "send", "receive", "resolve", "ping", "trace"}},
+    {"net", "mqtt", NIL, {"connect", "subscribe", "unsubscribe", "publish", "receive"}},
+    {"wifi", "wifi", NIL, {"scan", "scan_start"}},
+    {"wifi", "wifi", FALSE_, {"scan_result"}}, // nil там — «ще шукає»
+    {"mic", "mic", NIL, {"open", "record"}},
+    {"ble", "ble", NIL, {"observe", "clear", "advertise"}},
+    {"ble", "ble", TABLE, {"adverts"}},
+    {"ble", "blekeyboard", NIL, {"start", "stop", "forget", "type", "key", "send", "media"}},
+    {"pins", "usbkeyboard", NIL, {"type", "key", "send", "media"}},
+    {"pins", "serial", NIL, {"begin", "available", "read", "peek", "write", "print", "println"}},
+    {"pins", "ext", NIL, {"mode", "write", "read", "pwm", "adc", "watch", "stream", "event", "i2c_begin", "i2c_scan", "i2c",
+                          "spi_begin", "spi", "spi_run", "pulse_send", "pulse_capture", "uart_begin", "uart_write",
+                          "uart_available", "uart_read", "shutdown"}},
+    {"shell", "os", EXEC, {"execute"}},
+    {"shell", "io", NIL, {"popen"}},
+};
 
 const char* checkName(lua_State* L, int i) {
     const char* n = luaL_checkstring(L, i);
@@ -458,13 +470,37 @@ int p_kinds(lua_State* L) {
 
 } // namespace
 
-void openPerm(lua_State* L) {
+void guardModule(lua_State* L, const char* table) {
+    for (const Guard& g : GUARDS) {
+        if (strcmp(g.table, table) != 0)
+            continue;
+        if (lua_getglobal(L, table) == LUA_TTABLE)
+            for (const char* f : g.fns) {
+                if (!f)
+                    break;
+                if (lua_getfield(L, -1, f) != LUA_TFUNCTION) {
+                    lua_pop(L, 1);
+                    continue;
+                }
+                lua_pushstring(L, g.name);
+                lua_pushinteger(L, g.deny);
+                lua_pushcclosure(L, l_permitted, 3);
+                lua_setfield(L, -2, f);
+            }
+        lua_pop(L, 1);
+    }
+}
+
+static void openPermModule(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"list", p_list}, {"get", p_get}, {"set", p_set}, {"forget", p_forget}, {"stop", p_stop}, {"kinds", p_kinds},
         {"trust", p_trust}, {"trusted", p_trusted}, {nullptr, nullptr},
     };
     luaL_newlib(L, fns);
     lua_setglobal(L, "perm");
+}
+
+void openPerm(lua_State* L) {
     if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
         lua_pushcfunction(L, n_permission);
         lua_setfield(L, -2, "permission");
@@ -472,23 +508,14 @@ void openPerm(lua_State* L) {
         lua_setfield(L, -2, "request");
     }
     lua_pop(L, 1);
-
-    // http.execute / request — у comm.cpp (відмова — таблиця з error, як інші помилки запиту)
-    guard(L, "net", "net", {"connect", "listen", "accept", "send", "receive", "resolve", "ping", "trace"});
-    guard(L, "net", "mqtt", {"connect", "subscribe", "unsubscribe", "publish", "receive"});
-    guard(L, "wifi", "wifi", {"scan", "scan_start"});
-    guard(L, "wifi", "wifi", {"scan_result"}, FALSE_); // nil там — «ще шукає»
-    guard(L, "mic", "mic", {"open", "record"});
-    guard(L, "ble", "ble", {"observe", "clear", "advertise"});
-    guard(L, "ble", "ble", {"adverts"}, TABLE);
-    guard(L, "ble", "blekeyboard", {"start", "stop", "forget", "type", "key", "send", "media"});
-    guard(L, "pins", "usbkeyboard", {"type", "key", "send", "media"});
-    guard(L, "pins", "serial", {"begin", "available", "read", "peek", "write", "print", "println"});
-    guard(L, "pins", "ext", {"mode", "write", "read", "pwm", "adc", "watch", "stream", "event", "i2c_begin", "i2c_scan", "i2c",
-                             "spi_begin", "spi", "spi_run", "pulse_send", "pulse_capture", "uart_begin", "uart_write",
-                             "uart_available", "uart_read", "shutdown"});
-    guard(L, "shell", "os", {"execute"}, EXEC);
-    guard(L, "shell", "io", {"popen"});
+    guardModule(L, "os"); // решта — коли модуль створюється (lazy.cpp)
+    guardModule(L, "io");
 }
+
+extern const Module PERM_MODULES[];
+const Module PERM_MODULES[] = {
+    {"perm", openPermModule},
+    {nullptr, nullptr},
+};
 
 } // namespace luart

@@ -19,7 +19,6 @@ for _i, k in ipairs(DIALOGS) do C[k] = ui[k] end
 C.notify, C.require_admin, C.Menu = ui.notify, ui.require_admin, ui.Menu
 
 if screen then
-  if svc == "" then return end
   -- Сервіс на екрані: видно, хто питає
   local tag = "[" .. svc .. "] "
   for _i, k in ipairs(DIALOGS) do
@@ -213,6 +212,8 @@ end
 
 void openTextUi(lua_State* L) {
     const Context* ctx = context(L);
+    if (ctx && ctx->screen && ctx->service.empty())
+        return; // звичайна програма на екрані: діалоги — як є
     if (luaL_loadbuffer(L, TUI, sizeof(TUI) - 1, "=tui") != LUA_OK) {
         nilka::os::log("[lua] tui: %s\n", lua_tostring(L, -1));
         lua_pop(L, 1);
