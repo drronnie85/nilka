@@ -195,6 +195,7 @@ void cmdUnzip(Shell& sh, const Args& a) {
     }
     const std::string dir = o.value('d').empty() ? sh.cwd : sh.resolve(o.value('d'));
     size_t errors = 0;
+    fs::WriteBatch batch; // дрібні файли на SD — пачками
     for (const zip::Entry& e : r.entries()) {
         if (stopped(sh)) {
             sh.fail("unzip: interrupted\n");
@@ -224,6 +225,8 @@ void cmdUnzip(Shell& sh, const Args& a) {
             errors++;
         }
     }
+    if (!batch.finish())
+        sh.fail("unzip: write error\n");
     if (errors)
         sh.status = 1;
 }

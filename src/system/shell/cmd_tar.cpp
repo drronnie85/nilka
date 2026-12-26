@@ -400,6 +400,9 @@ void tarRead(Shell& sh, const std::string& file, const std::string& dir, bool li
     size_t errors = 0;
     FILE* f = nullptr;
     std::string current;
+    std::unique_ptr<fs::WriteBatch> batch; // дрібні файли на SD — пачками
+    if (!list && !toOut)
+        batch.reset(new fs::WriteBatch);
     TarParser p;
     p.begin = [&](const TarEntry& e) {
         std::string name = e.name;
@@ -496,6 +499,8 @@ void tarRead(Shell& sh, const std::string& file, const std::string& dir, bool li
         fclose(f);
         fs::remove(current);
     }
+    if (batch && !batch->finish())
+        writeFailed = true;
     if (stopped(sh))
         sh.fail("tar: interrupted\n");
     else if (writeFailed)

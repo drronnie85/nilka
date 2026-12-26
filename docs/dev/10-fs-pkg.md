@@ -86,7 +86,7 @@
   Обходи перевірено «поганими» пакетами в sim. `pkg::owner` — без регістру і через /sd/usr (інакше скрипт утік би з `pkg:NAME`).
   Збирання — `tools/mkpkg.py DIR` (NAME-VERSION.zip), приклад `packages/hello`.
   bin/ архіву -> `pkg::binDir()` (/usr/bin; pkg.dirs() — і в хуках), man/ -> `manDir()` (/usr/share/man).
-  Копіювання — під `fs::WriteBatch` (lib/nilka/src/sdcache_esp.cpp, свій драйвер диска FAT): дрібні записи збираються в PSRAM (256 КБ, до 2 с) і йдуть
+  Копіювання (і `unzip`, `tar -x`, а через unzip — restore) — під `fs::WriteBatch` (lib/nilka/src/sdcache_esp.cpp, свій драйвер диска FAT): дрібні записи збираються в PSRAM (256 КБ, до 2 с) і йдуть
   на SD пачками за зростанням сектора. Без нього fclose дрібного файлу на Knob — ~220 мс (дані, дві FAT, тека — різні місця картки). Пакет man (339 файлів): 108 -> 14 с. Віджети — у app/, поля install.lua `desklets` / `applets`
   (хуки — `pkg.desklet` / `pkg.applet`) пишуть ярлик `ID.link` у `pkg::deskletsDir()` / `appletsDir()` (/usr/share/{desklets,applets}),
   записаний у файли пакета (видалення прибирає).
