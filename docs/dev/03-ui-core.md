@@ -30,7 +30,8 @@
 - Симулятор (`lib/nilka/src/sim/`): Win32 GDI вікно реалізує display/backlight/touch/encoder/keys + os на std::thread.
   Миша = тач (на круглому — лише в колі), колесо = енкодер (вниз = +), стрілки/Z/X/C/V/Backspace/Space = кнопки
   (на Knob стрілки емулюють енкодер). `src/main.cpp`: `main()` під NILKA_SIM, `setup()/loop()` на ESP.
-- `ui::post(fn)` (`ui.h`) — виконати наступним циклом LVGL; для open/close з колбеків віджетів екрана, що видаляється.
+- `ui::post(fn)` (`ui.h`) — виконати наступним циклом LVGL, можна з будь-якого таску: своя черга під м'ютексом (`runPosted` у таску
+  lvgl). `lv_async_call` та інші виклики LVGL з чужого таску — лише під `ui::Lock`: без нього падав таск lvgl (таймер ще без user_data); для open/close з колбеків віджетів екрана, що видаляється.
 - Скріншот: `system/screenshot.*` — `ui::captureScreen` (flushCb копіює px у captureBuf до swap, повний lv_refr_now), lodepng
   (`LODEPNG_NO_COMPILE_CPP`) -> `~/screenshots/ДАТА_ЧАС.png` (`users::dataDir`) (без часу — shot-NNN). Select+Start (Лілка), палець + поворот енкодера (Knob; не в Lua-полотні — там це керування ігор), shell `screenshot`, Lua
   `sys.screenshot`, web `/screenshot.png`. `fs::formatSd()` (esp_vfs_fat_sdcard_format) — Files -> sd/ властивості -> Format, shell `mkfs /sd`.
