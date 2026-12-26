@@ -106,6 +106,16 @@ static void openDisplay(lua_State* L) {
     }
 }
 
+void setCanvas(lua_State* L) {
+    lua_pop(L, 1);
+}
+void takeCanvas(lua_State* L) {
+    lua_pushboolean(L, 0);
+}
+void closeCanvas(lua_State* L) {
+    lua_pop(L, 1);
+}
+
 extern const Module DISPLAY_MODULES[];
 const Module DISPLAY_MODULES[] = {
     {"display", openDisplay},

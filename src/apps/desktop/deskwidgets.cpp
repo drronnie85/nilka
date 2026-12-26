@@ -168,6 +168,7 @@ void Host::store(const std::string& id, const void* drawBuf) {
 
 void Host::run() {
     users::becomeSession();
+    const std::shared_ptr<luart::Widget::Pool> pool = luart::Widget::makePool("widgets");
     std::vector<std::unique_ptr<luart::Widget>> ws;
     uint32_t seen = serial.load() - 1, seenConfig = luart::configSerial(), seenRestart = restarts;
     while (!quit) {
@@ -201,7 +202,7 @@ void Host::run() {
                 const std::string id = i.id, path = i.path;
                 ws.push_back(std::make_unique<luart::Widget>(luart::Widget::Spec{
                     "widgets", i.id, i.path, w, h, [this] { return quit.load(); }, [this, id](const void* b) { store(id, b); },
-                    [this, id, path](const luart::RowState* st) { rowState(id, path, st); }}));
+                    [this, id, path](const luart::RowState* st) { rowState(id, path, st); }, pool}));
                 ws.back()->start();
                 ws.back()->step(); // перший кадр — одразу, не чекаючи на решту
             }

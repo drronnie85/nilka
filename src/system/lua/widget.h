@@ -31,6 +31,11 @@ std::string joinIds(const std::vector<std::string>& v);
 
 class Widget {
 public:
+    // Спільний стан Lua для вбудованих віджетів (/rom/share) одного хоста: модулі ОС і бібліотеки — один раз на всіх.
+    // Віджети пакетів і користувача — завжди у власному стані (дозволи, чужі глобальні).
+    class Pool;
+    static std::shared_ptr<Pool> makePool(const std::string& tag);
+
     struct Spec {
         std::string tag; // у журналі: "[tag] id: ..."
         std::string id, path;
@@ -38,6 +43,7 @@ public:
         std::function<bool()> stale; // хост завершується: перервати й мовчати
         std::function<void(const void* drawBuf)> frame; // під ui::Lock; nullptr — полотно знищено
         std::function<void(const RowState* row)> row; // без блокування: стан рядка після кадру; nullptr — це полотно
+        std::shared_ptr<Pool> pool; // порожній — власний стан
     };
     explicit Widget(Spec spec);
     ~Widget();
@@ -63,12 +69,16 @@ public:
 
 private:
     class Log;
+    bool startShared(); // false — не для спільного стану
+    bool expired() const;
+    void drawn(const void* buf);
     bool limited(uint32_t ms, const std::function<bool()>& fn); // виклик Lua з лімітом часу
 
     Spec s;
     std::unique_ptr<Log> out;
     std::unique_ptr<Context> ctx; // новий на кожен запуск
     lua_State* L = nullptr;
+    int slot = -1; // >= 0 — у спільному стані (L — його)
     std::atomic<uint32_t> busy{0}; // millis() початку виклику (0 — не виконується)
     std::atomic<uint32_t> limit{0};
     uint32_t due = 0, last = 0;

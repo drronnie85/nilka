@@ -744,8 +744,8 @@ local function val(x)
   return x
 end
 
-local function row_frame(first, dt)
-  local r = nilka.row
+local function row_frame(n, first, dt)
+  local r = n.row
   -- tick — за розкладом interval; позачерговий кадр (змінили повзунок, стіл знову видно) — без нього
   if not first and r.tick and dt * 1000 >= (tonumber(r.interval) or 0) - 20 then r.tick() end
   local s = {name = val(r.name), icon = val(r.icon), visible = true, open = type(r.open) == "function",
@@ -759,18 +759,18 @@ local function row_frame(first, dt)
       if v ~= nil then s.value = tostring(v) end
     end
   end
-  nilka._row = s
+  n._row = s
   local iv = tonumber(r.interval)
   return iv and iv > 0 and iv or 3600000 -- без interval — лише на вимогу (стіл знову видно, змінили повзунок)
 end
 
-local function row_change(v)
-  local r = nilka.row
+local function row_change(v, n)
+  local r = (n or nilka).row
   if r and r.change then r.change(v) end
 end
 
-local function row_done()
-  local r = nilka.row
+local function row_done(_, n)
+  local r = (n or nilka).row
   if r and r.done then r.done() end
 end
 
@@ -781,20 +781,27 @@ local function row_open()
   if r.admin and ui and ui.require_admin then ui.require_admin(r.open) else r.open() end
 end
 
--- Кадр віджета статусбару (цикл веде хост): -> мс до наступного кадру
-local function widget_frame(first, dt)
-  if nilka.row then return row_frame(first, dt) end
-  if first and nilka.init then nilka.init() end
-  if nilka.update then nilka.update(dt) end
-  if nilka.draw then
-    nilka.draw()
+-- Кадр віджета статусбару (цикл веде хост): -> мс до наступного кадру. n — його таблиця nilka (спільний стан: своя в кожного)
+local function widget_frame(first, dt, n)
+  n = n or nilka
+  if n.row then return row_frame(n, first, dt) end
+  if first and n.init then n.init() end
+  if n.update then n.update(dt) end
+  if n.draw then
+    n.draw()
     display.render()
   end
-  return math.floor(1000 / math.max(0.01, tonumber(nilka.fps) or 1))
+  return math.floor(1000 / math.max(0.01, tonumber(n.fps) or 1))
+end
+
+local function widget_tap(_, n)
+  local f = rawget(n, "tap")
+  n._tapped = f ~= nil
+  if f then f() end
 end
 
 return {load_state = load_state, save_state = save_state, loop = loop, widget_frame = widget_frame, row_change = row_change,
-        row_done = row_done, row_open = row_open}
+        row_done = row_done, row_open = row_open, widget_tap = widget_tap}
 )lua";
 
 // Викликати службову функцію з PRELUDE (через call: помилки друкуються)
@@ -876,35 +883,203 @@ bool isRow(lua_State* L) {
     return r;
 }
 
-bool rowState(lua_State* L, RowState& out) {
-    const Tagged tagged(context(L));
+namespace {
+// nilka._row таблиці nilka на вершині стеку
+bool readRow(lua_State* L, RowState& out) {
     bool ok = false;
-    if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
-        if (lua_getfield(L, -1, "_row") == LUA_TTABLE) {
-            const int t = lua_gettop(L);
-            out = RowState();
-            out.icon = strField(L, t, "icon");
-            out.name = strField(L, t, "name");
-            out.value = strField(L, t, "value");
-            out.visible = boolField(L, t, "visible");
-            out.open = boolField(L, t, "open");
-            out.admin = boolField(L, t, "admin");
-            if (lua_getfield(L, t, "slider") == LUA_TTABLE) {
-                const int s = lua_gettop(L);
-                out.slider = true;
-                out.min = intField(L, s, "min", 0);
-                out.max = intField(L, s, "max", 100);
-                out.step = intField(L, s, "step", 1);
-                out.val = intField(L, s, "value", out.min);
-                out.unit = strField(L, s, "unit");
-            }
-            lua_pop(L, 1);
-            ok = true;
+    if (lua_getfield(L, -1, "_row") == LUA_TTABLE) {
+        const int t = lua_gettop(L);
+        out = RowState();
+        out.icon = strField(L, t, "icon");
+        out.name = strField(L, t, "name");
+        out.value = strField(L, t, "value");
+        out.visible = boolField(L, t, "visible");
+        out.open = boolField(L, t, "open");
+        out.admin = boolField(L, t, "admin");
+        if (lua_getfield(L, t, "slider") == LUA_TTABLE) {
+            const int s = lua_gettop(L);
+            out.slider = true;
+            out.min = intField(L, s, "min", 0);
+            out.max = intField(L, s, "max", 100);
+            out.step = intField(L, s, "step", 1);
+            out.val = intField(L, s, "value", out.min);
+            out.unit = strField(L, s, "unit");
         }
         lua_pop(L, 1);
+        ok = true;
     }
     lua_pop(L, 1);
     return ok;
+}
+
+uint32_t periodOf(lua_Integer ms) {
+    return uint32_t(ms < 50 ? 50 : ms > 3600000 ? 3600000 : ms);
+}
+
+// Комірка віджета у спільному стані: таблиця {nilka, полотно} у реєстрі
+enum { SLOT_NILKA = 1, SLOT_CANVAS = 2 };
+
+void pushSlot(lua_State* L, int slot, int field) {
+    lua_rawgeti(L, LUA_REGISTRYINDEX, slot);
+    lua_rawgeti(L, -1, field);
+    lua_remove(L, -2);
+}
+
+// Полотно display у реєстрі одне — на час виклику там полотно цього віджета
+class SlotCanvas {
+public:
+    SlotCanvas(lua_State* L, int slot) : L(L), slot(slot) {
+        pushSlot(L, slot, SLOT_CANVAS);
+        setCanvas(L);
+    }
+    ~SlotCanvas() {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, slot);
+        takeCanvas(L);
+        lua_rawseti(L, -2, SLOT_CANVAS); // елемент уже є — без виділення пам'яті
+        lua_pop(L, 1);
+    }
+    SlotCanvas(const SlotCanvas&) = delete;
+    SlotCanvas& operator=(const SlotCanvas&) = delete;
+
+private:
+    lua_State* L;
+    int slot;
+};
+
+bool endCall(lua_State* L, bool ok) {
+    Context* c = context(L);
+    ok = ok && !c->exited && !c->killed;
+    c->exited = false; // os.exit() віджета — лише його кінець, стан спільний
+    return ok;
+}
+} // namespace
+
+bool rowState(lua_State* L, RowState& out) {
+    const Tagged tagged(context(L));
+    const bool ok = lua_getglobal(L, "nilka") == LUA_TTABLE && readRow(L, out);
+    lua_pop(L, 1);
+    return ok;
+}
+
+bool sharedOpen(lua_State* L, const std::string& path, int& slot) {
+    Context* c = context(L);
+    c->script = path;
+    c->cwd = nilka::fs::parent(path);
+    const int top = lua_gettop(L);
+    // Оточення віджета: свої nilka, config, _ і його глобальні; решта (модулі, require) — спільне з _G
+    lua_newtable(L);
+    const int env = lua_gettop(L);
+    lua_createtable(L, 0, 1);
+    lua_pushglobaltable(L);
+    lua_setfield(L, -2, "__index");
+    lua_setmetatable(L, env);
+    lua_createtable(L, 0, 6);
+    const int n = lua_gettop(L);
+    lua_createtable(L, 0, 1);
+    lua_getglobal(L, "nilka");
+    lua_setfield(L, -2, "__index");
+    lua_setmetatable(L, n);
+    lua_pushinteger(L, 1);
+    lua_setfield(L, n, "fps");
+    lua_pushstring(L, langCode());
+    lua_setfield(L, n, "lang");
+    lua_pushvalue(L, n);
+    lua_setfield(L, env, "nilka");
+    {
+        const std::map<std::string, std::string> tr = translations(path);
+        if (!tr.empty()) { // інакше досить спільної _ (словник ОС)
+            lua_createtable(L, 0, int(tr.size()));
+            for (const auto& kv : tr) {
+                lua_pushlstring(L, kv.second.data(), kv.second.size());
+                lua_setfield(L, -2, kv.first.c_str());
+            }
+            lua_pushcclosure(L, l_tr, 1);
+            lua_setfield(L, env, "_");
+        }
+    }
+    lua_newtable(L);
+    fillConfig(L, path);
+    lua_setfield(L, env, "config");
+
+    lua_createtable(L, 2, 0);
+    lua_pushvalue(L, n);
+    lua_rawseti(L, -2, SLOT_NILKA);
+    lua_pushboolean(L, 0);
+    lua_rawseti(L, -2, SLOT_CANVAS);
+    slot = luaL_ref(L, LUA_REGISTRYINDEX);
+
+    const std::string native = nilka::fs::native(path);
+    bool ok = report(L, luaL_loadfile(L, native.c_str()));
+    if (ok) {
+        lua_pushvalue(L, env);
+        lua_setupvalue(L, -2, 1); // _ENV
+        const SlotCanvas canvas(L, slot);
+        const int base = lua_gettop(L) - 1;
+        ok = call(L, 0, 1);
+        if (ok && lua_gettop(L) > base && lua_istable(L, -1)) // повернув таблицю — рядок
+            lua_setfield(L, n, "row");
+        lua_settop(L, base);
+    }
+    lua_settop(L, top);
+    return endCall(L, ok);
+}
+
+void sharedClose(lua_State* L, int& slot) {
+    if (slot < 0)
+        return;
+    pushSlot(L, slot, SLOT_CANVAS);
+    closeCanvas(L); // одразу, не чекаючи збирача: кадр ховає цей віджет
+    luaL_unref(L, LUA_REGISTRYINDEX, slot);
+    slot = -1;
+}
+
+bool sharedIsRow(lua_State* L, int slot) {
+    pushSlot(L, slot, SLOT_NILKA);
+    const bool r = lua_getfield(L, -1, "row") == LUA_TTABLE;
+    lua_pop(L, 2);
+    return r;
+}
+
+bool sharedCall(lua_State* L, int slot, const std::string& path, const char* fn, const int* arg) {
+    context(L)->script = path;
+    const SlotCanvas canvas(L, slot);
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
+    lua_getfield(L, -1, fn);
+    lua_remove(L, -2);
+    if (arg)
+        lua_pushinteger(L, *arg);
+    else
+        lua_pushnil(L);
+    pushSlot(L, slot, SLOT_NILKA);
+    return endCall(L, call(L, 2, 0));
+}
+
+bool sharedTap(lua_State* L, int slot, const std::string& path, bool& has) {
+    const bool ok = sharedCall(L, slot, path, "widget_tap");
+    pushSlot(L, slot, SLOT_NILKA);
+    has = boolField(L, lua_gettop(L), "_tapped");
+    lua_pop(L, 1);
+    return ok;
+}
+
+bool sharedFrame(lua_State* L, int slot, const std::string& path, bool first, uint32_t dtMs, uint32_t& periodMs, RowState& row) {
+    context(L)->script = path;
+    const SlotCanvas canvas(L, slot);
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &PRELUDE_KEY);
+    lua_getfield(L, -1, "widget_frame");
+    lua_remove(L, -2);
+    lua_pushboolean(L, first);
+    lua_pushnumber(L, dtMs / lua_Number(1000));
+    pushSlot(L, slot, SLOT_NILKA);
+    const int base = lua_gettop(L) - 4;
+    bool ok = call(L, 3, 1);
+    if (ok && lua_gettop(L) > base) {
+        periodMs = periodOf(lua_tointeger(L, -1));
+        pushSlot(L, slot, SLOT_NILKA);
+        readRow(L, row);
+    }
+    lua_settop(L, base);
+    return endCall(L, ok);
 }
 
 bool frame(lua_State* L, bool first, uint32_t dtMs, uint32_t& periodMs) {
@@ -917,7 +1092,7 @@ bool frame(lua_State* L, bool first, uint32_t dtMs, uint32_t& periodMs) {
     if (!call(L, 2, 1))
         return false;
     const lua_Integer ms = lua_tointeger(L, -1);
-    periodMs = uint32_t(ms < 50 ? 50 : ms > 3600000 ? 3600000 : ms);
+    periodMs = periodOf(ms);
     lua_pop(L, 1);
     return !context(L)->exited && !context(L)->killed;
 }

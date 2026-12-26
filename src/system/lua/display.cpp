@@ -1572,6 +1572,34 @@ static void openController(lua_State* L) {
     lua_setglobal(L, "controller");
 }
 
+void setCanvas(lua_State* L) {
+    if (!lua_isuserdata(L, -1)) {
+        lua_pop(L, 1);
+        lua_pushnil(L);
+    }
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &KEY);
+}
+
+void takeCanvas(lua_State* L) {
+    if (lua_rawgetp(L, LUA_REGISTRYINDEX, &KEY) != LUA_TUSERDATA) {
+        lua_pop(L, 1);
+        lua_pushboolean(L, 0);
+    }
+    lua_pushnil(L);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &KEY);
+}
+
+void closeCanvas(lua_State* L) {
+    if (lua_isuserdata(L, -1)) {
+        lua_pushcfunction(L, canvasGc);
+        lua_pushvalue(L, -2);
+        lua_call(L, 1, 0);
+        lua_pushnil(L); // без метатаблиці __gc удруге не спрацює
+        lua_setmetatable(L, -2);
+    }
+    lua_pop(L, 1);
+}
+
 extern const Module DISPLAY_MODULES[];
 const Module DISPLAY_MODULES[] = {
     {"display", openDisplay},

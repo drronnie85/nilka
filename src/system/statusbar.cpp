@@ -630,7 +630,7 @@ std::vector<Wanted> wanted() {
 }
 
 // Привести набір віджетів до розстановки: зайві — зупинити, нові — запустити, усім — місце
-void reconcile(std::vector<std::unique_ptr<luart::Widget>>& run, uint32_t gen) {
+void reconcile(std::vector<std::unique_ptr<luart::Widget>>& run, const std::shared_ptr<luart::Widget::Pool>& pool, uint32_t gen) {
     const std::vector<Wanted> want = wanted();
     for (auto it = run.begin(); it != run.end();) {
         bool keep = false;
@@ -675,7 +675,7 @@ void reconcile(std::vector<std::unique_ptr<luart::Widget>>& run, uint32_t gen) {
         const std::string id = w.id;
         run.push_back(std::make_unique<luart::Widget>(luart::Widget::Spec{
             "statusbar", id, w.path, WIDGET_W, WIDGET_H, [gen] { return hostGen.load() != gen; },
-            [id](const void* buf) { setFrame(id, static_cast<const lv_draw_buf_t*>(buf)); }}));
+            [id](const void* buf) { setFrame(id, static_cast<const lv_draw_buf_t*>(buf)); }, nullptr, pool}));
         run.back()->start();
     }
 }
@@ -684,12 +684,13 @@ void hostTask(void* arg) {
     const uint32_t gen = uint32_t(uintptr_t(arg));
     // Від імені того, хто на екрані: віджети читають його налаштування (~/appdata, ~/.config)
     users::becomeSession();
+    const std::shared_ptr<luart::Widget::Pool> pool = luart::Widget::makePool("statusbar");
     std::vector<std::unique_ptr<luart::Widget>> run;
     uint32_t seenLayout = layoutSerial.load() - 1, seenConfig = luart::configSerial();
     while (hostGen.load() == gen) {
         if (layoutSerial.load() != seenLayout) {
             seenLayout = layoutSerial.load();
-            reconcile(run, gen);
+            reconcile(run, pool, gen);
         }
         if (luart::configSerial() != seenConfig) { // змінились налаштування — перезапустити ті віджети, чиї змінились
             seenConfig = luart::configSerial();

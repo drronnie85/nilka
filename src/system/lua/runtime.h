@@ -114,6 +114,18 @@ bool isRow(lua_State* L);
 bool rowState(lua_State* L, RowState& out);
 // Службова прелюдії: "row_change" (з arg — значення повзунка) / "row_done"
 bool rowCall(lua_State* L, const char* fn, const int* arg = nullptr);
+// Кілька віджетів в одному стані (widget.cpp, лише скрипти /rom): у кожного — комірка slot зі своїми nilka, config, _,
+// глобальними й полотном; модулі та require — спільні. Перед викликом — Context::widget цього віджета.
+bool sharedOpen(lua_State* L, const std::string& path, int& slot);
+void sharedClose(lua_State* L, int& slot);
+bool sharedIsRow(lua_State* L, int slot);
+bool sharedFrame(lua_State* L, int slot, const std::string& path, bool first, uint32_t dtMs, uint32_t& periodMs, RowState& row);
+bool sharedCall(lua_State* L, int slot, const std::string& path, const char* fn, const int* arg = nullptr); // row_change / row_done
+bool sharedTap(lua_State* L, int slot, const std::string& path, bool& has); // has — чи є nilka.tap
+// Полотно display (display.cpp): із вершини стеку — поточним (false — немає) / поточне — на стек / закрити те, що на стеку
+void setCanvas(lua_State* L);
+void takeCanvas(lua_State* L);
+void closeCanvas(lua_State* L);
 // REPL: спершу як вираз ("return ..."), результати друкуються
 void replLine(lua_State* L, const std::string& line);
 

@@ -8,6 +8,7 @@
 #include <lua.hpp>
 #include <nilka.h>
 
+#include "system/procs.h"
 #include "system/shell/shell.h"
 #include "system/users.h"
 
@@ -126,6 +127,64 @@ private:
     std::string line;
 };
 
+// Усе — з таску хоста; current — чий код виконується: йому вивід, ліміт часу й кадри
+class Widget::Pool : public shell::Output {
+public:
+    explicit Pool(std::string tag) : tag(std::move(tag)) {
+    }
+    ~Pool() override {
+        close(L);
+    }
+    void write(const char* p, size_t n) override {
+        if (current)
+            current->out->write(p, n);
+    }
+    lua_State* acquire(const Widget& w) {
+        if (!L) {
+            ctx = std::make_unique<Context>();
+            ctx->out = this;
+            ctx->cwd = "/";
+            ctx->widgetW = w.s.w;
+            ctx->widgetH = w.s.h;
+            ctx->aborted = [this] { return current && current->expired(); };
+            ctx->widget = [this](const void* buf) {
+                if (current)
+                    current->drawn(buf);
+            };
+            L = open(ctx.get());
+            if (!L)
+                return nullptr;
+            procs::rename(ctx->pid, "lua (" + tag + ")");
+        } else if (ctx->killed) {
+            return nullptr; // kill: решта віджетів ще відпустить стан, тоді — новий
+        }
+        users++;
+        return L;
+    }
+    void release() {
+        if (--users == 0) {
+            close(L);
+            L = nullptr;
+        }
+    }
+    void enter(Widget* w) {
+        current = w;
+        if (w)
+            ctx->abortThrown = 0;
+    }
+
+private:
+    std::string tag;
+    std::unique_ptr<Context> ctx;
+    lua_State* L = nullptr;
+    int users = 0;
+    Widget* current = nullptr;
+};
+
+std::shared_ptr<Widget::Pool> Widget::makePool(const std::string& tag) {
+    return std::make_shared<Pool>(tag);
+}
+
 Widget::Widget(Spec spec) : s(std::move(spec)) {
 }
 
@@ -135,18 +194,38 @@ Widget::~Widget() {
 
 void Widget::stop() {
     if (L && row && !s.stale())
-        limited(FRAME_LIMIT_MS, [this] { return rowCall(L, "row_done"); });
-    if (L) {
+        limited(FRAME_LIMIT_MS, [this] { return slot >= 0 ? sharedCall(L, slot, s.path, "row_done") : rowCall(L, "row_done"); });
+    if (L && slot >= 0) {
+        s.pool->enter(this);
+        sharedClose(L, slot); // полотно ховає кадр
+        s.pool->enter(nullptr);
+        s.pool->release();
+    } else if (L) {
         close(L); // полотно (__gc) ховає кадр
-        L = nullptr;
     }
+    L = nullptr;
+}
+
+bool Widget::expired() const {
+    const uint32_t b = busy.load();
+    // Різниця — знакова: busy = millis() | 1 може бути на 1 мс попереду
+    return s.stale() || (b && int32_t(os::millis() - b) > int32_t(limit.load()));
+}
+
+void Widget::drawn(const void* buf) { // під ui::Lock (render / закриття полотна)
+    if (!s.stale())
+        s.frame(buf);
 }
 
 bool Widget::limited(uint32_t ms, const std::function<bool()>& fn) {
     const uint32_t t = os::millis();
     limit = ms;
     busy = t | 1;
+    if (slot >= 0)
+        s.pool->enter(this);
     const bool ok = fn();
+    if (slot >= 0)
+        s.pool->enter(nullptr);
     const uint32_t spent = os::millis() - t;
     busy = 0;
     if (!ok && spent >= ms && !s.stale())
@@ -158,23 +237,18 @@ void Widget::start() {
     stop();
     fail = false;
     out = std::make_unique<Log>(s);
-    ctx = std::make_unique<Context>();
-    ctx->out = out.get();
-    ctx->cwd = fs::parent(s.path);
-    ctx->aborted = [this] {
-        const uint32_t b = busy.load();
-        // Різниця — знакова: busy = millis() | 1 може бути на 1 мс попереду
-        return s.stale() || (b && int32_t(os::millis() - b) > int32_t(limit.load()));
-    };
-    ctx->widget = [this](const void* buf) { // під ui::Lock (render / __gc полотна)
-        if (!s.stale())
-            s.frame(buf);
-    };
-    ctx->widgetW = s.w;
-    ctx->widgetH = s.h;
     cfg = configOf(s.path);
     first = true;
     due = os::millis();
+    if (startShared())
+        return;
+    ctx = std::make_unique<Context>();
+    ctx->out = out.get();
+    ctx->cwd = fs::parent(s.path);
+    ctx->aborted = [this] { return expired(); };
+    ctx->widget = [this](const void* buf) { drawn(buf); };
+    ctx->widgetW = s.w;
+    ctx->widgetH = s.h;
     L = open(ctx.get());
     if (L) {
         runString(L, "nilka.fps = 1", "=widget");
@@ -190,6 +264,32 @@ void Widget::start() {
     retryAt = os::millis() + RETRY_MS;
 }
 
+bool Widget::startShared() {
+    if (!s.pool || s.path.compare(0, 11, "/rom/share/") != 0 || s.path.find("..") != std::string::npos)
+        return false;
+    L = s.pool->acquire(*this);
+    if (L) {
+        slot = 0; // limited: виклик у спільному стані
+        bool ok = limited(INIT_LIMIT_MS, [this] {
+            int id = -1;
+            const bool ok = sharedOpen(L, s.path, id);
+            slot = id;
+            return ok;
+        });
+        row = ok && sharedIsRow(L, slot);
+        if (ok) {
+            if (!row && s.row)
+                s.row(nullptr);
+            return true;
+        }
+    }
+    row = false;
+    stop();
+    fail = true;
+    retryAt = os::millis() + RETRY_MS;
+    return true;
+}
+
 uint32_t Widget::step() {
     uint32_t now = os::millis();
     if (!L) {
@@ -203,12 +303,15 @@ uint32_t Widget::step() {
     if (int32_t(now - due) < 0)
         return due - now;
     uint32_t period = 1000;
-    const bool ok = limited(first ? INIT_LIMIT_MS : FRAME_LIMIT_MS, [&] { return frame(L, first, first ? 0 : now - last, period); });
+    RowState st;
+    const uint32_t dt = first ? 0 : now - last;
+    const bool ok = limited(first ? INIT_LIMIT_MS : FRAME_LIMIT_MS, [&] {
+        return slot >= 0 ? sharedFrame(L, slot, s.path, first, dt, period, st) : frame(L, first, dt, period);
+    });
     first = false;
     last = now;
     due = now + period;
-    RowState st;
-    if (ok && row && s.row && rowState(L, st))
+    if (ok && row && s.row && (slot >= 0 || rowState(L, st)))
         s.row(&st);
     if (!ok) {
         stop();
@@ -228,7 +331,7 @@ void Widget::checkConfig() {
 void Widget::change(int v) {
     if (!L || !row)
         return;
-    limited(FRAME_LIMIT_MS, [&] { return rowCall(L, "row_change", &v); });
+    limited(FRAME_LIMIT_MS, [&] { return slot >= 0 ? sharedCall(L, slot, s.path, "row_change", &v) : rowCall(L, "row_change", &v); });
     due = os::millis();
 }
 
@@ -241,6 +344,12 @@ bool Widget::tap() {
     if (!L)
         return false;
     bool has = false;
+    if (slot >= 0) {
+        limited(FRAME_LIMIT_MS, [&] { return sharedTap(L, slot, s.path, has); });
+        if (has)
+            due = os::millis();
+        return has;
+    }
     if (lua_getglobal(L, "nilka") == LUA_TTABLE) {
         lua_pushstring(L, "tap");
         has = lua_rawget(L, -2) == LUA_TFUNCTION;
