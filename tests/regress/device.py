@@ -427,7 +427,7 @@ def leftovers(con):
 
 def snapshot(con):
     files = [s for s in con.root("find /home /etc /usr /sd/backup", 60).split("\n") if "/var/" not in s]
-    return dict(auto=con.root("lua -e 'io.write(users.auto_login() or \"\")'"), prefs=prefs(con), packages=sorted(packages(con)),
+    return dict(auto=con.root("lua -e 'print(users.auto_login())'"), prefs=prefs(con), packages=sorted(packages(con)),
                 users=sorted(users_now(con)), temp=leftovers(con), sources=con.root("cat /etc/pkg/sources.list"), files=files)
 
 
