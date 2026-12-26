@@ -45,6 +45,8 @@
   Lua: транспорт (`Transport` у settingslua.cpp) — upvalue спільних type/key/send/media обох модулів.
   Lua `btkeyboard.*`, UI — `rom/apps/bluetooth`. Перевірено на Knob з клавіатурою-стендом (друга плата): код, неправильний код, забути, перезапуски
   обох, підміна; зі справжньою клавіатурою — НЕ перевірено. `os::LargeAllocator<T>` (PSRAM) — для контейнерів std (рядки `Vt` термінала).
+- Екран «Клавіатура для ПК» — `rom/apps/pckeyboard` (12.2026; ярлики в Параметри → Зв'язок і стіл → Програми): друк, клавіші, мультимедіа,
+  розкладка ПК (`state.layout`). USB, якщо комп'ютер його прийняв, має перевагу над BLE; BLE — лише поки екран відкрито. Тест — сценарій 31 (sim).
 - Фізична клавіатура (12.2026): `nilka::kbd` (kbd.h, lib) — драйвер (sim `--kbd`, згодом BLE / USB) подає коди USB HID (`set`/`report`), таск
   input робить KbdDown/Up/Repeat (`e.kbd.{code,mods}`). `fromKeyboard` в ui.cpp: розкладка -> застосунок (onEvent) -> кнопка (`keyEvent`:
   стрілки, Enter A, Esc B, Tab Select, F1 Start, F2 D, Home C; PrintScreen — знімок). Текст — `ui::keyboard::text(e)` (поля `keys`/`shift` розкладки;

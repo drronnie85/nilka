@@ -31,7 +31,8 @@ STATE = WORK / "before.json"  # стан до тестів: якщо прогі�
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
 # Що на пристрої не ганяємо: стирає дані людини, потребує пароля root, другого модуля або симулятора
 SKIP = {"07_ext": "справжній модуль", "28_low_memory": "вдавана пам'ять", "29_bt_enable": "справжній міст", "08_backup": "повне відновлення", "09_reset": "скидання", "16_servers-web": "пароль root",
-        "17_backup_ui": "відновлення й скидання", "23_cron_telnet-telnet": "telnet"}
+        "17_backup_ui": "відновлення й скидання", "23_cron_telnet-telnet": "telnet",
+        "31_pc_keyboard": "потрібен комп'ютер; USB забрав би консоль"}
 KEEP_PACKAGES = set()
 
 
