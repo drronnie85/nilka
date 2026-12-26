@@ -158,7 +158,7 @@ bool localReply(uint8_t id, const uint8_t* body, size_t len) {
 // Надіслати повідомлення (під Guard); target — пін/шина/порт: LOCAL — власні піни. false — немає зв'язку.
 bool post(int target, uint8_t id, const void* body, size_t n) {
     if (!started) {
-        err = "ext::begin() not called";
+        err = "module not connected";
         return false;
     }
     if (target & LOCAL) {
@@ -218,7 +218,7 @@ int request(uint8_t id, const uint8_t* pre, size_t preN, const uint8_t* post_, s
     {
         Guard g;
         if (!started) {
-            err = "ext::begin() not called";
+            err = "module not connected";
             return -1;
         }
         for (int i = 0; i < WAITERS; i++)
@@ -822,7 +822,8 @@ void begin() {
         inf = parseDictionary(dict);
     if (hasLocal())
         startLocal();
-    ensureStarted();
+    if (hasLocal() || (en && isPaired)) // інакше — коли увімкнуть чи сполучать
+        ensureStarted();
 }
 
 void setEnabled(bool on) {
@@ -833,6 +834,8 @@ void setEnabled(bool on) {
     prefs::putString(NS, "enabled", on ? "1" : "0");
     if (!on && st == State::Pairing)
         st = State::Off;
+    if (on && isPaired)
+        ensureStarted();
     poke();
 }
 
@@ -1334,7 +1337,7 @@ int pulseCapture(int pin, uint16_t* out, size_t cap, int* firstLevel, int idleGa
     {
         Guard g;
         if (!started) {
-            err = "ext::begin() not called";
+            err = "module not connected";
             return -1;
         }
         pcap = PulseCap{};

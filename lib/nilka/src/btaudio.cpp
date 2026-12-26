@@ -41,6 +41,8 @@ std::atomic<uint32_t> rev{1};
 std::atomic<size_t> credits{0};
 std::string peerAddr, peerNm;
 std::vector<Device> found;
+bool wanted = false, running = false; // під mtx
+constexpr uint32_t PROBE_MS = 30000;
 
 struct Guard {
     Guard() {
@@ -61,6 +63,8 @@ void sendFrame(uint8_t type, const void* data, size_t n) {
     for (size_t i = 0; i < n; i++)
         sum += static_cast<const uint8_t*>(data)[i];
     Guard g;
+    if (!running)
+        return;
     link::write(h, 5);
     link::write(static_cast<const uint8_t*>(data), n);
     link::write(&sum, 1);
@@ -178,6 +182,7 @@ struct Parser {
 void task(void*) {
     uint8_t chunk[256];
     uint32_t lastPing = 0;
+    const uint32_t began = os::millis();
     for (;;) {
         size_t n;
         while ((n = link::read(chunk, sizeof(chunk))) > 0)
@@ -188,7 +193,35 @@ void task(void*) {
             lastPing = os::millis();
             command("status");
         }
-        os::sleepMs(3);
+        {
+            Guard g;
+            const bool silent = !alive && os::millis() - began > PROBE_MS;
+            if (silent)
+                os::log("[bt] no bridge\n");
+            if (!wanted || silent) {
+                link::end();
+                running = alive = isScanning = false;
+                credits = 0;
+                cur = State::Idle;
+                break;
+            }
+        }
+        os::sleepMs(alive ? 3 : 20);
+    }
+    bump();
+}
+
+// Під mtx
+void start() {
+    wanted = true;
+    if (running || !link::begin())
+        return;
+    running = true;
+    parser = Parser();
+    os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
+    if (!os::startTask("btlink", task, nullptr, 4096, 4, 0)) {
+        link::end();
+        running = false;
     }
 }
 
@@ -205,15 +238,31 @@ bool available() {
 void begin() {
     if (mtx)
         return;
-    if (!link::begin())
-        return;
     mtx = new os::RecursiveMutex();
     peerAddr = prefs::getString(NS, "peer");
     peerNm = prefs::getString(NS, "pname");
-    {
-        os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
-        os::startTask("btlink", task, nullptr, 4096, 4, 0);
+    if (enabled()) {
+        Guard g;
+        start();
     }
+}
+
+bool enabled() {
+    return prefs::getString(NS, "enabled", "1") == "1";
+}
+
+void setEnabled(bool on) {
+    if (!mtx || !os::requireRoot("btaudio enable"))
+        return;
+    prefs::putString(NS, "enabled", on ? "1" : "0");
+    if (!on && alive)
+        command("disconnect");
+    Guard g;
+    if (on)
+        start();
+    else
+        wanted = false; // таск закриє порт сам
+    bump();
 }
 
 State state() {
@@ -322,6 +371,11 @@ bool available() {
     return false;
 }
 void begin() {
+}
+bool enabled() {
+    return false;
+}
+void setEnabled(bool) {
 }
 State state() {
     return State::Idle;

@@ -21,6 +21,10 @@ struct Device {
 bool supported(); // плата з мостом (NILKA_HAS_BTAUDIO): пункт у налаштуваннях є, навіть коли міст мовчить
 bool available();
 void begin();
+// Вимкнений — без таска й UART (~10 КБ внутрішньої RAM), звук — на динамік; зберігається. Міст мовчить PROBE_MS після
+// вмикання — теж вимикається сам, до наступного старту чи setEnabled(true).
+bool enabled();
+void setEnabled(bool on);
 
 State state();
 const char* stateName(State s);

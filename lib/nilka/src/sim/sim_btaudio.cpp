@@ -143,6 +143,11 @@ bool begin() {
     return true;
 }
 
+void end() {
+    std::lock_guard<std::mutex> l(m);
+    out.clear();
+}
+
 void write(const uint8_t* data, size_t n) {
     for (size_t i = 0; i < n; i++)
         parser.feed(data[i]);

@@ -46,9 +46,16 @@ int bt_index(lua_State* L) {
         lua_pushboolean(L, bt::available());
     else if (strcmp(k, "supported") == 0)
         lua_pushboolean(L, bt::supported());
+    else if (strcmp(k, "enabled") == 0)
+        lua_pushboolean(L, bt::enabled());
     else
         return 0;
     return 1;
+}
+
+int bt_set_enabled(lua_State* L) {
+    bt::setEnabled(lua_toboolean(L, 1));
+    return 0;
 }
 
 int bt_status(lua_State* L) {
@@ -301,7 +308,7 @@ void openBle(lua_State* L) {
 
 void openBtaudio(lua_State* L) {
     static const luaL_Reg fns[] = {
-        {"status", bt_status},       {"devices", bt_devices},
+        {"status", bt_status},       {"devices", bt_devices},       {"set_enabled", bt_set_enabled},
         {"scan", bt_scan},           {"connect", bt_connect},         {"connect_last", bt_connect_last},
         {"disconnect", bt_disconnect}, {"forget", bt_forget},         {nullptr, nullptr},
     };

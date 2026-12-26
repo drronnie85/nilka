@@ -2,6 +2,7 @@
 return {
   ["Bluetooth audio and keyboard: search, connect, forget"] = "Bluetooth-аудіо й клавіатура: пошук, підключення",
   ["No BT bridge"] = "Немає BT-моста",
+  ["Try again"] = "Ще раз",
   ["No device"] = "Пристрій не вибрано",
   ["Connecting"] = "Підключення",
   ["Connected"] = "Підключено",

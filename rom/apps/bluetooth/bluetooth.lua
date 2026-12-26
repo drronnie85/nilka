@@ -38,8 +38,14 @@ local function audio_page()
     btaudio.scan() -- одразу шукаємо: найчастіше сюди заходять підключити новий пристрій
   end
   page(_("Audio"), btaudio, function(m, st)
+    -- Вимкнено — без таска й порту моста (~10 КБ внутрішньої RAM)
+    m:add("power", _("BT audio"), btaudio.enabled and _("on") or _("off"), function()
+      admin(function() btaudio.set_enabled(not btaudio.enabled) end)
+    end)
+    if not btaudio.enabled then return end
     if not btaudio.available then
       m:add("warning", _("No BT bridge"))
+      m:add("refresh", _("Try again"), function() admin(btaudio.set_enabled, true) end)
       return
     end
     -- Стан поточного пристрою і явна дія: відключитись (звук — на динамік) / підключитись знову

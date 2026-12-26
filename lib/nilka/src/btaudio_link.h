@@ -7,6 +7,7 @@ namespace nilka {
 namespace btaudio {
 namespace link {
 bool begin();
+void end(); // звільнити порт і буфери
 void write(const uint8_t* data, size_t n);
 size_t read(uint8_t* data, size_t max); // неблокуюче
 } // namespace link

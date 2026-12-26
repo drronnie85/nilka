@@ -27,7 +27,8 @@
   Поки Streaming — мікшер audio шле на колонку (I2S вимкнено, темп — кредити), тишу не шле. Без btbridge `available()` false; `supported()` — плата з мостом
   (пункт Bluetooth у налаштуваннях і швидкій панелі є завжди, сторінка каже «Немає BT-моста»).
   sim: вигаданий міст (`sim/sim_btaudio.cpp`), PCM грає на колонки ПК. UI: Параметри -> Зв'язок -> Bluetooth -> Аудіо, швидка панель
-  (`rom/apps/bluetooth`, Lua `btaudio.*`; connect/disconnect/forget — root). На залізі НЕ перевірено.
+  (`rom/apps/bluetooth`, Lua `btaudio.*`; connect/disconnect/forget/set_enabled — root). Вимкнений (`btaudio::setEnabled`) або міст мовчить 30 с —
+  таск btlink і UART закрито, внутрішню RAM звільнено. На залізі НЕ перевірено.
 - Звукові формати й потоки (`audio.h`): `Stream` (rate, read стерео, rewind, duration; назви з метаданих немає — MadPlayer показує ім'я файлу), `openStream(path)` за розширенням:
   WAV (`audio.cpp`), MP3 — ESP: Helix (`audio_mp3_esp.cpp`, бібліотека вже в Arduino-ядрі), sim: Media Foundation
   (`sim/sim_mp3.cpp`; лінк mfplat mfreadwrite mfuuid ole32); MOD — власний програвач (`audio_mod.cpp`, ProTracker 4..32 кан.,

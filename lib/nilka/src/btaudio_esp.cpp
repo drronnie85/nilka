@@ -19,6 +19,10 @@ bool begin() {
     return true;
 }
 
+void end() {
+    Serial1.end();
+}
+
 void write(const uint8_t* data, size_t n) {
     Serial1.write(data, n);
 }

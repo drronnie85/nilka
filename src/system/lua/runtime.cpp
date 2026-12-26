@@ -457,7 +457,7 @@ const RootRule ROOT_RULES[] = {
     {"prefs", {"set", "remove", "clear"}},
     {"service", {"start", "stop", "restart", "enable", "disable", "add", "remove", "set_restart", "reload"}},
     {"ext", {"set_enabled", "pair", "pair_stop", "forget"}},
-    {"btaudio", {"connect", "connect_last", "disconnect", "forget"}},
+    {"btaudio", {"set_enabled", "connect", "connect_last", "disconnect", "forget"}},
     {"btkeyboard", {"set_enabled", "scan", "connect", "forget"}},
     {"ble", {"set_enabled"}}, // advertise — дія GUI-застосунку з попередженням, не системна операція
     {"usbkeyboard", {"start", "stop"}}, // забирає USB (консоль, прошивку) до перезапуску; stop — перезапуск
