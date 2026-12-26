@@ -589,6 +589,7 @@ struct Installer {
         if (!place(dst, false))
             return false;
         const std::string prefix = s.empty() ? "" : s + "/";
+        fs::WriteBatch batch;
         int n = 0;
         for (const zip::Entry& e : z->entries()) {
             if (e.name.compare(0, prefix.size(), prefix) != 0 || e.name == "install.lua")
@@ -615,6 +616,10 @@ struct Installer {
         }
         if (n == 0) {
             err = "not in package: " + src;
+            return false;
+        }
+        if (!batch.finish()) {
+            err = "write error";
             return false;
         }
         return true;

@@ -181,6 +181,11 @@ bool mkdir(const std::string& path) {
     return stdfs::create_directory(hostPath(path), ec);
 }
 
+WriteBatch::WriteBatch() {}
+bool WriteBatch::finish() {
+    return true;
+}
+
 bool rename(const std::string& from, const std::string& to) {
     if (!writable(from) || !writable(to) || isMountPoint(from))
         return false;

@@ -139,6 +139,23 @@ bool rename(const std::string& from, const std::string& to);
 
 std::string native(const std::string& path);
 
+// Багато дрібних файлів на SD підряд: поки об'єкт живий, дрібні записи збираються в пам'яті (до 2 с) і йдуть на картку пачками.
+// Лише навколо самих записів: зникне живлення — пропаде зібране. finish() — дописати; false — картка не пише
+class WriteBatch {
+public:
+    WriteBatch();
+    ~WriteBatch() {
+        finish();
+    }
+    WriteBatch(const WriteBatch&) = delete;
+    WriteBatch& operator=(const WriteBatch&) = delete;
+    bool finish();
+
+private:
+    bool done = false;
+    bool ok = true;
+};
+
 // Утиліти для шляхів
 std::string join(const std::string& dir, const std::string& name);
 std::string resolve(const std::string& dir, const std::string& rel); // rel від dir (абсолютний — як є), без . і ..

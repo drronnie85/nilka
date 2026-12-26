@@ -21,6 +21,9 @@
 
 #include "filesystem.h"
 #include "os.h"
+#if NILKA_SD_MMC || NILKA_SD_SPI
+#include "sdcache.h"
+#endif
 
 namespace nilka {
 namespace fs {
@@ -556,6 +559,7 @@ bool mountSd() {
         os::log("[fs] sd: mount failed (%s)\n", esp_err_to_name(err));
         return false;
     }
+    sdCacheAttach(card);
     os::log("[fs] sd: %s, %s\n", card->cid.name, formatSize(uint64_t(card->csd.capacity) * card->csd.sector_size).c_str());
     return true;
 #else
@@ -570,6 +574,9 @@ bool formatSd() {
         if (raw)
             return false;
         if (card) {
+#if NILKA_SD_MMC || NILKA_SD_SPI
+            sdCacheDrop(false);
+#endif
             ok = esp_vfs_fat_sdcard_format(SD, card) == ESP_OK;
         } else {
             formatOnMount = true;
@@ -591,6 +598,9 @@ void unmountSd() {
     Guard g;
     if (!card)
         return;
+#if NILKA_SD_MMC || NILKA_SD_SPI
+    sdCacheDrop(true);
+#endif
     esp_vfs_fat_sdcard_unmount(SD, card);
     card = nullptr;
 }
