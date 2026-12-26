@@ -57,6 +57,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - [Користувачі, вхід, права, безпека](docs/dev/13-users.md)
 - [Модуль розширення (ext)](docs/dev/14-ext.md)
 - [Пам'ять, продуктивність, збірка, плати, застосунки](docs/dev/15-perf-mem.md)
+- [Cardputer Adv і nilka без PSRAM: дослідження](docs/dev/16-cardputer.md)
 
 ## Статус
 - Knob: дисплей, тач, енкодер (1 клац = 1 крок) перевірені на залізі. Жести — не перевірені.

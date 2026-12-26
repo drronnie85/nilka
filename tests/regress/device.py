@@ -417,10 +417,18 @@ def users_now(con):
     return set(re.findall(r"(?m)^U (\S+)", con.root("lua -e 'for _, u in ipairs(users.list()) do print(\"U \" .. u.name) end'")))
 
 
+TEMP = "/sd/*.zip /flash/lua/u.lua /tmp/*.txt /tmp/*.png /tmp/*.lua /tmp/tab /tmp/*.zip /etc/crontab /tmp/a /tmp/a.tgz /tmp/w"
+
+
+def leftovers(con):
+    """Файли, які лишають сценарії (у спільних місцях — тут можуть лежати й файли людини)."""
+    return [s for s in con.root(f"for f in {TEMP}; do [ -e \"$f\" ] && echo \"$f\"; done").split("\n") if s.startswith("/")]
+
+
 def snapshot(con):
     files = [s for s in con.root("find /home /etc /usr /sd/backup", 60).split("\n") if "/var/" not in s]
     return dict(auto=con.root("lua -e 'io.write(users.auto_login() or \"\")'"), prefs=prefs(con), packages=sorted(packages(con)),
-                users=sorted(users_now(con)), sources=con.root("cat /etc/pkg/sources.list"), files=files)
+                users=sorted(users_now(con)), temp=leftovers(con), sources=con.root("cat /etc/pkg/sources.list"), files=files)
 
 
 def clean(con, before):
@@ -430,8 +438,10 @@ def clean(con, before):
     for u in users_now(con) - set(before["users"]) - {USER}:
         con.root(f"userdel {u}")
         con.root(f"rm -rf /home/{u} /etc/permissions/{u}.conf")
-    con.root(f"rm -rf /home/{USER} /etc/permissions/{USER}.conf /tmp/a /tmp/a.tgz /tmp/w; mkdir /home/{USER}")
-    con.root("rm -f /sd/*.zip /flash/lua/u.lua /tmp/*.txt /tmp/*.png /tmp/*.lua /tmp/tab /tmp/*.zip /etc/crontab")
+    con.root(f"rm -rf /home/{USER} /etc/permissions/{USER}.conf; mkdir /home/{USER}")
+    for f in leftovers(con):  # лише те, чого до тестів не було
+        if f not in before["temp"]:
+            con.root(f"rm -rf {q(f)}")
     now = prefs(con)
     for k in sorted(set(now) | set(before["prefs"])):
         if now.get(k) != before["prefs"].get(k):
