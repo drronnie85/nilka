@@ -31,3 +31,18 @@ def run(t):
     t.wait(lambda: "up" in sh.run("service m status"), "сервіс працює")
     sh.sudo("service remove m")
     t.has(t.sh.run("dmesg | grep 'not started'"), "need 20 / 8")
+
+    # Справжня відмова new посеред роботи: обривається команда, а не система
+    sh.run("i=0; while [ $i -lt 13 ]; do echo 0123456789012345678901234567890123456789 >> /tmp/a; i=$((i+1)); done")
+    sh.run("for k in 1 2 3 4 5 6 7 8 9; do cat /tmp/a /tmp/a > /tmp/b; mv /tmp/b /tmp/a; done")  # 260 КБ
+    t.sim("oom 100")
+    t.has(sh.run("cat /tmp/a | sort | wc -l"), "out of memory", "конвеєр")
+    t.has(sh.run("echo $?"), "(?m)^(126|0)$")
+    t.has(sh.run("X=$(cat /tmp/a); echo done"), "out of memory", "підстановка")
+    t.has(sh.run("echo alive | cat"), "(?m)^alive$", "вивід і конвеєр після відмови цілі")
+    sh.run("cat /tmp/a | sort &")
+    sh = t.login("nilka", "nilka")
+    t.has(sh.run("echo other"), "other", "новий сеанс")
+    t.sim("oom 0")
+    t.has(sh.run("cat /tmp/a | sort | wc -l"), "(?m)^ *6656$", "пам'ять є — працює")
+    t.has(sh.run("dmesg | grep 'gave up'"), "out of memory")

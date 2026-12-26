@@ -9,6 +9,7 @@
 #include "system/pkg/pkg.h"
 #include "system/i18n.h"
 
+#include <mutex>
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -28,7 +29,10 @@ namespace {
 
 char EXIT_KEY; // os.exit() кидає lightuserdata(&EXIT_KEY) — це не помилка
 
-void* alloc(void*, void* p, size_t, size_t n) {
+void* alloc(void*, void* p, size_t old, size_t n) {
+    // Зменшення не відмовляє ніколи (вимога Lua); old без p — тип об'єкта, а не розмір
+    if (n > (p ? old : 0) && !nilka::os::roomForScript(n))
+        return nullptr; // Lua збере сміття й спробує ще раз, далі — помилка "not enough memory"
     return nilka::os::reallocLarge(p, n);
 }
 
@@ -60,7 +64,7 @@ void watchTask(void*) {
 }
 
 void watch(lua_State* L) {
-    statesMtx().lock();
+    std::lock_guard<nilka::os::RecursiveMutex> g(statesMtx());
     static bool started = false;
     if (!started) {
         started = true;
@@ -71,7 +75,6 @@ void watch(lua_State* L) {
         }
     }
     states().push_back(L);
-    statesMtx().unlock();
 }
 
 void unwatch(lua_State* L) {
@@ -1497,6 +1500,14 @@ lua_State* open(Context* ctx) {
     if (!L)
         return nullptr;
     *static_cast<Context**>(lua_getextraspace(L)) = ctx;
+    // Помилка поза lua_pcall (аргументи, імена — до запуску скрипта) — без цього abort(). Пам'ять скінчилась — звичайний
+    // виняток: його ловить той, хто запускав (os::survive), а стан Lua ще можна закрити
+    lua_atpanic(L, [](lua_State* l) -> int {
+        const char* m = lua_tostring(l, -1);
+        if (m && strstr(m, "not enough memory"))
+            throw std::bad_alloc();
+        return 0;
+    });
     ctx->lastYield = nilka::os::millis();
     if (ctx->env.empty())
         ctx->env = shell::Shell::defaultEnv();

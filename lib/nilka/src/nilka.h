@@ -20,6 +20,7 @@
 #include "mdns_svc.h"
 #include "mic.h"
 #include "net.h"
+#include "oom.h"
 #include "os.h"
 #include "ota.h"
 #include "prefs.h"

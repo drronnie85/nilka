@@ -15,6 +15,11 @@
 
 #define LV_DEF_REFR_PERIOD 16
 
+// Немає пам'яті на об'єкт навіть із запасу (src/system/lvmem.cpp): перезапуск з місцем у crash.log. Типове while(1) — під
+// замком екрана — мовчки зависало назавжди разом з усім, що чекає замка
+#define LV_ASSERT_HANDLER_INCLUDE <stdlib.h>
+#define LV_ASSERT_HANDLER abort();
+
 #define LV_USE_LOG 1
 #define LV_LOG_LEVEL LV_LOG_LEVEL_WARN
 #define LV_LOG_PRINTF 0

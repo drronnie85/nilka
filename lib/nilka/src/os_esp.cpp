@@ -1,4 +1,5 @@
 #ifndef NILKA_SIM
+#include "oom.h"
 #include "os.h"
 #include "syslog.h"
 
@@ -31,6 +32,12 @@ void* IRAM_ATTR __wrap_heap_caps_malloc_default(size_t size) {
         if (low)
             if (void* p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT))
                 return p;
+    }
+    // Великі (вміст файлу, рядок на сотні КБ) — не до останнього байта: далі відмовляли дрібні, з якими відмовити вже нічому
+    if (size >= 16 * 1024 && spi_flash_cache_enabled()) {
+        const size_t left = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+        if (left && left < size + 64 * 1024)
+            return nullptr;
     }
     return __real_heap_caps_malloc_default(size);
 }
@@ -116,7 +123,7 @@ void taskTrampoline(void* p) {
     delete static_cast<TaskStart*>(p);
     tlsUid = s.uid;
     tlsTag = s.tag;
-    s.fn(s.arg);
+    survive(pcTaskGetName(nullptr), [&s] { s.fn(s.arg); }); // решта системи працює далі
     if (s.caps)
         deletePsramTask();
     else
@@ -219,6 +226,7 @@ namespace {
 struct FlashJob {
     const std::function<void()>* fn;
     SemaphoreHandle_t done;
+    bool* failed; // забракло пам'яті: виняток повторює той, хто кликав
     int uid; // перевірки прав у fn — від імені того, хто кличе
     int tag;
     TaskHandle_t victim; // не nullptr — прибрати цей таск (fn, done немає)
@@ -237,7 +245,7 @@ void flashWorker(void* arg) {
         }
         tlsUid = j.uid;
         tlsTag = j.tag;
-        (*j.fn)();
+        *j.failed = !survive("flashio", *j.fn);
         tlsUid = 0;
         tlsTag = 0;
         xSemaphoreGive(j.done);
@@ -267,26 +275,38 @@ QueueHandle_t flashQueue() {
 // vTaskDeleteWithCaps(nullptr) створює для цього тимчасовий таск зі стеком ~1 КБ: переривання в ту мить переповнювало
 // його (panic у prvTaskDeleteWi, раз на кілька сотень завершень), а без пам'яті на нього стек таску губився (esp-idf #19559)
 void deletePsramTask() {
-    const FlashJob j{nullptr, nullptr, 0, 0, xTaskGetCurrentTaskHandle()};
+    const FlashJob j{nullptr, nullptr, nullptr, 0, 0, xTaskGetCurrentTaskHandle()};
     xQueueSend(flashQueue(), &j, portMAX_DELAY);
     vTaskSuspend(nullptr);
 }
 
 } // namespace
 
+// Об'єкти FreeRTOS без пам'яті — nullptr, і перше ж звертання до них — assert
+static void* created(void* h) {
+    if (!h)
+        throw std::bad_alloc();
+    return h;
+}
+
 void runInternal(const std::function<void()>& fn) {
     if (!onPsramStack())
         return fn();
-    FlashJob j{&fn, xSemaphoreCreateBinary(), tlsUid, tlsTag, nullptr};
+    bool failed = false;
+    FlashJob j{&fn, static_cast<SemaphoreHandle_t>(created(xSemaphoreCreateBinary())), &failed, tlsUid, tlsTag, nullptr};
     xQueueSend(flashQueue(), &j, portMAX_DELAY);
     xSemaphoreTake(j.done, portMAX_DELAY);
     vSemaphoreDelete(j.done);
+    if (failed)
+        throw std::bad_alloc();
 }
 
 bool startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack) {
     rememberStack(name, stackBytes);
     psramStack = psramStack && heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
-    auto* s = new TaskStart{fn, arg, psramStack, tlsUid, tlsTag};
+    auto* s = new (std::nothrow) TaskStart{fn, arg, psramStack, tlsUid, tlsTag};
+    if (!s)
+        return false;
     const BaseType_t c = core < 0 ? tskNO_AFFINITY : core;
     const BaseType_t ok = psramStack
         ? xTaskCreatePinnedToCoreWithCaps(taskTrampoline, name, stackBytes, s, priority, nullptr, c, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
@@ -330,7 +350,7 @@ uint32_t stackLeft() {
     return uint32_t(uintptr_t(&probe) - uintptr_t(xTaskGetStackStart(nullptr)));
 }
 
-RecursiveMutex::RecursiveMutex() : h(xSemaphoreCreateRecursiveMutex()) {
+RecursiveMutex::RecursiveMutex() : h(created(xSemaphoreCreateRecursiveMutex())) {
 }
 RecursiveMutex::~RecursiveMutex() {
     vSemaphoreDelete(static_cast<SemaphoreHandle_t>(h));
@@ -345,7 +365,7 @@ void RecursiveMutex::unlock() {
     xSemaphoreGiveRecursive(static_cast<SemaphoreHandle_t>(h));
 }
 
-Signal::Signal() : h(xSemaphoreCreateBinary()) {
+Signal::Signal() : h(created(xSemaphoreCreateBinary())) {
 }
 Signal::~Signal() {
     vSemaphoreDelete(static_cast<SemaphoreHandle_t>(h));
@@ -364,7 +384,7 @@ bool Signal::wait(uint32_t timeoutMs) {
     return xSemaphoreTake(static_cast<SemaphoreHandle_t>(h), pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
 }
 
-Queue::Queue(size_t itemSize, int length) : h(xQueueCreate(length, itemSize)) {
+Queue::Queue(size_t itemSize, int length) : h(created(xQueueCreate(length, itemSize))) {
 }
 Queue::~Queue() {
     vQueueDelete(static_cast<QueueHandle_t>(h));

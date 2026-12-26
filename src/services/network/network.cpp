@@ -141,15 +141,17 @@ void tick() {
 void task(void*) {
     wifi::State prev = wifi::State::Off;
     for (;;) {
-        tick();
+        nilka::os::survive("network", tick);
         // Поза Guard (ui::notify бере ui::Lock — не тримати два м'ютекси разом)
         const wifi::State st = wifi::state();
         if (st != wifi::State::Connected && prev == wifi::State::Connected)
             nilka::mdns::end();
         if (st == wifi::State::Connected && prev != wifi::State::Connected) {
-            nilka::timesync::start(); // годинник — щойно з'явилась мережа
-            announce();
-            ui::notify(std::string(LV_SYMBOL_WIFI " ") + wifi::ssid());
+            nilka::os::survive("network", [] {
+                nilka::timesync::start(); // годинник — щойно з'явилась мережа
+                announce();
+                ui::notify(std::string(LV_SYMBOL_WIFI " ") + wifi::ssid());
+            });
             nilka::os::log("[mem] wifi up    RAM %u KB free\n", unsigned(nilka::sys::freeHeap() / 1024));
         }
         prev = st;

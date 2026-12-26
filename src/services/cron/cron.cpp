@@ -172,13 +172,15 @@ void cronTask(void*) {
             continue;
         const bool firstCheck = lastMinute < 0;
         lastMinute = minute;
-        env.clear();
-        entries = load(tab, env) ? int(tab.size()) : -1;
-        if (!on || firstCheck) // перша хвилина після синхронізації часу — лише запам'ятати
-            continue;
-        for (const Entry& e : tab)
-            if (e.spec[0] != "@reboot" && due(e, t))
-                run(e, env);
+        os::survive("cron", [&] {
+            env.clear();
+            entries = load(tab, env) ? int(tab.size()) : -1;
+            if (!on || firstCheck) // перша хвилина після синхронізації часу — лише запам'ятати
+                return;
+            for (const Entry& e : tab)
+                if (e.spec[0] != "@reboot" && due(e, t))
+                    run(e, env);
+        });
     }
 }
 

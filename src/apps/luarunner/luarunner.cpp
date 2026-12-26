@@ -1,5 +1,6 @@
 #include "luarunner.h"
 
+#include <mutex>
 #include <algorithm>
 #include <atomic>
 
@@ -43,16 +44,14 @@ struct LuaRun {
         void write(const char* s, size_t n) override {
             if (r->quiet) {
                 nilka::os::log("[%s] %.*s", nilka::fs::basename(r->path).c_str(), int(n), s);
-                r->mtx.lock();
+                std::lock_guard<nilka::os::RecursiveMutex> g(r->mtx);
                 r->pending.append(s, n); // останні рядки — для повідомлення про помилку
                 if (r->pending.size() > 512)
                     r->pending.erase(0, r->pending.size() - 512);
-                r->mtx.unlock();
                 return;
             }
-            r->mtx.lock();
+            std::lock_guard<nilka::os::RecursiveMutex> g(r->mtx);
             r->pending.append(s, n);
-            r->mtx.unlock();
         }
     };
 
@@ -80,7 +79,10 @@ struct LuaRun {
         };
         lua_State* L = r->quiet || memguard::enough(memguard::Kind::App, r->path) ? luart::open(&ctx) : nullptr; // quiet — перевірив launch
         if (L) {
-            r->ok = luart::runFile(L, r->path, r->args);
+            if (!nilka::os::survive("lua app", [&] { r->ok = luart::runFile(L, r->path, r->args); })) {
+                r->ok = false;
+                out.printf("%s\n", ui::tr("out of memory"));
+            }
             luart::close(L);
             r->killed = ctx.killed.load() || ctx.display; // гра (полотно) — консоль після неї не потрібна
         } else {
@@ -111,23 +113,21 @@ struct LuaRun {
         std::vector<std::string> paths;
         std::vector<std::pair<std::string, std::vector<std::string>>> again; // relaunch: після завершення — ще раз
         bool add(const std::string& p) {
-            mtx.lock();
+            std::lock_guard<nilka::os::RecursiveMutex> g(mtx);
             const bool fresh = std::find(paths.begin(), paths.end(), p) == paths.end();
             if (fresh)
                 paths.push_back(p);
-            mtx.unlock();
             return fresh;
         }
         // Запланувати повторний запуск; false — зараз не працює (тоді запускати одразу)
         bool later(const std::string& p, std::vector<std::string> args) {
-            mtx.lock();
+            std::lock_guard<nilka::os::RecursiveMutex> g(mtx);
             const bool running = std::find(paths.begin(), paths.end(), p) != paths.end();
             if (running) {
                 for (auto it = again.begin(); it != again.end();)
                     it = it->first == p ? again.erase(it) : it + 1;
                 again.push_back({p, std::move(args)});
             }
-            mtx.unlock();
             return running;
         }
         // -> true і аргументи, якщо треба запустити знову

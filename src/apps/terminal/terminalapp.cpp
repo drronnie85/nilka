@@ -181,7 +181,7 @@ private:
 void sessionTask(void* p) {
     SessionPtr s = std::move(*static_cast<SessionPtr*>(p));
     delete static_cast<SessionPtr*>(p);
-    {
+    nilka::os::survive("terminal", [&] {
         VtOutput out(*s);
         shell::Terminal term(out, s->user, "screen");
         int cols, rows;
@@ -211,7 +211,7 @@ void sessionTask(void* p) {
             if (in.empty())
                 s->wake.wait(20);
         }
-    }
+    });
     s->done = true;
 }
 

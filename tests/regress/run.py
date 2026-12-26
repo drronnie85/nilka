@@ -180,7 +180,7 @@ class Tester:
             except queue.Empty:
                 raise Fail(f"симулятор не відповів на {line!r}")
             if got is None:
-                raise Fail(f"симулятор завершився на {line!r}")
+                raise Fail(f"симулятор завершився на {line!r}: код {self.proc.wait(5) & 0xffffffff:#x}")
             if got == "@ok":
                 return out
             out.append(got)

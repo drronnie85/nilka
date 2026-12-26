@@ -277,7 +277,8 @@ void jobTask(void* p) {
     delete holder;
     inJob = true;
     nilka::os::setUid(j->sh->uid); // команда — від імені користувача оболонки
-    j->ok = j->sh->exec(j->line);
+    if (!nilka::os::survive("cmd", [&] { j->ok = j->sh->exec(j->line); }))
+        j->sh->status = 126;
     j->status = j->sh->status;
     procs::remove(j->pid);
     j->sh->sig->fetch_and(~Shell::SIG_STOP);

@@ -16,6 +16,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <new>
 #include <windows.h>
 #include <windowsx.h>
 #include <dbghelp.h>
@@ -37,6 +38,21 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+// Команда сценарію "oom КБ": відмова пам'яті, якої на ПК не дочекатись (os::survive)
+static std::atomic<size_t> oomFrom{SIZE_MAX};
+void* operator new(size_t n) {
+    void* p = n < oomFrom ? malloc(n ? n : 1) : nullptr;
+    if (!p)
+        throw std::bad_alloc();
+    return p;
+}
+void operator delete(void* p) noexcept {
+    free(p);
+}
+void operator delete(void* p, size_t) noexcept {
+    free(p);
+}
 
 namespace nilka {
 
@@ -740,6 +756,8 @@ void runScript(std::string script) {
         } else if (!strcmp(cmd, "ram") && sscanf(line.c_str(), " %*s %d %d", &a, &b) == 2) { // вільно КБ: внутрішня, PSRAM; 0 — як завжди
             sim::freeRamKb = uint32_t(a);
             sim::freePsramKb = uint32_t(b);
+        } else if (!strcmp(cmd, "oom") && sscanf(line.c_str(), " %*s %d", &a) == 1) { // new від a КБ — bad_alloc; 0 — як завжди
+            oomFrom = a ? size_t(a) * 1024 : SIZE_MAX;
         } else if (!strcmp(cmd, "text")) {
             const std::string t = sim::screenText ? sim::screenText() : "";
             printf("@text\n%s", t.c_str());

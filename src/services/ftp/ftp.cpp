@@ -601,7 +601,8 @@ void task(void*) {
             }
         }
 
-        if (session && !session->poll())
+        bool more = false;
+        if (session && !(nilka::os::survive("ftp", [&] { more = session->poll(); }) && more))
             dropClient();
 
         nilka::os::sleepMs(POLL_MS);

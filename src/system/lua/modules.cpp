@@ -9,6 +9,7 @@
 //         (блокують скрипт до відповіді користувача; Back — nil); notify(text [, ms]) — не блокує
 //   statusbar: add(text [, "left"|"center"|"right"]) -> w; w:set(text); w:remove() (і сам — коли скрипт завершився)
 // Помилки Lua — longjmp: C++-об'єкти живуть лише в блоках, що не кидають.
+#include <mutex>
 #include <ctype.h>
 #include <string.h>
 
@@ -1751,13 +1752,12 @@ struct LMenu {
     std::vector<Ev> events;
     enum { EV_ACTIVATE = 1, EV_MENU, EV_SHOW, EV_CLOSED, EV_CHANGE, EV_MOVE, EV_MOVE_END }; // MOVE: index -> value
     void push(int kind, int i, int v = 0) {
-        mtx.lock();
+        std::lock_guard<nilka::os::RecursiveMutex> g(mtx);
         // Повзунок шле значення на кожен клац — у черзі досить останнього (скрипт не відстає)
         if (kind == EV_CHANGE && !events.empty() && events.back().kind == EV_CHANGE && events.back().index == i)
             events.back().value = v;
         else
             events.push_back({kind, i, v});
-        mtx.unlock();
     }
 };
 

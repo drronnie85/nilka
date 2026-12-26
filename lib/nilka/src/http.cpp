@@ -1,8 +1,10 @@
 #include "http.h"
 #include "filesystem.h"
 #include "config.h"
+#include "oom.h"
 #include "os.h"
 
+#include <mutex>
 #include <deque>
 
 
@@ -47,7 +49,8 @@ void worker(void*) {
         os::setUid(uid);
         os::setAppTag(tag);
         if (!j->cancelled)
-            j->response = execute(j->request);
+            if (!os::survive("http", [&] { j->response = execute(j->request); }))
+                j->response.error = "out of memory";
         os::setUid(0);
         os::setAppTag(0);
         j->done = true;
@@ -59,14 +62,23 @@ void worker(void*) {
 std::shared_ptr<Job> submit(Request r) {
     auto j = std::make_shared<Job>();
     j->request = std::move(r);
-    jobsMutex.lock();
-    jobs.push_back({j, os::uid(), os::appTag()});
-    const bool start = !workerRunning;
-    workerRunning = true;
-    jobsMutex.unlock();
+    bool start;
+    {
+        std::lock_guard<os::RecursiveMutex> g(jobsMutex);
+        jobs.push_back({j, os::uid(), os::appTag()});
+        start = !workerRunning;
+        workerRunning = true;
+    }
     // Стек у PSRAM: запис у /flash іде через проксі fs (os::runInternal). TLS-рукостискання — ~6 КБ стеку.
-    if (start)
-        os::startTask("http", worker, nullptr, NILKA_STACK(10240, 8192), 2, 0, true);
+    if (start && !os::startTask("http", worker, nullptr, NILKA_STACK(10240, 8192), 2, 0, true)) {
+        std::lock_guard<os::RecursiveMutex> g(jobsMutex); // інакше запит чекали б вічно
+        workerRunning = false;
+        for (Queued& q : jobs) {
+            q.job->response.error = "out of memory";
+            q.job->done = true;
+        }
+        jobs.clear();
+    }
     return j;
 }
 

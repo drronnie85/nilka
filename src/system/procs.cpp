@@ -2,6 +2,8 @@
 
 #include <nilka.h>
 
+#include <mutex>
+
 namespace procs {
 
 namespace {
@@ -21,83 +23,79 @@ std::vector<Proc>& table() {
     return t;
 }
 
+using Guard = std::lock_guard<nilka::os::RecursiveMutex>;
+
 int nextPid = 1;
 
 } // namespace
 
 int add(const std::string& kind, const std::string& name, std::function<void()> kill, int parent) {
-    mtx().lock();
+    Guard g(mtx());
     const int pid = nextPid++;
     table().push_back({{pid, parent, kind, name, nilka::os::millis(), nilka::os::uid()}, std::move(kill)});
-    mtx().unlock();
     return pid;
 }
 
 void rename(int pid, const std::string& name) {
-    mtx().lock();
+    Guard g(mtx());
     for (Proc& p : table())
         if (p.info.pid == pid)
             p.info.name = name;
-    mtx().unlock();
 }
 
 void setOwner(int pid, int uid) {
-    mtx().lock();
+    Guard g(mtx());
     for (Proc& p : table())
         if (p.info.pid == pid)
             p.info.uid = uid;
-    mtx().unlock();
 }
 
 bool mayKill(int pid) {
     bool r = false;
-    mtx().lock();
+    Guard g(mtx());
     for (const Proc& p : table())
         if (p.info.pid == pid)
             r = nilka::os::uid() == 0 || p.info.uid == nilka::os::uid();
-    mtx().unlock();
     return r;
 }
 
 void remove(int pid) {
-    mtx().lock();
+    Guard g(mtx());
     auto& t = table();
     for (size_t i = 0; i < t.size(); i++)
         if (t[i].info.pid == pid) {
             t.erase(t.begin() + long(i));
             break;
         }
-    mtx().unlock();
 }
 
 std::vector<Info> list() {
     std::vector<Info> r;
-    mtx().lock();
+    Guard g(mtx());
     for (const Proc& p : table())
         r.push_back(p.info);
-    mtx().unlock();
     return r;
 }
 
 bool kill(int pid) {
     std::function<void()> fn;
-    mtx().lock();
-    for (const Proc& p : table())
-        if (p.info.pid == pid)
-            fn = p.kill;
-    const bool found = bool(fn);
-    mtx().unlock();
-    if (fn)
-        fn(); // поза м'ютексом: зупинка може чекати / прибирати запис
-    return found;
+    {
+        Guard g(mtx());
+        for (const Proc& p : table())
+            if (p.info.pid == pid)
+                fn = p.kill;
+    }
+    if (!fn)
+        return false;
+    fn(); // поза м'ютексом: зупинка може чекати / прибирати запис
+    return true;
 }
 
 bool alive(int pid) {
     bool r = false;
-    mtx().lock();
+    Guard g(mtx());
     for (const Proc& p : table())
         r = r || p.info.pid == pid;
-    mtx().unlock();
     return r;
 }
 

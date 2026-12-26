@@ -287,11 +287,14 @@ void task(void* p) {
                 Guard g;
                 r->status = s;
             };
-            lua_State* L = memguard::enough(memguard::Kind::Service, a->name) ? luart::open(&ctx) : nullptr;
+            lua_State* L = nullptr;
+            os::survive("service", [&] { L = memguard::enough(memguard::Kind::Service, a->name) ? luart::open(&ctx) : nullptr; });
             if (L) {
                 r->pid = ctx.pid;
-                procs::rename(ctx.pid, "service " + a->name);
-                ok = luart::runFile(L, a->exec, a->args);
+                os::survive("service", [&] {
+                    procs::rename(ctx.pid, "service " + a->name);
+                    ok = luart::runFile(L, a->exec, a->args);
+                });
                 r->pid = 0;
                 luart::close(L);
             } else {

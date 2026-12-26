@@ -36,6 +36,7 @@ void memStep(const char* step) {
 }
 
 void startOs() {
+    nilka::os::guardMemory();
     memStep("boot");
     nilka::begin();
     sys::mountRom(); // /rom — вбудовані Lua-команди й бібліотеки
@@ -113,6 +114,7 @@ int main(int argc, char** argv) {
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
+#include <hal/usb_serial_jtag_ll.h>
 
 // startOs (робочий стіл, статусбар зі знімками LVGL) іде в loopTask: 8 КБ за замовчуванням не вистачало — з LVGL на -O2
 // переповнення тихо псувало купу (interrupt wdt на замку купи). Таск видаляється в loop(), тож стек — лише на старті.
@@ -128,6 +130,12 @@ void setup() {
     esp_task_wdt_reconfigure(&wdt);
     Serial.setRxBufferSize(2048); // типові 256 Б обрізали довгі вставлені команди
     Serial.begin(115200);
+    // Перезапуск і panic не скидають USB: байти, що ПК прислав тим часом, лежать у його буфері. begin() гасить переривання про них,
+    // нове не приходить, поки буфер повний, — і консоль німіла до апаратного скидання. Вичитуємо їх самі.
+    uint8_t stale[64];
+    while (usb_serial_jtag_ll_rxfifo_data_available())
+        if (!usb_serial_jtag_ll_read_rxfifo(stale, sizeof(stale)))
+            break;
     delay(200);
     Serial.println("\n[nilka] boot");
     startOs();

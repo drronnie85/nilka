@@ -8,10 +8,13 @@
 #include <string.h>
 
 #include <atomic>
+#include <mutex>
 
 #include "appmanager.h"
 #include "feedback.h"
+#include "i18n.h"
 #include "keyboard.h"
+#include "lvmem.h"
 #include "notify.h"
 #include "screen.h"
 #include "screenshot.h"
@@ -319,7 +322,19 @@ void runPosted() {
     run.swap(posted);
     postMtx.unlock();
     for (auto& fn : run)
-        fn();
+        nilka::os::survive("ui post", fn);
+}
+
+// LVGL уже взяв запас (lvmem.cpp): закрити все до столу, доки він не скінчився
+void freeMemory() {
+    static uint32_t told = 0;
+    AppManager::home(LV_SCR_LOAD_ANIM_NONE);
+    lvMemoryReserve();
+    if (told && nilka::os::millis() - told < 10000)
+        return;
+    told = nilka::os::millis() | 1;
+    nilka::os::log("[ui] out of memory: apps closed\n");
+    notify(tr("out of memory"), 4000, NotifyKind::Error);
 }
 
 void lvglTask(void*) {
@@ -327,11 +342,13 @@ void lvglTask(void*) {
         uint32_t wait;
         {
             Lock l;
-            dispatchInput();
+            nilka::os::survive("ui input", dispatchInput);
             // pushFrame пише кадр у ті самі буфери, куди LVGL рендерить, — поки йде передача, LVGL не малює
             if (!direct)
                 runPosted();
             wait = direct ? 1 : lv_timer_handler();
+            if (lvMemoryLow())
+                nilka::os::survive("ui memory", freeMemory);
         }
         if (wait < 2)
             wait = 2;
@@ -1042,6 +1059,7 @@ void begin() {
 #endif
 
     lv_init();
+    lvMemoryReserve();
     lv_tick_set_cb(tickCb);
     lv_log_register_print_cb(logCb);
 
@@ -1138,9 +1156,8 @@ void ignoreSpin(uint32_t time) {
 }
 
 void post(std::function<void()> fn) {
-    postMtx.lock();
+    std::lock_guard<nilka::os::RecursiveMutex> g(postMtx);
     posted.push_back(std::move(fn));
-    postMtx.unlock();
 }
 
 BufferLines bufferLines() {

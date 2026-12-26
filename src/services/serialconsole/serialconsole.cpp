@@ -33,7 +33,7 @@ public:
     }
 };
 
-void consoleTask(void*) {
+void session() {
     SerialOutput out;
     shell::Terminal term(out, "root", "console"); // фізичний доступ — одразу root
     uint32_t lastInput = os::millis();
@@ -54,6 +54,10 @@ void consoleTask(void*) {
             term.key(buf[i]);
     }
     out.print("\n[console closed - type anything to open again]\n");
+}
+
+void consoleTask(void*) {
+    os::survive("console", session);
     running = false;
 }
 
@@ -66,7 +70,10 @@ void watchTask(void*) {
         if (os::consoleAvailable()) {
             running = true;
             // Стек: shell + fs + Lua (парсер рекурсивний) — як у telnet; внутрішня RAM (пише у flash)
-            os::startTask("console", consoleTask, nullptr, NILKA_STACK(24 * 1024, 8 * 1024), 1, -1, true); // стек у PSRAM
+            if (!os::startTask("console", consoleTask, nullptr, NILKA_STACK(24 * 1024, 8 * 1024), 1, -1, true)) { // стек у PSRAM
+                running = false; // пам'ять звільниться — спробуємо знову
+                os::sleepMs(2000);
+            }
         }
     }
 }

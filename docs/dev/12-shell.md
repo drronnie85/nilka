@@ -24,7 +24,7 @@
 - `shell::Terminal` (`system/shell/terminal.*`) — спільний редактор рядка (логін, історія, курсор по символах UTF-8, вставка в
   середину, Home/End/Del, ^A^E^U^K^W^L, Tab — команди й шляхи; CSI і SS3 стрілки) для telnet і
   COM-консолі; транспорт лише подає байти в `key()`. telnet лишає собі тільки IAC і тайм-аут.
-  `services/serialconsole` — таск "console watch" (2 КБ PSRAM) чекає байт у Serial (`os::consoleAvailable/Read/Write`) і запускає
+  `services/serialconsole` — таск "console watch" (3 КБ PSRAM) чекає байт у Serial (`os::consoleAvailable/Read/Write`) і запускає
   "console" (24 КБ) з Terminal без пароля; 15 хв — закривається. Команди: uname -a/-s/-n/-r/-v/-m, lscpu, lshw, neofetch,
   usbdrive (відкриває UsbDriveApp через ui::post).
 - Мова (12.2026, звірено з bash — `tests/regress/shell_cases.txt`): `( ... )` — `Node::Sub`, `( )` і `$( )` виконує `Shell::runSub` (cwd, env,

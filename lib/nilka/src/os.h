@@ -1,5 +1,6 @@
 #pragma once
 #include <functional>
+#include <new>
 // Мінімальний шар ОС, щоб спільний код (input, ui, застосунки) не залежав від Arduino/FreeRTOS.
 // Реалізації: os_esp.cpp (ESP32: Arduino + FreeRTOS) і sim/sim_win32.cpp (ПК-симулятор: std::thread).
 #include <stddef.h>
@@ -44,7 +45,7 @@ struct LargeAllocator {
     T* allocate(size_t n) {
         void* p = reallocLarge(nullptr, n * sizeof(T));
         if (!p)
-            abort();
+            throw std::bad_alloc();
         return static_cast<T*>(p);
     }
     void deallocate(T* p, size_t) {

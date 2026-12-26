@@ -227,7 +227,8 @@ void execTask(void* arg) {
     std::shared_ptr<Pipe> p = x->pipe;
     const std::string title = x->sftp ? "sftp" : x->cmd.empty() ? "sh" : x->cmd.size() > 60 ? x->cmd.substr(0, 57) + "..." : x->cmd;
     const int pid = procs::add("cmd", title, [p] { p->killed = true; });
-    p->status = runExec(*x);
+    if (!nilka::os::survive("ssh command", [&] { p->status = runExec(*x); }))
+        p->status = 126;
     procs::remove(pid);
     x.reset();
     p->done = true;
@@ -610,7 +611,7 @@ void sessionTask(void* p) {
     const std::string peer = st->peer;
     st.reset();
     log("[ssh] %s connected\n", peer.c_str());
-    {
+    nilka::os::survive("ssh", [&] {
         std::unique_ptr<Session> s(new Session(sock, peer));
         bool active = false;
         while (s->poll(active)) {
@@ -624,7 +625,7 @@ void sessionTask(void* p) {
         }
         if (!s->error().empty())
             log("[ssh %s] %s\n", peer.c_str(), s->error().c_str());
-    }
+    });
     net::close(sock);
     log("[ssh] %s disconnected\n", peer.c_str());
     Guard g;
@@ -683,7 +684,13 @@ void task(void*) {
                     net::send(c, busy, sizeof(busy) - 1);
                     net::close(c);
                 } else {
-                    nilka::os::startTask("ssh", sessionTask, new SessionStart{c, peer}, NILKA_STACK(24 * 1024, 14 * 1024), 1, -1, true);
+                    auto* start = new SessionStart{c, peer};
+                    if (!nilka::os::startTask("ssh", sessionTask, start, NILKA_STACK(24 * 1024, 14 * 1024), 1, -1, true)) {
+                        delete start; // стек не виділився: місце сеансу — назад
+                        net::close(c);
+                        Guard g;
+                        peers.erase(std::find(peers.begin(), peers.end(), peer));
+                    }
                 }
             }
         }

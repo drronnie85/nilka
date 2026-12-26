@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
+#include <mutex>
 
 #include <nilka.h>
 
@@ -33,6 +34,8 @@ os::RecursiveMutex& mtx() {
     static os::RecursiveMutex m;
     return m;
 }
+
+using Guard = std::lock_guard<os::RecursiveMutex>;
 
 std::vector<std::shared_ptr<Job>>& all() {
     static std::vector<std::shared_ptr<Job>> v;
@@ -94,8 +97,8 @@ void jobTask(void* arg) {
         sh.interrupted = [j] {
             return j->stop.load();
         };
-        sh.exec(j->cmd);
-        j->status = j->stop ? 130 : sh.status;
+        const bool ok = os::survive("job", [&] { sh.exec(j->cmd); });
+        j->status = j->stop ? 130 : ok ? sh.status : 126;
     }
     os::log("[job %d] done (%d): %s\n", j->pid, j->status, j->cmd.c_str());
     // Копія змінних (~0,6 КБ внутрішньої RAM) завершеному не потрібна, а показує його лише команда jobs
@@ -128,9 +131,10 @@ int start(const std::string& line, const std::string& cwd, const std::map<std::s
         if (auto p = w.lock())
             p->stop = true;
     });
-    mtx().lock();
-    all().push_back(j);
-    mtx().unlock();
+    {
+        Guard g(mtx());
+        all().push_back(j);
+    }
     // Стек у PSRAM (flash — через проксі); розмір — shell + Lua
     auto* arg = new std::shared_ptr<Job>(j);
     if (os::startTask("job", jobTask, arg, STACK, 1, -1, true))
@@ -156,7 +160,7 @@ int status(int pid) {
 
 std::vector<Info> list() {
     std::vector<Info> r;
-    mtx().lock();
+    Guard g(mtx());
     auto& v = all();
     for (size_t i = 0; i < v.size();) {
         r.push_back({v[i]->pid, v[i]->cmd, v[i]->done.load(), v[i]->status});
@@ -165,7 +169,6 @@ std::vector<Info> list() {
         else
             i++;
     }
-    mtx().unlock();
     return r;
 }
 

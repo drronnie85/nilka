@@ -73,11 +73,11 @@ esp_http_client_handle_t takeIdle(const std::string& key) {
     return h;
 }
 
-void putIdle(esp_http_client_handle_t h, const std::string& key) {
+void putIdle(esp_http_client_handle_t h, std::string key) {
     idleMutex.lock();
     esp_http_client_handle_t old = idle;
     idle = h;
-    idleKey = key;
+    idleKey.swap(key);
     idleMutex.unlock();
     if (old)
         esp_http_client_cleanup(old);

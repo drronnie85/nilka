@@ -84,16 +84,18 @@ void task(void*) {
     if (!fs::mounted(fs::FLASH) && !fs::mounted(fs::SD))
         return;
     fs::mkdir("/var/log");
-    crashCheck();
+    os::survive("syslogd", crashCheck);
     append(MESSAGES, "\n---- boot " + now() + "\n", MAX_MESSAGES);
     // Рядок про старт — до першого скидання кільця (os::log потрапить у кільце і далі у файл)
     os::log("[syslog] boot %s, reset: %s, %s\n", nilkaVersion(), nilka::sys::resetReason(), now().c_str());
     std::string chunk;
     for (;;) {
-        chunk.clear();
-        nilka::syslog::readFrom(pos, chunk);
-        if (!chunk.empty() && !append(MESSAGES, chunk, MAX_MESSAGES))
-            fs::mkdir("/var/log"); // картку вставили / вийняли — наступного разу
+        os::survive("syslogd", [&] { // забракло — допише наступного разу
+            chunk.clear();
+            nilka::syslog::readFrom(pos, chunk);
+            if (!chunk.empty() && !append(MESSAGES, chunk, MAX_MESSAGES))
+                fs::mkdir("/var/log"); // картку вставили / вийняли — наступного разу
+        });
         os::sleepMs(fs::mounted(fs::SD) ? FLUSH_MS : FLUSH_MS * 6); // flash — рідше (знос)
     }
 }

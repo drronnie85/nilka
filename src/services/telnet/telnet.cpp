@@ -178,9 +178,11 @@ void sessionTask(void* p) {
     delete st;
     log("[telnet] %s connected\n", peer.c_str());
     {
-        Session session(sock, peer);
-        while (wantListen() && session.poll())
-            nilka::os::sleepMs(POLL_MS);
+        nilka::os::survive("telnet", [&] {
+            Session session(sock, peer);
+            while (wantListen() && session.poll())
+                nilka::os::sleepMs(POLL_MS);
+        });
     }
     net::close(sock);
     log("[telnet] %s disconnected\n", peer.c_str());
@@ -230,7 +232,13 @@ void task(void*) {
                     net::close(c);
                 } else {
                     // Стек: редагування рядка, доповнення, /etc/profile (може запустити Lua)
-                    nilka::os::startTask("telnet", sessionTask, new SessionStart{c, peer}, NILKA_STACK(24 * 1024, 10 * 1024), 1, -1, true);
+                    auto* start = new SessionStart{c, peer};
+                    if (!nilka::os::startTask("telnet", sessionTask, start, NILKA_STACK(24 * 1024, 10 * 1024), 1, -1, true)) {
+                        delete start; // стек не виділився: місце сеансу — назад
+                        net::close(c);
+                        Guard g;
+                        peers.erase(std::find(peers.begin(), peers.end(), peer));
+                    }
                 }
             }
         }

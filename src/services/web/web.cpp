@@ -258,7 +258,7 @@ void task(void*) {
             std::string peer;
             const int c = net::accept(server, &peer);
             if (c >= 0) {
-                handle(c, peer);
+                nilka::os::survive("web", [&] { handle(c, peer); });
                 nilka::os::sleepMs(20); // дати клієнту дочитати
                 net::close(c);
                 continue;

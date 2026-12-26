@@ -23,19 +23,35 @@
   network, btlink. Новий код, що звертається до flash повз fs/prefs/wifi, з таску зі стеком у PSRAM — обгорнути в os::runInternal.
   Перевірено на Knob: shell/Lua/FTP над /flash, prefs, wifi off/on, HTTPS у файл, полотно; вільно ~105 КБ (було ~63 з консоллю).
   Резерви на потім (якщо знову впремося в RAM; 12.2026 вільно 112 КБ у спокої, ~103 з telnet):
-  (а) стек LVGL 16 -> 12 КБ (використано ~8.4 з -O2) — +4 КБ, просто. У PSRAM — ризиковано: таск викликає esp_lcd/SPI,
+  (а) стек LVGL 16 -> 12 КБ (використано ~8,7) — +4 КБ. НЕ зроблено (12.2026): 8 КБ колись переповнювались, а розкрутка std::bad_alloc з глибини рендера бере ще; максимум за довгу роботу не знято (soak.py наприкінці перезапускає). У PSRAM — ризиковано: таск викликає esp_lcd/SPI,
       ISR передачі під час запису у flash (кеш вимкнено) не дістане до PSRAM; не пробували.
-  (б) своє ядро (`custom_sdkconfig`): ESP_TIMER_TASK_STACK_SIZE 8 -> 4 КБ (використано ~0.5), CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y, буфери WiFi
-      (ESP_WIFI_*_BUFFER_NUM, MGMT_SBUF), стеки sys_evt/ipc — разом ~5-10 КБ. НЕ зроблено (12.2026): pioarduino перезбирає бібліотеки IDF у СПІЛЬНІЙ ~/.platformio/packages, і проєкт без
+  (б) своє ядро (`custom_sdkconfig`): ESP_TIMER_TASK_STACK_SIZE 8 -> 4 КБ (використано ~0.5), CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y,
+      стеки sys_evt/ipc — разом ~5-10 КБ. Буфери WiFi — і без свого ядра: `--wrap=esp_wifi_init` (env knob_lite, wifi_esp.cpp). НЕ зроблено (12.2026): pioarduino перезбирає бібліотеки IDF у СПІЛЬНІЙ ~/.platformio/packages, і проєкт без
       custom_sdkconfig (extbridge) перевстановлює їх назад — збірки б'ються (~11 хв щоразу). Лише з окремим `packages_dir` для nilka. IDLE1 — запас лише ~128 Б (CONFIG_FREERTOS_IDLE_TASK_STACKSIZE). Зараз ядро: TRY_ALLOCATE_WIFI_LWIP=y,
       FATFS_ALLOC_PREFER_EXTRAM=y, SPIRAM_MALLOC_ALWAYSINTERNAL=4096 (під час роботи — 64, main.cpp), WiFi useStaticBuffers(false).
-  (б2) там само — менше коду в IRAM (у S3 IRAM і DRAM з одного SRAM): CONFIG_ESP_WIFI_IRAM_OPT=n, ESP_WIFI_RX_IRAM_OPT=n,
-      LWIP_IRAM_OPTIMIZATION=n — десятки КБ купи, ціна — пропускна здатність WiFi.
+  (б2) там само — менше коду в IRAM (у S3 IRAM і DRAM з одного SRAM): WiFi і lwIP уже не в IRAM (у готовому ядрі
+      ESP_WIFI_IRAM_OPT, ESP_WIFI_RX_IRAM_OPT, LWIP_IRAM_OPTIMIZATION вимкнено). Knob, збірка 530: IRAM 103 КБ, з них контролер BLE
+      (`r_*`) ~18, драйвери flash/SPI ~12, купа (tlsf, heap) ~5. Оцінка за розміром символів, не перевірено: BLE у flash — до ~20 КБ (ризик:
+      з'єднання під час запису flash), купа (CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH) — ~5.
+  (б3) там само — CONFIG_SPIRAM_XIP_FROM_PSRAM: код прошивки в PSRAM (кілька МБ), кеш не вимикається на час запису flash — можливо, менше
+      ривків; ціна — навантаження на PSRAM, де й буфери екрана. Не пробували. Пробувати все це — окремим env, зі своїм `packages_dir`.
   (в) рендер LVGL у PSRAM + малі DMA-буфери передачі (~20 КБ на Knob, повільніші анімації).
   (г) таск "audio feed" (12 КБ внутр., лише поки грає) — стек у PSRAM: декодування MP3 повільніше (перевірити на хрипи).
 - Брак пам'яті (`system/memguard.*`, 12.2026): перед запуском Lua — застосунок (RAM 20 КБ, блок 8, PSRAM 300), сервіс (16/6/200), команда (10/4/150);
   менше — спершу `http::closeIdle()`, потім відмова «бракує пам'яті» і рядок `[mem] ... not started` у журналі. Сервіс — `failed` (restart= діє).
   sim: команда сценарію `ram RAM PSRAM` (КБ; 0 0 — як завжди) вдає брак. На Knob перевірено справжнім: PSRAM 199 КБ — відмова, звільнили — запускається.
+- Пам'ять скінчилась посеред роботи (`lib/nilka/src/oom.*`, 12.2026) — відмова однієї дії, не перезапуск:
+  - `os::survive("що", fn)` ловить `std::bad_alloc` (і `system_error` — м'ютекс не створився): рядок `[mem] що: out of memory, gave up`. Стоїть
+    у кожному таску (`startTask`), команді оболонки («sh: out of memory», код 126; сеанс живе), циклах сервісів, `ui::post`. Новий
+    довгий цикл сервісу — тіло теж у `survive`, інакше таск завершиться. Під м'ютексом, де щось виділяється, — `lock_guard`, не lock()/unlock().
+  - Виняток не має летіти крізь функції C. `tools/opt_flags.py` збирає копії ldo.c, lv_event/timer/async/anim.c із викликами через
+    `nilka_guard_*` (`src/system/guard.cpp`): для Lua це помилка «not enough memory» (видна pcall), для LVGL — обірваний обробник. Оновили
+    бібліотеку, і виклик змінився — збірка зупиниться з поясненням. Поза lua_pcall — `lua_atpanic` кидає bad_alloc (Lua — з -fexceptions).
+  - Запас: `guardMemory` (8 КБ) — на сам об'єкт винятку (аварійного пулу в ядрі немає). LVGL (`lvmem.cpp`, 32 КБ): бракує на дрібне — віддає
+    запас, а після кадру `freeMemory` закриває застосунки до столу. Немає й запасу — `abort()` (типове while(1) під замком вішало все).
+  - Межі: Lua не бере останні 256 КБ PSRAM (без PSRAM — 8 КБ RAM; `os::roomForScript`), malloc від 16 КБ — останні 64 КБ.
+  - Перевірено на Knob: PSRAM до 5-90 КБ — команди, консоль, екрани відмовляють і далі працюють. sim: `oom КБ` — new від такого
+    розміру відмовляє (0 — як завжди), сценарій 28.
 - BT-аудіо вимкнено (`btaudio.set_enabled(false)`) — +4,6 КБ внутрішньої RAM (Knob).
 - Мови UI (`system/i18n.*`): `ui::tr("English")` — gettext-подібно, таблиця UK у i18n.cpp (нема — англійський рядок);
   `trPair(name, value)` для "назва\tзначення". prefs "ui"/"lang". Settings -> System -> Language: вибір -> `AppManager::rebuild({...})`

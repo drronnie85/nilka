@@ -260,7 +260,7 @@ void serve() {
 
 void task(void*) {
     for (;;) {
-        serve();
+        nilka::os::survive("portal", serve);
         Guard g;
         if (!want) {
             running = false;
