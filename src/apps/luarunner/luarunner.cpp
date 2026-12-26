@@ -17,7 +17,7 @@
 namespace {
 
 constexpr size_t MAX_TEXT = 4000; // скільки символів тримає консоль
-constexpr uint32_t STACK = 24 * 1024; // парсер Lua рекурсивний
+constexpr uint32_t STACK = NILKA_STACK(24 * 1024, 12 * 1024); // парсер Lua рекурсивний
 const lv_color_t COLOR_DIM = lv_color_hex(0x8A929C);
 
 } // namespace

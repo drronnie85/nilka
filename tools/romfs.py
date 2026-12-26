@@ -17,6 +17,7 @@ try:
 except NameError:  # запуск руками: python tools/romfs.py
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 no_rom = os.environ.get("NILKA_NO_ROM", "") not in ("", "0") or "NILKA_NO_ROM" in flags
+lite = "NILKA_LITE" in flags  # без PSRAM: розпакування просить 36 КБ одним блоком — файли лежать як є
 
 src = os.path.join(root, "rom")
 header = os.path.join(root, "src", "system", "romfs_data.h")
@@ -48,7 +49,7 @@ entries = []
 total = stored = 0
 for i, (rel, data) in enumerate(files):
     packed = gzip.compress(data, 9, mtime=0)
-    body, plen = (packed, len(packed)) if len(packed) + 64 < len(data) else (data, 0)  # дрібне — як є
+    body, plen = (packed, len(packed)) if not lite and len(packed) + 64 < len(data) else (data, 0)  # дрібне — як є
     total += len(data)
     stored += len(body)
     out.append("// %s" % rel)

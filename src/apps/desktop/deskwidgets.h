@@ -71,6 +71,8 @@ private:
     std::vector<Picture> pictures; // під ui::Lock
     std::vector<luart::WidgetInfo> want; // під ui::Lock
     std::vector<std::string> taps; // під ui::Lock
+    void ensureTask(); // полегшена: таск — лише поки є рядки й стіл видно (під ui::Lock)
+    bool running = false; // під ui::Lock
     std::atomic<bool> quit{false}, active{true};
     std::atomic<uint32_t> serial{0}, restarts{0};
     nilka::os::Signal wake;

@@ -630,6 +630,12 @@ void Menu::layoutRound() {
             setHidden(o, false);
             lv_obj_align(o, LV_ALIGN_CENTER, 0, 0);
             view->hide();
+            if (NILKA_LITE)
+                lv_obj_set_style_text_opa(o, LV_OPA_COVER, 0);
+        } else if (NILKA_LITE) { // маски двох розмірів на кожен видимий пункт — десятки КБ: без PSRAM лише блякнуть
+            setHidden(o, false);
+            lv_obj_align(o, LV_ALIGN_CENTER, 0, y);
+            lv_obj_set_style_text_opa(o, a, 0);
         } else {
             view->show(o, y, int32_t(256 * scale), a);
             setHidden(o, true);

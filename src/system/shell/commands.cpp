@@ -15,7 +15,9 @@
 #include "apps/usbdrive/usbdriveapp.h"
 #include "system/appmanager.h"
 #endif
+#include "apps/luarunner/luarunner.h"
 #include "system/memguard.h"
+#include "system/uiopen.h"
 #include "system/perm.h"
 #include "system/procs.h"
 #include "system/users.h"
@@ -501,6 +503,61 @@ void cmdUmount(Shell& sh, const Args& a) {
         sh.fail("umount: %s: not mounted\n", a[1].c_str());
     }
 }
+
+#if NILKA_LITE
+// Перевірка екранів без Lua (його стан сам забирає 28-41 КБ); дія — за 1,5 с, коли команда вже віддала пам'ять
+void cmdUiTest(Shell& sh, const Args& a) {
+    const std::string what = a.size() > 1 ? a[1] : "", arg = a.size() > 2 ? a[2] : "";
+    if (what == "text")
+        return sh.o().print(ui::screenText());
+    auto* run = new std::function<void()>([what, arg] {
+        if (what == "open") {
+            uiopen::open(arg, "");
+        } else if (what == "launch") {
+            LuaRunnerApp::launch(arg);
+        } else {
+            nilka::Event e = {};
+            e.key = arg == "up" ? nilka::Key::Up : arg == "down" ? nilka::Key::Down : arg == "a" ? nilka::Key::A : nilka::Key::B;
+            e.type = nilka::EventType::KeyDown;
+            nilka::input.inject(e);
+            e.type = nilka::EventType::KeyUp;
+            nilka::input.inject(e);
+        }
+    });
+    if (what != "key") // застосунок міг забрати все — на `free` стеку вже нема: пам'ять і екран — у журнал, потім закрити
+        ui::post([arg] {
+            static std::string name;
+            name = arg;
+            lv_timer_t* t = lv_timer_create([](lv_timer_t* t) {
+                static int step = 0;
+                if (step++ == 0) {
+                    const nilka::sys::Heap h = nilka::sys::heapInternal();
+                    std::string s = ui::screenText();
+                    std::replace(s.begin(), s.end(), '\n', '|');
+                    nilka::os::log("[uitest] %s: RAM %u KB, block %u KB; %s\n", name.c_str(), unsigned(h.free / 1024),
+                                   unsigned(h.largest / 1024), s.substr(0, 160).c_str());
+                    return;
+                }
+                step = 0;
+                nilka::Event e = {};
+                e.key = nilka::Key::B;
+                e.type = nilka::EventType::KeyDown;
+                nilka::input.inject(e);
+                e.type = nilka::EventType::KeyUp;
+                nilka::input.inject(e);
+                lv_timer_delete(t);
+            }, 5000, nullptr);
+            (void)t;
+        });
+    ui::post([run] {
+        lv_timer_t* t = lv_timer_create([](lv_timer_t* t) {
+            std::unique_ptr<std::function<void()>> f(static_cast<std::function<void()>*>(lv_timer_get_user_data(t)));
+            (*f)();
+        }, 1500, run);
+        lv_timer_set_repeat_count(t, 1);
+    });
+}
+#endif
 
 void cmdFree(Shell& sh, const Args&) {
     // min — найменше вільне з моменту старту, block — найбільший суцільний шматок
@@ -1016,6 +1073,9 @@ const Command COMMANDS[] = {
     {"df", "df [-h]", cmdDf},
     {"mount", "mount [/sd | [--bind] [-r] SRC DST]", cmdMount},
     {"umount", "umount /sd | DST", cmdUmount},
+#if NILKA_LITE
+    {"uitest", "uitest open NAME|launch PATH|key up|down|a|b|text", cmdUiTest},
+#endif
     {"free", "free", cmdFree},
     {"uptime", "uptime", cmdUptime},
     {"mkfs", "mkfs /sd", cmdMkfs},

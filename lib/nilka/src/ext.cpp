@@ -9,6 +9,7 @@
 #include <map>
 #include <new>
 
+#include "config.h"
 #include "ext.h"
 #include "ext_backend.h"
 #include "extlink.h"
@@ -822,7 +823,7 @@ void begin() {
         inf = parseDictionary(dict);
     if (hasLocal())
         startLocal();
-    if (hasLocal() || (en && isPaired)) // інакше — коли увімкнуть чи сполучать
+    if (hasLocal() || (!NILKA_LITE && en && isPaired)) // інакше — коли увімкнуть чи сполучать
         ensureStarted();
 }
 

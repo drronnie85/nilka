@@ -66,7 +66,7 @@ void watchTask(void*) {
         if (os::consoleAvailable()) {
             running = true;
             // Стек: shell + fs + Lua (парсер рекурсивний) — як у telnet; внутрішня RAM (пише у flash)
-            os::startTask("console", consoleTask, nullptr, 24 * 1024, 1, -1, true); // стек у PSRAM
+            os::startTask("console", consoleTask, nullptr, NILKA_STACK(24 * 1024, 8 * 1024), 1, -1, true); // стек у PSRAM
         }
     }
 }

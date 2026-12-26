@@ -1,4 +1,16 @@
 #pragma once
+// NILKA_LITE=1 — полегшена nilka для плат без PSRAM (docs/dev/16-cardputer.md): без Lua-віджетів статусбару, карток на столі,
+// шпалер, заставки, BLE, BT-аудіо й модуля; менші журнал, буфери кадру й стеки.
+#ifndef NILKA_LITE
+#define NILKA_LITE 0
+#endif
+// Стек таска: звичайна плата (у PSRAM) / полегшена (внутрішня RAM; виміряне `ps -T` + запас)
+#define NILKA_STACK(full, lite) (NILKA_LITE ? (lite) : (full))
+#if NILKA_LITE
+#define NILKA_HAS_BLEKBD 0
+#define NILKA_HAS_BTAUDIO 0
+#define NILKA_HAS_MIC 0
+#endif
 // Вибір плати: -DNILKA_BOARD_KNOB, -DNILKA_BOARD_LILKA_V2, -DNILKA_BOARD_LILKA_ENC, -DNILKA_BOARD_TDECK або -DNILKA_BOARD_HEADLESS (див. platformio.ini).
 // Кожна плата описує дисплей (NILKA_DISPLAY_*), піни і що є з вводу (NILKA_HAS_KEYS/ENCODER/TOUCH).
 

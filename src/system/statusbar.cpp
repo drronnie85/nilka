@@ -289,6 +289,11 @@ lv_draw_buf_t* bent(const lv_draw_buf_t* s, float r, float mid, int32_t& ox, int
 // Показати пігулку src зігнутою по колу r з серединою на куті mid; перезняти, якщо вигляд змінився
 void show(lv_obj_t* src, float mid, float r) {
     const Screen& s = screen();
+    if (NILKA_LITE) { // без знімків: пігулка пряма, на своєму місці дуги
+        lv_obj_set_pos(src, int32_t(s.w / 2.0f + r * sinf(mid)) - lv_obj_get_width(src) / 2,
+                       int32_t(s.h / 2.0f - r * cosf(mid)) - lv_obj_get_height(src) / 2);
+        return;
+    }
     const int32_t angle = int32_t(lroundf(mid * 1800.0f / 3.14159265f));
     Shown* e = nullptr;
     for (Shown& x : shown)
@@ -382,6 +387,8 @@ void layoutRound() {
     placeArc(center, -half, r);
     placeArc(left, -half - gap - span(left, r), r);
     placeArc(right, half + gap, r);
+    if (NILKA_LITE)
+        return;
     // Корінь — лише до нижнього краю віджетів: знімок для pushFrame (snapshot) пропорційний площі кореня
     int32_t bottom = 0;
     for (const Shown& e : shown)
@@ -710,7 +717,9 @@ void hostTask(void* arg) {
 void begin() {
     const Screen& s = screen();
     root = plain(lv_layer_top());
-    if (s.round) {
+    if (s.round && NILKA_LITE) {
+        lv_obj_set_size(root, s.w, s.h / 3);
+    } else if (s.round) {
         lv_obj_set_size(root, s.w, s.h); // прозорий — малюються лише картинки віджетів
         srcScr = lv_obj_create(nullptr); // ніколи не показується — лише джерело знімків
     } else {
@@ -803,6 +812,38 @@ void setLayout(const Layout& l) {
     layoutSerial++;
 }
 
+#if NILKA_LITE
+// Без PSRAM: три мітки на C++ замість Lua-віджетів
+namespace {
+int liteLeft = 0, liteCenter = 0, liteRight = 0;
+void liteTick(lv_timer_t*) {
+    char s[24];
+    snprintf(s, sizeof(s), "%uK", unsigned(nilka::sys::freeHeap() / 1024));
+    setText(liteLeft, s);
+    struct tm t;
+    if (nilka::timesync::local(t))
+        snprintf(s, sizeof(s), "%02d:%02d", t.tm_hour, t.tm_min);
+    else
+        strcpy(s, "--:--");
+    setText(liteCenter, s);
+    const int b = nilka::battery::level();
+    std::string r = nilka::wifi::state() == nilka::wifi::State::Connected ? LV_SYMBOL_WIFI : "-";
+    if (b >= 0)
+        r += " " + std::to_string(b) + "%";
+    setText(liteRight, r);
+}
+} // namespace
+
+void reload() {
+    ui::Lock lock;
+    if (liteLeft || !root)
+        return;
+    liteLeft = add("", Align::Left);
+    liteCenter = add("--:--", Align::Center);
+    liteRight = add("-", Align::Right);
+    lv_timer_create(liteTick, 2000, nullptr);
+}
+#else
 void reload() {
     const uint32_t gen = ++hostGen; // попередній хост бачить aborted і завершується; його кадри вже не діють
     {
@@ -810,6 +851,7 @@ void reload() {
         nilka::os::startTask("statusbar", hostTask, reinterpret_cast<void*>(uintptr_t(gen)), 24 * 1024, 1, -1, true);
     }
 }
+#endif
 
 int add(const std::string& text, Align align) {
     if (!root)

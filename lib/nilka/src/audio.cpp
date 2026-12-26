@@ -2,6 +2,7 @@
 // Потоки: таск "audio feed" декодує джерела (Stream) у кільцеві буфери, мікшер читає з них з інтерполяцією.
 #include "audio.h"
 
+#include <mutex>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -106,7 +107,7 @@ constexpr int ATTACK_STEP = ENV_MAX / int(RATE * 2 / 1000); // 2 мс
 constexpr int RELEASE_STEP = ENV_MAX / int(RATE * 6 / 1000); // 6 мс
 constexpr int RELEASE_FRAMES = ENV_MAX / RELEASE_STEP;
 constexpr uint32_t IDLE_MS = 1000; // скільки тиші до вимкнення виходу
-constexpr uint32_t RING_FRAMES = 16384; // буфер потоку (~0.37 с), степінь двійки
+constexpr uint32_t RING_FRAMES = NILKA_LITE ? 4096 : 16384; // буфер потоку (~0.37 с), степінь двійки
 constexpr int FEED_FRAMES = 1152; // скільки декодувати за раз
 constexpr int SCOPE = 1024;
 
@@ -482,7 +483,23 @@ bool available() {
     return mtx != nullptr;
 }
 
+namespace {
+void open();
+// Полегшена: вихід (DMA, таск — 10 КБ) — з першим звуком, а не на старті
+void ready() {
+    static std::once_flag once;
+    if (NILKA_LITE)
+        std::call_once(once, open);
+}
+} // namespace
+
 void begin() {
+    if (!NILKA_LITE)
+        open();
+}
+
+namespace {
+void open() {
     if (mtx)
         return;
     for (int i = 0; i < 256; i++)
@@ -497,9 +514,10 @@ void begin() {
     // Ядро 0, вищий пріоритет: тиша під час рендеру LVGL / Lua — «хрипи»
     {
         os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
-        os::startTask("audio", task, nullptr, 4096, 5, 0, true); // стек у PSRAM: лише мікшує (файли читає "audio feed")
+        os::startTask("audio", task, nullptr, NILKA_STACK(4096, 2560), 5, 0, true); // стек у PSRAM: лише мікшує (файли читає "audio feed")
     }
 }
+} // namespace
 
 int volume() {
     return masterVolume;
@@ -509,6 +527,7 @@ void setVolume(int v) {
 }
 
 Voice play(const SoundPtr& snd, const PlayOptions& o) {
+    ready();
     if (!mtx || !snd || !snd->data || !snd->frames)
         return 0;
     Guard g;
@@ -524,6 +543,7 @@ Voice play(const SoundPtr& snd, const PlayOptions& o) {
 }
 
 Voice playStream(StreamPtr src, const PlayOptions& o) {
+    ready();
     if (!mtx || !src)
         return 0;
     auto st = std::make_shared<StreamState>();
@@ -561,6 +581,7 @@ Voice playStream(StreamPtr src, const PlayOptions& o) {
 }
 
 Voice tone(float freq, uint32_t ms, Wave w, int vol) {
+    ready();
     if (!mtx || freq <= 0)
         return 0;
     Guard g;

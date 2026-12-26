@@ -13,6 +13,7 @@
 #include "apps/login/login.h"
 #include "apps/luarunner/luarunner.h"
 #include "apps/terminal/terminalapp.h"
+#include "system/memguard.h"
 #include "system/dialogs/filepicker.h"
 #include "system/lua/manifest.h"
 #include "system/appmanager.h"
@@ -404,7 +405,9 @@ std::vector<DesktopApp::Item> DesktopApp::collect() const {
                 it.icon = luart::iconFor(m);
                 // Рядок чи полотно — відомо після першого запуску; доти — за текстом (малює сам — є nilka.draw)
                 const deskwidgets::Known* k = deskwidgets::known(target);
-                if (!k || (k->lang != ui::language() && indexOf(target) < 0)) { // старою мовою — лише той, що вже показаний (оновить host)
+                if (NILKA_LITE && (k ? !k->row : mentionsDraw(target)))
+                    continue; // картки малює Lua весь час — без PSRAM не тримаємо
+                if (!NILKA_LITE && (!k || (k->lang != ui::language() && indexOf(target) < 0))) { // старою мовою — лише той, що вже показаний (оновить host)
                     deskwidgets::probe(target);
                     k = deskwidgets::known(target);
                 }
@@ -641,6 +644,10 @@ void DesktopApp::activate(int i) {
         if (!there) {
             ui::notify(std::string(ui::tr("Not found")) + ": " + it.label);
             rebuild();
+            return;
+        }
+        if (!memguard::enough(memguard::Kind::Screen, rel)) {
+            ui::notify(ui::tr("Out of memory"));
             return;
         }
         ui::AppManager::open(new DesktopApp(rel));

@@ -157,7 +157,8 @@ void Title::layoutArc() {
         pos += gw;
         letters.push_back({ch, rb * cosf(a), rb * sinf(a), int32_t(lroundf((a * 180.0f / PI + 90.0f) * 10.0f))});
     }
-    renderMask();
+    if (!NILKA_LITE)
+        renderMask();
 }
 
 void Title::renderMask() {
@@ -219,10 +220,25 @@ void Title::renderMask() {
 
 void Title::onDraw(lv_event_t* e) {
     auto* t = static_cast<Title*>(lv_event_get_user_data(e));
-    if (!t->mask)
-        return;
     lv_area_t c;
     lv_obj_get_coords(t->box, &c);
+    if (NILKA_LITE) { // знімок рядка — ~100 КБ: без PSRAM повертаємо літери щокадру
+        const float cx = float(lv_obj_get_width(t->box)) / 2, cy = float(lv_obj_get_height(t->box)) / 2;
+        for (const Letter& l : t->letters) {
+            lv_draw_letter_dsc_t d;
+            lv_draw_letter_dsc_init(&d);
+            d.unicode = l.ch;
+            d.font = FONT;
+            d.color = theme::text();
+            d.opa = LV_OPA_70;
+            d.rotation = l.rot;
+            const lv_point_t p = {c.x1 + int32_t(lroundf(cx + l.x)), c.y1 + int32_t(lroundf(cy + l.y))};
+            lv_draw_letter(lv_event_get_layer(e), &d, &p);
+        }
+        return;
+    }
+    if (!t->mask)
+        return;
     lv_draw_image_dsc_t d;
     lv_draw_image_dsc_init(&d);
     d.src = t->mask;

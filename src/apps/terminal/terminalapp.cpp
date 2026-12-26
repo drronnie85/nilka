@@ -241,7 +241,7 @@ void TerminalApp::onCreate() {
     s = std::make_shared<Session>(cols, rows, who.empty() ? "nilka" : who);
     s->command = command;
     s->busy = modal; // поки таск не почав команду, модальний не вважає її скінченою
-    os::startTask("terminal", sessionTask, new SessionPtr(s), 24 * 1024, 1, -1, true);
+    os::startTask("terminal", sessionTask, new SessionPtr(s), NILKA_STACK(24 * 1024, 10 * 1024), 1, -1, true);
     timer = lv_timer_create(
         [](lv_timer_t* t) {
             static_cast<TerminalApp*>(lv_timer_get_user_data(t))->paint();

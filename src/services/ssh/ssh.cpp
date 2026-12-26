@@ -507,8 +507,12 @@ private:
             launched = true;
             log("[ssh %s] %s: %s\n", peer.c_str(), user.name.c_str(), cmd.empty() ? "(script)" : printable(cmd).c_str());
             // Стек: shell + fs + Lua, як таск "cmd" термінала
-            nilka::os::startTask("cmd", execTask, new Exec{pipe, cmd, user, pty, cols, rows, sftpMode}, shell::STACK, 1, -1, true);
-            return true;
+            auto* x = new Exec{pipe, cmd, user, pty, cols, rows, sftpMode};
+            if (nilka::os::startTask("cmd", execTask, x, shell::STACK, 1, -1, true))
+                return true;
+            delete x; // бракує пам'яті: клієнт побачить відмову, а не вічне чекання
+            launched = false;
+            return false;
         }
         return false; // env, x11-req, auth-agent-req
     }
@@ -679,7 +683,7 @@ void task(void*) {
                     net::send(c, busy, sizeof(busy) - 1);
                     net::close(c);
                 } else {
-                    nilka::os::startTask("ssh", sessionTask, new SessionStart{c, peer}, 24 * 1024, 1, -1, true);
+                    nilka::os::startTask("ssh", sessionTask, new SessionStart{c, peer}, NILKA_STACK(24 * 1024, 14 * 1024), 1, -1, true);
                 }
             }
         }
@@ -691,7 +695,7 @@ void startTask() { // під Guard
     if (running)
         return;
     running = true;
-    nilka::os::startTask("sshd", task, nullptr, 10 * 1024, 1, -1, true); // стек — ключі хоста (ed25519)
+    nilka::os::startTask("sshd", task, nullptr, NILKA_STACK(10 * 1024, 6 * 1024), 1, -1, true); // стек — ключі хоста (ed25519)
 }
 
 } // namespace

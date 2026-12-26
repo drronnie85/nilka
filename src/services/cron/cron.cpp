@@ -186,7 +186,13 @@ void cronTask(void*) {
 
 void begin() {
     on = nilka::prefs::getString("cron", "enabled", "1") == "1";
-    os::startTask("cron", cronTask, nullptr, 6144, 1, -1, true); // стек у PSRAM: flash — через проксі
+#if NILKA_LITE // таск — лише коли є розклад (новий — після перезапуску)
+    std::vector<Entry> tab;
+    std::map<std::string, std::string> env;
+    if (!load(tab, env))
+        return;
+#endif
+    os::startTask("cron", cronTask, nullptr, NILKA_STACK(6144, 5120), 1, -1, true); // стек у PSRAM: flash — через проксі
 }
 
 void setEnabled(bool v) {

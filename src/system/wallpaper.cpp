@@ -375,6 +375,8 @@ void applyLayer() {
 const char* const IMAGE_EXTS[] = {"bmp", "png", "jpg", "jpeg", "gif", nullptr};
 
 Mode mode() {
+    if (NILKA_LITE)
+        return Mode::None;
     return Mode(users::prefInt(NS, "mode", int(Mode::None)));
 }
 
@@ -559,6 +561,8 @@ bool active() {
 }
 
 void setOverride(const std::string& path) {
+    if (NILKA_LITE)
+        return;
     if (path == over)
         return;
     const std::string was = over;

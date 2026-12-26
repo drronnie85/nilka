@@ -21,12 +21,14 @@
 #include <string>
 #include <vector>
 
+#include <config.h>
+
 namespace shell {
 
 // Стек тасків, що виконують команди (PSRAM): рівень рекурсії функції з $( ) — кілька КБ.
 // Глибше не заходимо, коли лишилось менше STACK_RESERVE (Shell::stackLow).
-constexpr uint32_t STACK = 48 * 1024;
-constexpr uint32_t STACK_RESERVE = 7 * 1024;
+constexpr uint32_t STACK = NILKA_STACK(48 * 1024, 12 * 1024);
+constexpr uint32_t STACK_RESERVE = NILKA_STACK(7 * 1024, 4 * 1024);
 
 class Output {
 public:

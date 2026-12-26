@@ -1,5 +1,6 @@
 #include "http.h"
 #include "filesystem.h"
+#include "config.h"
 #include "os.h"
 
 #include <deque>
@@ -65,7 +66,7 @@ std::shared_ptr<Job> submit(Request r) {
     jobsMutex.unlock();
     // Стек у PSRAM: запис у /flash іде через проксі fs (os::runInternal). TLS-рукостискання — ~6 КБ стеку.
     if (start)
-        os::startTask("http", worker, nullptr, 10240, 2, 0, true);
+        os::startTask("http", worker, nullptr, NILKA_STACK(10240, 8192), 2, 0, true);
     return j;
 }
 

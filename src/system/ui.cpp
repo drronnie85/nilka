@@ -40,12 +40,14 @@ namespace {
 // 20 — 64-83 / 146, 49 КБ; 30 — 55-64 / 105, 38 КБ; 40 — 48-57 / 88, 24 КБ. Вибір — Параметри -> Розробнику (prefs
 // "display"/"buflines", діє з перезапуску; 40 — межа однієї SPI-транзакції, nilka::begin). Не вистачило RAM — BUF_LINES_MIN.
 #ifndef NILKA_UI_BUF_LINES
-#define NILKA_UI_BUF_LINES 40
+#define NILKA_UI_BUF_LINES (NILKA_LITE ? 10 : 40)
 #endif
 constexpr int BUF_LINES_DEFAULT = NILKA_UI_BUF_LINES;
-constexpr int BUF_LINES_MIN = 20;
+constexpr int BUF_LINES_MIN = NILKA_LITE ? 8 : 20;
 constexpr int BUF_LINES_MAX = 40;
 int savedBufLines() {
+    if (NILKA_LITE)
+        return BUF_LINES_DEFAULT;
     const int n = int(nilka::prefs::getInt("display", "buflines", BUF_LINES_DEFAULT));
     return n < BUF_LINES_MIN ? BUF_LINES_MIN : n > BUF_LINES_MAX ? BUF_LINES_MAX : n;
 }
@@ -1082,7 +1084,7 @@ void begin() {
     statusbar::begin(); // таск LVGL ще не запущено — Lock не потрібен
 
     // 8 КБ переповнювались (рендер + переривання) і псували купу — падіння в чужих мʼютексах
-    nilka::os::startTask("lvgl", lvglTask, nullptr, 16384, 2, 1);
+    nilka::os::startTask("lvgl", lvglTask, nullptr, NILKA_STACK(16384, 12288), 2, 1);
 }
 
 bool lock(uint32_t timeoutMs) {

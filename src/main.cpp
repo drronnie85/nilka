@@ -46,12 +46,16 @@ void startOs() {
     {
         ui::Lock l;
         ui::statusbar::setVisible(false);
+#if !NILKA_LITE
         ui::splash::show(); // /flash/boot.gif, поки стартують сервіси
+#endif
     }
     memStep("ui");
 #endif
     ui::feedback::begin();
+#if !NILKA_LITE
     ui::sounds::begin();
+#endif
     memStep("feedback");
     network::begin();
     memStep("network");
@@ -63,15 +67,19 @@ void startOs() {
     ftp::begin();
     web::begin();
     serialconsole::begin();
+    memStep("servers");
 
     ui::loadLanguage();
 #if NILKA_HAS_DISPLAY
-#ifndef NILKA_SIM
+#if !defined(NILKA_SIM) && !NILKA_LITE
     ui::splash::wait(); // у симуляторі вікно оживає лише після startOs — чекати нічого
 #endif
     ui::Lock l;
+    memStep("language");
     login::start(); // автовхід (робочий стіл) або екран входу
+#if !NILKA_LITE
     ui::splash::hide();
+#endif
     ui::AppManager::setSettings(launchSettings); // жест / кнопка «налаштування» звідусіль
     ui::wallpaper::apply(); // шпалери під усіма звичайними екранами
     ui::screensaver::begin();
@@ -81,6 +89,7 @@ void startOs() {
     svc::begin(); // Lua-сервіси з /etc/services.d (можуть відкрити полотно — робочий стіл уже є)
     procfs::begin(); // /proc
     cron::begin(); // /etc/crontab
+    memStep("services");
 #ifndef NILKA_SIM
     // Далі лог — лише в dmesg / /var/log: не змішується з консоллю (USB-COM). `dmesg -E` — повернути
     nilka::os::log("[nilka] started; log continues in dmesg (dmesg -E — also to console)\n");

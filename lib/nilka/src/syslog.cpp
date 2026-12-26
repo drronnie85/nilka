@@ -6,6 +6,7 @@
 #include <atomic>
 #include <mutex>
 
+#include "config.h"
 #include "os.h"
 
 #ifndef NILKA_SIM
@@ -27,7 +28,7 @@ namespace syslog {
 
 namespace {
 
-constexpr size_t RING = 32 * 1024;
+constexpr size_t RING = NILKA_LITE ? 4 * 1024 : 32 * 1024;
 
 char* ring = nullptr; // PSRAM
 uint64_t total = 0; // байтів записано від старту (позиція кінця)

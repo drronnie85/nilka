@@ -43,6 +43,7 @@
 #include "apps/terminal/terminalapp.h"
 #include "apps/textviewer/textviewer.h"
 #include "apps/usbdrive/usbdriveapp.h"
+#include "system/memguard.h"
 #include "system/appmanager.h"
 #include "system/uiopen.h"
 #include "system/i18n.h"
@@ -283,6 +284,10 @@ bool canOpen(const std::string& what) {
 }
 
 void openNow(const std::string& what, const std::string& arg) {
+    if (!memguard::enough(memguard::Kind::Screen, what)) { // інакше std::bad_alloc посеред побудови екрана — перезапуск
+        ui::notify(ui::tr("Out of memory"));
+        return;
+    }
     if (what == "files") { // без шляху (ярлик «Файли» на столі) — корінь
         if (arg.empty() || !FileManagerApp::openPath(arg))
             ui::AppManager::open(new FileManagerApp());

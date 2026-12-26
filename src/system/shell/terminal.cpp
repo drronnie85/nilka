@@ -975,7 +975,14 @@ void Terminal::startJob(const std::string& l, bool background) {
         fg = j;
     }
     // Стек: shell + fs + Lua (парсер рекурсивний); у PSRAM — flash через проксі fs
-    nilka::os::startTask("cmd", jobTask, new std::shared_ptr<Job>(j), STACK, 1, -1, true);
+    auto* holder = new std::shared_ptr<Job>(j);
+    if (nilka::os::startTask("cmd", jobTask, holder, STACK, 1, -1, true))
+        return;
+    delete holder; // стек не виділився: інакше сеанс чекав би команду вічно
+    out.print("out of memory\n");
+    j->status = 126;
+    procs::remove(j->pid);
+    j->done = true;
 }
 
 // fg / bg [%N | N]

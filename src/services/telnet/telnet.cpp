@@ -230,7 +230,7 @@ void task(void*) {
                     net::close(c);
                 } else {
                     // Стек: редагування рядка, доповнення, /etc/profile (може запустити Lua)
-                    nilka::os::startTask("telnet", sessionTask, new SessionStart{c, peer}, 24 * 1024, 1, -1, true);
+                    nilka::os::startTask("telnet", sessionTask, new SessionStart{c, peer}, NILKA_STACK(24 * 1024, 10 * 1024), 1, -1, true);
                 }
             }
         }

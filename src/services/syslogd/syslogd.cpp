@@ -102,7 +102,7 @@ void task(void*) {
 
 void begin() {
     // Стек у PSRAM: flash — через проксі fs, coredump — os::runInternal
-    os::startTask("syslogd", task, nullptr, 6144, 1, -1, true);
+    os::startTask("syslogd", task, nullptr, NILKA_STACK(6144, 5120), 1, -1, true);
 }
 
 } // namespace syslogd

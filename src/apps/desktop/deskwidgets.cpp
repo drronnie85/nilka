@@ -1,5 +1,7 @@
 #include "deskwidgets.h"
 
+#include "system/memguard.h"
+
 #include <string.h>
 
 #include <algorithm>
@@ -55,12 +57,20 @@ Host::~Host() {
 }
 
 void Host::start() {
+    ui::Lock lock;
+    ensureTask();
+}
+
+void Host::ensureTask() {
+    if (running || quit || (NILKA_LITE && (want.empty() || !active || !memguard::enough(memguard::Kind::Command, "widgets"))))
+        return;
+    running = true;
     auto* self = new std::shared_ptr<Host>(shared_from_this());
     os::startTask("widgets", [](void* p) {
         std::shared_ptr<Host> h = std::move(*static_cast<std::shared_ptr<Host>*>(p));
         delete static_cast<std::shared_ptr<Host>*>(p);
         h->run();
-    }, self, 24 * 1024, 1, -1, true);
+    }, self, NILKA_STACK(24 * 1024, 12 * 1024), 1, -1, true);
 }
 
 void Host::detach() {
@@ -75,6 +85,8 @@ void Host::setActive(bool on) {
     if (on && !active)
         shown = true;
     active = on;
+    if (NILKA_LITE)
+        ensureTask();
     wake.give();
 }
 
@@ -94,6 +106,8 @@ void Host::setWidgets(const std::vector<luart::WidgetInfo>& ws) {
         }
     }
     serial++;
+    if (NILKA_LITE)
+        ensureTask();
     wake.give();
 }
 
@@ -172,6 +186,13 @@ void Host::run() {
     std::vector<std::unique_ptr<luart::Widget>> ws;
     uint32_t seen = serial.load() - 1, seenConfig = luart::configSerial(), seenRestart = restarts;
     while (!quit) {
+        if (NILKA_LITE) { // стіл не видно — віддати пам'ять (повернеться — ensureTask)
+            ui::Lock lock;
+            if (!active || want.empty()) {
+                running = false;
+                break;
+            }
+        }
         const uint32_t restart = restarts;
         if (restart != seenRestart) {
             seenRestart = restart;

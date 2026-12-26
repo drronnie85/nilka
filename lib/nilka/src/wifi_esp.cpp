@@ -1,5 +1,6 @@
 #ifndef NILKA_SIM
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <esp_mac.h>
 #include <esp_wifi.h>
 
@@ -7,8 +8,30 @@
 #include <atomic>
 #include <set>
 
+#include "config.h"
 #include "os.h"
 #include "wifi_sta.h"
+
+#if NILKA_LITE
+// Без PSRAM: Arduino просить 32+32 динамічних буфери й A-MPDU — менше буферів, повільніше, зате десятки КБ лишаються
+extern "C" {
+esp_err_t __real_esp_wifi_init(const wifi_init_config_t* config);
+esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* config) {
+    wifi_init_config_t c = *config;
+    c.static_rx_buf_num = 3;
+    c.dynamic_rx_buf_num = 8;
+    c.dynamic_tx_buf_num = 8;
+    c.mgmt_sbuf_num = 6;
+    c.ampdu_rx_enable = 0;
+    c.ampdu_tx_enable = 0;
+    c.rx_ba_win = 0;
+    const uint32_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    const esp_err_t e = __real_esp_wifi_init(&c);
+    nilka::os::log("[mem] wifi init took %u KB\n", unsigned(before - heap_caps_get_free_size(MALLOC_CAP_INTERNAL)) / 1024);
+    return e;
+}
+}
+#endif
 
 namespace nilka {
 namespace wifi {

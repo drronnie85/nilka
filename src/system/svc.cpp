@@ -30,7 +30,7 @@ namespace {
 namespace os = nilka::os;
 namespace fs = nilka::fs;
 
-constexpr uint32_t STACK = 24 * 1024; // як luarunner: парсер Lua рекурсивний
+constexpr uint32_t STACK = NILKA_STACK(24 * 1024, 12 * 1024); // як luarunner: парсер Lua рекурсивний
 constexpr uint32_t STOP_TIMEOUT = 5000; // м'яка зупинка, далі — переривання
 
 // ---------------------------------------------------------------- вбудовані
@@ -354,6 +354,13 @@ bool startUnit(Unit& u, std::string* err) {
         return false;
     }
     auto r = std::make_shared<Run>();
+    if (NILKA_LITE && !memguard::enough(memguard::Kind::Service, u.name)) { // таск зі стеком 12 КБ чекав би перезапусків даремно
+        setState(*r, State::Failed);
+        u.run = r;
+        if (err)
+            *err = "out of memory";
+        return false;
+    }
     setState(*r, State::Running);
     u.run = r;
     u.manifestRead = false;

@@ -10,7 +10,12 @@ struct Need {
     uint32_t ram, block, psram; // КБ: вільна внутрішня RAM, її найбільший блок, вільна PSRAM
 };
 // Стек таска (24 КБ) і стан Lua (30-60 КБ) — у PSRAM; полотно (2 кадри) перевіряє display саме
-constexpr Need NEEDS[] = {{20, 8, 300}, {16, 6, 200}, {10, 4, 150}};
+#if NILKA_LITE // без PSRAM стек (12-16 КБ) і стан Lua (28 КБ, з ui — 41) теж у внутрішній
+// Сервіс живе весь час, тож після нього (~45 КБ) має лишитись на сеанс SSH з командою; команді стек уже виділено
+constexpr Need NEEDS[] = {{70, 16, 0}, {100, 14, 0}, {45, 8, 0}, {40, 10, 0}};
+#else
+constexpr Need NEEDS[] = {{20, 8, 300}, {16, 6, 200}, {10, 4, 150}, {8, 4, 100}};
+#endif
 
 bool fits(const Need& n, nilka::sys::Heap& ram, nilka::sys::Heap& psram) {
     ram = nilka::sys::heapInternal();
