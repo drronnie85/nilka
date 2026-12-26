@@ -306,6 +306,20 @@ void dispatchInput() {
     }
 }
 
+// ui::post: своя черга, а не lv_async_call — той без замка (з чужого таску) ставить таймер у список LVGL раніше,
+// ніж дописує його, і таск екрана падав на недописаному. Замок LVGL тут не беремо: post не чекає довгого кадру.
+nilka::os::RecursiveMutex postMtx;
+std::vector<std::function<void()>> posted;
+
+void runPosted() {
+    std::vector<std::function<void()>> run;
+    postMtx.lock();
+    run.swap(posted);
+    postMtx.unlock();
+    for (auto& fn : run)
+        fn();
+}
+
 void lvglTask(void*) {
     for (;;) {
         uint32_t wait;
@@ -313,6 +327,8 @@ void lvglTask(void*) {
             Lock l;
             dispatchInput();
             // pushFrame пише кадр у ті самі буфери, куди LVGL рендерить, — поки йде передача, LVGL не малює
+            if (!direct)
+                runPosted();
             wait = direct ? 1 : lv_timer_handler();
         }
         if (wait < 2)
@@ -1120,15 +1136,9 @@ void ignoreSpin(uint32_t time) {
 }
 
 void post(std::function<void()> fn) {
-    auto* p = new std::function<void()>(std::move(fn));
-    lv_async_call(
-        [](void* d) {
-            auto* f = static_cast<std::function<void()>*>(d);
-            (*f)();
-            delete f;
-        },
-        p
-    );
+    postMtx.lock();
+    posted.push_back(std::move(fn));
+    postMtx.unlock();
 }
 
 BufferLines bufferLines() {
