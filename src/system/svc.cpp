@@ -266,7 +266,7 @@ void task(void* p) {
     }
     uint32_t delay = 5000;
     for (;;) {
-        bool ok = false;
+        bool ok = false, noMemory = false;
         const uint32_t started = os::millis();
         {
             LogOutput out(a->name);
@@ -291,19 +291,21 @@ void task(void* p) {
             os::survive("service", [&] { L = memguard::enough(memguard::Kind::Service, a->name) ? luart::open(&ctx) : nullptr; });
             if (L) {
                 r->pid = ctx.pid;
-                os::survive("service", [&] {
+                noMemory = !os::survive("service", [&] {
                     procs::rename(ctx.pid, "service " + a->name);
                     ok = luart::runFile(L, a->exec, a->args);
                 });
                 r->pid = 0;
+                noMemory = noMemory || ctx.noMemory;
                 luart::close(L);
             } else {
                 out.print("out of memory\n");
+                noMemory = true;
             }
         }
         {
             Guard g;
-            r->status.clear();
+            r->status = noMemory ? "not enough memory" : "";
         }
         if (r->stopReq) {
             setState(*r, State::Stopped);
@@ -311,7 +313,8 @@ void task(void* p) {
         }
         setState(*r, ok ? State::Finished : State::Failed);
         os::log("[svc] %s: %s\n", a->name.c_str(), stateName(r->state));
-        const bool again = a->restart == "always" || (a->restart == "on-failure" && !ok);
+        // Без PSRAM пам'яті більше не стане: перезапуски лише раз у раз забирали б її в консолі й екранів
+        const bool again = !(NILKA_LITE && noMemory) && (a->restart == "always" || (a->restart == "on-failure" && !ok));
         if (!again)
             break;
         // Пауза перед перезапуском (довго пропрацював — пауза знову з 5 с)

@@ -22,7 +22,7 @@ struct Queued {
 };
 std::deque<Queued> jobs;
 bool workerRunning = false;
-constexpr uint32_t WORKER_IDLE_MS = 15000;
+constexpr uint32_t WORKER_IDLE_MS = NILKA_LITE ? 0 : 15000; // без PSRAM з'єднання не зберігаємо, а стек таску — 8 КБ потрібної RAM
 
 void worker(void*) {
     uint32_t idleSince = os::millis();
@@ -35,7 +35,7 @@ void worker(void*) {
             uid = jobs.front().uid;
             tag = jobs.front().tag;
             jobs.pop_front();
-        } else if (os::millis() - idleSince > WORKER_IDLE_MS) {
+        } else if (os::millis() - idleSince >= WORKER_IDLE_MS) {
             workerRunning = false;
             jobsMutex.unlock();
             closeIdle(); // давно без запитів — звільнити TLS

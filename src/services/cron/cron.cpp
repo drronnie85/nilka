@@ -145,18 +145,23 @@ void run(const Entry& e, const std::map<std::string, std::string>& env) {
     os::log("[cron] %d: %s\n", pid, e.cmd.c_str());
 }
 
-void cronTask(void*) {
+uint32_t step() {
+    static int runs = 0;
+    static long lastMinute = -1;
     std::vector<Entry> tab;
     std::map<std::string, std::string> env;
-    os::sleepMs(3000); // після автозапуску й монтування
-    entries = load(tab, env) ? int(tab.size()) : -1;
-    if (on)
-        for (const Entry& e : tab)
-            if (e.spec[0] == "@reboot")
-                run(e, env);
-    long lastMinute = -1;
-    for (;;) {
-        os::sleepMs(1000);
+    if (runs < 2 && ++runs == 1)
+        return 3000; // після автозапуску й монтування
+    if (runs == 2) {
+        runs++;
+        entries = load(tab, env) ? int(tab.size()) : -1;
+        if (on)
+            for (const Entry& e : tab)
+                if (e.spec[0] == "@reboot")
+                    run(e, env);
+        return 1000;
+    }
+    {
         const time_t now = time(nullptr);
         struct tm t;
 #ifdef _WIN32
@@ -166,35 +171,27 @@ void cronTask(void*) {
 #endif
         timeOk = t.tm_year + 1900 >= 2024;
         if (!timeOk)
-            continue;
+            return 1000;
         const long minute = long(now / 60);
         if (minute == lastMinute)
-            continue;
+            return 1000;
         const bool firstCheck = lastMinute < 0;
         lastMinute = minute;
-        os::survive("cron", [&] {
-            env.clear();
-            entries = load(tab, env) ? int(tab.size()) : -1;
-            if (!on || firstCheck) // перша хвилина після синхронізації часу — лише запам'ятати
-                return;
-            for (const Entry& e : tab)
-                if (e.spec[0] != "@reboot" && due(e, t))
-                    run(e, env);
-        });
+        entries = load(tab, env) ? int(tab.size()) : -1;
+        if (!on || firstCheck) // перша хвилина після синхронізації часу — лише запам'ятати
+            return 1000;
+        for (const Entry& e : tab)
+            if (e.spec[0] != "@reboot" && due(e, t))
+                run(e, env);
     }
+    return 1000;
 }
 
 } // namespace
 
 void begin() {
     on = nilka::prefs::getString("cron", "enabled", "1") == "1";
-#if NILKA_LITE // таск — лише коли є розклад (новий — після перезапуску)
-    std::vector<Entry> tab;
-    std::map<std::string, std::string> env;
-    if (!load(tab, env))
-        return;
-#endif
-    os::startTask("cron", cronTask, nullptr, NILKA_STACK(6144, 5120), 1, -1, true); // стек у PSRAM: flash — через проксі
+    os::background("cron", step, 6144, true); // стек у PSRAM: flash — через проксі
 }
 
 void setEnabled(bool v) {

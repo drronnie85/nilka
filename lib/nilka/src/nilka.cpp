@@ -2,6 +2,7 @@
 #include "os.h"
 
 #include "sysinfo.h"
+#include "tca8418_kbd.h"
 #include "trackball.h"
 
 namespace nilka {
@@ -66,6 +67,9 @@ void begin(size_t maxTransferBytes) {
 #endif
 #if NILKA_HAS_TRACKBALL && !defined(NILKA_SIM)
     trackball::begin();
+#endif
+#if NILKA_HAS_TCA8418 && !defined(NILKA_SIM)
+    tcakbd::begin();
 #endif
 #if NILKA_HAS_ENCODER
     encoder.begin();

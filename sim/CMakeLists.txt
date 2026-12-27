@@ -48,6 +48,10 @@ if(MSVC)
     target_compile_options(lua PRIVATE /wd4244 /wd4267 /wd4334 /wd4996)
 endif()
 
+# Компілятор скриптів /rom для плат без PSRAM (tools/romfs.py)
+add_executable(nilka_luac "${ROOT}/tools/luac/nilka_luac.c")
+target_link_libraries(nilka_luac PRIVATE lua)
+
 # --- nilka + застосунки
 file(GLOB NILKA_SOURCES CONFIGURE_DEPENDS "${ROOT}/lib/nilka/src/*.cpp" "${ROOT}/lib/nilka/src/sim/*.cpp")
 # протокол модуля розширення (extexec — лише Arduino, extcrypto — лише ESP)
@@ -65,3 +69,5 @@ nilka_sim(nilka_sim_knob NILKA_BOARD_KNOB)
 nilka_sim(nilka_sim_lilka NILKA_BOARD_LILKA_V2)
 nilka_sim(nilka_sim_lilka_enc NILKA_BOARD_LILKA_ENC)
 nilka_sim(nilka_sim_tdeck NILKA_BOARD_TDECK)
+nilka_sim(nilka_sim_cardputer NILKA_BOARD_CARDPUTER_ADV)
+target_compile_definitions(nilka_sim_cardputer PRIVATE NILKA_LITE=1)

@@ -30,6 +30,10 @@ const Known* known(const std::string& path);
 // значеннями, без перебудови на очах. Помилка — нічого (known лишається nullptr)
 void probe(const std::string& path);
 
+// Полегшена: запуск чекає на пам'ять — рядки й картки стола віддають свій стан Lua (на екрані лишаються останні значення).
+// Лічильник; pause(false) без пари не шкодить: таск повернеться туди, де стіл видно. Бере ui::Lock
+void pause(bool on);
+
 class Host : public std::enable_shared_from_this<Host> {
 public:
     // Колбеки — під ui::Lock; після detach() не кличуться
@@ -47,6 +51,7 @@ public:
     void setWidgets(const std::vector<luart::WidgetInfo>& ws);
     void tap(const std::string& id); // nilka.tap(); немає такої — onNoTap
     void change(const std::string& id, int v); // рядок-повзунок: change(v)
+    static void pauseAll(bool on);
     void refreshSoon(const std::string& id); // рядок: open() пішов окремим запуском — значення перерахувати за мить і ще раз
     const lv_draw_buf_t* picture(const std::string& id) const; // останній кадр; nullptr — ще не було
 
@@ -73,6 +78,8 @@ private:
     std::vector<std::string> taps; // під ui::Lock
     void ensureTask(); // полегшена: таск — лише поки є рядки й стіл видно (під ui::Lock)
     bool running = false; // під ui::Lock
+    bool dirty = true; // під ui::Lock; полегшена: є що рахувати. true — усі рядки
+    void touch(bool all = true); // є робота: розбудити таск або запустити
     std::atomic<bool> quit{false}, active{true};
     std::atomic<uint32_t> serial{0}, restarts{0};
     nilka::os::Signal wake;

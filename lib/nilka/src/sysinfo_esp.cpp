@@ -46,7 +46,7 @@ uint32_t systemStack(const char* n) {
     } known[] = {
         {"IDLE0", CONFIG_FREERTOS_IDLE_TASK_STACKSIZE},
         {"IDLE1", CONFIG_FREERTOS_IDLE_TASK_STACKSIZE},
-        {"esp_timer", CONFIG_ESP_TIMER_TASK_STACK_SIZE},
+        {"esp_timer", NILKA_LITE ? 3584 : CONFIG_ESP_TIMER_TASK_STACK_SIZE}, // __wrap_xTaskCreatePinnedToCore
         {"ipc0", CONFIG_ESP_IPC_TASK_STACK_SIZE},
         {"ipc1", CONFIG_ESP_IPC_TASK_STACK_SIZE},
         {"sys_evt", CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE},

@@ -52,3 +52,5 @@
   стрілки, Enter A, Esc B, Tab Select, F1 Start, F2 D, Home C; PrintScreen — знімок). Текст — `ui::keyboard::text(e)` (поля `keys`/`shift` розкладки;
   Win+Space, Alt+Shift, Caps Lock). TextInput ховає екранну клавіатуру, поки друкують. Lua `keyboard.read/connected`, `ui.inject("kbd", code, mods)`;
   сценарій sim: `kbd КОД [МОД]` (hex), `type ТЕКСТ`.
+- Розкладка в пам'яті (`keyboard::KeyChars`, 27.12.2026): написи клавіш — один рядок і масив зсувів; рядки екранної сітки в кеші фізичної
+  клавіатури не тримаються. Перша натиснута клавіша коштувала 18 КБ, тепер 2.

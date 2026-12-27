@@ -48,6 +48,7 @@ struct Context {
     // Зупинка зсередини ОС (напр. користувач закрив полотно display) — як aborted
     std::atomic<bool> killed{false};
     bool closing = false; // close(): __gc скрипта ще працюють, але нових модулів із сокетами не створювати
+    bool noMemory = false; // скрипт упав, бо забракло пам'яті
     bool exited = false; // скрипт викликав os.exit()
     uint32_t abortThrown = 0; // коли вперше кинули "interrupted": секунда на завершення в pcall (підсумок ping)
     bool interrupted = false; // ^C у терміналі: про помилку не повідомляти
@@ -85,6 +86,9 @@ void close(lua_State* L);
 int loadBuiltin(lua_State* L, const char* code, size_t n, const char* name);
 void tidy(lua_State* L); // полегшена: пам'яті мало — прибрати сміття (кликати перед великим у C++)
 Context* context(lua_State* L);
+// Віддати Lua великий власний рядок. На ESP помилка Lua — longjmp: деструктори C++ не викликаються, і коли на копію в
+// Lua бракує пам'яті, рядок губився назавжди. Тут він спершу звільняється, а вже потім помилка йде далі.
+void pushOwned(lua_State* L, std::string& s);
 
 // Виконати файл/рядок; помилку (з traceback) друкує в ctx->out. os.exit() — нормальне завершення.
 bool runFile(lua_State* L, const std::string& path, const std::vector<std::string>& args = {});
@@ -104,6 +108,7 @@ bool frame(lua_State* L, bool first, uint32_t dtMs, uint32_t& periodMs);
 // Віджет-рядок: скрипт повернув таблицю (nilka.row) замість малювати сам. Стан після frame() — rowState()
 struct RowState {
     std::string icon, name, value;
+    std::string launch; // open() лише запускає цей застосунок /rom — можна одразу його
     bool visible = true, open = false, admin = false;
     bool slider = false; // повзунок: min..max крок step, значення val, одиниця unit
     int min = 0, max = 100, step = 1, val = 0;
@@ -112,7 +117,7 @@ struct RowState {
         return visible == o.visible && slider == o.slider && (!slider || (min == o.min && max == o.max && step == o.step && unit == o.unit));
     }
     bool same(const RowState& o) const {
-        return sameShape(o) && icon == o.icon && name == o.name && value == o.value && open == o.open && admin == o.admin && val == o.val;
+        return sameShape(o) && icon == o.icon && name == o.name && value == o.value && open == o.open && launch == o.launch && admin == o.admin && val == o.val;
     }
 };
 bool isRow(lua_State* L);
@@ -127,6 +132,12 @@ bool sharedIsRow(lua_State* L, int slot);
 bool sharedFrame(lua_State* L, int slot, const std::string& path, bool first, uint32_t dtMs, uint32_t& periodMs, RowState& row);
 bool sharedCall(lua_State* L, int slot, const std::string& path, const char* fn, const int* arg = nullptr); // row_change / row_done
 bool sharedTap(lua_State* L, int slot, const std::string& path, bool& has); // has — чи є nilka.tap
+// Скільки мс тому користувач щось натискав на полотні (0 — тримає, UINT32_MAX — полотна немає); now — ще й віддати кадр (без PSRAM):
+// на екрані лишається показане
+uint32_t releaseCanvas(lua_State* L, bool now);
+bool fileExists(const std::string& path);
+// http.download (comm.cpp): адреса не далася — деякий час не просити; "" — чи можна зараз
+void downloadFailed(const std::string& url, const std::string& error);
 // Полотно display (display.cpp): із вершини стеку — поточним (false — немає) / поточне — на стек / закрити те, що на стеку
 void setCanvas(lua_State* L);
 void takeCanvas(lua_State* L);

@@ -8,9 +8,14 @@
 --   info            — sys.info()
 info = sys.info()
 
+direct = setmetatable({}, {__mode = "k"}) -- open() без аргументів -> шлях: стіл відкриє сам, без запуску скрипта рядка
+
 function app(name, ...)
   local args = {...}
-  return function() ui.launch("/rom/apps/" .. name .. "/" .. name .. ".lua", table.unpack(args)) end
+  local path = "/rom/apps/" .. name .. "/" .. name .. ".lua"
+  local f = function() ui.launch(path, table.unpack(args)) end
+  if #args == 0 then direct[f] = path end
+  return f
 end
 
 function admin(fn)
@@ -42,16 +47,10 @@ function server(id, title, icon)
 end
 
 function repo_has(kind)
-  local f = io.popen("pkg avail 2>/dev/null")
   local known, left = false, false
-  for line in (f:read("a") or ""):gmatch("[^\r\n]+") do -- name version title desc installed missing kind
-    local c = {}
-    for v in (line .. "\t"):gmatch("([^\t]*)\t") do c[#c + 1] = v end
-    if c[7] then
-      known = true
-      if c[7] == kind and c[5] == "" then left = true end
-    end
-  end
-  f:close()
+  require("pkgrepo").each(function() end, function(name, _version, k)
+    known = true
+    if k == kind and not pkg.info(name) then left = true end
+  end)
   return left or not known
 end

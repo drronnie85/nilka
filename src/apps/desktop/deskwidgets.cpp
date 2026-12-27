@@ -20,7 +20,33 @@ std::map<std::string, Known>& knownMap() {
     static std::map<std::string, Known> m;
     return m;
 }
+// Під ui::Lock
+std::vector<Host*>& hosts() {
+    static std::vector<Host*> v;
+    return v;
+}
+int paused = 0;
+int tasks = 0; // полегшена — лише один таск (стан Lua) на всі столи: тека, з якої йдемо, спершу віддає свій
 } // namespace
+
+void pause(bool on) {
+#if NILKA_LITE
+    Host::pauseAll(on);
+#else
+    (void)on;
+#endif
+}
+
+void Host::pauseAll(bool on) {
+    ui::Lock lock;
+    paused = on ? paused + 1 : std::max(0, paused - 1);
+    for (Host* h : hosts()) {
+        if (!paused && h->active)
+            h->touch();
+        else
+            h->wake.give();
+    }
+}
 
 const Known* known(const std::string& path) {
     const auto it = knownMap().find(path);
@@ -48,10 +74,13 @@ void probe(const std::string& path) {
 
 Host::Host(int w, int h, Frame onFrame, NoTap onNoTap, Row onRow)
     : w(w), h(h), onFrame(std::move(onFrame)), onNoTap(std::move(onNoTap)), onRow(std::move(onRow)) {
+    ui::Lock lock;
+    hosts().push_back(this);
 }
 
 Host::~Host() {
     ui::Lock lock;
+    hosts().erase(std::remove(hosts().begin(), hosts().end(), this), hosts().end());
     for (Picture& p : pictures)
         lv_draw_buf_destroy(p.buf);
 }
@@ -62,15 +91,38 @@ void Host::start() {
 }
 
 void Host::ensureTask() {
-    if (running || quit || (NILKA_LITE && (want.empty() || !active || !memguard::enough(memguard::Kind::Command, "widgets"))))
+    if (running || quit || (NILKA_LITE && (paused || !(dirty || !changes.empty() || !later.empty()) || want.empty() || !active || !memguard::ready(memguard::Kind::Command))))
         return;
+    const std::shared_ptr<Host> me = weak_from_this().lock();
+    if (!me || (NILKA_LITE && tasks > 0))
+        return;
+    auto* self = new std::shared_ptr<Host>(me);
     running = true;
-    auto* self = new std::shared_ptr<Host>(shared_from_this());
-    os::startTask("widgets", [](void* p) {
+    tasks++;
+    const bool ok = os::startTask("widgets", [](void* p) {
         std::shared_ptr<Host> h = std::move(*static_cast<std::shared_ptr<Host>*>(p));
         delete static_cast<std::shared_ptr<Host>*>(p);
-        h->run();
+        const bool fine = os::survive("widgets", [&] { h->run(); });
+        ui::Lock lock;
+        h->running = false;
+        tasks--;
+        if (NILKA_LITE) // стан Lua вже звільнено — черга наступного столу; кому забракло пам'яті — коли знову покажуть
+            for (Host* o : std::vector<Host*>(hosts()))
+                if (fine || o != h.get())
+                    o->ensureTask();
     }, self, NILKA_STACK(24 * 1024, 12 * 1024), 1, -1, true);
+    if (!ok) {
+        delete self;
+        running = false;
+        tasks--;
+    }
+}
+
+void Host::touch(bool all) {
+    dirty = dirty || all;
+    if (NILKA_LITE)
+        ensureTask();
+    wake.give();
 }
 
 void Host::detach() {
@@ -85,14 +137,12 @@ void Host::setActive(bool on) {
     if (on && !active)
         shown = true;
     active = on;
-    if (NILKA_LITE)
-        ensureTask();
-    wake.give();
+    touch();
 }
 
 void Host::restart() {
     restarts++;
-    wake.give();
+    touch();
 }
 
 void Host::setWidgets(const std::vector<luart::WidgetInfo>& ws) {
@@ -106,26 +156,26 @@ void Host::setWidgets(const std::vector<luart::WidgetInfo>& ws) {
         }
     }
     serial++;
-    if (NILKA_LITE)
-        ensureTask();
-    wake.give();
+    touch();
 }
 
 void Host::tap(const std::string& id) {
     taps.push_back(id);
-    wake.give();
+    touch(false);
 }
 
 void Host::refreshSoon(const std::string& id) {
+    if (NILKA_LITE)
+        return; // наш таск забрав би пам'ять саме в того, що запускається; перерахує pause(false), коли він скінчиться
     const uint32_t now = os::millis();
     for (uint32_t ms : {400u, 1500u, 4000u})
         later.emplace_back(id, now + ms);
-    wake.give();
+    touch(false);
 }
 
 void Host::change(const std::string& id, int v) {
     changes.emplace_back(id, v);
-    wake.give();
+    touch(false);
 }
 
 // З таску віджетів (без блокування)
@@ -180,19 +230,74 @@ void Host::store(const std::string& id, const void* drawBuf) {
         onFrame(id);
 }
 
+#if NILKA_LITE
+// Рядки — по одному, кожен у своєму стані Lua: пік — найважчий рядок, а не всі модулі теки разом (до 70 КБ). Значення на
+// екрані — таск завершується; знову — touch(). interval і картки (nilka.draw) тут не діють.
+void Host::run() {
+    users::becomeSession();
+    while (!quit) {
+        std::vector<luart::WidgetInfo> list;
+        std::vector<std::pair<std::string, int>> ch;
+        uint32_t wait = 0;
+        {
+            ui::Lock lock;
+            if (paused || !active || want.empty())
+                return; // повернеться — ensureTask
+            ch.swap(changes);
+            taps.clear();
+            const uint32_t now = os::millis();
+            std::vector<std::string> due;
+            for (auto it = later.begin(); it != later.end();) {
+                const int32_t left = int32_t(it->second - now);
+                if (left <= 0) {
+                    due.push_back(it->first);
+                    it = later.erase(it);
+                } else {
+                    wait = wait ? std::min(wait, uint32_t(left)) : uint32_t(left);
+                    ++it;
+                }
+            }
+            for (const luart::WidgetInfo& i : want)
+                if (dirty || std::find(due.begin(), due.end(), i.id) != due.end() ||
+                    std::any_of(ch.begin(), ch.end(), [&](const auto& c) { return c.first == i.id; }))
+                    list.push_back(i);
+            dirty = false;
+        }
+        if (list.empty()) {
+            if (!wait)
+                return;
+            wake.wait(wait);
+            continue;
+        }
+        for (const luart::WidgetInfo& i : list) {
+            {
+                ui::Lock lock;
+                if (paused || !active || quit) { // не дорахували
+                    dirty = true;
+                    return;
+                }
+            }
+            const std::string id = i.id, path = i.path;
+            luart::Widget x(luart::Widget::Spec{
+                "widgets", id, path, w, h, [this] { return quit.load(); }, [](const void*) {},
+                [this, id, path](const luart::RowState* st) { rowState(id, path, st); }, luart::Widget::makePool("widgets")});
+            x.start();
+            x.step();
+            const auto c = std::find_if(ch.rbegin(), ch.rend(), [&](const auto& v) { return v.first == id; });
+            if (c != ch.rend()) { // повзунок крутять швидше, ніж рахуємо, — лише останнє
+                x.change(c->second);
+                x.step();
+            }
+        }
+    }
+}
+#else
 void Host::run() {
     users::becomeSession();
     const std::shared_ptr<luart::Widget::Pool> pool = luart::Widget::makePool("widgets");
     std::vector<std::unique_ptr<luart::Widget>> ws;
     uint32_t seen = serial.load() - 1, seenConfig = luart::configSerial(), seenRestart = restarts;
     while (!quit) {
-        if (NILKA_LITE) { // стіл не видно — віддати пам'ять (повернеться — ensureTask)
-            ui::Lock lock;
-            if (!active || want.empty()) {
-                running = false;
-                break;
-            }
-        }
         const uint32_t restart = restarts;
         if (restart != seenRestart) {
             seenRestart = restart;
@@ -280,5 +385,6 @@ void Host::run() {
         wake.wait(std::max<uint32_t>(wait, 10));
     }
 }
+#endif
 
 } // namespace deskwidgets

@@ -214,6 +214,8 @@ void openTextUi(lua_State* L) {
     const Context* ctx = context(L);
     if (ctx && ctx->screen && ctx->service.empty())
         return; // звичайна програма на екрані: діалоги — як є
+    if (NILKA_LITE && ctx && ctx->widget)
+        return; // рядки стола читають лише стан (ui.brightness): текстові діалоги — зайві 10-20 КБ
     if (loadBuiltin(L, TUI, sizeof(TUI) - 1, "=tui") != LUA_OK) {
         nilka::os::log("[lua] tui: %s\n", lua_tostring(L, -1));
         lua_pop(L, 1);

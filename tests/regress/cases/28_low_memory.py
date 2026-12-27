@@ -16,6 +16,14 @@ def run(t):
         t.see("^(About|Про пристрій)")
         t.back()
 
+    # Бракує, бо попередній екран ще закривається: відкрити, щойно звільниться
+    t.sim("ram 15 5000")
+    t.lua(app)
+    t.sim("wait 800")
+    t.sim("ram 0 0")
+    t.see("^(About|Про пристрій)", 5)
+    t.back()
+
     t.write("/flash/lua/m.lua", "while not service.stopping() do service.set_status('up') sys.sleep(100) end")
     sh.sudo("service add -u nilka /flash/lua/m.lua")
     sh.sudo("service m stop")

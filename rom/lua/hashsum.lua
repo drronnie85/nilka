@@ -1,4 +1,4 @@
--- Хеш файлу частинами (пам'яті треба 16 КБ, хоч який файл): спільне для sha256sum, md5sum, cksum, pkg.
+-- Хеш файлу частинами (пам'яті треба ~32 КБ, без PSRAM — 4, хоч який файл): спільне для sha256sum, md5sum, cksum, pkg.
 local M = {}
 
 -- file("/sd/x.zip", "sha256") -> hex, розмір | nil, помилка; "-" — stdin
@@ -12,9 +12,9 @@ function M.file(name, algo)
     if fs.is_dir(name) then return nil, name .. ": is a directory" end
     local f, err = io.open(name, "rb")
     if not f then return nil, name .. ": " .. tostring(err):gsub("^.*: ", "") end
-    local size = 0
+    local size, part = 0, sys.heap().psram.total > 0 and 16384 or 2048
     while true do
-        local d, e = f:read(16384)
+        local d, e = f:read(part)
         if not d then
             f:close()
             if e then return nil, name .. ": " .. e end

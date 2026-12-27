@@ -38,7 +38,7 @@ private:
     std::shared_ptr<Session> s;
     lv_obj_t* view = nullptr;
     lv_timer_t* timer = nullptr;
-    uint16_t* px = nullptr; // RGB565, сітка клітинок
+    uint16_t* px = nullptr; // сітка клітинок: RGB565; без PSRAM — I4 (палітра, далі 4 біти на піксель)
     lv_draw_buf_t buf{};
     int font = 0;
     int cols = 0, rows = 0;

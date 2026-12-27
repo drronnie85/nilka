@@ -9,6 +9,7 @@
 #include "services/ssh/ssh.h"
 #include "services/telnet/telnet.h"
 #include "services/web/web.h"
+#include "system/i18n.h"
 #include "system/notify.h"
 
 namespace network {
@@ -138,9 +139,16 @@ void tick() {
     retryDelay = retryDelay * 2 > RETRY_MAX_MS ? RETRY_MAX_MS : retryDelay * 2;
 }
 
-void task(void*) {
-    wifi::State prev = wifi::State::Off;
-    for (;;) {
+// mDNS — до WiFi: інакше step() закривав би його, коли мережевого інтерфейсу вже немає, — падіння в lwIP
+void radio(bool on) {
+    if (!on)
+        nilka::mdns::end();
+    wifi::setEnabled(on);
+}
+
+uint32_t step() {
+    static wifi::State prev = wifi::State::Off;
+    {
         nilka::os::survive("network", tick);
         // Поза Guard (ui::notify бере ui::Lock — не тримати два м'ютекси разом)
         const wifi::State st = wifi::state();
@@ -155,8 +163,8 @@ void task(void*) {
             nilka::os::log("[mem] wifi up    RAM %u KB free\n", unsigned(nilka::sys::freeHeap() / 1024));
         }
         prev = st;
-        nilka::os::sleepMs(POLL_MS);
     }
+    return POLL_MS;
 }
 
 } // namespace
@@ -171,21 +179,42 @@ void begin() {
     offlineSince = nilka::os::millis();
     if (prefs::getInt(NS, "enabled", NILKA_HAS_DISPLAY ? 0 : 1)) // без екрана увімкнути нікому
         wifi::setEnabled(true);
-    nilka::os::startTask("network", task, nullptr, 4096, 1, -1);
+    nilka::os::background("network", step, 4096);
 }
 
 void setEnabled(bool on) {
     if (!nilka::os::requireRoot("wifi enable"))
         return;
-    Guard g;
-    prefs::putInt(NS, "enabled", on ? 1 : 0);
-    wifi::setEnabled(on);
-    pending = false;
-    if (!on)
-        forced = false;
-    userDisconnected = false;
-    retryAt = 0;
-    retryDelay = RETRY_MIN_MS;
+    {
+        Guard g;
+        prefs::putInt(NS, "enabled", on ? 1 : 0); // і коли радіо не ввімкнулось: після перезапуску пам'яті вистачить
+        radio(on);
+        pending = false;
+        if (!on)
+            forced = false;
+        userDisconnected = false;
+        retryAt = 0;
+        retryDelay = RETRY_MIN_MS;
+    }
+    if (on && !wifi::enabled())
+        ui::notify(ui::tr("Not enough memory: WiFi will turn on after a restart"), 5000, ui::NotifyKind::Error);
+}
+
+void suspend(bool on) {
+    static bool was = false;
+    {
+        Guard g;
+        if (on == was || (on && !wifi::enabled()))
+            return;
+        was = on;
+        radio(!on);
+        pending = false;
+        userDisconnected = false;
+        retryAt = 0;
+        retryDelay = RETRY_MIN_MS;
+    }
+    if (!on && !wifi::enabled())
+        ui::notify(ui::tr("Not enough memory: WiFi will turn on after a restart"), 5000, ui::NotifyKind::Error);
 }
 
 bool validHostname(const std::string& name) {
@@ -296,6 +325,8 @@ void connect(const std::string& ssid, const std::string& password) {
     pendingPass = password;
     userDisconnected = false;
     retryDelay = RETRY_MIN_MS;
+    if (!wifi::enabled()) // інакше після перезапуску WiFi лишився б вимкненим
+        prefs::putInt(NS, "enabled", 1);
     wifi::connect(ssid, password);
 }
 

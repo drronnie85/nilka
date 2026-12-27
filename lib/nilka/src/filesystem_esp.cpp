@@ -41,7 +41,7 @@ bool raw = false;
 // (запис ~200 КБ/с). Секторів за раз (8 КБ внутрішньої RAM на час передачі):
 constexpr size_t SD_CHUNK = 16;
 // Буфер stdio: типовий — сотні байтів, кожне скидання — окремий запис на картку
-constexpr size_t FILE_BUF = 8192;
+constexpr size_t FILE_BUF = NILKA_LITE ? 1024 : 8192; // без PSRAM 8 КБ одним блоком на кожен відкритий файл — задорого
 
 #if NILKA_SD_MMC
 sdmmc_host_t sdHost() {
@@ -64,17 +64,42 @@ sdmmc_slot_config_t sdSlot() {
     return slot;
 }
 #elif NILKA_SD_SPI
-// Шину SPI2 вже ініціалізував дисплей — лише додаємо пристрій
+#ifdef NILKA_SD_SCK // своя шина (SPI3)
+constexpr spi_host_device_t SD_SPI = SPI3_HOST;
+
+void sdBus() {
+    static bool done = false;
+    if (done)
+        return;
+    spi_bus_config_t bus = {};
+    bus.sclk_io_num = NILKA_SD_SCK;
+    bus.mosi_io_num = NILKA_SD_MOSI;
+    bus.miso_io_num = NILKA_SD_MISO;
+    bus.quadwp_io_num = -1;
+    bus.quadhd_io_num = -1;
+    const esp_err_t err = spi_bus_initialize(SD_SPI, &bus, SPI_DMA_CH_AUTO);
+    done = err == ESP_OK;
+    if (!done)
+        os::log("[fs] sd: SPI bus failed (%s)\n", esp_err_to_name(err));
+}
+#else // шину SPI2 вже ініціалізував дисплей — лише додаємо пристрій
+constexpr spi_host_device_t SD_SPI = SPI2_HOST;
+
+void sdBus() {
+}
+#endif
+
 sdmmc_host_t sdHost() {
+    sdBus();
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-    host.slot = SPI2_HOST;
+    host.slot = SD_SPI;
     host.unaligned_multi_block_rw_max_chunk_size = SD_CHUNK;
     return host;
 }
 
 sdspi_device_config_t sdDevice() {
     sdspi_device_config_t dev = SDSPI_DEVICE_CONFIG_DEFAULT();
-    dev.host_id = SPI2_HOST;
+    dev.host_id = SD_SPI;
     dev.gpio_cs = gpio_num_t(NILKA_SDCARD_CS);
     return dev;
 }
@@ -155,6 +180,17 @@ const RomFile* romFind(const std::string& p) {
     return nullptr;
 }
 
+} // namespace
+const RomFile* romFile(const std::string& path) {
+    for (const char* root : {"/rom/", "/flash/.rom/"}) {
+        const size_t n = strlen(root);
+        if (path.compare(0, n, root) == 0)
+            return romFind(path.substr(n - 1));
+    }
+    return nullptr;
+}
+namespace {
+
 bool romIsDir(const std::string& p) {
     if (p.empty())
         return true;
@@ -198,7 +234,7 @@ int romOpen(const std::string& p, int flags) {
             return romErr(ENOMEM);
         if (!romUnpack || !romUnpack(*f, own)) {
             os::reallocLarge(own, 0);
-            os::log("[rom] %s: corrupt\n", f->path);
+            os::log("[rom] %s: can't unpack\n", f->path);
             return romErr(EIO);
         }
     }

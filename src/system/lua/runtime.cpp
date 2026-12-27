@@ -1,6 +1,7 @@
 #include "runtime.h"
 
 #include "manifest.h"
+#include "pool.h"
 #include "system/keepawake.h"
 #include "lang.h"
 #include "system/perm.h"
@@ -23,18 +24,25 @@
 
 #include <lua.hpp>
 
+#if NILKA_LITE && !defined(NILKA_SIM)
+#include <esp_memory_utils.h>
+#endif
+
+// Чи лежить p у flash прошивки. З PSRAM — завжди ні: там ці адреси спільні
+extern "C" int nilka_in_flash(const void* p) {
+#if NILKA_LITE && !defined(NILKA_SIM)
+    return esp_ptr_in_drom(p);
+#else
+    (void)p;
+    return 0;
+#endif
+}
+
 namespace luart {
 
 namespace {
 
 char EXIT_KEY; // os.exit() кидає lightuserdata(&EXIT_KEY) — це не помилка
-
-void* alloc(void*, void* p, size_t old, size_t n) {
-    // Зменшення не відмовляє ніколи (вимога Lua); old без p — тип об'єкта, а не розмір
-    if (n > (p ? old : 0) && !nilka::os::roomForScript(n))
-        return nullptr; // Lua збере сміття й спробує ще раз, далі — помилка "not enough memory"
-    return nilka::os::reallocLarge(p, n);
-}
 
 // Хук переривання — одноразовий: таск "lua watch" раз на WATCH_MS взводить його на наступну інструкцію
 // (lua_sethook можна викликати асинхронно — так робить і lua.c із сигналу). Постійний хук з лічильником
@@ -505,6 +513,19 @@ int msgHandler(lua_State* L) {
     return 1;
 }
 
+// Помилка на вершині стека -> її текст (лишається там же); чи забракло пам'яті — у Context::noMemory
+const char* explain(lua_State* L, int status) {
+    const char* why = lua_tostring(L, -1);
+    context(L)->noMemory = status == LUA_ERRMEM || (why && (strstr(why, "not enough memory") || strstr(why, "out of memory")));
+    if (why && strncmp(why, "?:-1: ", 6) == 0) { // код без зневаджувальних даних (loadScript)
+        const std::string& path = context(L)->script;
+        lua_pushfstring(L, "%s: %s", path.c_str() + path.rfind('/') + 1, why + 6);
+        lua_replace(L, -2);
+        why = lua_tostring(L, -1);
+    }
+    return why;
+}
+
 // pcall з traceback; помилку друкує
 bool call(lua_State* L, int nargs, int nresults) {
     const int base = lua_gettop(L) - nargs;
@@ -518,8 +539,9 @@ bool call(lua_State* L, int nargs, int nresults) {
     if (exited)
         context(L)->exited = true;
     else if (!context(L)->killed && !context(L)->interrupted) { // закрили полотно (Back) — це не помилка, мовчимо
+        const char* why = explain(L, st);
         if (shell::Output* out = context(L)->out)
-            out->printf("%s\n", lua_tostring(L, -1) ? lua_tostring(L, -1) : "error");
+            out->printf("%s\n", why ? why : "error");
     }
     lua_pop(L, 1);
     return exited;
@@ -528,8 +550,9 @@ bool call(lua_State* L, int nargs, int nresults) {
 bool report(lua_State* L, int status) {
     if (status == LUA_OK)
         return true;
+    const char* why = explain(L, status);
     if (shell::Output* out = context(L)->out)
-        out->printf("%s\n", lua_tostring(L, -1));
+        out->printf("%s\n", why);
     lua_pop(L, 1);
     return false;
 }
@@ -622,6 +645,24 @@ int stripTop(lua_State* L, const char* name) {
     }
     free(b.p);
     return st;
+}
+
+// Скрипт з файлу (native — справжній шлях) — на стек. Полегшена: /rom — готовий байткод просто з flash
+int loadScript(lua_State* L, const char* native) {
+#if NILKA_LITE && !defined(NILKA_SIM)
+    if (const nilka::fs::RomFile* f = nilka::fs::romFile(native)) {
+        if (f->code)
+            return luaL_loadbufferx(L, reinterpret_cast<const char*>(f->code), f->codeSize, "=rom", "b");
+        const int st = luaL_loadfilex(L, native, "t");
+        return st == LUA_OK ? stripTop(L, "=rom") : st;
+    }
+    if (strstr(native, "/usr/")) { // встановлений пакет: ~третина коду — номери рядків та імена для зневадження; свої скрипти їх мають
+        const int st = luaL_loadfilex(L, native, "t");
+        const char* base = strrchr(native, '/');
+        return st == LUA_OK ? stripTop(L, base ? base + 1 : native) : st;
+    }
+#endif
+    return luaL_loadfilex(L, native, "t");
 }
 
 // Тека для state: ~/appdata застосунку закрита, крім своєї теки, тож батьківські створює ядро (без питань про files)
@@ -786,6 +827,7 @@ local function row_frame(n, first, dt)
   if not first and r.tick and dt * 1000 >= (tonumber(r.interval) or 0) - 20 then r.tick() end
   local s = {name = val(r.name), icon = val(r.icon), visible = true, open = type(r.open) == "function",
              admin = r.admin and true or false}
+  if s.open and not s.admin and direct then s.launch = direct[r.open] end -- rom/lua/setting.lua: app()
   if r.visible ~= nil then s.visible = val(r.visible) and true or false end
   if s.visible then
     if r.slider then
@@ -1092,6 +1134,7 @@ bool readRow(lua_State* L, RowState& out) {
         out.visible = boolField(L, t, "visible");
         out.open = boolField(L, t, "open");
         out.admin = boolField(L, t, "admin");
+        out.launch = strField(L, t, "launch");
         if (lua_getfield(L, t, "slider") == LUA_TTABLE) {
             const int s = lua_gettop(L);
             out.slider = true;
@@ -1205,7 +1248,7 @@ bool sharedOpen(lua_State* L, const std::string& path, int& slot) {
     slot = luaL_ref(L, LUA_REGISTRYINDEX);
 
     const std::string native = nilka::fs::native(path);
-    bool ok = report(L, luaL_loadfilex(L, native.c_str(), "t"));
+    bool ok = report(L, loadScript(L, native.c_str()));
     if (ok) {
         lua_pushvalue(L, env);
         lua_setupvalue(L, -2, 1); // _ENV
@@ -1221,8 +1264,10 @@ bool sharedOpen(lua_State* L, const std::string& path, int& slot) {
 }
 
 void sharedClose(lua_State* L, int& slot) {
-    if (slot < 0)
+    if (slot <= 0) { // sharedOpen обірвався (std::bad_alloc) раніше за luaL_ref: комірки ще немає
+        slot = -1;
         return;
+    }
     pushSlot(L, slot, SLOT_CANVAS);
     closeCanvas(L); // одразу, не чекаючи збирача: кадр ховає цей віджет
     luaL_unref(L, LUA_REGISTRYINDEX, slot);
@@ -1287,7 +1332,6 @@ bool frame(lua_State* L, bool first, uint32_t dtMs, uint32_t& periodMs) {
     return !context(L)->exited && !context(L)->killed;
 }
 
-char RAW_LOADFILE_KEY; // реєстр: loadfile Lua до обгортки (для require)
 
 // Модулі require читає напряму (шлях уже справжній): приховані теки (~/.ssh) і не .lua застосунку закриті — інакше
 // вміст секрету видно в тексті синтаксичної помилки. Своя папка й /rom (/flash/.rom) — ні
@@ -1313,7 +1357,7 @@ int l_private(lua_State* L) {
 // Закрити обходи перевірки прав (harden — останнім, коли io.open/loadfile уже обгорнуті):
 // io.input/io.output з іменем файлу відкривали fopen напряму — тепер через обгорнутий io.open;
 // load/loadfile/dofile/require — лише текст (байткод Lua 5.4 не перевіряється: зламаний байткод псує пам'ять);
-// require шукає по package.path тим самим, але вантажить raw loadfile з режимом "t" (шляхи там — справжні).
+// require шукає по package.path тим самим, але вантажить loadScript (шляхи там — справжні).
 
 // io.input / io.output: upvalue 1 — io.open, 2 — оригінал, 3 — режим
 int l_ioDefault(lua_State* L) {
@@ -1382,12 +1426,8 @@ int l_searcher(lua_State* L) {
         return 1;
     }
     lua_settop(L, 3);
-    lua_rawgetp(L, LUA_REGISTRYINDEX, &RAW_LOADFILE_KEY);
-    lua_pushvalue(L, 3);
-    lua_pushliteral(L, "t");
-    lua_call(L, 2, 2);
-    if (!lua_toboolean(L, 4))
-        return luaL_error(L, "error loading module '%s' from file '%s':\n\t%s", lua_tostring(L, 1), lua_tostring(L, 3), lua_tostring(L, 5));
+    if (loadScript(L, lua_tostring(L, 3)) != LUA_OK)
+        return luaL_error(L, "error loading module '%s' from file '%s':\n\t%s", lua_tostring(L, 1), lua_tostring(L, 3), lua_tostring(L, 4));
     lua_settop(L, 4);
     lua_pushvalue(L, 3);
     return 2;
@@ -1443,8 +1483,6 @@ int setup(lua_State* L) {
     lua_pushnil(L);
     lua_setfield(L, -2, "debug");
     lua_pop(L, 1);
-    lua_getglobal(L, "loadfile");
-    lua_rawsetp(L, LUA_REGISTRYINDEX, &RAW_LOADFILE_KEY);
 
     lua_register(L, "print", l_print);
     lua_getglobal(L, "os");
@@ -1496,9 +1534,14 @@ int setup(lua_State* L) {
 }
 
 lua_State* open(Context* ctx) {
-    lua_State* L = lua_newstate(alloc, nullptr);
-    if (!L)
+    Pool* pool = new Pool;
+    if (NILKA_LITE && !ctx->service.empty())
+        pool->keep = 24 * 1024;
+    lua_State* L = lua_newstate(Pool::alloc, pool);
+    if (!L) {
+        delete pool;
         return nullptr;
+    }
     *static_cast<Context**>(lua_getextraspace(L)) = ctx;
     // Помилка поза lua_pcall (аргументи, імена — до запуску скрипта) — без цього abort(). Пам'ять скінчилась — звичайний
     // виняток: його ловить той, хто запускав (os::survive), а стан Lua ще можна закрити
@@ -1515,6 +1558,7 @@ lua_State* open(Context* ctx) {
     if (lua_pcall(L, 0, 0, 0) != LUA_OK) {
         nilka::os::log("[lua] %s\n", lua_tostring(L, -1));
         lua_close(L);
+        delete pool;
         return nullptr;
     }
     ctx->pid = procs::add("lua", ctx->wallpaper ? "lua (wallpaper)" : "lua", [ctx] {
@@ -1532,7 +1576,10 @@ void close(lua_State* L) {
             const Tagged t(ctx);
             if (ctx)
                 ctx->closing = true;
+            void* pool = nullptr;
+            lua_getallocf(L, &pool);
             lua_close(L); // __gc — теж код скрипта
+            delete static_cast<Pool*>(pool);
         }
         if (ctx && ctx->tag) {
             perm::end(ctx->tag);
@@ -1624,6 +1671,19 @@ void fillConfig(lua_State* L, const std::string& script) {
     }
 }
 
+void pushOwned(lua_State* L, std::string& s) {
+    lua_pushcfunction(L, [](lua_State* L) {
+        const auto& s = *static_cast<const std::string*>(lua_touserdata(L, 1));
+        lua_pushlstring(L, s.data(), s.size());
+        return 1;
+    });
+    lua_pushlightuserdata(L, &s);
+    const int r = lua_pcall(L, 1, 1, 0);
+    std::string().swap(s);
+    if (r != LUA_OK)
+        lua_error(L);
+}
+
 bool runFile(lua_State* L, const std::string& path, const std::vector<std::string>& args) {
     if (context(L)->pid) {
         std::string cmd = path;
@@ -1687,9 +1747,7 @@ bool runFile(lua_State* L, const std::string& path, const std::vector<std::strin
 
     const std::string native = nilka::fs::native(path);
     const int top = lua_gettop(L);
-    bool ok = report(L, luaL_loadfilex(L, native.c_str(), "t"));
-    if (NILKA_LITE && ok && path.compare(0, 5, "/rom/") == 0)
-        ok = report(L, stripTop(L, "=rom"));
+    bool ok = report(L, loadScript(L, native.c_str()));
     bool row = false;
     // Без цього стек Lua має лише 20 вільних комірок: `md5sum *` на 150 файлів писав за його межі
     if (ok && !lua_checkstack(L, int(args.size()) + LUA_MINSTACK)) {

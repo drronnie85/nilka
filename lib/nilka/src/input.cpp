@@ -4,6 +4,7 @@
 #include "kbd.h"
 #include "keys.h"
 #include "os.h"
+#include "tca8418_kbd.h"
 #include "tdeck_kbd.h"
 #include "touch.h"
 #include "trackball.h"
@@ -435,6 +436,9 @@ void inputTask(void*) {
 #endif
 #if NILKA_HAS_TDECK_KBD && !defined(NILKA_SIM) // у симуляторі — клавіатура ПК
         tdeckkbd::poll();
+#endif
+#if NILKA_HAS_TCA8418 && !defined(NILKA_SIM)
+        tcakbd::poll();
 #endif
 #if NILKA_HAS_TRACKBALL && !defined(NILKA_SIM)
         trackball::poll();

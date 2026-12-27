@@ -18,7 +18,7 @@ extern "C" {
 esp_err_t __real_esp_wifi_init(const wifi_init_config_t* config);
 esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* config) {
     wifi_init_config_t c = *config;
-    c.static_rx_buf_num = 3;
+    c.static_rx_buf_num = 5;
     c.dynamic_rx_buf_num = 8;
     c.dynamic_tx_buf_num = 8;
     c.mgmt_sbuf_num = 6;
@@ -212,7 +212,12 @@ static void setEnabledImpl(bool on) {
         WiFi.setHostname(hostname().c_str());
         WiFi.persistent(false); // креденшели зберігає ОС, не IDF
         WiFi.setAutoReconnect(false); // перепідключенням керує сервіс мережі
-        WiFi.mode(WIFI_STA);
+        if (!WiFi.mode(WIFI_STA)) { // esp_wifi_init: ESP_ERR_NO_MEM; наступна спроба почне спочатку
+            err = Error::NoMemory;
+            os::log("[wifi] radio not started: RAM %u KB free, block %u KB\n", unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+                    unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+            return;
+        }
         if (txQuarter > 0)
             WiFi.setTxPower(wifi_power_t(txQuarter));
         if (holds > 0)
@@ -345,6 +350,8 @@ int scanResult(std::vector<Network>& out) {
 static void connectImpl(const std::string& ssid, const std::string& password) {
     if (st == State::Off)
         setEnabled(true);
+    if (st == State::Off)
+        return; // причина — lastError()
     CtlGuard g;
     {
         Guard s;

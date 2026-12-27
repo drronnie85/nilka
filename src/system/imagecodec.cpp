@@ -1,13 +1,18 @@
 #include "imagecodec.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <vector>
 
 #include <filesystem.h>
 #include <lvgl.h>
 #include <os.h>
+
+#include "system/shell/gzstream.h"
 
 #define LODEPNG_NO_COMPILE_CPP // інакше C++-перевантаження в extern "C"
 #include "src/libs/lodepng/lodepng.h"
@@ -47,7 +52,8 @@ bool isJpeg(const uint8_t* d, size_t n) {
     return n >= 4 && d[0] == 0xFF && d[1] == 0xD8;
 }
 
-std::string decodeBmp(const uint8_t* d, size_t n, Sink& sink) {
+// d — початок файлу (head байт: заголовок і палітра), n — розмір усього, rowAt(зсув, довжина) — рядок пікселів або nullptr
+std::string decodeBmp(const uint8_t* d, size_t head, size_t n, const std::function<const uint8_t*(size_t, size_t)>& rowAt, Sink& sink) {
     const uint32_t off = le32(d + 10), hs = le32(d + 14);
     const int32_t w = int32_t(le32(d + 18));
     int32_t h = int32_t(le32(d + 22));
@@ -66,9 +72,9 @@ std::string decodeBmp(const uint8_t* d, size_t n, Sink& sink) {
     } else {
         rm = 0xFF0000, gm = 0xFF00, bm = 0xFF;
     }
-    if (comp == 3 && n >= 14 + 40 + 12) {
+    if (comp == 3 && head >= 14 + 40 + 12) {
         rm = le32(d + 54), gm = le32(d + 58), bm = le32(d + 62);
-        if (hs >= 56 && n >= 70)
+        if (hs >= 56 && head >= 70)
             am = le32(d + 66);
     }
     if (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
@@ -76,19 +82,28 @@ std::string decodeBmp(const uint8_t* d, size_t n, Sink& sink) {
     const size_t stride = (size_t(w) * bpp + 31) / 32 * 4;
     if (off + stride * h > n)
         return "truncated BMP";
+    if (hs > head || 14 + hs > head)
+        return "bad header";
     const uint8_t* pal = d + 14 + hs;
+    const size_t colors = (std::min<size_t>(head, off) - std::min<size_t>(head, std::min<size_t>(off, 14 + hs))) / 4; // буває менше за 256
     if (!sink.begin(w, h))
         return "image too big";
     uint8_t* row = static_cast<uint8_t*>(malloc(size_t(w) * 4));
     if (!row)
         return "out of memory";
-    for (int32_t y = 0; y < h; y++) {
-        const uint8_t* src = d + off + stride * size_t(topDown ? y : h - 1 - y);
+    for (int32_t i = 0; i < h; i++) {
+        const int32_t y = topDown ? i : h - 1 - i;
+        const uint8_t* src = rowAt(off + stride * size_t(i), stride);
+        if (!src) {
+            free(row);
+            return "read error";
+        }
         for (int32_t x = 0; x < w; x++) {
             uint8_t* o = row + x * 4;
             o[3] = 255;
             if (bpp == 8) {
-                const uint8_t* e = pal + size_t(src[x]) * 4;
+                static const uint8_t BLACK[4] = {};
+                const uint8_t* e = src[x] < colors ? pal + size_t(src[x]) * 4 : BLACK;
                 o[0] = e[2], o[1] = e[1], o[2] = e[0];
             } else if (bpp == 24) {
                 const uint8_t* p = src + x * 3;
@@ -234,7 +249,7 @@ std::string decode(const uint8_t* d, size_t n, Sink& sink) {
     if (!d)
         return "no data";
     if (isBmp(d, n))
-        return decodeBmp(d, n, sink);
+        return decodeBmp(d, n, n, [d](size_t pos, size_t) { return d + pos; }, sink);
     if (isPng(d, n))
         return decodePng(d, n, sink);
     if (isJpeg(d, n))
@@ -268,6 +283,46 @@ bool isVideoPath(const std::string& path) {
     return e == "mjpeg" || e == "mjpg";
 }
 
+bool bmpSize(const std::string& path, int& w, int& h) {
+    FILE* f = nilka::fs::open(path, "rb");
+    if (!f)
+        return false;
+    uint8_t d[54];
+    const bool ok = fread(d, 1, sizeof(d), f) == sizeof(d) && isBmp(d, sizeof(d));
+    fclose(f);
+    return ok && size(d, sizeof(d), w, h);
+}
+
+std::string decodeBmpFile(const std::string& path, Sink& sink) {
+    FILE* f = nilka::fs::open(path, "rb");
+    if (!f)
+        return "can't read";
+    fseek(f, 0, SEEK_END);
+    const size_t n = size_t(ftell(f));
+    fseek(f, 0, SEEK_SET);
+    std::vector<uint8_t> head(54), row;
+    std::string err;
+    if (fread(head.data(), 1, 54, f) != 54) {
+        err = "truncated BMP";
+    } else {
+        const size_t off = le32(&head[10]), want = off > 54 && off <= 4096 && off <= n ? off : 54;
+        head.resize(want);
+        if (want > 54 && fread(&head[54], 1, want - 54, f) != want - 54)
+            err = "read error";
+        size_t at = want;
+        if (err.empty())
+            err = decodeBmp(head.data(), head.size(), n, [&](size_t pos, size_t len) -> const uint8_t* {
+                row.resize(len);
+                if (pos != at)
+                    fseek(f, long(pos), SEEK_SET);
+                at = pos + len;
+                return fread(row.data(), 1, len, f) == len ? row.data() : nullptr;
+            }, sink);
+    }
+    fclose(f);
+    return err;
+}
+
 uint8_t* readFile(const std::string& path, size_t& n) {
     FILE* f = nilka::fs::open(path, "rb");
     if (!f)
@@ -282,6 +337,152 @@ uint8_t* readFile(const std::string& path, size_t& n) {
     }
     fclose(f);
     return d;
+}
+
+std::string unpackPng(const std::string& src, const std::string& dst) {
+    struct Files { // закриває й прибирає за будь-якого виходу
+        FILE *in = nullptr, *mid = nullptr, *out = nullptr;
+        std::string tmp, dst;
+        bool done = false;
+        ~Files() {
+            for (FILE* f : {in, mid, out})
+                if (f)
+                    fclose(f);
+            if (mid)
+                nilka::fs::remove(tmp);
+            if (out && !done)
+                nilka::fs::remove(dst);
+        }
+    } f;
+    f.tmp = dst + ".tmp";
+    f.dst = dst;
+    uint8_t head[33], pal[256][3] = {};
+    f.in = nilka::fs::open(src, "rb");
+    if (!f.in || fread(head, 1, sizeof(head), f.in) != sizeof(head) || !isPng(head, sizeof(head)))
+        return "not a PNG";
+    const uint32_t w = be32(head + 16), h = be32(head + 20);
+    const uint8_t depth = head[24], type = head[25];
+    const uint32_t channels = type == 2 ? 3 : type == 4 ? 2 : type == 6 ? 4 : 1;
+    if (!w || !h || w > 4096 || h > 4096 || depth > 8 || head[28] || (type != 0 && type != 2 && type != 3 && type != 4 && type != 6))
+        return "unsupported PNG";
+    const size_t bpp = std::max<size_t>(1, channels * depth / 8), stride = (size_t(w) * channels * depth + 7) / 8;
+
+    // Частини IDAT — один потік zlib; палітра йде раніше за них
+    uint32_t left = 0;
+    bool end = false;
+    const auto nextData = [&]() {
+        while (!left && !end) {
+            uint8_t c[12];
+            if (fread(c, 1, 8, f.in) != 8) {
+                end = true;
+                break;
+            }
+            const uint32_t n = be32(c);
+            if (!memcmp(c + 4, "IDAT", 4)) {
+                left = n;
+                if (!n)
+                    fseek(f.in, 4, SEEK_CUR);
+            } else if (!memcmp(c + 4, "PLTE", 4) && n <= sizeof(pal)) {
+                end = fread(pal, 1, n, f.in) != n || fseek(f.in, 4, SEEK_CUR) != 0;
+            } else if (!memcmp(c + 4, "IEND", 4)) {
+                end = true;
+            } else {
+                end = n > 0x7FFFFFF0u || fseek(f.in, long(n + 4), SEEK_CUR) != 0;
+            }
+        }
+        return left > 0;
+    };
+    const auto read = [&](uint8_t* d, size_t n) -> size_t {
+        if (!nextData())
+            return 0;
+        n = fread(d, 1, std::min<size_t>(n, left), f.in);
+        left = n ? left - uint32_t(n) : 0;
+        end = end || !n;
+        if (!left)
+            fseek(f.in, 4, SEEK_CUR); // CRC
+        return n;
+    };
+    uint8_t zlib[2];
+    if (read(zlib, 1) != 1 || read(zlib + 1, 1) != 1 || (zlib[0] & 15) != 8)
+        return "bad PNG";
+
+    // Спершу — розпаковані рядки з фільтрами як є: з цього файлу inflate бере й давні сторінки вікна
+    f.mid = nilka::fs::open(f.tmp, "w+b");
+    if (!f.mid)
+        return "can't write " + f.tmp;
+    const size_t total = (stride + 1) * h;
+    size_t got = 0;
+    std::string err;
+    const bool ok = gz::inflate(
+        read,
+        [&](const uint8_t* d, size_t n) {
+            n = std::min(n, total - got);
+            got += n;
+            return fwrite(d, 1, n, f.mid) == n;
+        },
+        err, total,
+        [&](size_t pos, uint8_t* d, size_t n) {
+            const bool r = fseek(f.mid, long(pos), SEEK_SET) == 0 && fread(d, 1, n, f.mid) == n;
+            return fseek(f.mid, 0, SEEK_END) == 0 && r;
+        });
+    if (!ok || got != total)
+        return !err.empty() ? err : ok ? "bad PNG" : "write failed";
+
+    std::vector<uint8_t> row(stride + 1), prev(stride + 1), line(w);
+    f.out = nilka::fs::open(dst, "wb");
+    if (!f.out)
+        return "can't write " + dst;
+    RawHead rh;
+    memcpy(rh.magic, RAW_MAGIC, 4);
+    rh.w = uint16_t(w);
+    rh.h = uint16_t(h);
+    if (fseek(f.mid, 0, SEEK_SET) != 0 || fwrite(&rh, 1, sizeof(rh), f.out) != sizeof(rh))
+        return "write failed";
+    for (uint32_t y = 0; y < h; y++) {
+        if (fread(row.data(), 1, stride + 1, f.mid) != stride + 1)
+            return "read failed";
+        uint8_t *d = &row[1], *up = &prev[1];
+        for (size_t i = 0; i < stride; i++) {
+            const int a = i >= bpp ? d[i - bpp] : 0, b = up[i], c = i >= bpp ? up[i - bpp] : 0;
+            int add = 0;
+            switch (row[0]) {
+                case 1: add = a; break;
+                case 2: add = b; break;
+                case 3: add = (a + b) / 2; break;
+                case 4: {
+                    const int p = a + b - c, pa = abs(p - a), pb = abs(p - b), pc = abs(p - c);
+                    add = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+                    break;
+                }
+                default: break;
+            }
+            d[i] = uint8_t(d[i] + add);
+        }
+        for (uint32_t x = 0; x < w; x++) {
+            const uint8_t* s = d + size_t(x) * channels;
+            uint8_t v[3];
+            if (type == 2 || type == 6) {
+                memcpy(v, s, 3);
+            } else {
+                uint8_t g = *s;
+                if (depth < 8) {
+                    g = uint8_t(d[size_t(x) * depth / 8] >> (8 - depth - (x * depth) % 8) & ((1 << depth) - 1));
+                    if (type == 0)
+                        g = uint8_t(g * 255 / ((1 << depth) - 1));
+                }
+                if (type == 3)
+                    memcpy(v, pal[g], 3);
+                else
+                    memset(v, g, 3);
+            }
+            line[x] = uint8_t((v[0] & 0xE0) | (v[1] & 0xE0) >> 3 | v[2] >> 6);
+        }
+        if (fwrite(line.data(), 1, w, f.out) != w)
+            return "write failed";
+        row.swap(prev);
+    }
+    f.done = fflush(f.out) == 0;
+    return f.done ? "" : "write failed";
 }
 
 } // namespace image

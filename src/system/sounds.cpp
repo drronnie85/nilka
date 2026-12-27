@@ -8,6 +8,7 @@
 #include <btaudio.h>
 #include <ext.h>
 #include <nilka.h>
+#include <oom.h>
 #include <rtttl.h>
 
 #include "system/users.h"
@@ -124,23 +125,21 @@ void playNow(Event e) {
     playMtx->unlock();
 }
 
-void watchTask(void*) {
-    int lastExt = -1;  // живлення ззовні: -1 — ще не знаємо
-    int lowStage = 0;  // скільки порогів LOW_LEVELS уже озвучено
-    int lastBt = -1, lastMod = -1;
-    uint32_t lastWatch = 0;
-    for (;;) {
-        wake->wait(1000);
-        for (uint32_t bits = pending.exchange(0); bits; bits &= bits - 1) {
-            int i = 0;
-            while (!(bits >> i & 1))
-                i++;
-            playNow(Event(i));
-        }
-        const uint32_t now = nilka::os::millis();
-        if (int32_t(now - lastWatch) < 1000)
-            continue;
-        lastWatch = now;
+void playPending() {
+    for (uint32_t bits = pending.exchange(0); bits; bits &= bits - 1) {
+        int i = 0;
+        while (!(bits >> i & 1))
+            i++;
+        playNow(Event(i));
+    }
+}
+
+// Раз на секунду
+void watch() {
+    static int lastExt = -1;  // живлення ззовні: -1 — ще не знаємо
+    static int lowStage = 0;  // скільки порогів LOW_LEVELS уже озвучено
+    static int lastBt = -1, lastMod = -1;
+    {
         const int mv = nilka::battery::millivolts();
         if (mv > 0) {
             const int ext = nilka::battery::external() ? 1 : 0;
@@ -176,6 +175,28 @@ void watchTask(void*) {
     }
 }
 
+void watchTask(void*) {
+    uint32_t lastWatch = 0;
+    for (;;) {
+        wake->wait(1000);
+        playPending();
+        const uint32_t now = nilka::os::millis();
+        if (int32_t(now - lastWatch) < 1000)
+            continue;
+        lastWatch = now;
+        watch();
+    }
+}
+
+// Полегшена: постійного таску немає (стек 6 КБ) — спостереження веде "house", а звук грає короткий таск
+std::atomic<bool> playingNow{false};
+void playTask(void*) {
+    do {
+        playPending();
+        playingNow = false;
+    } while (pending && !playingNow.exchange(true)); // подія встигла між ними
+}
+
 } // namespace
 
 const char* name(Event e) {
@@ -202,7 +223,12 @@ void begin() {
     started = true;
     playMtx = new nilka::os::RecursiveMutex();
     wake = new nilka::os::Signal();
-    {
+    if (NILKA_LITE) {
+        nilka::os::background("sounds", [] {
+            watch();
+            return uint32_t(1000);
+        }, 3072);
+    } else {
         nilka::os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
         nilka::os::startTask("sounds", watchTask, nullptr, 6144, 1, -1, true); // стек у PSRAM: prefs/fs — через runInternal
     }
@@ -217,7 +243,15 @@ void play(Event e) {
         return;
     lastPlay[size_t(e)] = now ? now : 1;
     pending |= 1u << unsigned(e);
-    wake->give();
+    if (!NILKA_LITE) {
+        wake->give();
+    } else if (!playingNow.exchange(true)) {
+        nilka::os::NoAppTag clean;
+        if (!nilka::os::roomForScript(6 * 1024) || !nilka::os::startTask("sounds", playTask, nullptr, 5120, 1, -1, true)) {
+            pending = 0; // без звуку, зате з пам'яттю
+            playingNow = false;
+        }
+    }
 }
 
 std::string setting(Event e) {

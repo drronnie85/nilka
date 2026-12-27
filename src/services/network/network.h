@@ -13,6 +13,8 @@ void begin();
 
 void setEnabled(bool on); // запам'ятовується
 bool enabled();
+// Вимкнути радіо на час однієї програми (плати без PSRAM: драйвер займає ~45 КБ) і ввімкнути назад; не запам'ятовується
+void suspend(bool on);
 
 // Підключитись; пароль збережеться, якщо підключення вдасться
 void connect(const std::string& ssid, const std::string& password);

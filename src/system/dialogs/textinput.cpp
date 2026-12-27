@@ -261,6 +261,8 @@ bool TextInput::onEvent(const nilka::Event& e) {
     if (e.type == EventType::KbdDown || e.type == EventType::KbdRepeat || e.type == EventType::KbdUp)
         return onKeyboard(e);
     if (!keysShown && (e.type == EventType::Rotate || e.type == EventType::KeyDown || e.type == EventType::TouchDown)) {
+        if (NILKA_HAS_TCA8418 && nilka::kbd::connected())
+            return true; // клавіатура на корпусі: стрілки — не привід показувати екранну
         showKeys(true); // перший дотик / кнопка — лише показати екранну
         return e.type != EventType::TouchDown;
     }

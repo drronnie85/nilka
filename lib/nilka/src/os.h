@@ -98,6 +98,12 @@ using TaskFn = void (*)(void*);
 // psramStack — стек у PSRAM (береже внутрішню RAM). Під час операцій з flash кеш вимкнено і PSRAM недоступна,
 // тож такий таск сам flash не чіпає: /flash (VFS-проксі), prefs і WiFi передають роботу таску "flashio" (runInternal).
 bool startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack = false);
+// Служба, що здебільшого спить: fn робить один крок і каже, через скільки мс кликати її знову (0 — кінець). Довго не чекає й не спить.
+// Звичайно — власний таск; без PSRAM (NILKA_LITE) усі такі служби по черзі виконує один таск "house": їхні стеки разом були 24 КБ.
+bool background(const char* name, uint32_t (*fn)(), uint32_t stackBytes, bool psramStack = false);
+// Полегшена: "lua app", "widgets", "lua" і "cmd" працюють по черзі на одному сталому таску зі стеком 12 КБ (зайнятий — новий
+// таск із купи). Після прогулянки екранами вільної пам'яті ~100 КБ, а цілого шматка на 12 КБ уже нема. true — він вільний
+bool spareStack();
 // Виконати fn на таску з внутрішнім стеком ("flashio"), якщо стек поточного — у PSRAM; інакше просто викликати.
 // Для всього, що читає / пише вбудовану flash (LittleFS, NVS, esp_wifi_init) з тасків зі стеком у PSRAM.
 // Блокує до завершення. sim — просто виклик.

@@ -211,6 +211,20 @@ void parseProvides(const std::string& rest, std::vector<perm::Provide>& out) {
 
 } // namespace
 
+bool headerGoesOn(const std::string& code) {
+    size_t from = 0;
+    for (int n = 0; n < MAX_LINES; n++) {
+        const size_t nl = code.find('\n', from);
+        if (nl == std::string::npos)
+            return true;
+        const std::string l = trim(code.substr(from, nl - from));
+        if (n && !l.empty() && l.compare(0, 2, "--") != 0)
+            return false;
+        from = nl + 1;
+    }
+    return false;
+}
+
 void declaredIn(const std::string& code, std::vector<perm::Need>& needs, std::vector<perm::Provide>& provides) {
     size_t from = 0;
     for (int n = 0; n < MAX_LINES && from < code.size(); n++) {

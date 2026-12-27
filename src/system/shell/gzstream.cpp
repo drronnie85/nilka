@@ -37,7 +37,10 @@ uint32_t crcUpdate(uint32_t crc, const uint8_t* d, size_t n) {
 // ---------------------------------------------------------------- inflate (RFC 1951)
 
 constexpr int FAST_BITS = 9;
-constexpr size_t WINDOW = 32768, INBUF = 4096;
+constexpr size_t WINDOW = 32768, INBUF = NILKA_LITE ? 1024 : 4096;
+// Вікно — сторінками, кожна береться, коли до неї дійшло: без PSRAM цілого шматка на 32 КБ у купі вже немає, а 4 КБ — є
+constexpr size_t PAGE = NILKA_LITE ? 4096 : WINDOW;
+constexpr size_t SPARE = 16 * 1024; // з History вікно не росте, коли вільної RAM лишилось менше
 
 struct Huffman {
     uint16_t fast[1 << FAST_BITS]; // символ << 4 | довжина; 0 — код довший за FAST_BITS або не існує
@@ -87,7 +90,15 @@ struct Huffman {
 
 class Inflater {
 public:
-    Inflater(const Source& in, const Sink& out) : in(in), out(out) {
+    Inflater(const Source& in, const Sink& out, size_t windowSize, const History& past)
+        : in(in), out(out), past(past), windowSize(uint32_t(windowSize)) {
+    }
+    ~Inflater() {
+        for (uint8_t* p : pages)
+            nilka::os::reallocLarge(p, 0);
+    }
+    bool outOfMemory() const {
+        return noMemory;
     }
 
     bool run(std::string& err) {
@@ -262,24 +273,70 @@ private:
     bool flush() {
         if (winPos == flushed)
             return true;
-        const size_t n = winPos - flushed;
-        crc = crcUpdate(crc, window + flushed, n);
-        total += uint32_t(n);
-        if (!out(window + flushed, n)) {
-            stopped = true;
-            return false;
+        while (flushed < winPos) {
+            const size_t n = std::min<size_t>(winPos - flushed, PAGE - flushed % PAGE);
+            const uint8_t* d = &at(flushed);
+            crc = crcUpdate(crc, d, n);
+            total += uint32_t(n);
+            if (!out(d, n)) {
+                stopped = true;
+                return false;
+            }
+            flushed += uint32_t(n);
         }
-        flushed = winPos;
         return true;
     }
+    // Сторінка для winPos: нова, а бракує пам'яті — найдавніша (її вміст далі читає past)
+    bool newPage() {
+        constexpr uint32_t N = WINDOW / PAGE;
+        const uint32_t cur = winPos / PAGE;
+        uint8_t*& p = pages[cur];
+        if (!past || nilka::sys::heapInternal().free > SPARE)
+            p = static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, std::min<size_t>(PAGE, windowSize)));
+        if (!p && past) {
+            if (!flush())
+                return false;
+            for (uint32_t i = 1; !p && i < N; i++)
+                std::swap(p, pages[(cur + i) % N]);
+            if (!p) // перша — потрібна хоч одна
+                p = static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, std::min<size_t>(PAGE, windowSize)));
+        }
+        noMemory = !p;
+        return p;
+    }
+    // Байт за dist до winPos; -1 — немає
+    int back(uint32_t dist) {
+        const uint32_t i = (winPos - dist) & (windowSize - 1), page = i / PAGE;
+        // Поточна сторінка, взята заново, старого вмісту далі за winPos не має
+        if (!past || (pages[page] && !(fresh && page == winPos / PAGE && i >= winPos)))
+            return at(i);
+        const uint32_t pos = total + (winPos - flushed) - dist;
+        if (pos < oldPos || pos >= oldPos + oldLen) {
+            oldPos = pos;
+            oldLen = std::min<uint32_t>(sizeof(old), total - pos);
+            if (!past(oldPos, old, oldLen)) {
+                oldLen = 0;
+                return -1;
+            }
+        }
+        return old[pos - oldPos];
+    }
+    uint8_t& at(uint32_t i) {
+        return pages[i / PAGE][i % PAGE];
+    }
     bool put(uint8_t c) {
-        window[winPos++] = c;
-        if (winPos < WINDOW)
+        if (winPos % PAGE == 0) {
+            fresh = !pages[winPos / PAGE];
+            if (fresh && !newPage())
+                return false;
+        }
+        at(winPos++) = c;
+        if (winPos < windowSize)
             return true;
         if (!flush())
             return false;
         winPos = flushed = 0;
-        filled = WINDOW;
+        filled = windowSize;
         return true;
     }
 
@@ -312,9 +369,11 @@ private:
             const uint32_t dist = DBASE[d] + bits(DEXT[d]);
             if (eof || dist > std::max(filled, winPos))
                 return false;
-            for (uint32_t i = 0; i < len; i++)
-                if (!put(window[(winPos - dist) & (WINDOW - 1)]))
+            for (uint32_t i = 0; i < len; i++) {
+                const int c = back(dist);
+                if (c < 0 || !put(uint8_t(c)))
                     return false;
+            }
         }
     }
 
@@ -390,6 +449,7 @@ private:
 
     const Source& in;
     const Sink& out;
+    const History& past;
     uint32_t bitbuf = 0;
     int nbits = 0, padding = 0;
     bool eof = false, stopped = false;
@@ -398,23 +458,32 @@ private:
     uint32_t crc = 0, total = 0;
     Huffman lit, dist;
     uint8_t inBuf[INBUF];
-    uint8_t window[WINDOW];
+    uint8_t* pages[WINDOW / PAGE] = {};
+    bool noMemory = false, fresh = false;
+    uint8_t old[NILKA_LITE ? 512 : 4]; // прочитане past
+    uint32_t oldPos = 0, oldLen = 0;
+    const uint32_t windowSize; // степінь двійки
 };
 
 } // namespace
 
 namespace {
 
-bool unpack(const Source& in, const Sink& out, std::string& err, bool raw) {
+bool unpack(const Source& in, const Sink& out, std::string& err, bool raw, size_t size, const History& past) {
     crcInit();
-    // ~40 КБ: у PSRAM, не на стеку
+    size_t win = 512;
+    while (win < WINDOW && (!size || win < size))
+        win *= 2;
+    // До 32 КБ вікна й ~7 КБ решти: у PSRAM, не на стеку
     void* mem = nilka::os::reallocLarge(nullptr, sizeof(Inflater));
     if (!mem) {
         err = "out of memory";
         return false;
     }
-    auto* z = new (mem) Inflater(in, out);
+    auto* z = new (mem) Inflater(in, out, win, past);
     const bool ok = raw ? z->raw(err) : z->run(err);
+    if (z->outOfMemory())
+        err = "out of memory";
     z->~Inflater();
     nilka::os::reallocLarge(mem, 0);
     return ok;
@@ -422,12 +491,12 @@ bool unpack(const Source& in, const Sink& out, std::string& err, bool raw) {
 
 } // namespace
 
-bool decompress(const Source& in, const Sink& out, std::string& err) {
-    return unpack(in, out, err, false);
+bool decompress(const Source& in, const Sink& out, std::string& err, size_t size) {
+    return unpack(in, out, err, false, size, nullptr);
 }
 
-bool inflate(const Source& in, const Sink& out, std::string& err) {
-    return unpack(in, out, err, true);
+bool inflate(const Source& in, const Sink& out, std::string& err, size_t size, const History& past) {
+    return unpack(in, out, err, true, size, past);
 }
 
 // ---------------------------------------------------------------- стиснення

@@ -346,6 +346,9 @@ bool set(const std::string& id, std::string* err) {
 }
 
 const lv_font_t* font(int size) {
+#if NILKA_DISPLAY_SMALL // на розмір менше: 48 -> 28 -> 20 -> 14
+    size = size > 28 ? 28 : size > 20 ? 20 : 14;
+#endif
     for (int i = 0; i < 3; i++)
         if (size <= FONT_SIZES[i])
             return curFonts[i];

@@ -11,19 +11,28 @@ struct Need {
 };
 // Стек таска (24 КБ) і стан Lua (30-60 КБ) — у PSRAM; полотно (2 кадри) перевіряє display саме
 #if NILKA_LITE // без PSRAM стек (12-16 КБ) і стан Lua (16 КБ, з ui — 28) теж у внутрішній
-// Команді стек уже виділено. Сервіс живе весь час; gps з модулями бере понад 100 КБ і валив систему, а вільно після старту 95-117
-constexpr Need NEEDS[] = {{70, 16, 0}, {120, 14, 0}, {45, 8, 0}, {40, 10, 0}};
+// Команді стек уже виділено. Сервіс живе весь час; завеликому Lua відмовить сама (roomForScript)
+constexpr Need NEEDS[] = {{70, 13, 0}, {75, 13, 0}, {45, 8, 0}, {40, 10, 0}};
 #else
 constexpr Need NEEDS[] = {{20, 8, 300}, {16, 6, 200}, {10, 4, 150}, {8, 4, 100}};
 #endif
 
-bool fits(const Need& n, nilka::sys::Heap& ram, nilka::sys::Heap& psram) {
+bool fits(Need n, nilka::sys::Heap& ram, nilka::sys::Heap& psram) {
+    if (n.block == NEEDS[int(Kind::App)].block && n.ram == NEEDS[int(Kind::App)].ram && nilka::os::spareStack()) {
+        n.ram -= 12; // стек уже є
+        n.block = 7;
+    }
     ram = nilka::sys::heapInternal();
     psram = nilka::sys::heapPsram();
     return ram.free >= n.ram * 1024 && ram.largest >= n.block * 1024 && (!psram.total || psram.free >= n.psram * 1024);
 }
 
 } // namespace
+
+bool ready(Kind kind) {
+    nilka::sys::Heap ram, psram;
+    return fits(NEEDS[int(kind)], ram, psram);
+}
 
 bool enough(Kind kind, const std::string& what) {
     const Need& n = NEEDS[int(kind)];

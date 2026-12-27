@@ -29,6 +29,17 @@ local function readInput(name, prog)
     return d
 end
 
+if not opts.decode and files[1] and files[1] ~= "-" then -- файл — частинами: великий у пам'ять не влізе
+    local f, err = io.open(files[1], "rb")
+    if not f then
+        io.stderr:write("base64: ", files[1], ": ", tostring(err):gsub("^[^:]*: ", ""), "\n")
+        os.exit(1)
+    end
+    for d in f:lines(57) do print(crypto.base64_encode(d)) end
+    f:close()
+    return
+end
+
 local d = readInput(files[1], "base64")
 if not d then os.exit(1) end
 if opts.decode then

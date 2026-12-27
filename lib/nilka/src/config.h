@@ -11,7 +11,7 @@
 #define NILKA_HAS_BTAUDIO 0
 #define NILKA_HAS_MIC 0
 #endif
-// Вибір плати: -DNILKA_BOARD_KNOB, -DNILKA_BOARD_LILKA_V2, -DNILKA_BOARD_LILKA_ENC, -DNILKA_BOARD_TDECK або -DNILKA_BOARD_HEADLESS (див. platformio.ini).
+// Вибір плати: -DNILKA_BOARD_KNOB, -DNILKA_BOARD_LILKA_V2, -DNILKA_BOARD_LILKA_ENC, -DNILKA_BOARD_TDECK, -DNILKA_BOARD_CARDPUTER_ADV або -DNILKA_BOARD_HEADLESS (див. platformio.ini).
 // Кожна плата описує дисплей (NILKA_DISPLAY_*), піни і що є з вводу (NILKA_HAS_KEYS/ENCODER/TOUCH).
 
 #if defined(NILKA_BOARD_LILKA_V2)
@@ -22,6 +22,11 @@
 #include "boards/knob.h"
 #elif defined(NILKA_BOARD_TDECK)
 #include "boards/tdeck.h"
+#elif defined(NILKA_BOARD_CARDPUTER_ADV)
+#if !NILKA_LITE
+#error "Cardputer Adv не має PSRAM: потрібен -DNILKA_LITE=1"
+#endif
+#include "boards/cardputer_adv.h"
 #elif defined(NILKA_BOARD_HEADLESS)
 #include "boards/headless.h"
 #else
@@ -40,6 +45,12 @@
 #endif
 #ifndef NILKA_LCD_BL
 #define NILKA_LCD_BL -1 // підсвітка не керується / немає
+#endif
+#ifndef NILKA_LCD_BL_HZ
+#define NILKA_LCD_BL_HZ 5000 // частота ШІМ підсвітки
+#endif
+#ifndef NILKA_LCD_BL_MIN
+#define NILKA_LCD_BL_MIN 0 // найменше заповнення ШІМ (з 1023), від якого рахуємо відсотки
 #endif
 #ifndef NILKA_LCD_BL_STEPS
 #define NILKA_LCD_BL_STEPS 0 // 0 — підсвітка ШІМ; N — драйвер з N рівнями, що рахує імпульси
@@ -64,6 +75,11 @@
 #endif
 #ifndef NILKA_TOUCH_GT911
 #define NILKA_TOUCH_GT911 0 // 0 — CST816
+#endif
+// Низький екран (Cardputer, 135 px): менші шрифти й відступи в меню та діалогах
+#define NILKA_DISPLAY_SMALL (NILKA_HAS_DISPLAY && NILKA_DISPLAY_HEIGHT < 200)
+#ifndef NILKA_HAS_TCA8418
+#define NILKA_HAS_TCA8418 0 // вбудована клавіатура Cardputer Adv
 #endif
 #ifndef NILKA_HAS_TDECK_KBD
 #define NILKA_HAS_TDECK_KBD 0 // вбудована клавіатура T-Deck

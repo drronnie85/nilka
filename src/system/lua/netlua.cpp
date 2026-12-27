@@ -492,7 +492,7 @@ int m_receive(lua_State* L) {
     lua_createtable(L, 0, 2);
     lua_pushlstring(L, msg.first.data(), msg.first.size());
     lua_setfield(L, -2, "topic");
-    lua_pushlstring(L, msg.second.data(), msg.second.size());
+    pushOwned(L, msg.second);
     lua_setfield(L, -2, "payload");
     return 1;
 }
@@ -541,8 +541,8 @@ int c_encrypt(lua_State* L) {
     if (!nilka::crypto::aesCbc(true, reinterpret_cast<const uint8_t*>(key.data()), key.size(), iv,
                                reinterpret_cast<const uint8_t*>(buf.data()), reinterpret_cast<uint8_t*>(&out[0]), buf.size()))
         return fail(L, "encrypt failed");
-    const std::string hex = nilka::crypto::toHex(iv, 16) + nilka::crypto::toHex(out.data(), out.size());
-    lua_pushlstring(L, hex.data(), hex.size());
+    std::string hex = nilka::crypto::toHex(iv, 16) + nilka::crypto::toHex(out.data(), out.size());
+    pushOwned(L, hex);
     return 1;
 }
 
@@ -562,7 +562,8 @@ int c_decrypt(lua_State* L) {
     for (size_t i = out.size() - pad; i < out.size(); i++)
         if (uint8_t(out[i]) != pad)
             return fail(L, "wrong key or data");
-    lua_pushlstring(L, out.data(), out.size() - pad);
+    out.resize(out.size() - pad);
+    pushOwned(L, out);
     return 1;
 }
 
@@ -669,7 +670,8 @@ int h_gc(lua_State* L) {
 int c_b64enc(lua_State* L) {
     size_t n;
     const char* d = luaL_checklstring(L, 1, &n);
-    lua_pushstring(L, nilka::crypto::base64Encode(d, n).c_str());
+    std::string s = nilka::crypto::base64Encode(d, n);
+    pushOwned(L, s);
     return 1;
 }
 
@@ -677,7 +679,7 @@ int c_b64dec(lua_State* L) {
     std::string out;
     if (!nilka::crypto::base64Decode(luaL_checkstring(L, 1), out))
         return fail(L, "bad base64");
-    lua_pushlstring(L, out.data(), out.size());
+    pushOwned(L, out);
     return 1;
 }
 
@@ -687,7 +689,7 @@ int c_random(lua_State* L) {
     std::string s(size_t(n), '\0');
     if (n)
         nilka::crypto::random(&s[0], size_t(n));
-    lua_pushlstring(L, s.data(), s.size());
+    pushOwned(L, s);
     return 1;
 }
 

@@ -273,6 +273,21 @@ int u_launch(lua_State* L) {
     return 0;
 }
 
+// ui.run_alone(cmd, title, ok_text, ...) — команда оболонки, коли цей скрипт завершиться, і знову він з аргументами ... Лише від
+// root (ui.require_admin). Далі скрипт має одразу вийти: os.exit()
+int u_run_alone(lua_State* L) {
+    needScreenOrRoot(L, "ui.run_alone");
+    const char* cmd = luaL_checkstring(L, 1);
+    const char* title = luaL_checkstring(L, 2);
+    const char* ok = luaL_checkstring(L, 3);
+    if (nilka::os::uid() != 0 || !context(L)->gui)
+        return luaL_error(L, "ui.run_alone: permission denied");
+    std::vector<std::string>* args = argsFrom(L, 4);
+    LuaRunnerApp::runAlone(cmd, title, ok, context(L)->script, *args);
+    delete args;
+    return 0;
+}
+
 bool canOpen(const std::string& what) {
     if (what == "usbdrive")
         return nilka::usbdrive::available();
@@ -407,8 +422,8 @@ int u_inject(lua_State* L) {
 }
 
 NOINLINE void pushScreenText(lua_State* L) { // std::string — не в кадрі, крізь який може йти помилка Lua
-    const std::string s = ui::screenText();
-    lua_pushlstring(L, s.data(), s.size());
+    std::string s = ui::screenText();
+    pushOwned(L, s);
 }
 
 int u_screen_text(lua_State* L) {
@@ -432,7 +447,7 @@ void openSystemUi(lua_State* L) {
         {"buffer_lines", u_buffer_lines}, {"set_buffer_lines", u_set_buffer_lines},
         {"spin_gestures", u_spin_gestures}, {"set_spin_gestures", u_set_spin_gestures},
         {"set_rotation", u_set_rotation}, {"language", u_language}, {"languages", u_languages},
-        {"set_language", u_set_language}, {"theme", u_theme}, {"colors", u_colors}, {"themes", u_themes}, {"set_theme", u_set_theme}, {"launch", u_launch}, {"open", u_open},
+        {"set_language", u_set_language}, {"theme", u_theme}, {"colors", u_colors}, {"themes", u_themes}, {"set_theme", u_set_theme}, {"launch", u_launch}, {"run_alone", u_run_alone}, {"open", u_open},
         {"can_open", u_can_open}, {"user_icon", u_user_icon}, {"inject", u_inject}, {"screen_text", u_screen_text},
         {"render_stats", u_render_stats}, {nullptr, nullptr},
     };

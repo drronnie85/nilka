@@ -26,6 +26,22 @@ int16_t data[BUFS][FRAMES * 2];
 int cur = 0, fill = 0;
 } // namespace
 
+bool present() {
+    return waveOutGetNumDevs() > 0;
+}
+
+void end() {
+    if (!out)
+        return;
+    waveOutReset(out);
+    for (WAVEHDR& h : hdr)
+        if (h.dwFlags & WHDR_PREPARED)
+            waveOutUnprepareHeader(out, &h, sizeof(h));
+    waveOutClose(out);
+    out = nullptr;
+    cur = fill = 0;
+}
+
 bool begin() {
     WAVEFORMATEX wf = {};
     wf.wFormatTag = WAVE_FORMAT_PCM;

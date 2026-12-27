@@ -46,7 +46,7 @@ void Backlight::begin() {
 #if NILKA_LCD_BL_STEPS
     pinMode(NILKA_LCD_BL, OUTPUT);
 #else
-    ledcAttach(NILKA_LCD_BL, 5000, 10);
+    ledcAttach(NILKA_LCD_BL, NILKA_LCD_BL_HZ, 10);
 #endif
 #endif
     set(0);
@@ -60,7 +60,8 @@ void Backlight::set(uint8_t percent) {
 #if NILKA_LCD_BL_STEPS
     setStep((percent * NILKA_LCD_BL_STEPS + 99) / 100);
 #else
-    ledcWrite(NILKA_LCD_BL, (uint32_t(percent) * 1023) / 100);
+    // 0 — вимкнено; решта — від найменшого заповнення, за якого підсвітка вже світиться
+    ledcWrite(NILKA_LCD_BL, percent ? NILKA_LCD_BL_MIN + (uint32_t(percent) * (1023 - NILKA_LCD_BL_MIN)) / 100 : 0);
 #endif
 #endif
 }

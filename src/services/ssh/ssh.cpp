@@ -634,14 +634,14 @@ void sessionTask(void* p) {
         peers.erase(it);
 }
 
-void task(void*) {
-    int server = -1;
-    for (;;) {
+uint32_t listenStep() {
+    static int server = -1;
+    {
         if (server < 0) {
             Guard g;
             if (!on) {
                 running = false;
-                return;
+                return 0;
             }
         }
         const bool want = wantListen();
@@ -665,7 +665,7 @@ void task(void*) {
                 port = at;
                 log("[ssh] listening on port %d\n", at);
             } else {
-                nilka::os::sleepMs(2000);
+                return 2000;
             }
         }
         if (server >= 0) {
@@ -694,15 +694,15 @@ void task(void*) {
                 }
             }
         }
-        nilka::os::sleepMs(20);
     }
+    return NILKA_LITE ? 60 : 20;
 }
 
 void startTask() { // під Guard
     if (running)
         return;
     running = true;
-    nilka::os::startTask("sshd", task, nullptr, NILKA_STACK(10 * 1024, 6 * 1024), 1, -1, true); // стек — ключі хоста (ed25519)
+    nilka::os::background("sshd", listenStep, 10 * 1024, true); // стек — ключі хоста (ed25519)
 }
 
 } // namespace

@@ -49,9 +49,9 @@
   у build_flags — заголовок порожній (`ROM_COUNT` 0), rom/ копіюється в `data/.rom` (не в git), проксі тоді не перехоплює
   `/.rom` і /rom читається з LittleFS (`-t uploadfs`; правки Lua без перепрошивки). Звичайна збірка `data/.rom` прибирає.
   `rom/bin` — перша в PATH (системні Lua-команди: reset pkg service wget curl ping nslookup/host nc hostname wifi ifconfig ext
-  top crontab prefs screenshot lscpu lshw neofetch less/more md5sum sha256sum cksum base64 hexdump — C++-версії
+  top crontab prefs lscpu lshw neofetch less/more md5sum sha256sum cksum base64 hexdump — C++-версії
   видалено, cmd_ext.cpp теж; `help` дописує програми з PATH), `rom/lua` — у package.path одразу після теки скрипта, перед /usr/lib: пакет не підмінить getopt скриптам root.
-  На C++ лишились: вбудовані оболонки, файлові/текстові утиліти (ls cp cat grep sort sed awk diff find xargs test...), ps kill
+  На C++ лишились: вбудовані оболонки, screenshot (на платі без PSRAM для стану Lua поруч із застосунком немає місця), файлові/текстові утиліти (ls cp cat grep sort sed awk diff find xargs test...), ps kill
   jobs free df uptime reboot mount mkfs usbdrive dmesg date uname lua sh.
   API для них: sys.heap/tasks/inputs/audio, sys.info (+os version compiler lvgl reset_reason width height round sd),
   wifi.enabled/set_enabled/scan/connect/disconnect/forget/hostname/set_hostname/mac, net.resolve/ping, ext.status/set_enabled/
@@ -75,7 +75,7 @@
   Shell `pkg` — Lua `rom/bin/pkg.lua`, Lua `pkg.*`/`desktop.*` (`lua/pkglua.cpp`, C++-об'єкти в userdata з __gc — `box<T>`),
   GUI `rom/apps/packages` (Settings -> Застосунки -> Пакети; Lua, дії блокують екран до кінця; Files: тап на .zip-пакет ->
   `packages.lua install FILE`) — обгортка:
-  репозиторії лише в pkg.lua (GUI кличе `pkg avail` — рядки з табуляцією, `pkg install NAME`, `upgrade`, `update` через
+  список репозиторіїв і читання індексу — `rom/lua/pkgrepo.lua` (спільне; `each(fn, want)` — по одному запису), дії GUI — `rom/lua/pkgpage.lua` (`pkg avail` — лише щоб завантажити індекс, `pkg install NAME`, `upgrade`, `update` через
   `Shell::runChild`), zip/remove — ядро pkg::install/remove. Залежності — лише в ядрі: `pkg::parseDep/versionOk/neededBy`
   (Lua `pkg.dep/satisfies/needed_by`), pkg.lua і GUI їх кличуть. RepoApp — «Доступні».
   Безпека (12.2026): install.lua — увесь у пісочниці (`pushSandbox`; хуки ще мають print, _, statusbar.layout/set_layout), ліміт

@@ -4,16 +4,25 @@
 #include "filesystem.h"
 #include "net.h"
 #include "os.h"
+#include "tls_lite.h"
 #include "wifi_sta.h"
 
+#include <time.h>
+
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
 
 #include <algorithm>
 
+#define MBEDTLS_ALLOW_PRIVATE_ACCESS
 #include <esp_crt_bundle.h>
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
 #include <mbedtls/platform.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
 
 namespace nilka {
 namespace http {
@@ -31,6 +40,51 @@ void usePsramForTls() {
         return;
     done = true;
     mbedtls_platform_set_calloc_free(tlsCalloc, heap_caps_free);
+}
+
+// Готова mbedTLS зібрана без дат (MBEDTLS_HAVE_TIME_DATE): прострочений сертифікат вона приймає. Строк сертифіката сайту
+// перевіряємо самі — після перевірки набором коренів і лише коли годинник уже виставлено.
+int (*bundleVerify)(void*, mbedtls_x509_crt*, int, uint32_t*) = nullptr;
+thread_local const char* certError = nullptr; // чому відхилено (nullptr — не через сертифікат)
+
+long long stamp(int y, int mo, int d, int h, int mi, int s) {
+    return ((((y * 100LL + mo) * 100 + d) * 100 + h) * 100 + mi) * 100 + s;
+}
+long long stamp(const mbedtls_x509_time& t) {
+    return stamp(t.MBEDTLS_PRIVATE(year), t.MBEDTLS_PRIVATE(mon), t.MBEDTLS_PRIVATE(day), t.MBEDTLS_PRIVATE(hour), t.MBEDTLS_PRIVATE(min),
+                 t.MBEDTLS_PRIVATE(sec));
+}
+
+int verifyCert(void* arg, mbedtls_x509_crt* crt, int depth, uint32_t* flags) {
+    const int r = bundleVerify(arg, crt, depth, flags);
+    if (r || (depth == 0 && *flags)) {
+        certError = depth == 0 && (*flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) ? "certificate is for another host"
+            : NILKA_LITE && heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 16 * 1024 ? "not enough memory to check the certificate"
+                                                                                     : "certificate verification failed";
+        return r;
+    }
+    const time_t now = time(nullptr);
+    struct tm t;
+    gmtime_r(&now, &t);
+    if (depth != 0 || t.tm_year < 125)
+        return 0;
+    const long long n = stamp(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
+    const bool late = n > stamp(crt->valid_to);
+    if (!late && n >= stamp(crt->valid_from))
+        return 0;
+    certError = late ? "certificate has expired" : "certificate is not valid yet (check the clock)";
+    *flags |= late ? MBEDTLS_X509_BADCERT_EXPIRED : MBEDTLS_X509_BADCERT_FUTURE;
+    return MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+}
+
+esp_err_t attachRoots(void* conf) {
+    const esp_err_t e = esp_crt_bundle_attach(conf);
+    auto* c = static_cast<mbedtls_ssl_config*>(conf);
+    if (e != ESP_OK || !c->MBEDTLS_PRIVATE(f_vrfy))
+        return e == ESP_OK ? ESP_FAIL : e;
+    bundleVerify = c->MBEDTLS_PRIVATE(f_vrfy);
+    mbedtls_ssl_conf_verify(c, verifyCert, c->MBEDTLS_PRIVATE(p_vrfy));
+    return ESP_OK;
 }
 
 // Keep-alive: одне відкрите з'єднання (клієнт разом із TLS-сесією) чекає наступного запиту до того самого
@@ -96,6 +150,32 @@ esp_http_client_method_t methodOf(const std::string& method) {
         return HTTP_METHOD_PATCH;
     return HTTP_METHOD_GET;
 }
+
+// Файл частинами (Range) — коли буфер TLS малий (tls_lite.h): запис сервера має в нього вміститись
+struct Parts {
+    bool on = false;
+    int64_t total = -1; // з Content-Range
+    std::string etag;
+};
+
+esp_err_t onHttpEvent(esp_http_client_event_t* e) {
+    auto* p = static_cast<Parts*>(e->user_data);
+    if (e->event_id != HTTP_EVENT_ON_HEADER || !p || !p->on)
+        return ESP_OK;
+    if (!strcasecmp(e->header_key, "Content-Range")) {
+        const char* slash = strchr(e->header_value, '/');
+        p->total = slash && slash[1] >= '0' && slash[1] <= '9' ? strtoll(slash + 1, nullptr, 10) : -1;
+    } else if (!strcasecmp(e->header_key, "ETag") && p->etag.empty() && strncmp(e->header_value, "W/", 2) != 0) {
+        p->etag = e->header_value;
+    }
+    return ESP_OK;
+}
+
+void setRange(esp_http_client_handle_t h, int64_t from, size_t part) {
+    char b[48];
+    snprintf(b, sizeof(b), "bytes=%lld-%lld", (long long)from, (long long)(from + int64_t(part) - 1));
+    esp_http_client_set_header(h, "Range", b);
+}
 } // namespace
 
 void closeIdle() {
@@ -118,6 +198,15 @@ Response execute(const Request& r) {
         res.error = "permission denied: own address";
         return res;
     }
+    Parts parts;
+#if NILKA_LITE
+    const bool roomy = tls::roomy();
+    const tls::Scope scope(roomy);
+    parts.on = !roomy && (r.method.empty() || r.method == "GET");
+    constexpr size_t PART = tls::PART;
+#else
+    constexpr size_t PART = 0;
+#endif
     const std::string key = hostKey(r.url);
     esp_http_client_handle_t h = takeIdle(key);
     bool reused = h != nullptr;
@@ -133,8 +222,12 @@ Response execute(const Request& r) {
         c.url = r.url.c_str();
         c.timeout_ms = int(r.timeoutMs);
         c.user_agent = USER_AGENT;
-        c.crt_bundle_attach = esp_crt_bundle_attach;
-        c.buffer_size = 2048;
+        c.crt_bundle_attach = attachRoots;
+        c.buffer_size = NILKA_LITE ? 1024 : 2048;
+        if (NILKA_LITE) { // з'єднання не переживає execute — parts теж
+            c.event_handler = onHttpEvent;
+            c.user_data = &parts;
+        }
         c.buffer_size_tx = 1024;
         c.disable_auto_redirect = true; // з open/read редиректи — вручну
         h = esp_http_client_init(&c);
@@ -145,6 +238,8 @@ Response execute(const Request& r) {
     }
     const esp_http_client_method_t method = methodOf(r.method.empty() ? "GET" : r.method);
     esp_http_client_set_method(h, method);
+    if (parts.on)
+        setRange(h, 0, PART);
     // Слабкий WiFi губить пакети: збережене з'єднання могло померти мовчки, а SYN — загубитись. Тому запит, який можна
     // повторити, спершу чекає недовго, а далі йде новим з'єднанням — усе в межах timeoutMs.
     const bool repeatable = method == HTTP_METHOD_GET || method == HTTP_METHOD_HEAD;
@@ -152,6 +247,7 @@ Response execute(const Request& r) {
     int retries = repeatable ? 2 : 0;
 
     int64_t length = -1;
+    certError = nullptr;
     for (int redirects = 0;; redirects++) {
         const int32_t left = int32_t(r.timeoutMs) - int32_t(os::millis() - t0);
         int32_t wait = redirects ? int32_t(r.timeoutMs) : left; // перенаправлення — новий запит, свій час
@@ -174,7 +270,7 @@ Response execute(const Request& r) {
             redirects--;
             continue;
         }
-        if (e != ESP_OK && retries > 0 && int32_t(r.timeoutMs) - int32_t(os::millis() - t0) > MIN_WAIT_MS &&
+        if (e != ESP_OK && !certError && retries > 0 && int32_t(r.timeoutMs) - int32_t(os::millis() - t0) > MIN_WAIT_MS &&
             wifi::state() == wifi::State::Connected) {
             retries--;
             esp_http_client_close(h);
@@ -182,7 +278,11 @@ Response execute(const Request& r) {
             continue;
         }
         if (e != ESP_OK) {
-            res.error = esp_err_to_name(e);
+            res.error = certError ? certError : esp_err_to_name(e);
+#if NILKA_LITE
+            if (scope.overflow())
+                res.error = "not enough memory for this server (TLS record too large)";
+#endif
             res.code = -1;
             esp_http_client_cleanup(h);
             return res;
@@ -218,7 +318,14 @@ Response execute(const Request& r) {
     } else if (length > 0) {
         res.body.reserve(size_t(length));
     }
-    char buf[2048];
+    if (parts.on && res.code == 416 && parts.total == 0) { // порожній файл
+        res.code = 200;
+        length = 0;
+    }
+    const bool ranged = parts.on && res.code == 206;
+    if (ranged)
+        res.code = 200;
+    char buf[NILKA_LITE ? 1024 : 2048];
     bool ok = true;
     for (;;) {
         const int n = esp_http_client_read(h, buf, sizeof(buf));
@@ -227,8 +334,26 @@ Response execute(const Request& r) {
             res.error = "read failed";
             break;
         }
-        if (n == 0)
-            break;
+        if (n == 0) {
+            if (!ranged || !esp_http_client_is_complete_data_received(h) || int64_t(res.size) >= parts.total)
+                break;
+            // Наступна частина: те саме з'єднання; сервер міг його закрити — ще раз новим
+            setRange(h, int64_t(res.size), PART);
+            if (!parts.etag.empty())
+                esp_http_client_set_header(h, "If-Range", parts.etag.c_str()); // файл змінився — 200 замість 206
+            bool next = false;
+            for (int i = 0; i < 2 && !next; i++) {
+                next = esp_http_client_open(h, 0) == ESP_OK && esp_http_client_fetch_headers(h) > 0;
+                if (!next)
+                    esp_http_client_close(h);
+            }
+            if (!next || esp_http_client_get_status_code(h) != 206) {
+                ok = false;
+                res.error = next ? "the file changed during the download" : "read failed";
+                break;
+            }
+            continue;
+        }
         if (f ? fwrite(buf, 1, size_t(n), f) != size_t(n) : false) {
             ok = false;
             res.error = "write failed";
@@ -238,12 +363,12 @@ Response execute(const Request& r) {
             res.body.append(buf, size_t(n));
         res.size += size_t(n);
     }
-    if (ok && !esp_http_client_is_complete_data_received(h)) {
+    if (ok && (!esp_http_client_is_complete_data_received(h) || (ranged && int64_t(res.size) != parts.total))) {
         ok = false;
         res.error = "incomplete";
     }
     // Відповідь дочитана повністю — з'єднання придатне для наступного запиту (keep-alive)
-    if (ok && wifi::state() == wifi::State::Connected) {
+    if (!NILKA_LITE && ok && wifi::state() == wifi::State::Connected) { // полегшена: TLS між запитами не тримаємо
         putIdle(h, hostKey(r.url));
     } else {
         esp_http_client_close(h);

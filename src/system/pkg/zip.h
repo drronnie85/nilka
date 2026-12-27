@@ -33,13 +33,15 @@ public:
     const Entry* find(const std::string& name) const;
     // Розпакувати в пам'ять (рядок — двійкові дані теж)
     bool read(const Entry& e, std::string& out, std::string* err = nullptr);
+    // Лише початок (out) — доки more(out) просить далі; запис усе одно читається до кінця, CRC звірено
+    bool head(const Entry& e, std::string& out, const std::function<bool(const std::string&)>& more, std::string* err = nullptr);
     // Розпакувати у файл (папки створює)
     bool extract(const Entry& e, const std::string& dst, std::string* err = nullptr);
     bool test(const Entry& e, std::string* err = nullptr); // прочитати й звірити CRC, нічого не писати
 
 private:
     using Sink = std::function<bool(const uint8_t*, size_t)>;
-    bool stream(const Entry& e, const Sink& out, std::string* err); // дані шматками; розмір і CRC звірено наприкінці
+    bool stream(const Entry& e, const Sink& out, std::string* err, FILE* written = nullptr); // written — куди пише out. Дані шматками; розмір і CRC звірено наприкінці
     FILE* f = nullptr;
     std::vector<Entry> list;
 };

@@ -23,6 +23,7 @@ enum class Error : uint8_t {
     WrongPassword,
     NotFound, // мережу не видно
     Failed, // інше
+    NoMemory, // радіо не ввімкнулось: бракує внутрішньої RAM (стан лишається Off)
 };
 
 struct Network {

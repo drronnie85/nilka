@@ -10,6 +10,10 @@
 
 #include "os.h"
 
+#ifdef NILKA_ES8311_ADDR
+#include <Wire.h>
+#endif
+
 namespace nilka {
 namespace audio {
 namespace backend {
@@ -17,7 +21,61 @@ namespace backend {
 namespace {
 i2s_chan_handle_t tx = nullptr;
 bool enabled = false;
+
+#ifdef NILKA_ES8311_ADDR
+// Кодек ES8311 на спільній I2C (Wire уже запустила клавіатура). MCLK немає — кодек бере його з BCLK (32 fs x 8 = 256 fs)
+bool codec(uint8_t reg, uint8_t v) {
+    Wire.beginTransmission(uint8_t(NILKA_ES8311_ADDR));
+    Wire.write(reg);
+    Wire.write(v);
+    return Wire.endTransmission() == 0;
+}
+bool codecOn() {
+    static const uint8_t SEQ[][2] = {
+        {0x00, 0x80}, // робота, веденим
+        {0x01, 0xB5}, // такт — з BCLK; тракт АЦП вимкнено
+        {0x02, 0x18}, {0x03, 0x10}, {0x04, 0x10}, {0x05, 0x00}, {0x06, 0x03}, {0x07, 0x00}, {0x08, 0xFF}, // дільники: x8, 256 fs
+        {0x09, 0x0C}, // I2S, 16 біт
+        {0x0D, 0x01}, {0x0E, 0x02}, // живлення аналогової частини
+        {0x12, 0x00}, {0x13, 0x10}, // ЦАП і вихід на підсилювач
+        {0x31, 0x00}, {0x32, 0xBF}, // 0 дБ, без приглушення
+        {0x37, 0x08}, // без еквалайзера
+    };
+    for (const auto& r : SEQ)
+        if (!codec(r[0], r[1]))
+            return false;
+    return true;
+}
+void codecOff() {
+    static const uint8_t SEQ[][2] = {{0x32, 0x00}, {0x0E, 0xFF}, {0x12, 0x02}, {0x0D, 0xFA}, {0x01, 0x00}};
+    for (const auto& r : SEQ)
+        codec(r[0], r[1]);
+}
+#endif
 } // namespace
+
+bool present() {
+#ifdef NILKA_ES8311_ADDR
+    Wire.beginTransmission(uint8_t(NILKA_ES8311_ADDR));
+    const bool ok = Wire.endTransmission() == 0;
+    if (!ok)
+        os::log("[audio] no ES8311 at 0x%02x\n", NILKA_ES8311_ADDR);
+    return ok;
+#else
+    return true;
+#endif
+}
+
+void end() {
+#ifdef NILKA_ES8311_ADDR
+    codecOff();
+#endif
+    if (!tx)
+        return;
+    pause(true);
+    i2s_del_channel(tx);
+    tx = nullptr;
+}
 
 void route(bool level) {
 #if defined(NILKA_AUDIO_SEL_PIN) && NILKA_AUDIO_SEL_PIN >= 0
@@ -55,9 +113,18 @@ bool begin() {
                 .invert_flags = {},
             },
     };
-    if (i2s_channel_init_std_mode(tx, &sc) != ESP_OK)
+    if (i2s_channel_init_std_mode(tx, &sc) != ESP_OK) {
+        i2s_del_channel(tx);
+        tx = nullptr;
         return false;
-    pause(false);
+    }
+    pause(false); // такт — раніше за кодек
+#ifdef NILKA_ES8311_ADDR
+    if (!codecOn()) {
+        end();
+        return false;
+    }
+#endif
     return true;
 }
 

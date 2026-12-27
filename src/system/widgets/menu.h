@@ -44,6 +44,13 @@ struct SliderSpec {
     std::string unit; // після числа ("%" — впритул, інше — через пробіл)
 };
 
+// Вектор пунктів росте по 4, а не вдвічі: на платі без PSRAM зайва ємність — кілобайти
+template <class V>
+void growBy4(V& v) {
+    if (NILKA_LITE && v.size() == v.capacity())
+        v.reserve(v.size() + 4);
+}
+
 class Menu {
 public:
     using Callback = std::function<void()>;
@@ -108,7 +115,7 @@ private:
         Callback cb;
         lv_obj_t* obj;
         lv_obj_t* iconLbl;
-        lv_obj_t* textLbl;
+        lv_obj_t* textLbl; // полегшена, прямокутний: мітки є лише в пунктів біля видимої частини (realize)
         lv_obj_t* valueLbl = nullptr; // прямокутний: значення праворуч
         lv_obj_t* iconImg = nullptr; // іконка-картинка (створюється, коли потрібна)
         bool sep = false; // роздільник (без міток)
@@ -117,9 +124,12 @@ private:
         uint8_t tone = 0; // як пофарбований: звичайний / вибраний / переноситься (setTone)
         // Повзунок
         bool slider = false;
-        std::string name; // текст без значення
-        SliderSpec spec;
-        ChangeCallback onChange;
+        struct Slide {
+            std::string name; // текст без значення
+            SliderSpec spec;
+            ChangeCallback onChange;
+        };
+        std::shared_ptr<Slide> s; // лише у повзунка
         lv_obj_t* bar = nullptr; // прямокутний: lv_slider у рядку
         int32_t cardH = 0; // > 0 — картка: textLbl — назва, iconImg — картинка
     };
@@ -133,6 +143,10 @@ private:
     lv_obj_t* createItem(Item& it);
     void createItemRound(Item& it);
     void createItemRect(Item& it);
+    void createLabels(Item& it); // мітки рядка
+    void createValue(Item& it);
+    void realize(); // полегшена: мітки видимим рядкам, у далеких — прибрати (рядок із мітками — ~1,3 КБ, порожній — ~0,2)
+    bool realizing = false;
     void rowEvents(lv_obj_t* o); // тап по рядку списку
     void refreshItem(Item& it);
     void updateMarquee(); // довгий текст прокручується лише на вибраному пункті // тексти, ширина міток (і точка масштабу на круглому)
@@ -142,6 +156,7 @@ private:
     // або текст кольору primary; той, що переноситься, — так само, але secondary
     enum Tone : uint8_t { Normal, Selected, Moved };
     void setTone(int index, Tone t);
+    void toneColors(Tone t, lv_color_t& text, lv_color_t& value) const;
     // Карусель: центри пунктів у px (риска тонка, підпис групи нижчий за пункт) і переведення pos <-> px
     int32_t halfHeight(const Item& it) const;
     void calcCenters();

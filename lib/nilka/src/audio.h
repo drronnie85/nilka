@@ -19,9 +19,11 @@ enum class Wave : uint8_t { Square, Sine, Triangle, Saw, Noise };
 // PCM 16 біт (моно або стерео, кадри підряд). Дані — у PSRAM.
 struct Sound {
     int16_t* data = nullptr;
+    uint8_t* adpcm = nullptr; // замість data: без PSRAM короткий звук стиснуто (IMA ADPCM, моно, 4 біти на кадр)
     uint32_t frames = 0;
     uint32_t rate = RATE;
     uint8_t channels = 1;
+    std::string path; // без PSRAM, довгий: у пам'яті немає, play() читає файл
     ~Sound();
     float seconds() const {
         return rate ? float(frames) / float(rate) : 0;
@@ -56,6 +58,9 @@ public:
     virtual uint32_t rate() const = 0;
     virtual size_t read(int16_t* lr, size_t frames) = 0; // стерео; 0 — кінець
     virtual bool rewind() {
+        return false;
+    }
+    virtual bool light() const { // просто читає файл: досить малого буфера й стека
         return false;
     }
     virtual float duration() const { // с; 0 — невідомо

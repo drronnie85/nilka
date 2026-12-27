@@ -3,7 +3,8 @@ import hashlib
 import http.server
 import threading
 
-VARIANTS = ("install", "bad", "consent")
+BOARDS = ("knob", "cardputer")  # cardputer — без PSRAM: екран закривається на час команди (ui.run_alone)
+VARIANTS = ("install", "bad", "consent", "screen")
 
 
 class Repo:
@@ -58,7 +59,7 @@ def run(t, part):
         t.has(t.sh.sudo(f"pkg source add {repo.url}/"), "added")
         t.has(t.sh.sudo(f"pkg source add {repo.url}"), "already")
         t.has(t.sh.run("pkg sources"), "^" + repo.url.replace(".", r"\.") + "$")
-        {"install": install, "bad": bad, "consent": consent}[part](t, repo)
+        {"install": install, "bad": bad, "consent": consent, "screen": screen}[part](t, repo)
     finally:
         repo.srv.shutdown()
 
@@ -177,3 +178,39 @@ def consent(t, repo):
     repo.add("fair", "1.1", files={"fair.lua": app.replace("net\nprint", "net\n-- @permission shell\nprint")}, permissions='{"net"}')
     t.has(quiet(t, "pkg upgrade"), "more than the repository says: shell")
     t.has(sh.run("pkg list"), r"fair\s+1\.0")
+
+
+def screen(t, repo):
+    """Параметри → Застосунки → Пакети: список, «Доступні», встановлення, нова версія, видалення; індекс — як від build.py."""
+    sh = t.sh
+    for n in ("aa", "bb", "cc"):
+        repo.add(n)
+    rows = lambda: "".join("        {\n" + "".join(f'            {k} = {v if isinstance(v, int) or v.startswith("{") else chr(34) + v + chr(34)},\n'
+                                                   for k, v in p.items()) + "        },\n" for p in repo.packages.values())
+    repo.index = lambda: ("return {\n    packages = {\n" + rows() + "    },\n}\n").encode()
+    t.has(sh.sudo("pkg update"), "3 packages")
+    t.lua('screensaver.wake(600) ui.launch("/rom/apps/packages/packages.lua")')
+    t.see("No packages|Пакетів немає")
+    t.open("Available")
+    t.open("^bb")
+    t.answer(True)
+    t.wait(lambda: "bb" in sh.run("pkg list"), "встановлено з екрана")
+    t.back()
+    t.see(r"bb\b")
+    t.back()  # інакше launch лише підніме відкрите вікно
+    repo.add("bb", "1.1")
+    sh.sudo("pkg update")
+    t.lua('ui.launch("/rom/apps/packages/packages.lua", "x")')
+    t.see("1.0 > 1.1")
+    t.open("^bb")
+    t.see("Upgrade to")
+    t.open("Details")
+    t.see("Version")
+    t.back()
+    t.open("Upgrade to")
+    t.wait(lambda: "1.1" in sh.run("pkg list"), "оновлено з екрана")
+    if t.board == "cardputer":
+        t.open(r"^bb\b")
+    t.open("^Remove")
+    t.answer(True)
+    t.wait(lambda: "bb" not in sh.run("pkg list"), "видалено з екрана")

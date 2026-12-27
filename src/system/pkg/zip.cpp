@@ -1,5 +1,6 @@
 #include "zip.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -81,34 +82,40 @@ bool Reader::open(const std::string& path, std::string* err) {
     const long size = ftell(f);
     if (size < 22)
         return close(), fail(err, "not a zip");
-    // Кінець центрального каталогу: в останніх 22 + 65535 байтах (коментар)
-    const long tail = size < 22 + 65535 ? size : 22 + 65535;
-    std::vector<uint8_t> buf(static_cast<size_t>(tail));
-    fseek(f, size - tail, SEEK_SET);
-    if (fread(buf.data(), 1, buf.size(), f) != buf.size())
-        return close(), fail(err, "read error");
+    // Кінець центрального каталогу: в останніх 22 + 65535 байтах (коментар). Шматками з кінця, каталог — потоком: разом це
+    // бувало пів архіву в пам'яті
+    constexpr long STEP = 512;
+    uint8_t buf[STEP + 22], e[22];
     long eocd = -1;
-    for (long i = tail - 22; i >= 0; i--)
-        if (u32(&buf[size_t(i)]) == 0x06054b50) {
-            eocd = i;
+    for (long end = size; eocd < 0 && end >= 22 && size - end <= 65535;) {
+        const long from = std::max(0L, end - long(sizeof(buf)));
+        fseek(f, from, SEEK_SET);
+        if (fread(buf, 1, size_t(end - from), f) != size_t(end - from))
+            return close(), fail(err, "read error");
+        for (long i = end - from - 22; i >= 0; i--)
+            if (u32(buf + i) == 0x06054b50) {
+                eocd = from + i;
+                memcpy(e, buf + i, 22);
+                break;
+            }
+        if (from == 0)
             break;
-        }
+        end = from + 21;
+    }
     if (eocd < 0)
         return close(), fail(err, "not a zip");
-    const uint8_t* e = &buf[size_t(eocd)];
     const uint16_t count = u16(e + 10);
     const uint32_t cdSize = u32(e + 12), cdOff = u32(e + 16);
     if (cdOff == 0xFFFFFFFF || uint64_t(cdOff) + cdSize > uint64_t(size))
         return close(), fail(err, "zip64 / broken zip");
-    std::vector<uint8_t> cd(cdSize);
     fseek(f, long(cdOff), SEEK_SET);
-    if (fread(cd.data(), 1, cd.size(), f) != cd.size())
-        return close(), fail(err, "read error");
+    if (count <= cdSize / 46)
+        list.reserve(count);
     size_t p = 0;
     for (uint16_t i = 0; i < count; i++) {
-        if (p + 46 > cd.size() || u32(&cd[p]) != 0x02014b50)
+        uint8_t h[46];
+        if (p + 46 > cdSize || fread(h, 1, 46, f) != 46 || u32(h) != 0x02014b50)
             return close(), fail(err, "broken central directory");
-        const uint8_t* h = &cd[p];
         Entry en;
         const uint16_t flags = u16(h + 8);
         en.method = u16(h + 10);
@@ -117,12 +124,14 @@ bool Reader::open(const std::string& path, std::string* err) {
         en.size = u32(h + 24);
         const uint16_t nl = u16(h + 28), xl = u16(h + 30), cl = u16(h + 32);
         en.local = u32(h + 42);
-        if (p + 46 + nl > cd.size())
+        en.name.resize(p + 46 + nl > cdSize ? 0 : nl);
+        if (en.name.size() != nl || fread(&en.name[0], 1, nl, f) != nl)
             return close(), fail(err, "broken central directory");
-        en.name.assign(reinterpret_cast<const char*>(h + 46), nl);
         if (flags & 1)
             return close(), fail(err, en.name + ": encrypted");
-        list.push_back(en);
+        list.push_back(std::move(en));
+        if (xl + cl)
+            fseek(f, xl + cl, SEEK_CUR);
         p += 46 + size_t(nl) + xl + cl;
     }
     return true;
@@ -135,7 +144,7 @@ const Entry* Reader::find(const std::string& name) const {
     return nullptr;
 }
 
-bool Reader::stream(const Entry& e, const Sink& out, std::string* err) {
+bool Reader::stream(const Entry& e, const Sink& out, std::string* err, FILE* written) {
     if (!f)
         return fail(err, "not open");
     if (e.method != 0 && e.method != 8)
@@ -165,9 +174,15 @@ bool Reader::stream(const Entry& e, const Sink& out, std::string* err) {
     std::string why;
     bool ok = true;
     if (e.method == 8) {
-        ok = gz::inflate(source, sink, why);
+        gz::History past;
+        if (written)
+            past = [&](size_t pos, uint8_t* d, size_t n) {
+                const bool got = fseek(written, long(pos), SEEK_SET) == 0 && fread(d, 1, n, written) == n;
+                return fseek(written, 0, SEEK_END) == 0 && got;
+            };
+        ok = gz::inflate(source, sink, why, e.size ? e.size : 1, past);
     } else {
-        std::vector<uint8_t> buf(16384);
+        std::vector<uint8_t> buf(NILKA_LITE ? 2048 : 16384);
         for (size_t n; ok && (n = source(buf.data(), buf.size())) > 0;)
             ok = sink(buf.data(), n);
     }
@@ -192,6 +207,25 @@ bool Reader::read(const Entry& e, std::string& out, std::string* err) {
     }, err);
 }
 
+bool Reader::head(const Entry& e, std::string& out, const std::function<bool(const std::string&)>& more, std::string* err) {
+    out.clear();
+    bool want = true;
+#if NILKA_LITE // далі заголовка не розпаковуємо: вікно на 32 КБ без PSRAM не вміститься, а CRC звірить extract
+    std::string why;
+    return stream(e, [&](const uint8_t* d, size_t n) {
+        out.append(reinterpret_cast<const char*>(d), n);
+        return want = more(out);
+    }, &why) || !want || fail(err, why);
+#endif
+    return stream(e, [&](const uint8_t* d, size_t n) {
+        for (size_t i = 0; want && i < n; i += 512) {
+            out.append(reinterpret_cast<const char*>(d + i), std::min<size_t>(512, n - i));
+            want = more(out);
+        }
+        return true;
+    }, err);
+}
+
 bool Reader::test(const Entry& e, std::string* err) {
     return e.dir() || stream(e, [](const uint8_t*, size_t) { return true; }, err);
 }
@@ -202,14 +236,27 @@ bool Reader::extract(const Entry& e, const std::string& dst, std::string* err) {
         return true;
     }
     fs::Entry st;
-    if (fs::stat(dst, st) && !test(e, err)) // пошкоджений запис не має зіпсувати наявний файл
+    const bool exists = fs::stat(dst, st);
+#if NILKA_LITE // поруч і замінити: test() потребував би вікна цілком у пам'яті
+    if (exists && !st.dir && !fs::isLink(dst)) {
+        const std::string tmp = dst + ".new";
+        fs::remove(tmp);
+        if (!extract(e, tmp, err))
+            return false;
+        if (fs::remove(dst) && fs::rename(tmp, dst))
+            return true;
+        fs::remove(tmp);
+        return fail(err, "can't write " + dst);
+    }
+#endif
+    if (exists && !test(e, err)) // пошкоджений запис не має зіпсувати наявний файл
         return false;
     mkdirs(fs::parent(dst));
-    FILE* o = fs::open(dst, "wb");
+    FILE* o = fs::open(dst, NILKA_LITE ? "w+b" : "wb");
     if (!o)
         return fail(err, "can't write " + dst);
     bool wrote = true;
-    bool ok = stream(e, [&](const uint8_t* d, size_t n) { return wrote = fwrite(d, 1, n, o) == n; }, err);
+    bool ok = stream(e, [&](const uint8_t* d, size_t n) { return wrote = fwrite(d, 1, n, o) == n; }, err, NILKA_LITE ? o : nullptr);
     wrote = fclose(o) == 0 && wrote;
     if (ok && wrote)
         return true;
@@ -355,7 +402,7 @@ bool Writer::addFile(const std::string& name, const std::string& src, bool compr
         fclose(in);
         return fail(err, "write error");
     }
-    std::vector<uint8_t> buf(16384);
+    std::vector<uint8_t> buf(NILKA_LITE ? 2048 : 16384);
     uint32_t crc = 0, total = 0;
     bool ok = true;
     for (size_t n; ok && (n = fread(buf.data(), 1, buf.size(), in)) > 0;) {

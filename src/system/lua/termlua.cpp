@@ -255,7 +255,7 @@ int readOne(lua_State* L, int arg) {
         if (s.empty() && n > 0)
             lua_pushnil(L);
         else
-            lua_pushlstring(L, s.data(), s.size());
+            pushOwned(L, s);
         return 1;
     }
     const char* f = luaL_optstring(L, arg, "l");
@@ -272,7 +272,7 @@ int readOne(lua_State* L, int arg) {
         std::string all;
         while (readLine(L, line))
             all += line + "\n";
-        lua_pushlstring(L, all.data(), all.size());
+        pushOwned(L, all);
         return 1;
     }
     if (!readLine(L, line)) {

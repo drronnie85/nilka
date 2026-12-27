@@ -6,10 +6,18 @@
 
 #include <nilka.h>
 
+#include "apps/desktop/deskwidgets.h"
+#include "services/network/network.h"
+#include "system/dialogs/ask.h"
+#include "system/lua/manifest.h"
+#include "system/appmanager.h"
 #include "system/lua/runtime.h"
+#include "system/shell/shell.h"
 #include "system/i18n.h"
+#include "system/imagecodec.h"
 #include "system/memguard.h"
 #include "system/notify.h"
+#include "system/perm.h"
 #include "system/screensaver.h"
 #include "system/ui.h"
 #include "system/users.h"
@@ -18,7 +26,8 @@
 namespace {
 
 constexpr size_t MAX_TEXT = 4000; // скільки символів тримає консоль
-constexpr uint32_t STACK = NILKA_STACK(24 * 1024, 12 * 1024); // парсер Lua рекурсивний
+constexpr uint32_t WAIT_MS = 2500, WAIT_STEP_MS = 100; // launch: доки звільниться пам'ять попереднього екрана
+constexpr uint32_t STACK = NILKA_STACK(24 * 1024, 13 * 1024); // парсер Lua рекурсивний
 const lv_color_t COLOR_DIM = lv_color_hex(0x8A929C);
 
 } // namespace
@@ -55,6 +64,49 @@ struct LuaRun {
         }
     };
 
+    // Без PSRAM гра з WiFi може не вміститись. Вимкнути його на час гри — лише за згодою; відповідь діє до перезапуску
+    struct NoWifi {
+        nilka::os::RecursiveMutex mtx;
+        std::vector<std::string> paths;
+    };
+    static NoWifi& noWifi() {
+        static NoWifi n;
+        return n;
+    }
+    static bool withoutWifi(const std::string& path) {
+        if (!NILKA_LITE)
+            return false;
+        std::lock_guard<nilka::os::RecursiveMutex> g(noWifi().mtx);
+        const auto& v = noWifi().paths;
+        return std::find(v.begin(), v.end(), path) != v.end();
+    }
+    // Скрипт скінчився через пам'ять -> true, якщо спитали про WiFi
+    static bool offerWithoutWifi(const LuaRun& r) {
+        if (!NILKA_LITE || !network::enabled() || withoutWifi(r.path))
+            return false;
+        luart::Manifest m;
+        if (!luart::readManifest(r.path, m) || r.path.compare(0, 5, "/rom/") == 0)
+            return false;
+        for (const std::string& n : m.needs)
+            if (n.find("wifi") != std::string::npos)
+                return false;
+        for (const auto& n : m.permissions)
+            if (n.name.compare(0, 3, "net") == 0 || n.name == "location")
+                return false;
+        ui::post([title = m.title(), path = r.path, args = r.args, userArgs = r.userArgs] {
+            ui::ask(ui::tr("Not enough memory"), title + ": " + ui::tr("turn WiFi off while it runs?"), [path, args, userArgs](bool yes) {
+                if (!yes)
+                    return;
+                {
+                    std::lock_guard<nilka::os::RecursiveMutex> g(noWifi().mtx);
+                    noWifi().paths.push_back(path);
+                }
+                LuaRunnerApp::launch(path, args, userArgs);
+            });
+        });
+        return true;
+    }
+
     static void task(void* p) {
         // Таск тримає власне посилання: застосунок може закритись раніше, ніж скрипт помітить abort
         auto* holder = static_cast<std::shared_ptr<LuaRun>*>(p);
@@ -77,6 +129,9 @@ struct LuaRun {
         ctx.aborted = [raw] {
             return raw->abort.load();
         };
+        const bool radioOff = r->quiet && withoutWifi(r->path);
+        if (radioOff)
+            network::suspend(true);
         lua_State* L = r->quiet || memguard::enough(memguard::Kind::App, r->path) ? luart::open(&ctx) : nullptr; // quiet — перевірив launch
         if (L) {
             if (!nilka::os::survive("lua app", [&] { r->ok = luart::runFile(L, r->path, r->args); })) {
@@ -88,14 +143,19 @@ struct LuaRun {
         } else {
             out.printf("%s\n", ui::tr("out of memory"));
         }
-        nilka::os::log("[lua] end: RAM %u KB (%+d), PSRAM %u KB (%+d)\n", unsigned(nilka::sys::freeHeap() / 1024),
+        nilka::os::log("[lua] end: RAM %u KB (%+d), PSRAM %u KB (%+d), stack %u free\n", unsigned(nilka::sys::freeHeap() / 1024),
                        int(nilka::sys::freeHeap() / 1024) - int(ram0 / 1024), unsigned(nilka::sys::freePsram() / 1024),
-                       int(nilka::sys::freePsram() / 1024) - int(ps0 / 1024));
+                       int(nilka::sys::freePsram() / 1024) - int(ps0 / 1024), unsigned(nilka::os::stackFree()));
+        if (radioOff)
+            network::suspend(false);
         r->finished = true;
+        if (NILKA_LITE)
+            deskwidgets::pause(false); // рядки стола, що на екрані, — перерахувати: скрипт міг щось перемкнути
         if (r->quiet) {
             std::vector<std::string> again;
             const bool relaunch = launched().remove(r->path, &again);
-            if (!r->ok) { // перший рядок помилки
+            if (!r->ok && !relaunch && ctx.noMemory && offerWithoutWifi(*r)) {
+            } else if (!r->ok) { // перший рядок помилки
                 std::string m = r->pending;
                 const size_t nl = m.find('\n');
                 if (nl != std::string::npos)
@@ -118,6 +178,10 @@ struct LuaRun {
             if (fresh)
                 paths.push_back(p);
             return fresh;
+        }
+        bool has(const std::string& p) {
+            std::lock_guard<nilka::os::RecursiveMutex> g(mtx);
+            return std::find(paths.begin(), paths.end(), p) != paths.end();
         }
         // Запланувати повторний запуск; false — зараз не працює (тоді запускати одразу)
         bool later(const std::string& p, std::vector<std::string> args) {
@@ -146,6 +210,33 @@ struct LuaRun {
             return rerun;
         }
     };
+    static bool start(std::shared_ptr<LuaRun>* own) {
+        return nilka::os::startTask("lua app", task, own, STACK, 1, 0, true);
+    }
+    static void refuse(std::shared_ptr<LuaRun>* own) {
+        const std::string path = (*own)->path;
+        delete own;
+        std::vector<std::string> dropped;
+        launched().remove(path, &dropped);
+        ui::notify(nilka::fs::basename(path) + ": " + ui::tr("out of memory"), 5000, ui::NotifyKind::Error);
+    }
+    // Пам'яті бракує зараз, але попередній екран чи скрипт, що нас відкрив, ще закривається — спробувати трохи згодом
+    struct Wait {
+        std::shared_ptr<LuaRun>* own;
+        uint32_t since;
+    };
+    static void onWait(lv_timer_t* t) {
+        auto* w = static_cast<Wait*>(lv_timer_get_user_data(t));
+        if (!(memguard::ready(memguard::Kind::App) && start(w->own))) {
+            if (nilka::os::millis() - w->since < WAIT_MS)
+                return;
+            memguard::enough(memguard::Kind::App, (*w->own)->path); // у журнал
+            refuse(w->own);
+            deskwidgets::pause(false);
+        } // запустили — рядки повернуться, коли він скінчиться
+        delete w;
+        lv_timer_delete(t);
+    }
     static Launched& launched() {
         static Launched l;
         return l;
@@ -159,6 +250,234 @@ void LuaRunnerApp::appInfo(const char* what, const std::string& script, const st
     launch("/rom/apps/appinfo/appinfo.lua", std::move(args));
 }
 
+namespace {
+
+struct Alone {
+    std::string cmd, title, ok, script;
+    std::vector<std::string> args;
+    nilka::os::RecursiveMutex mtx;
+    std::string line; // останній рядок виводу; під mtx
+    std::atomic<bool> done{false}, cancelled{false};
+    std::vector<LuaRunnerApp::Fetch> items; // download замість cmd
+    int uid = 0;
+    bool restricted = false;
+};
+
+class AloneApp : public ui::App {
+public:
+    explicit AloneApp(std::shared_ptr<Alone> a) : App("busy"), a(std::move(a)) {
+    }
+
+protected:
+    void onCreate() override {
+        lv_obj_t* c = content();
+        lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        label(c, 18, a->title);
+        line = label(c, 14, "");
+        lv_obj_set_style_text_color(line, ui::theme::textDim(), 0);
+        timer = lv_timer_create([](lv_timer_t* t) { static_cast<AloneApp*>(lv_timer_get_user_data(t))->tick(); }, 200, this);
+    }
+    void onDestroy() override {
+        lv_timer_delete(timer);
+    }
+    bool onEvent(const nilka::Event& e) override { // посеред встановлення не вийти
+        if (!a->items.empty() && (e.action == nilka::Action::Back || e.action == nilka::Action::Home))
+            a->cancelled = true;
+        return true;
+    }
+
+private:
+    static lv_obj_t* label(lv_obj_t* parent, int size, const std::string& text) {
+        lv_obj_t* l = lv_label_create(parent);
+        lv_obj_set_width(l, lv_pct(100));
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_font(l, ui::theme::font(size), 0);
+        lv_label_set_text(l, text.c_str());
+        return l;
+    }
+    void tick() {
+        {
+            std::lock_guard<nilka::os::RecursiveMutex> g(a->mtx);
+            if (a->line != lv_label_get_text(line))
+                lv_label_set_text(line, a->line.c_str());
+        }
+        if (!a->done)
+            return;
+        if (a->cancelled && !closeAt) {
+            close();
+            return;
+        }
+        if (!closeAt) { // скрипт — коли таск уже віддав свій стек; цей екран — після його: стіл поміж ними не блимає
+            closeAt = nilka::os::millis() + 3000;
+            LuaRunnerApp::launch(a->script, a->args);
+        } else if (ui::AppManager::top() != this || int32_t(nilka::os::millis() - closeAt) > 0) {
+            close();
+        }
+    }
+    uint32_t closeAt = 0;
+    std::shared_ptr<Alone> a;
+    lv_obj_t* line = nullptr;
+    lv_timer_t* timer = nullptr;
+};
+
+void fetchAll(Alone& a) {
+    int tag = 0; // мітка самого застосунку зникла разом із ним
+    if (a.restricted) {
+        perm::Start s;
+        s.script = a.script;
+        tag = perm::begin(s);
+    }
+    nilka::os::setUid(a.uid);
+    nilka::os::setAppTag(tag);
+    std::string error;
+    bool offline = false;
+    size_t n = 0;
+    for (const LuaRunnerApp::Fetch& f : a.items) {
+        {
+            std::lock_guard<nilka::os::RecursiveMutex> g(a.mtx);
+            a.line = std::to_string(++n) + " / " + std::to_string(a.items.size());
+        }
+        nilka::os::survive("download", [&] {
+            nilka::http::Request r;
+            r.url = f.url;
+            r.file = f.file + ".part";
+            const uint32_t t0 = nilka::os::millis();
+            const nilka::http::Response res = nilka::http::execute(r);
+            std::string e = res.error;
+            if (e.empty() && res.code != 200)
+                e = "HTTP " + std::to_string(res.code);
+#if NILKA_LITE
+            if (e.empty() && f.image) {
+                e = ui::image::unpackPng(r.file, f.file);
+                nilka::fs::remove(r.file);
+            } else
+#endif
+            if (e.empty() && !nilka::fs::rename(r.file, f.file))
+                e = "can't write " + f.file;
+            if (!e.empty()) {
+                nilka::fs::remove(r.file);
+                offline = res.code < 0;
+                luart::downloadFailed(f.url, e);
+            }
+            nilka::os::log("[download] %s: %s, %u ms, RAM %u KB free\n", f.url.c_str(), e.empty() ? "ok" : e.c_str(),
+                           unsigned(nilka::os::millis() - t0), unsigned(nilka::sys::freeHeap() / 1024));
+            if (!e.empty())
+                error = e;
+        });
+        if (offline) // немає зв'язку — решта теж чекала б до кінця свого часу
+            for (size_t i = n; i < a.items.size(); i++)
+                luart::downloadFailed(a.items[i].url, error);
+        if (a.cancelled || offline)
+            break;
+    }
+    nilka::os::setAppTag(0);
+    nilka::os::setUid(0);
+    if (tag)
+        perm::end(tag);
+    if (!error.empty() && !a.cancelled)
+        ui::notify(error, 5000, ui::NotifyKind::Error);
+}
+
+void aloneTask(void* p) {
+    const std::shared_ptr<Alone> a = *static_cast<std::shared_ptr<Alone>*>(p);
+    delete static_cast<std::shared_ptr<Alone>*>(p);
+    if (!a->items.empty()) {
+        fetchAll(*a);
+        deskwidgets::pause(false);
+        a->done = true;
+        return;
+    }
+    struct Out : shell::Output {
+        Alone& a;
+        bool fresh = true; // наступний символ починає рядок
+        explicit Out(Alone& a) : a(a) {
+        }
+        void write(const char* s, size_t n) override {
+            std::lock_guard<nilka::os::RecursiveMutex> g(a.mtx);
+            for (size_t i = 0; i < n; i++) {
+                if (s[i] == '\n' || s[i] == '\r') {
+                    fresh = true;
+                } else {
+                    if (fresh)
+                        a.line.clear();
+                    fresh = false;
+                    if (a.line.size() < 200)
+                        a.line += s[i];
+                }
+            }
+        }
+    } out(*a);
+    nilka::os::setAppTag(0);
+    int status = 1;
+    nilka::os::survive("busy", [&] {
+        shell::Shell sh(out);
+        sh.exec(a->cmd);
+        status = sh.status;
+    });
+    std::string why;
+    {
+        std::lock_guard<nilka::os::RecursiveMutex> g(a->mtx);
+        why = a->line.compare(0, 5, "pkg: ") == 0 ? a->line.substr(5) : a->line;
+    }
+    nilka::os::log("[busy] %s: %d\n", a->cmd.c_str(), status);
+    if (status == 0)
+        ui::notify(a->ok, 2500);
+    else
+        ui::notify(why.empty() ? std::string(ui::tr("Failed")) : why, 6000, ui::NotifyKind::Error);
+    a->done = true;
+}
+
+void startAlone(std::shared_ptr<Alone> a) {
+    ui::post([a] {
+        deskwidgets::pause(true);
+        ui::AppManager::open(new AloneApp(a));
+        struct Wait {
+            std::shared_ptr<Alone> a;
+            uint32_t since;
+        };
+        lv_timer_create([](lv_timer_t* t) { // скрипт ще завершується
+            auto* w = static_cast<Wait*>(lv_timer_get_user_data(t));
+            if (LuaRun::launched().has(w->a->script) && nilka::os::millis() - w->since < 10000)
+                return;
+            const int prev = nilka::os::uid();
+            nilka::os::setUid(0); // таск успадковує
+            auto* own = new std::shared_ptr<Alone>(w->a);
+            if (!nilka::os::startTask("lua app", aloneTask, own, STACK, 1, 0, true)) {
+                delete own;
+                ui::notify(ui::tr("Out of memory"), 5000, ui::NotifyKind::Error);
+                deskwidgets::pause(false);
+                w->a->done = true;
+            }
+            nilka::os::setUid(prev);
+            delete w;
+            lv_timer_delete(t);
+        }, 100, new Wait{a, nilka::os::millis()});
+    });
+}
+
+} // namespace
+
+void LuaRunnerApp::runAlone(const std::string& cmd, const std::string& title, const std::string& ok, const std::string& script,
+                            std::vector<std::string> args) {
+    auto a = std::make_shared<Alone>();
+    a->cmd = cmd;
+    a->title = title;
+    a->ok = ok;
+    a->script = script;
+    a->args = std::move(args);
+    startAlone(a);
+}
+
+void LuaRunnerApp::download(std::vector<Fetch> items, const std::string& title, const std::string& script) {
+    auto a = std::make_shared<Alone>();
+    a->items = std::move(items);
+    a->title = title;
+    a->script = script;
+    a->uid = nilka::os::uid();
+    a->restricted = nilka::os::appTag() != 0;
+    startAlone(a);
+}
 void LuaRunnerApp::relaunch(const std::string& path, std::vector<std::string> args) {
     if (!LuaRun::launched().later(path, args))
         launch(path, std::move(args));
@@ -176,12 +495,13 @@ void LuaRunnerApp::launch(const std::string& path, std::vector<std::string> args
     run->quiet = true;
     run->userArgs = userArgs;
     auto* own = new std::shared_ptr<LuaRun>(run);
-    if (memguard::enough(memguard::Kind::App, path) && nilka::os::startTask("lua app", LuaRun::task, own, STACK, 1, 0, true))
+    if (memguard::ready(memguard::Kind::App) && LuaRun::start(own))
         return;
-    delete own;
-    std::vector<std::string> dropped;
-    LuaRun::launched().remove(path, &dropped);
-    ui::notify(nilka::fs::basename(path) + ": " + ui::tr("out of memory"), 5000, ui::NotifyKind::Error);
+    nilka::http::closeIdle();
+    ui::post([own] {
+        deskwidgets::pause(true);
+        lv_timer_create(LuaRun::onWait, WAIT_STEP_MS, new LuaRun::Wait{own, nilka::os::millis()});
+    });
 }
 
 LuaRunnerApp::LuaRunnerApp(std::string path, std::vector<std::string> args)

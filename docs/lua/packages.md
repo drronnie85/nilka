@@ -157,8 +157,9 @@ return {
 | `pkg.service(name, script [, opts])` | сервіс (як `service.add`; той самий name — перезаписується); `opts` (і записи `services`): `args restart desc enabled user screen mic` |
 | `pkg.read(name)`, `pkg.exists(name)`, `pkg.files()` | читати архів |
 | `pkg.log(...)` | повідомлення (у консоль / лог) |
+| `pkg.has("psram")` | чи має пристрій можливість (імена — як у `sys.has`) |
 
-Крім `pkg`, у `install.lua` є звичайні `string`, `table`, `math`, `print` і `statusbar.layout` / `statusbar.set_layout` — поставити свій віджет.
+Крім `pkg`, у `install.lua` є звичайні `string`, `table`, `math`, `print` і `statusbar.layout` / `statusbar.set_layout` — поставити свій віджет (на платах без PSRAM `statusbar` там немає — перевіряйте: `if statusbar then`).
 
 **Чого пакету не можна** (встановлення зупиниться, а вже скопійоване прибереться):
 

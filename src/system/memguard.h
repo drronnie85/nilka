@@ -10,5 +10,6 @@ enum class Kind { App, Service, Command, Screen }; // Screen — екран на
 
 // false — бракує (подробиці — в журнал); спершу звільняє, що можна (збережене TLS-з'єднання)
 bool enough(Kind kind, const std::string& what);
+bool ready(Kind kind); // те саме зараз: без журналу й звільнення
 
 } // namespace memguard

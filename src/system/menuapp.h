@@ -76,8 +76,11 @@ private:
         Menu::Callback cb;
         bool sep = false;
         bool slider = false;
-        SliderSpec spec; // повзунок: поточне значення тримаємо тут (переживає перебудову меню)
-        Menu::ChangeCallback onChange;
+        struct Slide {
+            SliderSpec spec; // поточне значення тримаємо тут (переживає перебудову меню)
+            Menu::ChangeCallback onChange;
+        };
+        std::shared_ptr<Slide> s; // лише у повзунка
         int id = 0; // повзунок: за ним колбек знаходить свій пункт (індекси зсуваються після remove)
     };
     void addToMenu(size_t i);

@@ -4,12 +4,14 @@
 // Тригери: Select+Start (Лілка), shell `screenshot`, Lua sys.screenshot(), веб GET /screenshot.png.
 #include <stdint.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
 namespace ui {
 
-bool captureScreen(uint16_t* buf); // ui.cpp: buf — w*h RGB565; будь-який таск, крім LVGL
+// ui.cpp: row(y, w пікселів RGB565) — згори вниз; будь-який таск, крім LVGL
+bool captureScreen(const std::function<void(int, const uint16_t*)>& row);
 
 // PNG у пам'ять; false — немає пам'яті. Не з LVGL-таску (бере ui::Lock).
 bool screenshotPng(std::vector<uint8_t>& png);

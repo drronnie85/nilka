@@ -267,6 +267,7 @@ void Widget::start() {
 bool Widget::startShared() {
     if (!s.pool || s.path.compare(0, 11, "/rom/share/") != 0 || s.path.find("..") != std::string::npos)
         return false;
+    row = false; // міг лишитись від попереднього запуску: stop() кликав би row_done у порожній комірці
     L = s.pool->acquire(*this);
     if (L) {
         slot = 0; // limited: виклик у спільному стані

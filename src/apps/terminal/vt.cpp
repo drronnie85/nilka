@@ -33,6 +33,10 @@ uint16_t color256(int i) {
 
 } // namespace
 
+uint16_t ansiColor(int i) {
+    return PALETTE[i & 15];
+}
+
 Vt::Vt(int cols, int rows) : w(std::max(cols, 2)), h(std::max(rows, 2)) {
     main.assign(size_t(h), Row(size_t(w), blank()));
     other = main;

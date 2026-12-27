@@ -276,6 +276,9 @@ void jobTask(void* p) {
     std::shared_ptr<Terminal::Job> j = *holder;
     delete holder;
     inJob = true;
+    struct Leave { // таск може бути спільним (os::spareStack)
+        ~Leave() { inJob = false; }
+    } leave;
     nilka::os::setUid(j->sh->uid); // команда — від імені користувача оболонки
     if (!nilka::os::survive("cmd", [&] { j->ok = j->sh->exec(j->line); }))
         j->sh->status = 126;

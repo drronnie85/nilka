@@ -4,7 +4,7 @@
 одночасно й не заважають відкритому вами симулятору.
 
 ```powershell
-powershell -File sim/run.ps1 both -NoRun      # зібрати симулятор (обидві плати)
+powershell -File sim/run.ps1 main -NoRun      # зібрати симулятор (knob, lilka, cardputer; both — без cardputer)
 python tests/regress/run.py                   # повний прогін
 python tests/regress/run.py perm files        # лише названі сценарії (частини імен)
 python tests/regress/run.py --list
@@ -18,6 +18,7 @@ python tests/regress/run.py --list
 ```powershell
 python tests/regress/run.py --device COM5 02_ 11_   # ті самі сценарії через USB-консоль, по одному (хвилина-дві кожен)
 python tests/regress/soak.py COM5 --minutes 60      # довга робота: екрани, файли, копії, мережа по колу; витоки й перезавантаження
+python tests/regress/soak_lite.py COM11 --minutes 30 # те саме для плати без PSRAM (Cardputer)
 python tests/regress/soak.py COM5 --leak 5 --only app # кожна дія 5 разів поспіль: скільки байтів губить один раз (Lua-сервіси зупиняє)
 ```
 

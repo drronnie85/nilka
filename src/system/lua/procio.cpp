@@ -67,7 +67,7 @@ int l_exec(lua_State* L) {
         code = shell::Shell::runChild(std::string(cmd, cn), *term, out, inS ? &input : nullptr, c->cwd, c->env,
                                       c->aborted, tty);
         if (capture)
-            lua_pushlstring(L, so.data.data(), so.data.size());
+            pushOwned(L, so.data);
         else
             lua_pushnil(L);
     }

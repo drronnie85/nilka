@@ -16,6 +16,7 @@ Info info() {
     i.board = NILKA_BOARD_TITLE;
     i.chip = "Simulator (Win32)";
     i.cores = int(std::thread::hardware_concurrency());
+    i.psram = totalPsram();
     return i;
 }
 
@@ -24,10 +25,12 @@ uint32_t totalHeap() {
 }
 
 uint32_t totalPsram() {
-    return 8 * 1024 * 1024;
+    return NILKA_LITE ? 0 : 8 * 1024 * 1024;
 }
 
 uint32_t freePsram() {
+    if (NILKA_LITE)
+        return 0;
     return sim::freePsramKb ? sim::freePsramKb * 1024 : 7 * 1024 * 1024 + 300 * 1024; // вигадане, як і freeHeap
 }
 

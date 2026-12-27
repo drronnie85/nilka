@@ -73,6 +73,7 @@ struct Manifest {
 bool readManifest(const std::string& script, Manifest& m);
 
 // @permission і @provides у тексті скрипта (архів пакета до встановлення; без перекладів)
+bool headerGoesOn(const std::string& code); // code — початок скрипта: заголовок ще не скінчився
 void declaredIn(const std::string& code, std::vector<perm::Need>& needs, std::vector<perm::Provide>& provides);
 
 // Папка застосунку: ~/appdata/<шлях скрипта без розширення> ("/flash/lua/bounce.lua" ->

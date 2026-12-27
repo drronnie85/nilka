@@ -8,6 +8,7 @@ MenuApp::MenuApp(std::string title, bool back) : App("menu"), title(std::move(ti
 }
 
 MenuApp& MenuApp::add(const char* icon, std::string text, Menu::Callback onActivate) {
+    growBy4(entries);
     entries.push_back({icon ? icon : "", std::move(text), std::move(onActivate)});
     if (menu) // уже відкрито — одразу на екран
         addToMenu(entries.size() - 1);
@@ -17,9 +18,11 @@ MenuApp& MenuApp::add(const char* icon, std::string text, Menu::Callback onActiv
 MenuApp& MenuApp::slider(const char* icon, std::string text, const SliderSpec& spec, Menu::ChangeCallback onChange) {
     Entry e{icon ? icon : "", std::move(text), nullptr};
     e.slider = true;
-    e.spec = spec;
-    e.onChange = std::move(onChange);
+    e.s = std::make_shared<Entry::Slide>();
+    e.s->spec = spec;
+    e.s->onChange = std::move(onChange);
     e.id = nextId++;
+    growBy4(entries);
     entries.push_back(std::move(e));
     if (menu)
         addToMenu(entries.size() - 1);
@@ -29,7 +32,7 @@ MenuApp& MenuApp::slider(const char* icon, std::string text, const SliderSpec& s
 void MenuApp::setSliderValue(int i, int value) {
     if (i < 0 || i >= int(entries.size()) || !entries[size_t(i)].slider)
         return;
-    entries[size_t(i)].spec.value = value;
+    entries[size_t(i)].s->spec.value = value;
     if (menu)
         menu->setSliderValue(i, value);
 }
@@ -40,12 +43,12 @@ void MenuApp::addToMenu(size_t i) {
         menu->addSeparator(e.text.c_str());
     } else if (e.slider) {
         // Значення пам'ятаємо в Entry (перебудова меню — з ним)
-        menu->addSlider(e.icon.c_str(), e.text.c_str(), e.spec, [this, id = e.id](int v) {
+        menu->addSlider(e.icon.c_str(), e.text.c_str(), e.s->spec, [this, id = e.id](int v) {
             for (Entry& x : entries)
                 if (x.id == id) {
-                    x.spec.value = v;
-                    if (x.onChange) {
-                        Menu::ChangeCallback cb = x.onChange;
+                    x.s->spec.value = v;
+                    if (x.s->onChange) {
+                        Menu::ChangeCallback cb = x.s->onChange;
                         cb(v);
                     }
                     return;
@@ -60,6 +63,7 @@ MenuApp& MenuApp::separator(const std::string& text) {
     Entry e;
     e.sep = true;
     e.text = text;
+    growBy4(entries);
     entries.push_back(std::move(e));
     if (menu)
         addToMenu(entries.size() - 1);

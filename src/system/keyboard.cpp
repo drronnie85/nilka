@@ -107,7 +107,8 @@ constexpr const char* US[2][4] = {
 };
 
 void physical(const Raw& r, Layout& l) {
-    for (auto& p : l.phys)
+    std::vector<std::string> phys[2];
+    for (auto& p : phys)
         p.assign(0x65, "");
     for (size_t row = 0; row < 4; row++) {
         Chars base, sh;
@@ -128,19 +129,21 @@ void physical(const Raw& r, Layout& l) {
             std::string s = i < sh.size() ? sh[i] : upper(b, r);
             if (i >= sh.size() && s == b && b == us)
                 s = usShift;
-            l.phys[0][code] = b;
-            l.phys[1][code] = s;
+            phys[0][code] = b;
+            phys[1][code] = s;
         }
     }
     // Цифрова частина й пробіл — однакові всюди; ISO-клавіша біля лівого Shift — як зворотна риска
     static constexpr char PAD[] = "/*-+\0" "1234567890.";
-    for (auto& p : l.phys) {
+    for (auto& p : phys) {
         for (size_t i = 0; i < sizeof(PAD) - 1; i++)
             if (PAD[i])
                 p[0x54 + i] = std::string(1, PAD[i]);
         p[0x2C] = " ";
         p[0x64] = p[0x31];
     }
+    for (int i = 0; i < 2; i++)
+        l.phys[i] = KeyChars(phys[i]);
 }
 
 bool parse(const std::string& path, Layout& l) {
@@ -231,6 +234,13 @@ void ensure() {
         return;
     const std::string want = last();
     cache = active();
+    for (Layout& l : cache) { // ряди й кільце — лише для екранної клавіатури
+        for (int i = 0; i < 2; i++) {
+            std::vector<Chars>().swap(l.rows[i]);
+            Chars().swap(l.ring[i]);
+        }
+    }
+    cache.shrink_to_fit();
     cur = 0;
     for (size_t i = 0; i < cache.size(); i++)
         if (cache[i].id == want)
@@ -247,6 +257,19 @@ void next() {
 }
 
 } // namespace
+
+KeyChars::KeyChars(const std::vector<std::string>& v) {
+    at.reserve(v.size() + 1);
+    size_t n = 0;
+    for (const std::string& s : v)
+        n += s.size();
+    all.reserve(n);
+    for (const std::string& s : v) {
+        at.push_back(uint16_t(all.size()));
+        all += s;
+    }
+    at.push_back(uint16_t(all.size()));
+}
 
 void reload() {
     stale = true;
@@ -301,7 +324,7 @@ std::string text(const nilka::Event& e) {
     const uint8_t c = e.kbd.code;
     if (c >= l.phys[0].size())
         return "";
-    const std::string& low = l.phys[0][c];
+    const std::string low = l.phys[0][c];
     bool shift = e.kbd.mods & kbd::Shift;
     if (caps && upper(low, Raw()) != low) // Caps Lock — лише літери
         shift = !shift;
@@ -359,9 +382,10 @@ bool find(const std::string& id, Layout& out) {
 std::vector<Layout> active() {
     const std::vector<std::string> off = disabled();
     std::vector<Layout> all = loadAll(), v;
-    for (const Layout& l : all)
-        if (!has(off, l.id))
-            v.push_back(l);
+    if (std::any_of(all.begin(), all.end(), [&off](const Layout& l) { return !has(off, l.id); })) // без копій: рядки — кілобайти
+        for (Layout& l : all)
+            if (!has(off, l.id))
+                v.push_back(std::move(l));
     if (v.empty()) // вимкнено все, що лишилось (єдину ввімкнену видалили з пакетом)
         v = std::move(all);
     return v;

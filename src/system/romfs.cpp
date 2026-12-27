@@ -11,7 +11,11 @@
 
 namespace {
 using nilka::fs::RomFile;
+#if NILKA_LITE
+#include "system/romfs_data_lite.h"
+#else
 #include "system/romfs_data.h"
+#endif
 
 // Файли, яким стиснення допомагає, romfs.py пише як gzip (packed > 0): розпакувати рівно в size байт
 bool unpack(const RomFile& f, uint8_t* out) {
@@ -31,7 +35,9 @@ bool unpack(const RomFile& f, uint8_t* out) {
             outPos += n;
             return true;
         },
-        err);
+        err, f.size);
+    if (!ok)
+        nilka::os::log("[rom] %s: %s\n", f.path, err.c_str());
     return ok && outPos == f.size;
 }
 } // namespace

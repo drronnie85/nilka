@@ -53,6 +53,11 @@ end
 - `image.rotate(img, degrees [, blank]) -> img` — новий того ж розміру, поворот за годинниковою.
 - `img.width`, `img.height`, `img:free()`.
 
+- `display.image_file(path, x, y) -> true | nil, why` — намалювати картинку просто з файлу: для великих і багатьох (мапа, галерея).
+  Працює на всіх платах, пам'яттю опікується система: або тримає розгорнуті картинки, або читає з носія лише видимий шматок. `why`:
+  `"loading"` — ще не розгорнуто, намалюйте кадр знову (за кадр розгортається одна); `"missing"` — файлу немає; `"damaged"` — не картинка
+  чи недописана; `"memory"`, `"read"`. Де PSRAM немає, годяться лише файли від [`http.download`](network.md#http) з полем `image`.
+
 ## controller — ввід
 
 `controller.get_state() -> s` — стан з попереднього виклику (опитувати раз на кадр):
@@ -68,7 +73,7 @@ end
 `controller.caps() -> {keys, encoder, touch, round, keyboard}`.
 
 Фізична клавіатура (`keyboard.connected() -> bool`) спершу вдає кнопки: стрілки, Enter / пробіл — A, Esc / Backspace — B, Tab — Select,
-F1 / Menu — Start, Home — C, F2 — D. Застосунку, якому потрібні самі клавіші, — черга подій:
+F1 / Menu — Start, Home — C, F2 — D, а на полотні ще + (=) — C, - — D. Застосунку, якому потрібні самі клавіші, — черга подій:
 
 - `keyboard.read() -> e | nil` — `e.key` (`"a"`, `"1"`, `"/"`, `"enter"`, `"esc"`, `"backspace"`, `"tab"`, `"space"`, `"up"`…, `"pgup"`, `"f1"`…,
   `"shift"`, `"ctrl"`, `"alt"`; за місцем на US-розкладці), `e.text` — символ за поточною розкладкою (`""` — не літера), `e.down` (`false` —

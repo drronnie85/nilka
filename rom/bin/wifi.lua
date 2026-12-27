@@ -32,7 +32,11 @@ if sub == "status" then
     ifconfig()
     if wifi.setup().active then show_setup() end
 elseif sub == "on" or sub == "off" then
-    wifi.set_enabled(sub == "on")
+    local ok, err = wifi.set_enabled(sub == "on")
+    if not ok then
+        io.stderr:write("wifi: ", err, " (reboot: WiFi will turn on at start)\n")
+        os.exit(1)
+    end
 elseif sub == "scan" then
     local nets, err = wifi.scan()
     if not nets then

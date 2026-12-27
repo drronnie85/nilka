@@ -108,7 +108,7 @@ for _i, f in ipairs(fs.list("/sd")) do print(f.name, f.dir and "папка" or f
 
 Керування (через сервіс мережі — як Settings: стан і паролі запам'ятовуються):
 
-- `wifi.enabled()`, `wifi.set_enabled(bool)`;
+- `wifi.enabled()`, `wifi.set_enabled(bool) -> true | nil, причина` (бракує пам'яті — увімкнеться після перезапуску);
 - `wifi.scan() -> {{ssid, rssi, channel, security, secure, saved}...} | nil, err` — блокує до ~10 с;
   у фоні: `wifi.scan_start() -> true | nil, err`, далі `wifi.scan_result()` — список, `nil` (ще шукає) або `false` (помилка);
 - `wifi.hold() -> h` — поки `h` живе (`h:release()` / кінець скрипта), автопідключення не заважає скануванню;

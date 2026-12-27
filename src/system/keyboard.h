@@ -21,11 +21,28 @@ namespace keyboard {
 
 using Chars = std::vector<std::string>; // по символу UTF-8
 
+// Написи клавіш за кодом HID, одним рядком: окремий std::string на клавішу — це 5 КБ на розкладку
+class KeyChars {
+public:
+    KeyChars() = default;
+    explicit KeyChars(const std::vector<std::string>& v);
+    size_t size() const {
+        return at.empty() ? 0 : at.size() - 1;
+    }
+    std::string operator[](size_t code) const {
+        return all.substr(at[code], at[code + 1] - at[code]);
+    }
+
+private:
+    std::string all;
+    std::vector<uint16_t> at;
+};
+
 struct Layout {
     std::string id, name, shortName;
     std::vector<Chars> rows[2]; // [0] малі, [1] великі
     Chars ring[2];
-    std::vector<std::string> phys[2]; // фізична: індекс — код HID (kbd::Code), [1] — з Shift
+    KeyChars phys[2]; // фізична: індекс — код HID (kbd::Code), [1] — з Shift
 };
 
 struct Info {

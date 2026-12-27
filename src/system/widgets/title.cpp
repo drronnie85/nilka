@@ -69,9 +69,9 @@ Title::Title(lv_obj_t* parent) : round(screen().round) {
     } else {
         lv_obj_set_size(box, lv_pct(100), LV_SIZE_CONTENT);
         lv_obj_set_style_pad_hor(box, 10, 0);
-        lv_obj_set_style_pad_ver(box, 4, 0);
+        lv_obj_set_style_pad_ver(box, NILKA_DISPLAY_SMALL ? 1 : 4, 0);
         lv_obj_set_style_border_side(box, LV_BORDER_SIDE_BOTTOM, 0);
-        lv_obj_set_style_border_width(box, 2, 0);
+        lv_obj_set_style_border_width(box, NILKA_DISPLAY_SMALL ? 1 : 2, 0);
         lv_obj_set_style_border_color(box, lv_theme_get_color_primary(box), 0);
         label = lv_label_create(box);
         lv_obj_set_width(label, lv_pct(100));

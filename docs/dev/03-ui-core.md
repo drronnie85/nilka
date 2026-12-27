@@ -24,6 +24,8 @@
   з'їжджає, під ним попередній; інші свайпи — у свій бік), кнопкою/close() — OUT_BOTTOM; подія -> верхній app, необроблений Back закриває його (корінь — ні). App видаляється
   в LV_EVENT_DELETE свого екрана (після анімації), тож close() безпечний з onEvent/колбеків. Доступ до
   приватного — через `struct AppAccess` (friend).
+- `AppManager::setRevive(fn)` (NILKA_LITE): екран, що закрився під застосунком (тека стола), відбудовується, коли застосунок закрито; `home()` і
+  `openSettings()` це скасовують. onShow нижнього екрана — без мітки застосунку (`NoAppTag`): його може викликати таск скрипта.
 - `nilka::os` (`os.h`) — шар ОС для спільного коду: millis/sleep/log/allocDma/startTask/RecursiveMutex/Queue.
   ESP: `os_esp.cpp`; ПК: `sim/sim_win32.cpp`. Спільний код (input, ui, застосунки) НЕ включає Arduino/FreeRTOS.
   ESP-файли SDK обгорнуті `#ifndef NILKA_SIM`. `keys.h/.cpp` — сирі кнопки (Лілка).
@@ -32,6 +34,6 @@
   (на Knob стрілки емулюють енкодер). `src/main.cpp`: `main()` під NILKA_SIM, `setup()/loop()` на ESP.
 - `ui::post(fn)` (`ui.h`) — виконати наступним циклом LVGL, можна з будь-якого таску: своя черга під м'ютексом (`runPosted` у таску
   lvgl). `lv_async_call` та інші виклики LVGL з чужого таску — лише під `ui::Lock`: без нього падав таск lvgl (таймер ще без user_data); для open/close з колбеків віджетів екрана, що видаляється.
-- Скріншот: `system/screenshot.*` — `ui::captureScreen` (flushCb копіює px у captureBuf до swap, повний lv_refr_now), lodepng
+- Скріншот: `system/screenshot.*` — `ui::captureScreen` (flushCb віддає рядки кадру до swap, повний lv_refr_now), lodepng; `NILKA_LITE` — `PngStream`, рядок за рядком, у таску того, хто просив;
   (`LODEPNG_NO_COMPILE_CPP`) -> `~/screenshots/ДАТА_ЧАС.png` (`users::dataDir`) (без часу — shot-NNN). Select+Start (Лілка), палець + поворот енкодера (Knob; не в Lua-полотні — там це керування ігор), shell `screenshot`, Lua
   `sys.screenshot`, web `/screenshot.png`. `fs::formatSd()` (esp_vfs_fat_sdcard_format) — Files -> sd/ властивості -> Format, shell `mkfs /sd`.

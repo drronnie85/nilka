@@ -1,7 +1,7 @@
 ﻿# Збирає і запускає ПК-симулятор nilka.
-#   powershell -File sim/run.ps1 [knob|lilka|lilka_enc|tdeck|both] [-Zoom 2] [-NoRun]
+#   powershell -File sim/run.ps1 [knob|lilka|lilka_enc|tdeck|cardputer|both|main] [-Zoom 2] [-NoRun]
 param(
-    [ValidateSet('knob', 'lilka', 'lilka_enc', 'tdeck', 'both')] [string]$Board = 'knob',
+    [ValidateSet('knob', 'lilka', 'lilka_enc', 'tdeck', 'cardputer', 'both', 'main')] [string]$Board = 'knob',
     [int]$Zoom = 2,
     [switch]$NoRun
 )
@@ -19,12 +19,13 @@ if (-not $cmake) {
     if (-not (Test-Path $cmake)) { throw "Немає cmake у VS: $cmake (компонент 'C++ CMake tools for Windows')." }
 }
 
-$targets = if ($Board -eq 'both') { @('knob', 'lilka') } else { @($Board) }
+# both — knob і lilka; main — ще й cardputer (без PSRAM): те, на чому йдуть tests/regress
+$targets = if ($Board -eq 'both') { @('knob', 'lilka') } elseif ($Board -eq 'main') { @('knob', 'lilka', 'cardputer') } else { @($Board) }
 
 & $cmake -S (Join-Path $root 'sim') -B $build | Out-Host
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $names = $targets | ForEach-Object { "nilka_sim_$_" }
-& $cmake --build $build --config Release --parallel 2 --target $names | Out-Host
+& $cmake --build $build --config Release --parallel 2 --target (@($names) + 'nilka_luac') | Out-Host
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 # data/ -> nilka_fs/flash (аналог uploadfs; існуючі файли перезаписуються, зайві не видаляються)

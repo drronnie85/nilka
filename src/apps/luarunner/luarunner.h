@@ -17,6 +17,17 @@ public:
     // userArgs — аргументи-файли вибрав користувач (Файли: «Відкрити»): застосунку доступні без дозволу files
     static void launch(const std::string& path, std::vector<std::string> args = {}, bool userArgs = false);
     // Запустити ще раз з новими аргументами: працює — після його завершення (напр. мова: екрани закрили, відкрити знову)
+    // Команда оболонки від root (uid 0 має бути вже в того, хто кличе), коли скрипт script завершиться; на екрані — title і
+    // останній рядок виводу, далі ok чи помилка повідомленням і знову script з args. Без PSRAM пам'яті на TLS поруч з екраном немає
+    static void runAlone(const std::string& cmd, const std::string& title, const std::string& ok, const std::string& script,
+                         std::vector<std::string> args);
+    // Те саме для завантажень застосунку (Lua http.download): від його імені й з його дозволами; image — розгорнути PNG у сирий
+    // файл для display.image_file. Назад — скасувати (застосунок тоді не відкривається)
+    struct Fetch {
+        std::string url, file;
+        bool image;
+    };
+    static void download(std::vector<Fetch> items, const std::string& title, const std::string& script);
     static void relaunch(const std::string& path, std::vector<std::string> args = {});
     // Екрани Lua-застосунку (rom/apps/appinfo, модуль appconfig): what — "settings", "details", "reset", "clear"
     static void appInfo(const char* what, const std::string& script, const std::string& title = "");

@@ -184,6 +184,10 @@ bool requireRoot(const char* what) {
     return false;
 }
 
+bool spareStack() {
+    return false;
+}
+
 bool startTask(const char*, TaskFn fn, void* arg, uint32_t, int, int, bool) {
     std::thread([fn, arg, u = tlsUid, t = tlsTag] {
         tlsTag = t;
@@ -860,7 +864,7 @@ void init(int argc, char** argv) {
     });
     if (getenv("NILKA_TRACE_EXIT"))
         atexit([] { printStack("exit"); });
-#if NILKA_HAS_TDECK_KBD
+#if NILKA_HAS_TDECK_KBD || NILKA_HAS_TCA8418
     keyboard = true;
     kbd::attach(true);
 #endif

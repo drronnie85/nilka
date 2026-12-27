@@ -61,9 +61,11 @@
 #include <memory>
 #include <new>
 #include <utility>
+#include <vector>
 
 #include <lua.hpp>
 #include <nilka.h>
+#include <oom.h>
 
 #include "runtime.h"
 #include "system/appmanager.h"
@@ -71,6 +73,8 @@
 #include "system/statusbar.h"
 #include "system/theme.h"
 #include "system/ui.h"
+#include "src/core/lv_obj_event_private.h"
+#include "src/misc/lv_area_private.h"
 
 namespace luart {
 
@@ -196,6 +200,7 @@ struct Canvas {
     std::atomic<bool> forceFull{true}; // наступна передача — повний кадр (перша, або після невдалої)
     std::atomic<bool> captureBack{false}; // nilka.capture_back
     std::atomic<bool> spinGestures{true}; // nilka.spin_gestures
+    std::atomic<uint32_t> inputAt{0}; // останнє натискання чи рух
     InputState input; // накопичується в CanvasApp::onEvent — лише під ui::Lock
     // Поля нижче — лише під ui::Lock
     bool kbdRead = false; // скрипт читає клавіатуру сам
@@ -214,8 +219,55 @@ struct Canvas {
     bool argb = false;
     std::function<void(const void*)> widgetHook;
 
-    ~Canvas() {
+    // Без PSRAM два кадри RGB565 (130 КБ на 240x135) не вміщаються, а цілого шматка на 65 КБ у купі нема й на порожньому
+    // пристрої. Тому кадр один, по байту на піксель (RGB332), смужками; прості фігури пишуться просто в нього, а LVGL малює в
+    // backMem — SCRATCH рядків, які туди й назад переписує draw(). Показує кадр LVGL: show()
+    static constexpr int32_t BAND = 2, SCRATCH = 4;
+    std::vector<uint8_t*> bands; // порожньо — звичайні буфери або (banded) кадр віддано: releaseCanvas
+    bool banded = false;
+    bool goHome = false; // вийти не на попередній екран, а на стіл
+    std::shared_ptr<void> pics; // Pics: картинки display.image_file
+    uint32_t frameNo = 0;
+    lv_area_t lastInk = NONE; // межі останньої фігури (ink) — їх і переписує draw()
+    bool small() const {
+        return NILKA_LITE && banded;
+    }
+    uint8_t* row8(int32_t y) const {
+        return bands[size_t(y / BAND)] + (y % BAND) * w;
+    }
+    bool makeBands() {
+        banded = true;
+        if (!backMem)
+            backMem = static_cast<uint16_t*>(nilka::os::allocFrame(size_t(w) * SCRATCH * 2)); // першим: найбільший шматок
+        if (!backMem)
+            return false;
+        backBuf.data = reinterpret_cast<uint8_t*>(backMem); // після releaseCanvas адреса інша
+        backBuf.unaligned_data = backMem;
+        bands.assign(size_t((h + BAND - 1) / BAND), nullptr);
+        for (uint8_t*& b : bands) {
+            if (nilka::os::roomForScript(size_t(BAND) * size_t(w)))
+                b = static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, size_t(BAND) * size_t(w)));
+            if (!b)
+                return false;
+            memset(b, 0, size_t(BAND) * size_t(w));
+        }
+        return true;
+    }
+
+    void freeRows() {
+        for (uint8_t* b : bands)
+            nilka::os::reallocLarge(b, 0);
+        bands.clear();
+    }
+
+    void freeBands() {
+        freeRows();
         nilka::os::freeFrame(backMem);
+        backMem = nullptr;
+    }
+
+    ~Canvas() {
+        freeBands();
         nilka::os::freeFrame(frontMem);
     }
     size_t bytes() const {
@@ -225,6 +277,65 @@ struct Canvas {
         return reinterpret_cast<uint32_t*>(backMem);
     }
 };
+
+// RGB332 <-> піксель буфера (RGB565_SWAPPED)
+inline uint8_t to332(uint32_t p) {
+    const uint32_t v = ((p >> 8) | (p << 8)) & 0xFFFF;
+    return uint8_t((v >> 13) << 5 | ((v >> 8) & 7) << 2 | ((v >> 3) & 3));
+}
+const uint16_t* from332() {
+    static uint16_t lut[NILKA_LITE ? 256 : 1];
+    if (NILKA_LITE && !lut[255])
+        for (uint32_t i = 0; i < 256; i++) {
+            const uint32_t r = i >> 5, g = (i >> 2) & 7, b = i & 3, v = (r << 2 | r >> 1) << 11 | (g << 3 | g) << 5 | (b << 3 | b << 1 | b >> 1);
+            lut[NILKA_LITE ? i : 0] = uint16_t(v >> 8 | v << 8);
+        }
+    return lut;
+}
+
+// Кадр зі смужок — у буфер LVGL. Полотно непрозоре й накриває екран, тож пише просто туди
+void bandsEvent(lv_event_t* e) {
+    auto* c = static_cast<Canvas*>(lv_event_get_user_data(e));
+    lv_obj_t* obj = lv_event_get_current_target_obj(e);
+    lv_area_t at;
+    lv_obj_get_coords(obj, &at);
+    if (lv_event_get_code(e) == LV_EVENT_COVER_CHECK) {
+        if (lv_area_is_in(static_cast<lv_cover_check_info_t*>(lv_event_get_param(e))->area, &at, 0))
+            lv_event_set_cover_res(e, LV_COVER_RES_COVER);
+        return;
+    }
+    lv_layer_t* layer = lv_event_get_layer(e);
+    lv_area_t a;
+    if (!lv_area_intersect(&a, &layer->_clip_area, &at))
+        return;
+    while (layer->draw_task_head) { // намальоване раніше (тло) — у буфер, поки ми його не накрили
+        lv_draw_dispatch_wait_for_request();
+        lv_draw_dispatch();
+    }
+    if (!layer->draw_buf && !lv_draw_layer_alloc_buf(layer))
+        return;
+    const uint16_t* lut = from332();
+    static const uint8_t none[512] = {}; // кадр віддано (releaseCanvas): хто накрив полотно й пішов — лишає чорне до render()
+    for (int32_t y = a.y1; y <= a.y2; y++) {
+        const uint8_t* s = c->bands.empty() ? none : c->row8(y - at.y1) + (a.x1 - at.x1);
+        void* to = lv_draw_buf_goto_xy(layer->draw_buf, uint32_t(a.x1 - layer->buf_area.x1), uint32_t(y - layer->buf_area.y1));
+        const int32_t n = a.x2 - a.x1 + 1;
+        if (layer->color_format == LV_COLOR_FORMAT_RGB565_SWAPPED) {
+            for (int32_t x = 0; x < n; x++)
+                static_cast<uint16_t*>(to)[x] = lut[s[x]];
+        } else if (layer->color_format == LV_COLOR_FORMAT_RGB565) {
+            for (int32_t x = 0; x < n; x++)
+                static_cast<uint16_t*>(to)[x] = uint16_t(lut[s[x]] >> 8 | lut[s[x]] << 8);
+        } else if (lv_color_format_get_size(layer->color_format) == 4) {
+            for (int32_t x = 0; x < n; x++) {
+                const uint32_t v = s[x], r = v >> 5, g = (v >> 2) & 7, b = v & 3;
+                static_cast<uint32_t*>(to)[x] = 0xFF000000u | (r * 255 / 7) << 16 | (g * 255 / 7) << 8 | b * 85;
+            }
+        }
+    }
+    if (a.y2 >= at.y1 + c->pushArea.y2)
+        c->pushing = false;
+}
 
 class CanvasApp : public ui::App {
 public:
@@ -248,8 +359,17 @@ protected:
         lv_canvas_set_draw_buf(c->back, &c->backBuf);
         lv_obj_add_flag(c->back, LV_OBJ_FLAG_HIDDEN);
 
-        c->front = lv_canvas_create(s);
-        lv_canvas_set_draw_buf(c->front, &c->frontBuf); // LVGL показує його при анімації/перекриттях
+        if (c->small()) {
+            c->front = lv_obj_create(s);
+            lv_obj_remove_style_all(c->front);
+            lv_obj_remove_flag(c->front, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_size(c->front, c->w, c->h);
+            lv_obj_add_event_cb(c->front, bandsEvent, LV_EVENT_DRAW_MAIN, c.get());
+            lv_obj_add_event_cb(c->front, bandsEvent, LV_EVENT_COVER_CHECK, c.get());
+        } else {
+            c->front = lv_canvas_create(s);
+            lv_canvas_set_draw_buf(c->front, &c->frontBuf); // LVGL показує його при анімації/перекриттях
+        }
         lv_obj_set_pos(c->front, 0, 0);
         c->scr = s;
     }
@@ -266,6 +386,16 @@ protected:
         // Кнопки C і D (Home / Settings на Лілці) — грі: багато ігор і застосунків Keira ними керують. Вихід з
         // полотна — B (без capture_back) або Select+C / Select+D (ui.cpp); жести Home/Settings лишаються ОС.
         if (e.type >= nilka::EventType::KbdDown && e.type <= nilka::EventType::KbdRepeat) {
+            // Поки скрипт не читає клавіші сам, вони — кнопки (ui.cpp); тут ще + (=) і - — C і D: ними скрізь масштаб
+            const uint8_t k = e.kbd.code;
+            const bool plus = k == nilka::kbd::Equal || k == nilka::kbd::PadPlus;
+            if (!c->kbdRead && (plus || k == nilka::kbd::Minus || k == nilka::kbd::PadMinus)) {
+                if (e.type != nilka::EventType::KbdRepeat)
+                    c->input.record(nilka::keyEvent(e.type == nilka::EventType::KbdDown ? nilka::EventType::KeyDown : nilka::EventType::KeyUp,
+                                                    plus ? nilka::Key::C : nilka::Key::D));
+                c->inputAt = nilka::os::millis();
+                return true;
+            }
             if (!c->kbdRead || (e.kbd.code == nilka::kbd::Esc && !c->captureBack))
                 return false; // ui перетворить клавішу на кнопку
             if (c->kbd.size() < 64) {
@@ -279,8 +409,17 @@ protected:
                            (e.key == nilka::Key::C || e.key == nilka::Key::D);
         if (!osKey &&
             (e.action == nilka::Action::Back || e.action == nilka::Action::Home || e.action == nilka::Action::Settings) &&
-            !c->captureBack)
+            !c->captureBack) {
+            // Без PSRAM пам'ять зайнята скриптом і кадром, а стіл під полотном ще треба відбудувати: спершу зупинити скрипт, екран
+            // закриє canvasGc. Скрипт застряг (мережа) — друге натискання закриє одразу
+            if (c->small() && c->owner && !c->owner->killed && e.action != nilka::Action::Settings) {
+                c->goHome = e.action == nilka::Action::Home;
+                c->owner->killed = true;
+                return true;
+            }
             return false; // AppManager закриє полотно (Back / Home) -> скрипт зупиниться; Settings — поверх
+        }
+        c->inputAt = nilka::os::millis();
         c->input.record(e); // ми в LVGL-таску під Lock
         return true;
     }
@@ -340,8 +479,14 @@ int canvasGc(lua_State* L) {
             c->back = nullptr;
             c->closed = true;
         }
-        if (!c->closed && c->app)
-            c->app->close();
+        if (c->small())
+            c->freeBands();
+        if (!c->closed && c->app) {
+            if (c->goHome && ui::AppManager::top() == c->app)
+                ui::AppManager::home();
+            else
+                c->app->close();
+        }
     }
     h->~Handle();
     return 0;
@@ -404,10 +549,16 @@ Canvas* canvas(lua_State* L) {
             c->w = context(L)->widgetW;
             c->h = context(L)->widgetH;
         }
-        c->backMem = static_cast<uint16_t*>(nilka::os::allocFrame(c->bytes()));
-        if (!c->argb)
-            c->frontMem = static_cast<uint16_t*>(nilka::os::allocFrame(c->bytes()));
-        ok = c->backMem && (c->argb || c->frontMem);
+        if (NILKA_LITE && !c->argb && !c->wallpaper) {
+            // Сам кадр — з першим малюванням (needRows): полотно відкривають і keyboard.read чи controller, а попередній екран
+            // (стіл, меню, питання) віддає свою пам'ять, лише коли його вже сховано
+            c->banded = ok = true;
+        } else {
+            c->backMem = static_cast<uint16_t*>(nilka::os::allocFrame(c->bytes()));
+            if (!c->argb)
+                c->frontMem = static_cast<uint16_t*>(nilka::os::allocFrame(c->bytes()));
+            ok = c->backMem && (c->argb || c->frontMem);
+        }
     }
     // __gc — одразу, щоб навіть при помилці нижче shared_ptr звільнився
     lua_createtable(L, 0, 1);
@@ -418,7 +569,8 @@ Canvas* canvas(lua_State* L) {
         luaL_error(L, "display: out of memory");
     lua_rawsetp(L, LUA_REGISTRYINDEX, &KEY);
 
-    memset(c->backMem, 0, c->bytes());
+    if (!c->small())
+        memset(c->backMem, 0, c->bytes());
     if (c->argb) {
         // Віджет: прозоре полотно, малювання — прихованим canvas; кадр забирає статусбар (render)
         lv_draw_buf_init(&c->backBuf, c->w, c->h, LV_COLOR_FORMAT_ARGB8888, c->w * 4, c->backMem, c->bytes());
@@ -431,9 +583,13 @@ Canvas* canvas(lua_State* L) {
         c->owner = context(L);
         return c;
     }
-    memset(c->frontMem, 0, c->bytes());
-    lv_draw_buf_init(&c->backBuf, c->w, c->h, LV_COLOR_FORMAT_RGB565_SWAPPED, c->w * 2, c->backMem, c->bytes());
-    lv_draw_buf_init(&c->frontBuf, c->w, c->h, LV_COLOR_FORMAT_RGB565_SWAPPED, c->w * 2, c->frontMem, c->bytes());
+    if (c->small()) {
+        lv_draw_buf_init(&c->backBuf, c->w, Canvas::SCRATCH, LV_COLOR_FORMAT_RGB565_SWAPPED, c->w * 2, c->backMem, c->w * 2 * Canvas::SCRATCH);
+    } else {
+        memset(c->frontMem, 0, c->bytes());
+        lv_draw_buf_init(&c->backBuf, c->w, c->h, LV_COLOR_FORMAT_RGB565_SWAPPED, c->w * 2, c->backMem, c->bytes());
+        lv_draw_buf_init(&c->frontBuf, c->w, c->h, LV_COLOR_FORMAT_RGB565_SWAPPED, c->w * 2, c->frontMem, c->bytes());
+    }
     if (c->wallpaper) {
         // Шпалери: без застосунку й передачі — кадр (frontBuf) показують зображення на екранах (system/wallpaper).
         // Прихований canvas потрібен для малювання (lv_canvas_init_layer) у задній буфер.
@@ -460,10 +616,40 @@ Canvas* canvas(lua_State* L) {
         // Стек як у LVGL-таску: pushFrame домальовує смужку під статусбаром (lv_refr_now) прямо в цьому таску
         // Ядро 1 — там LVGL і переривання SPI дисплея: з іншого ядра нова передача могла стартувати, поки ISR
         // попередньої ще не вийшов (flushDone кличеться всередині ISR) -> panic у spi_bus_lock_bg_exit
-        nilka::os::startTask("lua push", pusher, new Handle(*static_cast<Handle*>(lua_touserdata(L, -1))), 16384, 2, 1, true); // лише SPI/LVGL, без flash; рендер LVGL (знімки) — з -O2 стек більший
+        if (!c->small())
+            nilka::os::startTask("lua push", pusher, new Handle(*static_cast<Handle*>(lua_touserdata(L, -1))), 16384, 2, 1, true); // лише SPI/LVGL, без flash; рендер LVGL (знімки) — з -O2 стек більший
         lua_pop(L, 1);
     }
     return c;
+}
+
+// Кадр, відданий releaseCanvas(), — назад, чорним. Під Lock: смужки читає LVGL (bandsEvent)
+constexpr size_t FRAME_SPARE = 20 * 1024;
+
+void needRows(lua_State* L, Canvas* c) {
+    if (!c->small() || !c->bands.empty())
+        return;
+    bool ok = false;
+    for (int i = 0; !ok && i < 24; i++) { // попередній екран (анімація) і таск завантаження віддають пам'ять не одразу
+        if (i == 0)
+            lua_gc(L, LUA_GCCOLLECT);
+        else
+            nilka::os::sleepMs(50);
+        // Спершу чекаємо запасу на сам скрипт: під полотном ще закривається стіл (350 мс), і кадр упритул лишив би Lua без пам'яті
+        if (i < 16 && nilka::sys::freeHeap() < size_t(c->w) * size_t(c->h) + FRAME_SPARE)
+            continue;
+        ui::Lock lock;
+        ok = c->makeBands();
+        if (!ok)
+            c->freeBands();
+    }
+    if (!ok) {
+        nilka::os::log("[mem] display: %u KB free\n", unsigned(nilka::sys::freeHeap() / 1024));
+        luaL_error(L, "display: out of memory");
+    }
+    c->backBg = 0;
+    c->backInk = NONE;
+    c->forceFull = true;
 }
 
 // Скопіювати прямокутник a з src у dst (обидва — повний кадр w x h)
@@ -477,6 +663,7 @@ void copyArea(Canvas* c, uint16_t* dst, const uint16_t* src, const lv_area_t& a)
 // (frontMem відправник лише читає — копіювати можна паралельно). Відрізняються вони лише чорнилом обох.
 Canvas* target(lua_State* L) {
     Canvas* c = canvas(L);
+    needRows(L, c);
     if (c->stale) {
         if (c->backBg >= 0 && c->backBg == c->frontBg) {
             const lv_area_t a = join(c->backInk, c->frontInk);
@@ -499,6 +686,7 @@ void ink(Canvas* c, lv_area_t a, int32_t margin = 2) {
     a.x2 += margin;
     a.y2 += margin;
     a = clip(a, c->w, c->h);
+    c->lastInk = a;
     if (!isEmpty(a))
         c->backInk = join(c->backInk, a);
 }
@@ -524,6 +712,8 @@ uint32_t argbOf565(uint16_t p) {
 inline void put(Canvas* c, size_t i, uint32_t v) {
     if (c->argb)
         c->back32()[i] = v;
+    else if (c->small())
+        c->row8(int32_t(i) / c->w)[int32_t(i) % c->w] = to332(v);
     else
         c->backMem[i] = uint16_t(v);
 }
@@ -562,6 +752,32 @@ void draw(Canvas* c, Fn fn) {
     if (c->closed)
         return;
     lv_layer_t layer;
+    if (c->small()) {
+        const lv_area_t box = c->lastInk;
+        const uint16_t* lut = from332();
+        for (int32_t top = box.y1; top <= box.y2; top += Canvas::SCRATCH) {
+            const int32_t end = LV_MIN(top + Canvas::SCRATCH - 1, box.y2);
+            for (int32_t y = top; y <= end; y++) {
+                const uint8_t* s = c->row8(y);
+                uint16_t* d = c->backMem + size_t(y - top) * size_t(c->w);
+                for (int32_t x = box.x1; x <= box.x2; x++)
+                    d[x] = lut[s[x]];
+            }
+            lv_canvas_init_layer(c->back, &layer);
+            layer.buf_area = {0, top, c->w - 1, top + Canvas::SCRATCH - 1};
+            layer._clip_area = layer.phy_clip_area = {box.x1, top, box.x2, end};
+            fn(&layer);
+            ui::OwnInvalidation own;
+            lv_canvas_finish_layer(c->back, &layer);
+            for (int32_t y = top; y <= end; y++) {
+                uint8_t* d = c->row8(y);
+                const uint16_t* s = c->backMem + size_t(y - top) * size_t(c->w);
+                for (int32_t x = box.x1; x <= box.x2; x++)
+                    d[x] = to332(s[x]);
+            }
+        }
+        return;
+    }
     lv_canvas_init_layer(c->back, &layer);
     fn(&layer);
     ui::OwnInvalidation own; // finish_layer інвалідує прихований canvas — це не зміна екрана (знімок меню над шпалерами)
@@ -587,6 +803,7 @@ int d_rgb(lua_State* L) {
 
 int d_clear(lua_State* L) {
     Canvas* c = canvas(L);
+    needRows(L, c);
     if (c->argb) { // віджет: без кольору — прозоре
         const uint32_t v = lua_isnoneornil(L, 1) ? 0 : pxv(c, color(L, 1));
         uint32_t* p = c->back32();
@@ -597,6 +814,14 @@ int d_clear(lua_State* L) {
         return 0;
     }
     const uint16_t v = px565(lua_isnoneornil(L, 1) ? lv_color_black() : color(L, 1));
+    if (c->small()) {
+        const lv_area_t a = c->backBg == int64_t(v) ? c->backInk : lv_area_t{0, 0, c->w - 1, c->h - 1};
+        for (int32_t y = a.y1; y <= a.y2; y++)
+            memset(c->row8(y) + a.x1, to332(v), size_t(a.x2 - a.x1 + 1));
+        c->backBg = v;
+        c->backInk = NONE;
+        return 0;
+    }
     c->stale = false; // задній усе одно заливаємо — копія не потрібна
     if (c->backBg == int64_t(v)) {
         // Той самий фон — стерти лише чорнило
@@ -645,6 +870,11 @@ void fillDirect(Canvas* c, const lv_area_t& a, uint32_t v) {
             for (int32_t x = a.x1; x <= a.x2; x++)
                 p[x] = v;
         }
+        return;
+    }
+    if (c->small()) {
+        for (int32_t y = a.y1; y <= a.y2; y++)
+            memset(c->row8(y) + a.x1, to332(v), size_t(a.x2 - a.x1 + 1));
         return;
     }
     for (int32_t y = a.y1; y <= a.y2; y++) {
@@ -1033,6 +1263,39 @@ int d_index(lua_State* L) {
     return 1;
 }
 
+// Кадр зі смужок: LVGL перемальовує змінене, скрипт чекає, доки воно скопійоване — буфер один
+int show(lua_State* L, Canvas* c) {
+    if (c->bands.empty()) // releaseCanvas: на панелі лишається попередній кадр
+        return 0;
+    const uint32_t t0 = nilka::os::millis();
+    const bool full = c->forceFull.exchange(false) || c->backBg != c->shownBg;
+    const lv_area_t a = full ? lv_area_t{0, 0, c->w - 1, c->h - 1} : join(c->backInk, c->shownInk);
+    c->shownBg = c->backBg;
+    c->shownInk = c->backInk;
+    if (isEmpty(a))
+        return 0;
+    {
+        ui::Lock lock;
+        if (c->closed)
+            return 0;
+        c->pushArea = a;
+        c->pushing = true;
+        lv_area_t at;
+        lv_obj_get_coords(c->front, &at);
+        lv_area_t s = a;
+        lv_area_move(&s, at.x1, at.y1);
+        lv_obj_invalidate_area(c->front, &s);
+        lv_timer_ready(lv_display_get_refr_timer(lv_obj_get_display(c->front)));
+    }
+    while (c->pushing && nilka::os::millis() - t0 < 200) { // довше — полотна не видно (діалог, екран погас)
+        if (aborted(L))
+            return luaL_error(L, "interrupted");
+        nilka::os::sleepMs(1);
+    }
+    c->pushMs = nilka::os::millis() - t0;
+    return 0;
+}
+
 int d_render(lua_State* L) {
     Canvas* c = canvas(L);
     if (c->argb) { // віджет: кадр забирає статусбар (копіює, обрізаючи прозорі краї)
@@ -1041,7 +1304,10 @@ int d_render(lua_State* L) {
             c->widgetHook(&c->backBuf);
         return 0;
     }
+    c->frameNo++;
     syncCapture(L, c);
+    if (c->small())
+        return show(L, c);
     // Попередній кадр ще передається — чекаємо (зазвичай передача встигає, поки скрипт малює)
     while (c->pushing) {
         if (aborted(L))
@@ -1286,11 +1552,110 @@ struct Image {
     int32_t w = 0, h = 0;
     int32_t key = NO_KEY; // прозорий піксель (у форматі буфера) або NO_KEY
     uint16_t* px = nullptr;
+#if NILKA_LITE // без PSRAM — RGB332, рядки стиснуто повторами: спрайт гри 240x58 замість 28 КБ займає ~2
+    uint8_t* rle = nullptr;
+    void* rowAt = nullptr; // зсуви рядків у rle: uint16_t, а для великих картинок — uint32_t
+    uint32_t len = 0, cap = 0;
+    bool wide() const {
+        return size_t(w) * size_t(h) > 40000; // найгірший рядок — півтора байти на піксель
+    }
+    uint32_t row(int32_t y) const {
+        return wide() ? static_cast<const uint32_t*>(rowAt)[y] : static_cast<const uint16_t*>(rowAt)[y];
+    }
+    void trim() { // віддати запас
+        if (void* m = rle && cap > len && len ? nilka::os::reallocLarge(rle, len) : nullptr) {
+            rle = static_cast<uint8_t*>(m);
+            cap = len;
+        }
+    }
+#endif
 };
+
+#if NILKA_LITE
+// Рядок — шматки: байт вид << 6 | довжина - 1, далі дані. Піксель — RGB332 або CLEAR (прозорий)
+enum : uint8_t { LITERAL = 0, RUN = 1, SKIP = 2 };
+constexpr uint16_t CLEAR = 256;
+
+// fn(вид, x, n, дані): n пікселів від x
+template <typename Fn>
+void spans(const Image* img, int32_t y, Fn fn) {
+    const uint8_t* s = img->rle + img->row(y);
+    for (int32_t x = 0; x < img->w;) {
+        const uint8_t kind = *s >> 6;
+        const int32_t n = (*s++ & 63) + 1;
+        fn(kind, x, n, s);
+        s += kind == LITERAL ? n : kind == RUN ? 1 : 0;
+        x += n;
+    }
+}
+
+bool packRow(Image* img, int32_t y, const uint16_t* p) {
+    const uint32_t worst = uint32_t(img->w) + uint32_t(img->w) / 32 + 4; // окремі пікселі між прозорими — див. нижче
+    if (img->len + worst * 2 > img->cap) {
+        const uint32_t cap = img->cap + std::max<uint32_t>(img->cap / 2, worst * 2);
+        void* m = nilka::os::roomForScript(cap - img->cap) ? nilka::os::reallocLarge(img->rle, cap) : nullptr;
+        if (!m)
+            return false;
+        img->rle = static_cast<uint8_t*>(m);
+        img->cap = cap;
+    }
+    if (img->wide())
+        static_cast<uint32_t*>(img->rowAt)[y] = img->len;
+    else
+        static_cast<uint16_t*>(img->rowAt)[y] = uint16_t(img->len);
+    uint8_t* o = img->rle + img->len;
+    for (int32_t x = 0; x < img->w;) {
+        int32_t n = 1;
+        while (x + n < img->w && n < 64 && p[x + n] == p[x])
+            n++;
+        if (p[x] == CLEAR) {
+            *o++ = uint8_t(SKIP << 6 | (n - 1));
+        } else if (n > 2) {
+            *o++ = uint8_t(RUN << 6 | (n - 1));
+            *o++ = uint8_t(p[x]);
+        } else { // до наступного повтору чи прозорого
+            n = 0;
+            uint8_t* head = o++;
+            while (x + n < img->w && n < 64 && p[x + n] != CLEAR &&
+                   !(x + n + 2 < img->w && p[x + n] == p[x + n + 1] && p[x + n] == p[x + n + 2]))
+                *o++ = uint8_t(p[x + n++]);
+            *head = uint8_t(LITERAL << 6 | (n - 1));
+        }
+        x += n;
+    }
+    img->len = uint32_t(o - img->rle);
+    return true;
+}
+
+// Розгорнути в out[w * h]
+void unpack(const Image* img, uint16_t* out) {
+    for (int32_t y = 0; y < img->h; y++, out += img->w)
+        spans(img, y, [&](uint8_t kind, int32_t x, int32_t n, const uint8_t* s) {
+            for (int32_t i = 0; i < n; i++)
+                out[x + i] = kind == SKIP ? CLEAR : kind == RUN ? s[0] : s[i];
+        });
+}
+
+// Тимчасові пікселі src; звільняє деструктор — помилок Lua, поки він живий, не кидати
+struct Unpacked {
+    uint16_t* px;
+    explicit Unpacked(const Image* img) : px(static_cast<uint16_t*>(nilka::os::reallocLarge(nullptr, size_t(img->w) * size_t(img->h) * 2))) {
+        if (px)
+            unpack(img, px);
+    }
+    ~Unpacked() {
+        nilka::os::reallocLarge(px, 0);
+    }
+};
+#endif
 
 Image* checkImage(lua_State* L, int i) {
     Image* img = static_cast<Image*>(luaL_checkudata(L, i, IMAGE));
+#if NILKA_LITE
+    if (!img->rowAt)
+#else
     if (!img->px)
+#endif
         luaL_error(L, "image is freed");
     return img;
 }
@@ -1299,12 +1664,22 @@ Image* checkImage(lua_State* L, int i) {
 Image* newImage(lua_State* L, int32_t w, int32_t h) {
     Image* img = static_cast<Image*>(lua_newuserdatauv(L, sizeof(Image), 0));
     *img = Image();
-    luaL_setmetatable(L, IMAGE);
-    img->px = static_cast<uint16_t*>(nilka::os::reallocLarge(nullptr, size_t(w) * h * 2));
-    if (!img->px)
-        luaL_error(L, "image: out of memory (%dx%d)", int(w), int(h));
     img->w = w;
     img->h = h;
+    luaL_setmetatable(L, IMAGE);
+#if NILKA_LITE
+    const size_t rows = size_t(h) * (img->wide() ? 4 : 2);
+    img->rowAt = nilka::os::reallocLarge(nullptr, rows);
+    if (!img->rowAt) {
+        lua_gc(L, LUA_GCCOLLECT);
+        img->rowAt = nilka::os::reallocLarge(nullptr, rows);
+    }
+    if (!img->rowAt)
+#else
+    img->px = static_cast<uint16_t*>(nilka::os::reallocLarge(nullptr, size_t(w) * h * 2));
+    if (!img->px)
+#endif
+        luaL_error(L, "image: out of memory (%dx%d)", int(w), int(h));
     return img;
 }
 
@@ -1313,6 +1688,12 @@ int img_free(lua_State* L) {
     if (img->px)
         nilka::os::reallocLarge(img->px, 0);
     img->px = nullptr;
+#if NILKA_LITE
+    nilka::os::reallocLarge(img->rle, 0);
+    nilka::os::reallocLarge(img->rowAt, 0);
+    img->rle = nullptr;
+    img->rowAt = nullptr;
+#endif
     return 0;
 }
 
@@ -1339,6 +1720,23 @@ struct ImageSink : ui::image::Sink {
     bool begin(int w, int h) override {
         return w == img->w && h == img->h;
     }
+#if NILKA_LITE
+    std::vector<uint16_t> strip; // блоки JPEG — вужчі за картинку: рядки пакуємо, коли смуга повна
+    bool failed = false;
+    void block(int x0, int y0, int w, int h, const uint8_t* rgba) override {
+        strip.resize(std::max(strip.size(), size_t(img->w) * size_t(h)));
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w && x0 + x < img->w; x++) {
+                const uint8_t* s = rgba + (size_t(y) * w + x) * 4;
+                const uint16_t v = px565(lv_color_make(s[0], s[1], s[2]));
+                strip[size_t(y) * img->w + x0 + x] = s[3] < 128 || (img->key >= 0 && v == uint16_t(img->key)) ? CLEAR : to332(v);
+                alpha = alpha || s[3] < 128;
+            }
+        if (x0 + w >= img->w)
+            for (int y = 0; y < h && y0 + y < img->h; y++)
+                failed = !packRow(img, y0 + y, &strip[size_t(y) * img->w]) || failed;
+    }
+#else
     void block(int x0, int y0, int w, int h, const uint8_t* rgba) override {
         for (int y = 0; y < h; y++) {
             if (y0 + y >= img->h)
@@ -1356,10 +1754,46 @@ struct ImageSink : ui::image::Sink {
             }
         }
     }
+#endif
+    // Після декодування: помилка або ""
+    std::string finish(std::string e) {
+#if NILKA_LITE
+        if (e.empty() && failed)
+            e = "out of memory";
+        if (alpha && img->key < 0)
+            img->key = ALPHA_KEY;
+        img->trim();
+#endif
+        return e;
+    }
 };
 
 int optKey(lua_State* L, int i) {
     return lua_isnoneornil(L, i) ? NO_KEY : int32_t(px565(color(L, i)));
+}
+
+// BMP — просто з файлу: (шлях, w, h, key) -> img
+int imgFromBmp(lua_State* L, const char* path, int w, int h, int32_t key) {
+    if (w > 4096 || h > 4096)
+        return luaL_error(L, "image too big (%dx%d)", w, h);
+    char err[96];
+    for (int attempt = 0;; attempt++) {
+        Image* img = newImage(L, w, h);
+        img->key = key;
+        {
+            ImageSink sink(img);
+            const std::string e = sink.finish(ui::image::decodeBmpFile(path, sink));
+            snprintf(err, sizeof(err), "%s", e.c_str());
+        }
+        if (!err[0])
+            return 1;
+        lua_pushcfunction(L, img_free);
+        lua_insert(L, -2);
+        lua_call(L, 1, 0);
+        if (attempt || strcmp(err, "out of memory") != 0)
+            return luaL_error(L, "image.load %s: %s", path, err);
+        lua_gc(L, LUA_GCCOLLECT); // картинки, яких уже ніхто не тримає
+    }
 }
 
 // (d, n, key) -> img; викликається через lua_pcall з img_load
@@ -1376,7 +1810,7 @@ int imgDecode(lua_State* L) {
     char err[96] = "";
     {
         ImageSink sink(img);
-        const std::string e = ui::image::decode(d, n, sink);
+        const std::string e = sink.finish(ui::image::decode(d, n, sink));
         snprintf(err, sizeof(err), "%s", e.c_str());
     }
     if (err[0])
@@ -1392,6 +1826,9 @@ int img_load(lua_State* L) {
         lua_pushstring(L, p.c_str());
     }
     const char* path = lua_tostring(L, -1);
+    int bw = 0, bh = 0;
+    if (ui::image::bmpSize(path, bw, bh))
+        return imgFromBmp(L, path, bw, bh, key);
     size_t n = 0;
     uint8_t* d = ui::image::readFile(path, n);
     if (!d)
@@ -1418,6 +1855,36 @@ int img_rotate(lua_State* L) {
     const double rad = deg * 3.14159265358979 / 180.0;
     const float cs = float(cos(rad)), sn = float(sin(rad));
     const float cx = (src->w - 1) / 2.0f, cy = (src->h - 1) / 2.0f;
+#if NILKA_LITE
+    bool ok = false;
+    for (int attempt = 0; attempt < 2 && !ok; attempt++) {
+        if (attempt) { // гра повертає корабель щокадру: пам'ять могло зайняти сміття скрипта — прибрати й ще раз
+            nilka::os::reallocLarge(dst->rle, 0);
+            dst->rle = nullptr;
+            dst->len = dst->cap = 0;
+            lua_gc(L, LUA_GCCOLLECT);
+        }
+        const Unpacked from(src);
+        std::vector<uint16_t> row(size_t(dst->w));
+        const bool asked = !lua_isnoneornil(L, 3);
+        const uint16_t corner = asked || src->key >= 0 ? CLEAR : 0, drop = asked ? to332(uint32_t(blank)) : CLEAR;
+        ok = from.px;
+        for (int32_t y = 0; ok && y < dst->h; y++) {
+            const float dy = y - cy;
+            for (int32_t x = 0; x < dst->w; x++) {
+                const float dx = x - cx;
+                const int32_t sx = int32_t(lroundf(dx * cs + dy * sn + cx)), sy = int32_t(lroundf(-dx * sn + dy * cs + cy));
+                const uint16_t p = sx >= 0 && sy >= 0 && sx < src->w && sy < src->h ? from.px[size_t(sy) * src->w + sx] : corner;
+                row[size_t(x)] = p == drop ? CLEAR : p;
+            }
+            ok = packRow(dst, y, row.data());
+        }
+        dst->trim();
+    }
+    if (!ok)
+        return luaL_error(L, "image: out of memory (%dx%d)", int(dst->w), int(dst->h));
+    return 1;
+#else
     for (int32_t y = 0; y < dst->h; y++) {
         const float dy = y - cy;
         uint16_t* out = dst->px + size_t(y) * dst->w;
@@ -1430,6 +1897,7 @@ int img_rotate(lua_State* L) {
         }
     }
     return 1;
+#endif
 }
 
 double field(lua_State* L, int t, const char* k, double def) {
@@ -1464,6 +1932,11 @@ int imageTransformed(lua_State* L, Image* img, int32_t x0, int32_t y0, Canvas* c
     ink(c, box, 0);
     const bool keyed = img->key >= 0;
     const uint16_t key = uint16_t(img->key);
+#if NILKA_LITE
+    const Unpacked from(img);
+    if (!from.px)
+        return 0;
+#endif
     for (int32_t y = box.y1; y <= box.y2; y++) {
         const double dy = y - y0 + 0.5;
         const size_t row = size_t(y) * c->w;
@@ -1472,24 +1945,45 @@ int imageTransformed(lua_State* L, Image* img, int32_t x0, int32_t y0, Canvas* c
             const int32_t sx = int32_t(floor(ia * dx + ib * dy)), sy = int32_t(floor(ic * dx + id * dy));
             if (sx < 0 || sy < 0 || sx >= img->w || sy >= img->h)
                 continue;
+#if NILKA_LITE
+            const uint16_t v = from.px[size_t(sy) * img->w + sx], p = v == CLEAR ? 0 : from332()[v];
+            if (v != CLEAR)
+#else
             const uint16_t p = img->px[size_t(sy) * img->w + sx];
             if (!keyed || p != key)
+#endif
                 put(c, row + x, c->argb ? argbOf565(p) : p);
         }
     }
     return 0;
 }
 
-int d_image(lua_State* L) {
-    Image* img = checkImage(L, 1);
-    const int32_t x0 = int32_t(checkInt(L, 2)), y0 = int32_t(checkInt(L, 3));
-    Canvas* c = target(L);
-    if (lua_istable(L, 4))
-        return imageTransformed(L, img, x0, y0, c);
+void blit(Canvas* c, const Image* img, int32_t x0, int32_t y0) {
     const lv_area_t a = clip(area(x0, y0, img->w, img->h), c->w, c->h);
     if (isEmpty(a))
-        return 0;
+        return;
     ink(c, a, 0);
+#if NILKA_LITE
+    const uint16_t* lut = from332();
+    for (int32_t y = a.y1; y <= a.y2; y++)
+        spans(img, y - y0, [&](uint8_t kind, int32_t x, int32_t n, const uint8_t* s) {
+            const int32_t from = std::max(x0 + x, a.x1), to = std::min(x0 + x + n - 1, a.x2);
+            if (kind == SKIP || from > to)
+                return;
+            if (c->small()) {
+                if (kind == RUN)
+                    memset(c->row8(y) + from, s[0], size_t(to - from + 1));
+                else
+                    memcpy(c->row8(y) + from, s + (from - x0 - x), size_t(to - from + 1));
+                return;
+            }
+            for (int32_t i = from; i <= to; i++) {
+                const uint16_t p = lut[kind == RUN ? s[0] : s[i - x0 - x]];
+                put(c, size_t(y) * c->w + i, c->argb ? argbOf565(p) : p);
+            }
+        });
+    return;
+#else
     const bool keyed = img->key >= 0;
     const uint16_t key = uint16_t(img->key);
     for (int32_t y = a.y1; y <= a.y2; y++) {
@@ -1511,8 +2005,192 @@ int d_image(lua_State* L) {
                     d[i] = s[i];
         }
     }
+    return;
+#endif
+}
+
+int d_image(lua_State* L) {
+    Image* img = checkImage(L, 1);
+    const int32_t x0 = int32_t(checkInt(L, 2)), y0 = int32_t(checkInt(L, 3));
+    Canvas* c = target(L);
+    if (lua_istable(L, 4))
+        return imageTransformed(L, img, x0, y0, c);
+    blit(c, img, x0, y0);
     return 0;
 }
+
+// display.image_file(path, x, y) -> true | nil, "missing" | "damaged" (не картинка чи недописана) | "loading" (ще не розгорнуто: спитати
+// наступного кадру) | "memory" | "read". Однакова на всіх платах, а всередині — як дозволяє пам'ять:
+// - з PSRAM розгорнуті картинки лишаються в пам'яті (Pics), за кадр розгортається одна (~0,4 с на 256x256): решта — "loading";
+// - без неї файл уже сирий (його таким кладе http.download, поле image), і видимий шматок читається просто в кадр. Поруч із кадром
+//   вільної пам'яті майже нема, тож читаємо цілими секторами в backMem (DMA, вирівняний): ні буфера FILE, ні проміжного буфера
+//   драйвера картки не треба
+#if NILKA_LITE
+int d_image_file(lua_State* L) {
+    const char* path = luaL_checkstring(L, 1);
+    const int32_t x0 = int32_t(checkInt(L, 2)), y0 = int32_t(checkInt(L, 3));
+    Canvas* c = target(L);
+    bool ok = false, damaged = false, missing = false;
+    if (c->small()) {
+        FILE* f = nilka::fs::open(resolve(L, path), "rb");
+        missing = !f;
+        if (f)
+            setvbuf(f, nullptr, _IONBF, 0);
+        auto* buf = reinterpret_cast<uint8_t*>(c->backMem);
+        const size_t cap = size_t(c->w) * Canvas::SCRATCH * 2 / 512 * 512;
+        size_t at = 0, have = 0; // у buf — байти файлу [at, at + have)
+        auto read = [&](size_t off, uint8_t* dst, size_t n) {
+            while (n) {
+                if (off < at || off >= at + have) {
+                    at = off / 512 * 512;
+                    have = fseek(f, long(at), SEEK_SET) == 0 ? fread(buf, 1, cap, f) : 0;
+                    if (off >= at + have) {
+                        damaged = feof(f) && !ferror(f);
+                        return false;
+                    }
+                }
+                const size_t part = std::min(n, at + have - off);
+                memcpy(dst, buf + (off - at), part);
+                dst += part;
+                off += part;
+                n -= part;
+            }
+            return true;
+        };
+        ui::image::RawHead h;
+        ok = f && read(0, reinterpret_cast<uint8_t*>(&h), sizeof(h));
+        if (ok && memcmp(h.magic, ui::image::RAW_MAGIC, 4))
+            ok = !(damaged = true);
+        if (ok) {
+            const lv_area_t a = clip(area(x0, y0, h.w, h.h), c->w, c->h);
+            if (!isEmpty(a))
+                ink(c, a, 0);
+            for (int32_t y = a.y1; ok && !isEmpty(a) && y <= a.y2; y++)
+                ok = read(sizeof(h) + size_t(y - y0) * h.w + size_t(a.x1 - x0), c->row8(y) + a.x1, size_t(a.x2 - a.x1 + 1));
+        }
+        if (f)
+            fclose(f);
+    }
+    if (ok) {
+        lua_pushboolean(L, true);
+        return 1;
+    }
+    lua_pushnil(L);
+    lua_pushstring(L, missing ? "missing" : damaged ? "damaged" : "read");
+    return 2;
+}
+#else
+struct Pics {
+    static constexpr size_t MAX_BYTES = 2 * 1024 * 1024; // понад це викидаються ті, яких немає в поточному кадрі
+    struct Pic {
+        std::string path;
+        Image img;
+        uint32_t used; // номер кадру
+    };
+    std::vector<Pic> all;
+    uint32_t frame = 0; // останній кадр, у якому малювали
+    uint32_t loadedIn = UINT32_MAX;
+
+    static size_t bytes(const Image& i) {
+        return size_t(i.w) * size_t(i.h) * 2;
+    }
+    bool drop(uint32_t now) { // найдавнішу
+        auto old = all.end();
+        for (auto p = all.begin(); p != all.end(); ++p)
+            if (p->used != now && (old == all.end() || p->used < old->used))
+                old = p;
+        if (old == all.end())
+            return false;
+        nilka::os::reallocLarge(old->img.px, 0);
+        all.erase(old);
+        return true;
+    }
+    const char* load(const std::string& path, uint32_t now) {
+        size_t n = 0;
+        uint8_t* d = ui::image::readFile(path, n);
+        if (!d)
+            return fileExists(path) ? "read" : "missing";
+        Image img;
+        const char* err = nullptr;
+        int w = 0, h = 0;
+        if (!ui::image::size(d, n, w, h) || w <= 0 || h <= 0 || w > 4096 || h > 4096)
+            err = "damaged";
+        img.w = w;
+        img.h = h;
+        if (!err) {
+            size_t sum = bytes(img);
+            for (const Pic& p : all)
+                sum += bytes(p.img);
+            while (sum > MAX_BYTES && !all.empty()) {
+                const size_t before = sum;
+                if (!drop(now))
+                    break;
+                sum = bytes(img);
+                for (const Pic& p : all)
+                    sum += bytes(p.img);
+                if (sum >= before)
+                    break;
+            }
+            do
+                img.px = static_cast<uint16_t*>(nilka::os::reallocLarge(nullptr, bytes(img)));
+            while (!img.px && drop(now));
+            if (!img.px)
+                err = "memory";
+        }
+        if (!err) {
+            ImageSink sink(&img);
+            const std::string e = sink.finish(ui::image::decode(d, n, sink));
+            if (!e.empty())
+                err = e == "out of memory" ? "memory" : "damaged";
+        }
+        nilka::os::reallocLarge(d, 0);
+        if (err) {
+            nilka::os::reallocLarge(img.px, 0);
+            return err;
+        }
+        all.push_back({path, img, now});
+        return nullptr;
+    }
+    ~Pics() {
+        for (Pic& p : all)
+            nilka::os::reallocLarge(p.img.px, 0);
+    }
+};
+
+const char* drawFile(Canvas* c, const std::string& path, int32_t x, int32_t y) {
+    if (!c->pics)
+        c->pics = std::make_shared<Pics>();
+    Pics& s = *static_cast<Pics*>(c->pics.get());
+    const uint32_t now = c->frameNo;
+    auto it = std::find_if(s.all.begin(), s.all.end(), [&](const Pics::Pic& p) { return p.path == path; });
+    if (it == s.all.end()) {
+        if (s.loadedIn == now)
+            return fileExists(path) ? "loading" : "missing";
+        if (const char* err = s.load(path, now))
+            return err;
+        s.loadedIn = now;
+        it = s.all.end() - 1;
+    }
+    it->used = now;
+    blit(c, &it->img, x, y);
+    return nullptr;
+}
+
+int d_image_file(lua_State* L) {
+    const char* path = luaL_checkstring(L, 1);
+    const int32_t x = int32_t(checkInt(L, 2)), y = int32_t(checkInt(L, 3));
+    Canvas* c = target(L);
+    const char* err = "memory";
+    nilka::os::survive("display.image_file", [&] { err = drawFile(c, resolve(L, path), x, y); });
+    if (!err) {
+        lua_pushboolean(L, true);
+        return 1;
+    }
+    lua_pushnil(L);
+    lua_pushstring(L, err);
+    return 2;
+}
+#endif
 
 static void openImage(lua_State* L) {
     luaL_newmetatable(L, IMAGE);
@@ -1547,6 +2225,7 @@ static void openDisplay(lua_State* L) {
         {"symbol", d_symbol},
         {"text_arc", d_text_arc},
         {"image", d_image},
+        {"image_file", d_image_file},
         {"render", d_render},
         {"_push_ms", d_push_ms},
         {nullptr, nullptr},
@@ -1598,6 +2277,22 @@ void closeCanvas(lua_State* L) {
         lua_setmetatable(L, -2);
     }
     lua_pop(L, 1);
+}
+
+uint32_t releaseCanvas(lua_State* L, bool now) {
+    uint32_t idle = UINT32_MAX;
+    if (lua_rawgetp(L, LUA_REGISTRYINDEX, &KEY) == LUA_TUSERDATA) {
+        Canvas* c = static_cast<Handle*>(lua_touserdata(L, -1))->get();
+        ui::Lock lock;
+        idle = nilka::os::millis() - c->inputAt;
+        for (const Button& b : c->input.keys)
+            if (b.pressed)
+                idle = 0;
+        if (now && c->small())
+            c->freeBands();
+    }
+    lua_pop(L, 1);
+    return idle;
 }
 
 extern const Module DISPLAY_MODULES[];

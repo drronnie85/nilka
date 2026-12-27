@@ -99,6 +99,12 @@ private:
     std::string startKey; // вибраний пункт на старті (reopen)
     uint32_t seen = 0; // users::desktopSerial()
     lv_timer_t* timer = nullptr;
+    // Полегшена: сховані під іншим екраном пункти (10-15 КБ на теку) звільняємо, onShow будує знову
+    void sleep();
+    static ui::App* revive(ui::App* below);
+    lv_timer_t* sleepTimer = nullptr;
+    bool leaving = false; // стіл ховає відкритий з нього екран, а не меню пункту (воно тримається за items)
+    bool asleep = false;
     int shown = 0;
     std::shared_ptr<deskwidgets::Host> host;
 };

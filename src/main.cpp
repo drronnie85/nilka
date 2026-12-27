@@ -25,6 +25,7 @@
 #include "system/svc.h"
 #include "system/users.h"
 #include "system/lua/manifest.h"
+#include "system/keyboard.h"
 #include "system/ui.h"
 #include "system/romfs.h"
 
@@ -43,6 +44,7 @@ void startOs() {
     users::begin(); // права доступу до файлів (не-root — без запису в системні папки)
     memStep("nilka");
 #if NILKA_HAS_DISPLAY
+    nilka::os::spareStack(); // полегшена: сталий стек для скриптів — поки купа ціла
     ui::begin();
     {
         ui::Lock l;
@@ -54,9 +56,7 @@ void startOs() {
     memStep("ui");
 #endif
     ui::feedback::begin();
-#if !NILKA_LITE
     ui::sounds::begin();
-#endif
     memStep("feedback");
     network::begin();
     memStep("network");
@@ -91,6 +91,9 @@ void startOs() {
     procfs::begin(); // /proc
     cron::begin(); // /etc/crontab
     memStep("services");
+#if NILKA_HAS_TCA8418
+    ui::post([] { ui::keyboard::current(); }); // розкладка (окремий стан Lua, ~16 КБ на мить) — зараз, а не з першою клавішею у грі
+#endif
 #ifndef NILKA_SIM
     // Далі лог — лише в dmesg / /var/log: не змішується з консоллю (USB-COM). `dmesg -E` — повернути
     nilka::os::log("[nilka] started; log continues in dmesg (dmesg -E — also to console)\n");

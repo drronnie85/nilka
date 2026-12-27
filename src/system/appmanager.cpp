@@ -1,5 +1,7 @@
 #include "appmanager.h"
 
+#include "src/display/lv_display_private.h"
+
 #include <atomic>
 #include <vector>
 
@@ -17,6 +19,7 @@ constexpr uint32_t ANIM_MS = 220;
 
 std::vector<App*> stack;
 std::function<void()> settingsLauncher;
+std::function<App*(App*)> reviver;
 App* settingsApp = nullptr; // відкриті налаштування (destroy скидає)
 
 // rebuild(hold): старі застосунки (onDestroy вже був), чий екран ще видно
@@ -106,15 +109,21 @@ struct AppAccess {
         lv_group_set_default(prev);
     }
 
+    // Екран під закритим відкриває й таск скрипта (canvasGc): його обмеження (мітка застосунку) — не для стола, що перечитує теку
+    static void shown(App* app) {
+        const nilka::os::NoAppTag sys;
+        app->onShow();
+    }
+
     static void show(App* app, lv_screen_load_anim_t anim, bool deletePrev) {
         if (held) { // на екрані — старий; цей покаже release(), якщо лишиться верхнім
-            app->onShow();
+            shown(app);
             return;
         }
         lv_indev_set_group(encoderIndev(), app->grp);
         statusbar::setVisible(!app->fullscreen);
         lv_screen_load_anim(app->scr, wallpaper::active() ? moveAnim(anim) : anim, ANIM_MS, 0, deletePrev);
-        app->onShow();
+        shown(app);
     }
 
     // Одразу, без анімації (lv_screen_load_anim навіть з NONE міняє активний екран лише після затримки)
@@ -123,7 +132,7 @@ struct AppAccess {
         statusbar::setVisible(!app->fullscreen);
         lv_screen_load(app->scr);
         if (notify)
-            app->onShow();
+            shown(app);
     }
 
     static void hide(App* app) {
@@ -182,6 +191,13 @@ void AppManager::close(App* app, lv_screen_load_anim_t anim) {
         AppAccess::hide(app);
         AppAccess::destroy(app);
         stack.pop_back();
+        if (reviver) {
+            const nilka::os::NoAppTag sys;
+            if (App* a = reviver(top())) {
+                stack.push_back(a);
+                AppAccess::create(a);
+            }
+        }
         // Повертаємось до попереднього; старий екран видалиться після анімації -> onScreenDeleted
         AppAccess::show(top(), anim, true);
         if (held)
@@ -197,7 +213,14 @@ void AppManager::close(App* app, lv_screen_load_anim_t anim) {
         }
     }
     AppAccess::destroy(app);
-    lv_obj_delete_async(AppAccess::scr(app));
+    // Наступний екран ще в'їжджає — LVGL тримає цей як поточний чи попередній: стерти після анімації
+    lv_timer_create([](lv_timer_t* t) {
+        auto* scr = static_cast<lv_obj_t*>(lv_timer_get_user_data(t));
+        if (scr == lv_screen_active() || scr == lv_display_get_screen_prev(nullptr) || scr == lv_display_get_default()->scr_to_load)
+            return;
+        lv_timer_delete(t);
+        lv_obj_delete(scr);
+    }, 20, AppAccess::scr(app));
 }
 
 namespace {
@@ -246,7 +269,10 @@ void AppManager::rebuild(std::vector<App*> apps, bool hold) {
     if (apps.empty())
         return;
     release();
-    if (!top() || AppAccess::ownsScreen(top()))
+    // Без PSRAM старі й нові екрани разом не вміщаються (зміна теми з Параметрів — падіння в LVGL): старі — геть одразу,
+    // поки будуються нові, видно порожній екран. Лише для hold: решта кличе rebuild з подій самого старого екрана
+    const bool lean = NILKA_LITE && hold;
+    if (lean || !top() || AppAccess::ownsScreen(top()))
         hold = false; // полотно малює у свої буфери, які звільнить, щойно його закрили
     // Старі: onHide/onDestroy зараз, екрани (і самі App — onScreenDeleted) — асинхронно, після показу нового
     if (App* t = top())
@@ -255,6 +281,14 @@ void AppManager::rebuild(std::vector<App*> apps, bool hold) {
     old.swap(stack);
     for (auto it = old.rbegin(); it != old.rend(); ++it)
         AppAccess::destroy(*it);
+    lv_obj_t* blank = nullptr;
+    if (lean) {
+        blank = lv_obj_create(nullptr);
+        lv_screen_load(blank);
+        for (App* a : old)
+            lv_obj_delete(AppAccess::scr(a));
+        old.clear();
+    }
     for (App* a : apps) {
         stack.push_back(a);
         AppAccess::create(a);
@@ -270,6 +304,8 @@ void AppManager::rebuild(std::vector<App*> apps, bool hold) {
         return;
     }
     AppAccess::showNow(top());
+    if (blank)
+        lv_obj_delete(blank);
     for (App* a : old)
         lv_obj_delete_async(AppAccess::scr(a));
 }
@@ -288,6 +324,13 @@ void AppManager::relayout() {
 
 App* AppManager::top() {
     return stack.empty() ? nullptr : stack.back();
+}
+
+App* AppManager::below(const App* app) {
+    for (size_t i = 1; i < stack.size(); i++)
+        if (stack[i] == app)
+            return stack[i - 1];
+    return nullptr;
 }
 
 bool AppManager::dispatch(const nilka::Event& e) {
@@ -317,11 +360,17 @@ void AppManager::home(lv_screen_load_anim_t anim) {
     if (stack.size() <= 1)
         return;
     App* t = top();
+    if (reviver)
+        reviver(nullptr);
     // Проміжні — мовчки (close не-верхнього), потім верхній з анімацією — під ним уже корінь
     const std::vector<App*> middle(stack.begin() + 1, stack.end() - 1);
     for (App* a : middle)
         close(a);
     close(t, anim);
+}
+
+void AppManager::setRevive(std::function<App*(App*)> fn) {
+    reviver = std::move(fn);
 }
 
 void AppManager::setSettings(std::function<void()> launcher) {
@@ -339,6 +388,8 @@ void AppManager::openSettings() {
         // Уже в стеку — закрити все над ними (проміжні мовчки, верхній — з анімацією)
         for (size_t i = 0; i < stack.size(); i++)
             if (stack[i] == settingsApp) {
+                if (reviver)
+                    reviver(nullptr);
                 const std::vector<App*> above(stack.begin() + long(i) + 1, stack.end());
                 for (size_t k = 0; k + 1 < above.size(); k++)
                     close(above[k]);

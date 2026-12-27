@@ -30,7 +30,7 @@ protected:
         lv_obj_t* root = content();
         lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(root, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_row(root, 10, 0);
+        lv_obj_set_style_pad_row(root, NILKA_DISPLAY_SMALL ? 2 : 10, 0);
 
         // Питання: підкладка як у пунктів меню (читається поверх шпалер), прокручується, якщо довге
         lv_obj_t* panel = lv_obj_create(root);
@@ -40,8 +40,8 @@ protected:
         lv_obj_set_style_bg_color(panel, theme::surface(), 0);
         lv_obj_set_style_bg_opa(panel, 190, 0);
         lv_obj_set_style_radius(panel, 16, 0);
-        lv_obj_set_style_pad_all(panel, 10, 0);
-        lv_obj_set_style_pad_row(panel, 6, 0);
+        lv_obj_set_style_pad_all(panel, NILKA_DISPLAY_SMALL ? 4 : 10, 0);
+        lv_obj_set_style_pad_row(panel, NILKA_DISPLAY_SMALL ? 2 : 6, 0);
         lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_scrollbar_mode(panel, LV_SCROLLBAR_MODE_OFF);
@@ -102,7 +102,7 @@ protected:
 private:
     lv_obj_t* button(lv_obj_t* parent, const char* label, lv_color_t color) {
         lv_obj_t* b = lv_button_create(parent);
-        lv_obj_set_size(b, lv_pct(44), 44);
+        lv_obj_set_size(b, lv_pct(44), NILKA_DISPLAY_SMALL ? 24 : 44);
         lv_obj_set_style_radius(b, 22, 0);
         lv_obj_set_style_bg_color(b, color, 0);
         lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);

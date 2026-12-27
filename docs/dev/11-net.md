@@ -59,3 +59,8 @@
 - `services/web` — HTTP 80 (sim: 80, зайнятий — 8080), prefs "web"/enabled, Basic — користувач ОС (OTA — лише root, інакше 403), один клієнт; `/` сторінка (XHR upload), `/info` JSON,
   `/screenshot.png`, POST `/update` (тіло = firmware.bin, потрібен Content-Length) -> `nilka::ota` (Arduino Update; sim пише nilka_ota.bin) -> reboot.
   Таск 8 КБ внутр. (пише flash). UI — `rom/share/settings/Apps/Servers`.
+- WiFi вимикається лише через `network::radio(false)` (27.12.2026): mDNS треба закрити ДО знищення netif, інакше panic (було на всіх платах).
+  `network::suspend(bool)` — вимкнути радіо на час гри (`NILKA_LITE`), не чіпаючи збереженого `enabled`.
+- TLS без PSRAM — `tls_lite.cpp`: `--wrap` mbedtls_ssl_setup / free / write і net_recv дає вихідний буфер 2 КБ і приймальний 6 КБ замість 16
+  (повний — коли є місце, `tls::roomy`). З малим буфером http_esp.cpp качає GET частинами по 4 КБ (Range, If-Range): запис сервера мусить у нього
+  вміститись, більший — `overflow` і чесна помилка.

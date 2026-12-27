@@ -74,7 +74,7 @@ std::atomic<bool> lvglFlushing{false}; // LVGL віддав буфер у DMA і
 std::atomic<bool> direct{false};
 std::atomic<int> pending{0}; // передач pushFrame у польоті
 std::atomic<uint32_t> lvglFrames{0}; // кадрів, які LVGL домалював до кінця
-uint16_t* captureBuf = nullptr; // captureScreen(): копія кадру (RGB565, порядок CPU) під час повного перемальовування
+const std::function<void(int, const uint16_t*)>* captureRow = nullptr; // captureScreen(): рядки кадру (RGB565, порядок CPU) під час повного перемальовування
 bool selectHeld = false; // Select+Start — знімок екрана
 bool touchHeld = false; // палець на екрані + поворот енкодера — знімок (Knob, кнопок нема)
 bool touchShot = false; // знімок цим дотиком уже зроблено: решту поворотів і жестів до відпускання ковтаємо
@@ -119,11 +119,11 @@ void dimPixels(void* px, size_t n) {
 }
 
 void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
-    if (captureBuf) {
-        const int32_t w = lv_area_get_width(a), W = lv_display_get_horizontal_resolution(d);
+    if (captureRow) { // перемальовується весь екран — смуги на всю ширину, згори вниз
+        const int32_t w = lv_area_get_width(a);
         const uint16_t* s = reinterpret_cast<const uint16_t*>(px);
         for (int32_t y = a->y1; y <= a->y2; y++, s += w)
-            memcpy(captureBuf + size_t(y) * W + a->x1, s, size_t(w) * 2);
+            (*captureRow)(int(y), s);
     }
     if (screenOff) {
         lv_display_flush_ready(d);
@@ -199,6 +199,19 @@ bool fromKeyboard(nilka::Event& e) {
         {kbd::Enter, Key::A}, {kbd::PadEnter, Key::A}, {kbd::Space, Key::A}, {kbd::Esc, Key::B}, {kbd::Backspace, Key::B},
         {kbd::Home, Key::C}, {kbd::F1 + 1, Key::D}, {kbd::Tab, Key::Select}, {kbd::Menu, Key::Start}, {kbd::F1, Key::Start},
     };
+#if NILKA_HAS_TCA8418 // стрілки намальовано на ; , . / — тут, де літери нікому не потрібні, Fn не треба; ` — Esc
+    static constexpr struct {
+        uint8_t code;
+        Key key;
+    } BARE[] = {{kbd::Semicolon, Key::Up}, {kbd::Dot, Key::Down}, {kbd::Comma, Key::Left}, {kbd::Slash, Key::Right}, {kbd::Grave, Key::B},
+                {kbd::Tab, Key::Start}}; // Tab — меню пункту: F1 тут — Fn+1
+    for (const auto& m : BARE)
+        if (m.code == c) {
+            e = nilka::keyEvent(e.type == EventType::KbdDown ? EventType::KeyDown
+                                : e.type == EventType::KbdUp ? EventType::KeyUp : EventType::KeyRepeat, m.key);
+            return true;
+        }
+#endif
     for (const auto& m : MAP)
         if (m.code == c) {
             e = nilka::keyEvent(e.type == EventType::KbdDown ? EventType::KeyDown
@@ -1123,17 +1136,17 @@ lv_indev_t* encoderIndev() {
     return encDev;
 }
 
-bool captureScreen(uint16_t* buf) {
+bool captureScreen(const std::function<void(int, const uint16_t*)>& row) {
     Lock l;
     lv_display_t* d = lv_display_get_default();
     if (!d)
         return false;
     while (direct) // буфери LVGL зайняті кадром pushFrame: перша смуга знімка була б зіпсована
         nilka::os::sleepMs(1);
-    captureBuf = buf;
+    captureRow = &row;
     lv_obj_invalidate(lv_layer_sys()); // шар на весь екран — перемалювати все (з усіма шарами)
     lv_refr_now(d);
-    captureBuf = nullptr;
+    captureRow = nullptr;
     return true;
 }
 

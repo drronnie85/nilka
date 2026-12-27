@@ -36,6 +36,7 @@ nilka_ota.bin
 src/system/build_info.h
 extbridge/src/build_info.h
 src/system/romfs_data.h
+src/system/romfs_data_lite.h
 # копії docs/*.md для man (tools/romfs.py, sim/run.ps1)
 rom/share/doc/
 

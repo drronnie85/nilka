@@ -43,7 +43,10 @@ struct RomFile {
     const uint8_t* data;
     size_t size; // розмір файлу
     size_t packed; // 0 — data як є; інакше data — gzip цієї довжини (розпаковується при відкритті у PSRAM)
+    const uint8_t* code; // NILKA_LITE: байткод скрипта (tools/romfs.py); nullptr — немає
+    size_t codeSize;
 };
+const RomFile* romFile(const std::string& path); // "/rom/..." або "/flash/.rom/..."; nullptr — немає (і в симуляторі)
 // Розпакувати f.data (packed байт) рівно в f.size байт out; false — пошкоджено
 using RomUnpack = bool (*)(const RomFile& f, uint8_t* out);
 void setRom(const RomFile* files, size_t count, RomUnpack unpack); // ESP; у симуляторі не потрібна

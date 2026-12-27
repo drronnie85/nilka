@@ -80,31 +80,35 @@ void crashCheck() {
     }
 }
 
-void task(void*) {
+uint32_t start() {
     if (!fs::mounted(fs::FLASH) && !fs::mounted(fs::SD))
-        return;
+        return 0;
     fs::mkdir("/var/log");
     os::survive("syslogd", crashCheck);
     append(MESSAGES, "\n---- boot " + now() + "\n", MAX_MESSAGES);
     // Рядок про старт — до першого скидання кільця (os::log потрапить у кільце і далі у файл)
     os::log("[syslog] boot %s, reset: %s, %s\n", nilkaVersion(), nilka::sys::resetReason(), now().c_str());
-    std::string chunk;
-    for (;;) {
-        os::survive("syslogd", [&] { // забракло — допише наступного разу
-            chunk.clear();
-            nilka::syslog::readFrom(pos, chunk);
-            if (!chunk.empty() && !append(MESSAGES, chunk, MAX_MESSAGES))
-                fs::mkdir("/var/log"); // картку вставили / вийняли — наступного разу
-        });
-        os::sleepMs(fs::mounted(fs::SD) ? FLUSH_MS : FLUSH_MS * 6); // flash — рідше (знос)
+    return 1;
+}
+
+uint32_t step() { // забракло пам'яті — допише наступного разу
+    static bool first = true;
+    if (first) {
+        first = false;
+        return start();
     }
+    std::string chunk;
+    nilka::syslog::readFrom(pos, chunk);
+    if (!chunk.empty() && !append(MESSAGES, chunk, MAX_MESSAGES))
+        fs::mkdir("/var/log"); // картку вставили / вийняли — наступного разу
+    return fs::mounted(fs::SD) ? FLUSH_MS : FLUSH_MS * 6; // flash — рідше (знос)
 }
 
 } // namespace
 
 void begin() {
     // Стек у PSRAM: flash — через проксі fs, coredump — os::runInternal
-    os::startTask("syslogd", task, nullptr, NILKA_STACK(6144, 5120), 1, -1, true);
+    os::background("syslogd", step, 6144, true);
 }
 
 } // namespace syslogd

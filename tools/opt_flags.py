@@ -15,6 +15,36 @@ O2_FLAGS = ["-O2", "-fjump-tables", "-ftree-switch-conversion"]
 
 # файл -> (оголошення, [(було, стало, скільки разів)])
 GUARDS = {
+    # NILKA_LITE: код і номери рядків скриптів /rom лишаються у flash (формат — tools/romfs.py). Звільнення такого вказівника
+    # пропускає Pool (src/system/lua/pool.h), а GCdebt тут — щоб лік пам'яті зійшовся, коли функцію приберуть
+    "/lua/src/lundump.c": ("int nilka_in_flash(const void * p);", [
+        ("static l_noret error (LoadState *S, const char *why) {",
+         "static const void *inPlace (LoadState *S, size_t size, size_t align) {\n"
+         "  const char *p;\n"
+         "  while ((size_t)S->Z->p & (align - 1)) { S->Z->p++; S->Z->n--; }\n"
+         "  p = S->Z->p; S->Z->p += size; S->Z->n -= size;\n"
+         "  G(S->L)->GCdebt += (l_mem)size;\n"
+         "  return p;\n"
+         "}\n"
+         "static l_noret error (LoadState *S, const char *why) {", 1),
+        ("  f->code = luaM_newvectorchecked(S->L, n, Instruction);",
+         "  if (nilka_in_flash(S->Z->p)) {\n"
+         "    f->code = (Instruction *)inPlace(S, n * sizeof(Instruction), 4);\n"
+         "    f->sizecode = n;\n"
+         "    return;\n"
+         "  }\n"
+         "  f->code = luaM_newvectorchecked(S->L, n, Instruction);", 1),
+        ("  f->lineinfo = luaM_newvectorchecked(S->L, n, ls_byte);",
+         "  if (nilka_in_flash(S->Z->p)) {\n"
+         "    f->lineinfo = (ls_byte *)inPlace(S, n, 1);\n"
+         "    f->sizelineinfo = n;\n"
+         "    n = loadInt(S);\n"
+         "    f->abslineinfo = (AbsLineInfo *)inPlace(S, n * sizeof(AbsLineInfo), 4);\n"
+         "    f->sizeabslineinfo = n;\n"
+         "    loadInt(S); loadInt(S);\n"
+         "    return;\n"
+         "  }\n"
+         "  f->lineinfo = luaM_newvectorchecked(S->L, n, ls_byte);", 1)]),
     "/lua/src/ldo.c": ("struct lua_State; int nilka_guard_lua(int (*f)(struct lua_State*), struct lua_State* L);", [
         ("n = (*f)(L);", "n = nilka_guard_lua(f, L);", 1)]),
     "/lvgl/src/misc/lv_event.c": ("#include <lvgl.h>\nvoid nilka_guard_event(lv_event_cb_t cb, lv_event_t * e);", [

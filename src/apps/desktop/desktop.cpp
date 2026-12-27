@@ -230,20 +230,51 @@ std::vector<DesktopApp*>& opened() { // у порядку відкриття —
 }
 } // namespace
 
+// Теки, закриті заради пам'яті (sleep): відкриє їх знову AppManager, коли екран під ними (below) стане верхнім
+namespace {
+struct Parked {
+    ui::App* below;
+    std::string folder, key;
+};
+std::vector<Parked>& parked() { // глибші — далі
+    static std::vector<Parked> v;
+    return v;
+}
+} // namespace
+
+ui::App* DesktopApp::revive(ui::App* below) {
+    auto& v = parked();
+    if (!below)
+        v.clear();
+    if (v.empty() || v.back().below != below)
+        return nullptr;
+    auto* d = new DesktopApp(v.back().folder);
+    d->startKey = v.back().key;
+    v.pop_back();
+    return d;
+}
+
 DesktopApp::DesktopApp(std::string folder) : App("desktop"), folder(std::move(folder)) {
     opened().push_back(this);
+    if (NILKA_LITE)
+        ui::AppManager::setRevive(revive);
 }
 
 std::vector<ui::App*> DesktopApp::reopen() {
     std::vector<std::pair<std::string, std::string>> was; // тека, вибраний пункт; новий стіл сам додається в opened()
     for (DesktopApp* d : opened()) {
         const int i = d->menu ? d->menu->selected() : -1;
-        was.push_back({d->folder, i >= 0 && i < int(d->items.size()) ? d->items[size_t(i)].key : ""});
+        was.push_back({d->folder, d->asleep ? d->startKey : i >= 0 && i < int(d->items.size()) ? d->items[size_t(i)].key : ""});
+        for (const Parked& p : parked())
+            if (p.below == d)
+                was.push_back({p.folder, p.key});
     }
+    parked().clear();
     std::vector<ui::App*> out;
     for (const auto& w : was) {
         auto* d = new DesktopApp(w.first);
         d->startKey = w.second;
+        d->asleep = NILKA_LITE && out.size() + 1 < was.size(); // пункти тек під верхньою — коли до них повернуться
         out.push_back(d);
     }
     if (out.empty())
@@ -254,8 +285,12 @@ std::vector<ui::App*> DesktopApp::reopen() {
 DesktopApp::~DesktopApp() {
     auto& v = opened();
     v.erase(std::remove(v.begin(), v.end(), this), v.end());
+    auto& p = parked();
+    p.erase(std::remove_if(p.begin(), p.end(), [this](const Parked& x) { return x.below == this; }), p.end());
     if (timer)
         lv_timer_delete(timer);
+    if (sleepTimer)
+        lv_timer_delete(sleepTimer);
     if (host)
         host->detach();
 }
@@ -321,13 +356,16 @@ void DesktopApp::onCreate() {
         [this](const std::string& id) { updateRow(id); });
     if (folder == SETTINGS_DIR)
         ui::AppManager::markSettings(this); // жест «налаштування» над Параметрами — повернутись сюди
-    rebuild();
+    if (!asleep)
+        rebuild();
     host->start();
     // Ярлик додали чи прибрали, поки стіл на екрані (pkg install з оболонки)
     timer = lv_timer_create([](lv_timer_t* t) {
         auto* self = static_cast<DesktopApp*>(lv_timer_get_user_data(t));
         if (self->seen != users::desktopSerial() && ui::AppManager::top() == self && !self->menu->moving())
             self->rebuild();
+        if (NILKA_LITE)
+            self->host->start(); // минулого разу могло забракнути пам'яті; нема чого рахувати — нічого не робить
     }, 1000, this);
 }
 
@@ -336,13 +374,39 @@ void DesktopApp::onShow() {
     menu->setTitle(title().c_str()); // іконку користувача могли змінити
     // Теку прибрали чи перейменували, поки були глибше: лишається порожня з «назад» (закривати тут не можна —
     // посеред анімації показу екран лишився б на місці, а верхнім став би попередній)
-    if (shown++) // повернулись (могли додати/прибрати ярлики, віджети)
+    if (sleepTimer)
+        lv_timer_delete(sleepTimer);
+    sleepTimer = nullptr;
+    const bool empty = asleep;
+    leaving = asleep = false;
+    if (shown++ || empty) // повернулись (могли додати/прибрати ярлики, віджети)
         rebuild();
     host->setActive(true);
 }
 
 void DesktopApp::onHide() {
     host->setActive(false); // не видно — не малюємо
+    if (NILKA_LITE && leaving && !sleepTimer)
+        sleepTimer = lv_timer_create([](lv_timer_t* t) { static_cast<DesktopApp*>(lv_timer_get_user_data(t))->sleep(); }, 350, this); // після анімації
+}
+
+void DesktopApp::sleep() {
+    lv_timer_delete(sleepTimer);
+    sleepTimer = nullptr;
+    const uint32_t was = nilka::sys::freeHeap();
+    const int sel = menu->selected();
+    startKey = sel >= 0 && sel < int(items.size()) ? items[size_t(sel)].key : "";
+    menu->clear();
+    std::vector<Item>().swap(items);
+    signature.clear(); // rebuild — як уперше, з вибором startKey
+    asleep = true;
+    // Теку закриваємо зовсім: і порожня вона — 5-7 КБ. Корінь — основа стека, а Параметри мусять лишатись у ньому (markSettings)
+    ui::App* below = ui::AppManager::below(this);
+    if (!folder.empty() && folder != SETTINGS_DIR && std::find(opened().begin(), opened().end(), below) != opened().end()) {
+        parked().push_back({below, folder, startKey});
+        close();
+    }
+    nilka::os::log("[mem] desktop %s asleep: RAM %u -> %u KB free\n", folder.c_str(), unsigned(was / 1024), unsigned(nilka::sys::freeHeap() / 1024));
 }
 
 int DesktopApp::indexOf(const std::string& widget) const {
@@ -535,6 +599,7 @@ void DesktopApp::rebuild(bool force) {
     if (!force && sign == signature)
         return; // повернулись, а все на місці — не перебудовувати
     const bool first = signature.empty();
+    asleep = false;
     signature = sign;
     const int sel = menu->selected();
     const std::string at = first ? startKey : sel >= 0 && sel < int(items.size()) ? items[size_t(sel)].key : "";
@@ -598,7 +663,7 @@ void DesktopApp::rebuild(bool force) {
 // Під ui::Lock (з таску віджетів): будова змінилась — перебудувати, інакше — підписи й значення на місці
 void DesktopApp::updateRow(const std::string& widget) {
     const deskwidgets::Known* k = deskwidgets::known(widget);
-    if (!k)
+    if (!k || asleep)
         return;
     const int i = indexOf(widget);
     const bool shape = i < 0 ? (k->row && k->st.visible) // схований з'явився
@@ -627,11 +692,14 @@ void DesktopApp::updateRow(const std::string& widget) {
 }
 
 void DesktopApp::activate(int i) {
+    leaving = true;
     const Item& it = items[size_t(i)];
     if (it.kind == Kind::Widget && it.row) { // рядок: open() — окремим запуском скрипта (потім стіл перерахує значення)
         const deskwidgets::Known* k = deskwidgets::known(it.script);
         if (k && k->st.open) {
-            LuaRunnerApp::launch(it.script);
+            // Лише для вбудованих: шлях каже скрипт рядка, а запуск — без його дозволів
+            const bool direct = k->st.launch.rfind("/rom/apps/", 0) == 0 && it.script.rfind("/rom/share/", 0) == 0;
+            LuaRunnerApp::launch(direct ? k->st.launch : it.script);
             host->refreshSoon(it.widget); // перемикач без екрана — стіл не ховається, onShow не буде
         }
         return;
@@ -701,6 +769,7 @@ void DesktopApp::makeOwn() {
 }
 
 void DesktopApp::itemMenu(int i) {
+    leaving = false;
     makeOwn();
     if (i < 0 || i >= int(items.size())) { // «назад» у теці — лише загальне
         auto* a = new ui::MenuApp(title());

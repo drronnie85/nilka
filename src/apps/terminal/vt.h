@@ -88,3 +88,5 @@ private:
     uint32_t cp = 0;
     int cpNeed = 0;
 };
+
+uint16_t ansiColor(int i); // 16 кольорів ANSI, RGB565

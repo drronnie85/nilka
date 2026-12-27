@@ -151,3 +151,13 @@
   перед розмонтуванням (гонка з відкритими файлами).
 - Дозволи застосунків: `permlua.cpp` (`permit`, обгортки `guard()`, `nilka.permission/request`, таблиця `perm`), мітка таску —
   `identify()`/`Tagged` у runtime.cpp; `lua --trust` — `Context::trusted`. Увесь механізм — [13-users](13-users.md).
+- **Великі рядки C++ -> Lua** (27.12.2026): на ESP помилка Lua — longjmp, деструктори C++ не викликаються. Коли `lua_pushlstring` не мав пам'яті
+  на копію, `std::string` (тіло HTTP, base64, вивід io.popen) губився до перезапуску — по 16 КБ за раз, на всіх платах. Великий власний рядок
+  віддавати лише через `luart::pushOwned(L, s)`: він звільняє рядок і вже тоді кидає помилку.
+- **`NILKA_LITE`** (27.12.2026, docs/dev/16-cardputer.md): пул дрібних об'єктів (`pool.h`); код /rom — байткод у flash без копії в RAM (`loadScript`);
+  скрипти /usr — без номерів рядків; помилка браку пам'яті — «not enough memory» з ім'ям скрипта (`explain`), а не «?:-1:»;
+  `ui.run_alone(cmd, ...)` — закрити екрани, виконати команду оболонки, показати підсумок і повернутись; `ui.config` вивантажує appconfig (16 КБ);
+  `http.download` — те саме для завантажень застосунку: від його uid і з його дозволами (нова мітка `perm::begin`, стара зникає зі скриптом).
+- **Різницю плат ховає система, а не застосунок**: `display.image_file` (з PSRAM — `Pics` у display.cpp, 2 МБ, за кадр одна; без — сирий файл у
+  кадр) і `http.download`/`downloading` (з PSRAM — `Downloads` у comm.cpp: черга http у ФАЙЛ.part; без — `LuaRunnerApp::download`). Невдалі адреси
+  30 с не просяться (`failedLately`, спільне для всіх скриптів). Приклад — пакет tracker 3.0.

@@ -18,11 +18,11 @@ Waveshare ESP32-S3-Knob-Touch-LCD-1.8 — **JC3636K518CN**.
 
 ## Збірка
 pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x), потрібен PlatformIO Core >= 6.2.
-- envs: `knob` (default), `lilka`, `lilka_enc`, `tdeck`, `headless`. `pio run -e lilka` / `pio run -e knob -t upload` / `pio device monitor`
+- envs: `knob` (default), `lilka`, `lilka_enc`, `tdeck`, `cardputer` (Cardputer Adv, без PSRAM: docs/dev/16-cardputer.md), `headless`. `pio run -e lilka` / `pio run -e knob -t upload` / `pio device monitor`
 - `pio` не в PATH: `%USERPROFILE%\.platformio\penv\Scripts\pio.exe`. Запускати з PowerShell (під Git Bash
   pioarduino не бачить tool-esptoolpy).
 - Після зміни build-прапорців — clean. НЕ редагувати platformio.ini під час збірки (pio чистить build посеред компіляції).
-- ПК-симулятор: `powershell -File sim/run.ps1 [knob|lilka|lilka_enc|tdeck|both] [-Zoom 2]` — CMake + MSVC (VS C++ workload),
+- ПК-симулятор: `powershell -File sim/run.ps1 [knob|lilka|lilka_enc|tdeck|cardputer|both|main] [-Zoom 2]` — CMake + MSVC (VS C++ workload),
   LVGL з `.pio/libdeps/knob/lvgl`. Вивід у `build/sim`.
   Сценарій без людини: `nilka_sim_knob.exe --zoom 1 --script "wait 1500; enc 1; tap X Y; drag X1 Y1 X2 Y2; press X Y; release; key I; shot f.bmp; quit"`
   (кадр у BMP — для налагодження UI Claude-ом). `--stdin` — ті самі команди рядками зі stdin (відповідь `@ok`), `text` — видимі написи з
@@ -31,7 +31,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 
 ## Інструменти й скіли
 - Тести на залізі без рук — [`tools/devtest/`](tools/devtest/README.md): `console.py` (USB root-консоль),
-  `serial_read.py` (консоль модуля), `contact_sheet.py` (знімки). Порти: Knob COM5, Лілка COM6, модуль COM14.
+  `serial_read.py` (консоль модуля), `contact_sheet.py` (знімки). Порти: Knob COM5, Лілка COM6, модуль COM14, Cardputer COM11.
 - Автотести в симуляторі — [`tests/regress/`](tests/regress/README.md): `python tests/regress/run.py [ІМ'Я...]`. Виправив баг — додай перевірку
   до сценарію. Повний прогін — лише за командою користувача.
 - Скіли (`.claude/skills/`): `nilka-build-flash` (збірка/прошивка), `nilka-device-test` (тести на залізі),
@@ -57,7 +57,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
 - [Користувачі, вхід, права, безпека](docs/dev/13-users.md)
 - [Модуль розширення (ext)](docs/dev/14-ext.md)
 - [Пам'ять, продуктивність, збірка, плати, застосунки](docs/dev/15-perf-mem.md)
-- [Cardputer Adv і nilka без PSRAM: дослідження](docs/dev/16-cardputer.md)
+- [Cardputer Adv і nilka без PSRAM](docs/dev/16-cardputer.md)
 
 ## Статус
 - Knob: дисплей, тач, енкодер (1 клац = 1 крок) перевірені на залізі. Жести — не перевірені.
@@ -81,6 +81,8 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   (маска заголовка), зміна теми зрідка валила таск lvgl (`ui::post` без замка). Після виправлень — година soak без жодної проблеми. Падіння пише `/var/log/crash.log` (таск, стек). Витік шукати: `soak.py --leak N`. Лілка — не перевірено.
 - Lua за потребою, спільний стан віджетів /rom, перевірка пам'яті перед запуском, вимикач BT-аудіо (26.12.2026): sim — 119/119,
   Knob — сценарії 02 04 05 11 13 15 18 26 27. Лілка — не перевірено. Деталі — docs/dev/07-lua.md, 15-perf-mem.md.
+- Cardputer Adv (27.12.2026): усі екрани, HTTPS, пакети, полотно, термінал працюють на пристрої; `tests/regress/soak_lite.py`. Не перевірено: звук на
+  слух, SSH, BLE. Спільні виправлення (розкладки 18 -> 2 КБ, втрата рядків при браку пам'яті в Lua, падіння mDNS при вимкненні WiFi) на Knob не прошито.
 - УВАГА: НЕ перезаписувати файли через PowerShell Get-Content/Set-Content (UTF-8 без BOM читається як cp1252 —
   кракозябри). Правки — Edit або python з encoding=utf-8.
 - Симулятор: MSVC розкручує longjmp помилок Lua через кадри з C++-об'єктами (навіть у вкладеному блоці до lua_call) — псує
@@ -130,7 +132,7 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   iwlist, ip (`wifi::ipInfo`, Lua `wifi.status`).
 - UI-застосунки на Lua (план 12.2026): системні екрани — Lua у /rom/apps (менше C++, правки без прошивки, ті самі
   service/wifi/pkg API, що й командний рядок). Зроблено: крок 0 (ui.Menu — `LMenu` у modules.cpp: пункти живуть у
-  скрипті, open() створює MenuApp, черга подій activate/menu/show/closed, обгортка UIMENU на Lua; MenuApp::add після
+  скрипті, open() створює MenuApp, черга подій activate/menu/show/closed, обгортка — теж на C (um_* у modules.cpp); MenuApp::add після
   відкриття, remove/clear/select, setOnShow/setOnMenu; ui.pick_number, ui.view_text, ui.require_admin — fn з uid 0,
   /rom — `adminGranted()`, решта — питання «хоче права адміністратора», далі так само; `LuaRunnerApp::launch` — без консолі, таск "lua app", print ->
   журнал, помилка -> notify, повторно той самий шлях не запускає) і (1) About (`rom/apps/about`, C++ видалено).

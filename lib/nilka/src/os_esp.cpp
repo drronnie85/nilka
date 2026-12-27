@@ -16,6 +16,10 @@
 #include <stdarg.h>
 #include <string.h>
 
+#include <algorithm>
+#include <atomic>
+#include <iterator>
+
 // malloc/new до 64 Б іде у внутрішню RAM (heap_caps_malloc_extmem_enable у main.cpp), а в PSRAM — лише коли внутрішньої не
 // лишилось зовсім. Тоді програма з тисячами коротких рядків (sed на журналі 256 КБ) забирала все, і падали інші: DMA
 // картки, WiFi, fopen (abort: немає пам'яті на замок). Тому останні 40 КБ — лише тим, хто просить саме внутрішню.
@@ -301,8 +305,71 @@ void runInternal(const std::function<void()>& fn) {
         throw std::bad_alloc();
 }
 
+#if NILKA_LITE
+namespace {
+constexpr uint32_t WORKER_STACK = 13 * 1024; // не менше за STACK у luarunner.cpp
+struct WorkerJob {
+    TaskFn fn;
+    void* arg;
+    int uid, tag;
+};
+WorkerJob workerJob;
+std::atomic<bool> workerBusy{true}; // до створення — «зайнятий»
+TaskHandle_t worker = nullptr;
+
+void workerTask(void*) {
+    for (;;) {
+        workerBusy = false;
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        tlsUid = workerJob.uid;
+        tlsTag = workerJob.tag;
+        survive(pcTaskGetName(nullptr), [] { workerJob.fn(workerJob.arg); });
+        tlsUid = tlsTag = 0;
+        strlcpy(pcTaskGetName(nullptr), "idle worker", configMAX_TASK_NAME_LEN);
+    }
+}
+
+void workerMake() {
+    static std::atomic<bool> made{false};
+    if (made.exchange(true))
+        return;
+    rememberStack("idle worker", WORKER_STACK);
+    if (xTaskCreatePinnedToCore(workerTask, "idle worker", WORKER_STACK, nullptr, 1, &worker, 0) != pdPASS)
+        worker = nullptr; // лишається «зайнятим» — усе по-старому
+    for (int i = 0; worker && workerBusy && i < 50; i++)
+        vTaskDelay(1);
+}
+
+bool workerStart(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority) {
+    static const char* const NAMES[] = {"lua app", "widgets", "lua", "cmd"};
+    if (stackBytes > WORKER_STACK || std::none_of(std::begin(NAMES), std::end(NAMES), [name](const char* n) { return !strcmp(n, name); }))
+        return false;
+    if (!worker || workerBusy.exchange(true))
+        return false;
+    workerJob = {fn, arg, tlsUid, tlsTag};
+    strlcpy(pcTaskGetName(worker), name, configMAX_TASK_NAME_LEN);
+    vTaskPrioritySet(worker, UBaseType_t(priority));
+    xTaskNotifyGive(worker);
+    return true;
+}
+} // namespace
+
+bool spareStack() {
+    workerMake();
+    return worker && !workerBusy;
+}
+#else
+bool spareStack() {
+    return false;
+}
+#endif
+
 bool startTask(const char* name, TaskFn fn, void* arg, uint32_t stackBytes, int priority, int core, bool psramStack) {
     rememberStack(name, stackBytes);
+#if NILKA_LITE
+    if (workerStart(name, fn, arg, stackBytes, priority))
+        return true;
+#endif
     psramStack = psramStack && heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
     auto* s = new (std::nothrow) TaskStart{fn, arg, psramStack, tlsUid, tlsTag};
     if (!s)
@@ -400,3 +467,17 @@ bool Queue::receive(void* item) {
 } // namespace nilka
 
 #endif // NILKA_SIM
+
+#if NILKA_LITE && !defined(NILKA_SIM)
+// Стеки системних тасків задано в бібліотеках Arduino із запасом (esp_timer 8192 — у самої ESP-IDF 3584; використано ~600 байтів)
+extern "C" BaseType_t __real_xTaskCreatePinnedToCore(TaskFunction_t fn, const char* name, uint32_t stack, void* arg, UBaseType_t prio,
+                                                     TaskHandle_t* out, BaseType_t core);
+extern "C" BaseType_t __wrap_xTaskCreatePinnedToCore(TaskFunction_t fn, const char* name, uint32_t stack, void* arg, UBaseType_t prio,
+                                                     TaskHandle_t* out, BaseType_t core) {
+    if (name && !strcmp(name, "esp_timer"))
+        stack = std::min<uint32_t>(stack, 3584);
+    else if (name && (!strcmp(name, "tcpip") || !strcmp(name, "tiT")))
+        stack = std::min<uint32_t>(stack, 3072);
+    return __real_xTaskCreatePinnedToCore(fn, name, stack, arg, prio, out, core);
+}
+#endif

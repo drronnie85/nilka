@@ -59,3 +59,7 @@
   `lv_gif_t::last_call` — private header), кадр Lua (`luart::Context::wallpaper` — std::function(void* buf): display.cpp
   малює в прихований canvas на lv_layer_bottom, після render віддає &frontBuf; nullptr у __gc). prefs "wallpaper":
   mode/fit/color/image/script. `rom/apps/wallpaper` (Lua) — пункти за типом, файл через ui.pick_file. Меню: підкладки ITEM_BG_OPA 190.
+- `NILKA_LITE` (27.12.2026, Cardputer Adv: ES8311, `codecOn/codecOff` в audio_esp.cpp): вихід і буфери є лише поки щось грає (`openOutput/closeOutput`),
+  WAV до ~0,5 с — у пам'яті, IMA ADPCM моно (`Sound::adpcm`, 4 біти на кадр; скільки завгодно водночас). Довші й інші формати грають з файлу
+  (`Sound::path`), потоків — не більше 2, третій витісняє той, якому лишилось найменше (`makeRoom`; `Stream::light`: моно-кільце 2048, стек 3,5 КБ).
+  Системні звуки — без сталого таску: `watch()` на `os::background`, `playPending` — короткий таск. На слух не перевірено.

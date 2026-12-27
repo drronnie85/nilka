@@ -27,6 +27,8 @@ const char* toString(Error e) {
             return "Network not found";
         case Error::Failed:
             return "Connection failed";
+        case Error::NoMemory:
+            return "Not enough memory";
     }
     return "?";
 }

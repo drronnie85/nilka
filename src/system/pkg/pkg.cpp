@@ -14,6 +14,7 @@
 #include "system/users.h"
 #include "system/lua/lang.h"
 #include "system/lua/manifest.h"
+#include "system/lua/pool.h"
 #include "system/lua/runtime.h"
 #include "system/shell/shell.h"
 #include "system/svc.h"
@@ -148,14 +149,6 @@ std::vector<std::string> lines(const std::string& s) {
         p = e + 1;
     }
     return out;
-}
-
-void* luaAlloc(void*, void* p, size_t, size_t n) {
-    if (n == 0) {
-        free(p);
-        return nullptr;
-    }
-    return os::reallocLarge(p, n);
 }
 
 // ---------------------------------------------------------------- поля install.lua (пісочниця)
@@ -308,15 +301,24 @@ int l_identity(lua_State* L) {
     return 1;
 }
 
-bool loadMeta(const std::string& code, Meta& m, std::string* err) {
-    lua_State* L = lua_newstate(luaAlloc, nullptr);
+// Стан лише з тим, що потрібне пісочниці: ~5 КБ замість ~16 повного (luart::open)
+lua_State* openLight(luart::Pool& pool) {
+    lua_State* L = lua_newstate(luart::Pool::alloc, &pool);
     if (!L)
-        return fail(err, "out of memory");
+        return nullptr;
     luaL_requiref(L, "_G", luaopen_base, 1);
     luaL_requiref(L, "string", luaopen_string, 1);
     luaL_requiref(L, "table", luaopen_table, 1);
     luaL_requiref(L, "math", luaopen_math, 1);
     lua_settop(L, 0);
+    return L;
+}
+
+bool loadMeta(const std::string& code, Meta& m, std::string* err) {
+    luart::Pool pool;
+    lua_State* L = openLight(pool);
+    if (!L)
+        return fail(err, "out of memory");
     lua_sethook(L, stopLoop, LUA_MASKCOUNT, 5000000);
     pushSandbox(L);
     lua_pushcfunction(L, l_identity);
@@ -381,7 +383,7 @@ bool readNeeds(zip::Reader& z, Meta& m, std::string* err) {
         if (!endsWith(lower(e.name), ".lua"))
             continue;
         std::string text;
-        if (!z.read(e, text, err))
+        if (!z.head(e, text, luart::headerGoesOn, err))
             return false;
         luart::declaredIn(text, all, m.provides);
     }
@@ -895,6 +897,12 @@ int l_service(lua_State* L) {
     return result(L, ok, in);
 }
 
+// pkg.has("psram") -> bool — можливість пристрою, як sys.has
+int l_has(lua_State* L) {
+    lua_pushboolean(L, ::sys::has(luaL_checkstring(L, 1)));
+    return 1;
+}
+
 // pkg.read(name) -> рядок | nil, err
 int l_read(lua_State* L) {
     const char* name = luaL_checkstring(L, 1);
@@ -972,15 +980,42 @@ void pushPkgTable(lua_State* L, Installer* in) {
     static const luaL_Reg FN[] = {{"copy", l_copy},     {"write", l_write}, {"mkdir", l_mkdir}, {"desktop", l_desktop},
                                   {"desklet", l_desklet}, {"applet", l_applet},
                                   {"service", l_service}, {"read", l_read}, {"exists", l_exists}, {"files", l_files},
-                                  {"log", l_log},       {nullptr, nullptr}};
+                                  {"log", l_log},       {"has", l_has},   {nullptr, nullptr}};
     lua_pushlightuserdata(L, in);
     luaL_setfuncs(L, FN, 1);
 }
+
+#if !NILKA_LITE
+// statusbar у пісочниці — лише розкладка. Модуль з'являється з першим зверненням: без PSRAM його пам'ять потрібна самому встановленню
+int sandboxStatusbar(lua_State* L) {
+    const char* k = lua_type(L, 2) == LUA_TSTRING ? lua_tostring(L, 2) : "";
+    if (strcmp(k, "layout") != 0 && strcmp(k, "set_layout") != 0)
+        return 0;
+    if (lua_getglobal(L, "statusbar") != LUA_TTABLE)
+        return 0;
+    lua_getfield(L, -1, k);
+    return 1;
+}
+#endif
 
 // Виконати хук hook з install.lua (code) у пісочниці: файли, ярлики й сервіси — лише через pkg.*, ще print і розкладка
 // статусбару. Стан — повний (statusbar.* потребує контексту), але скрипт бачить тільки своє оточення. Немає хука — hadHook = false
 bool runHook(const std::string& code, const char* hook, Installer& in, shell::Output* out, bool& hadHook, std::string* err) {
     hadHook = false;
+#if NILKA_LITE // поруч ще pkg і розпакування архіву: стан легкий, statusbar немає (nil, як на платі без екрана)
+    luart::Pool pool;
+    LogOut log;
+    in.out = out ? out : &log;
+    lua_State* L = openLight(pool);
+    if (L) {
+        lua_sethook(L, stopLoop, LUA_MASKCOUNT, 50000000);
+        lua_pushlightuserdata(L, &in);
+        lua_pushcclosure(L, l_log, 1);
+        lua_setglobal(L, "print");
+        lua_pushcfunction(L, l_identity);
+        lua_setglobal(L, "_");
+    }
+#else
     luart::Context ctx;
     LogOut log;
     ctx.out = out ? out : &log;
@@ -989,6 +1024,7 @@ bool runHook(const std::string& code, const char* hook, Installer& in, shell::Ou
     const uint32_t started = os::millis();
     ctx.aborted = [started] { return os::millis() - started > 300000; }; // завис
     lua_State* L = luart::open(&ctx);
+#endif
     if (!L)
         return fail(err, "out of memory");
     bool ok = true;
@@ -1000,15 +1036,14 @@ bool runHook(const std::string& code, const char* hook, Installer& in, shell::Ou
             lua_getglobal(L, k);
             lua_setfield(L, -2, k);
         }
-        if (lua_getglobal(L, "statusbar") == LUA_TTABLE) {
-            lua_createtable(L, 0, 2);
-            for (const char* k : {"layout", "set_layout"}) {
-                lua_getfield(L, -2, k);
-                lua_setfield(L, -2, k);
-            }
-            lua_setfield(L, -3, "statusbar");
-        }
-        lua_pop(L, 1);
+#if !NILKA_LITE
+        lua_createtable(L, 0, 0);
+        lua_createtable(L, 0, 1);
+        lua_pushcfunction(L, sandboxStatusbar);
+        lua_setfield(L, -2, "__index");
+        lua_setmetatable(L, -2);
+        lua_setfield(L, -2, "statusbar");
+#endif
         lua_setupvalue(L, -2, 1); // _ENV
         loaded = lua_pcall(L, 0, 1, 0) == LUA_OK;
     }
@@ -1034,7 +1069,11 @@ bool runHook(const std::string& code, const char* hook, Installer& in, shell::Ou
     }
     if (!ok)
         e = lua_isstring(L, -1) ? lua_tostring(L, -1) : "install.lua: error";
+#if NILKA_LITE
+    lua_close(L);
+#else
     luart::close(L);
+#endif
     if (!ok)
         return fail(err, std::string(hook) + ": " + e);
     return true;

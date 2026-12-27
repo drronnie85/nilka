@@ -36,7 +36,11 @@ void runLua(const std::string& path, std::vector<std::string> args = {}) {
     luart::readManifest(path, m);
     const std::vector<std::string> miss = sys::missing(m.needs);
     if (miss.empty()) {
-        ui::AppManager::open(new LuaRunnerApp(path, std::move(args)));
+        // Без PSRAM графічному застосунку (@requires screen) екран консолі не відкриваємо: це кілька КБ, а помилка — повідомленням
+        if (NILKA_LITE && std::find(m.needs.begin(), m.needs.end(), "screen") != m.needs.end())
+            LuaRunnerApp::launch(path, std::move(args), true);
+        else
+            ui::AppManager::open(new LuaRunnerApp(path, std::move(args)));
         return;
     }
     std::string w;

@@ -41,15 +41,16 @@ void guardMemory() {
     std::set_new_handler(onNewFailed);
 }
 
-bool roomForScript(size_t n) {
+bool roomForScript(size_t n, size_t keep) {
 #ifdef NILKA_SIM
     (void)n;
+    (void)keep;
     return true;
 #else
     // Точне число коштує обходу куп, тож питаємо раз на 16 КБ виділеного. Гонка тасків нешкідлива: похибка — ті самі 16 КБ
     static size_t freeWas = 0, taken = SIZE_MAX;
     static const uint32_t caps = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL;
-    const size_t floor = caps == MALLOC_CAP_SPIRAM ? 256 * 1024 : 8 * 1024;
+    const size_t floor = keep + (caps == MALLOC_CAP_SPIRAM ? 256 * 1024 : 8 * 1024);
     if (taken > (caps == MALLOC_CAP_SPIRAM ? 16 * 1024 : 2 * 1024) || freeWas < floor + taken + n) {
         freeWas = heap_caps_get_free_size(caps);
         taken = 0;

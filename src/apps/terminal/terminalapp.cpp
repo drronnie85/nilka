@@ -35,6 +35,7 @@ constexpr int FONT_COUNT = int(sizeof(FONTS) / sizeof(FONTS[0]));
 constexpr int FONT_DEFAULT = 1;
 
 constexpr uint32_t PAINT_MS = 30, BLINK_MS = 500;
+constexpr size_t PALETTE_BYTES = 16 * sizeof(lv_color32_t); // на початку буфера I4
 
 // Символи, яких у шрифті немає, — схожим
 uint16_t similar(uint16_t c) {
@@ -277,12 +278,26 @@ void TerminalApp::layout() {
         rows = (lv_obj_get_content_height(screen()) - BOTTOM) / f.h;
     }
     const int32_t w = cols * f.w, h = rows * f.h;
-    const size_t bytes = size_t(w) * size_t(h) * 2;
+#if NILKA_LITE // RGB565 просив би 55 КБ одним блоком — стільки цілих немає
+    constexpr lv_color_format_t FORMAT = LV_COLOR_FORMAT_I4;
+    const size_t stride = size_t(w + 1) / 2, bytes = PALETTE_BYTES + stride * size_t(h);
+#else
+    constexpr lv_color_format_t FORMAT = LV_COLOR_FORMAT_RGB565;
+    const size_t stride = size_t(w) * 2, bytes = stride * size_t(h);
+#endif
     uint16_t* mem = static_cast<uint16_t*>(os::allocFrame(bytes));
-    if (!mem)
+    if (!mem) {
+        ui::notify(ui::tr("Not enough memory"), 4000, ui::NotifyKind::Error);
         return;
+    }
     memset(mem, 0, bytes);
-    lv_draw_buf_init(&buf, uint32_t(w), uint32_t(h), LV_COLOR_FORMAT_RGB565, uint32_t(w) * 2, mem, uint32_t(bytes));
+    lv_draw_buf_init(&buf, uint32_t(w), uint32_t(h), FORMAT, uint32_t(stride), mem, uint32_t(bytes));
+#if NILKA_LITE
+    for (int i = 0; i < 16; i++) {
+        const uint16_t c = ansiColor(i);
+        lv_draw_buf_set_palette(&buf, uint8_t(i), lv_color32_make(uint8_t((c >> 11) * 255 / 31), uint8_t(((c >> 5) & 63) * 255 / 63), uint8_t((c & 31) * 255 / 31), 255));
+    }
+#endif
     if (!view)
         view = lv_canvas_create(screen());
     lv_canvas_set_draw_buf(view, &buf);
@@ -309,6 +324,28 @@ void TerminalApp::setFont(int index) {
 }
 
 // Під s->m
+#if NILKA_LITE
+// Найближчий з 16 кольорів палітри
+uint8_t nearest(uint16_t c) {
+    static uint16_t last = 0;
+    static uint8_t lastIndex = 0;
+    if (c == last)
+        return lastIndex;
+    int best = 1 << 30;
+    last = c;
+    for (int i = 0; i < 16; i++) {
+        const uint16_t p = ansiColor(i);
+        const int r = (c >> 11) - (p >> 11), g = (((c >> 5) & 63) - ((p >> 5) & 63)) / 2, b = (c & 31) - (p & 31);
+        const int d = r * r + g * g + b * b;
+        if (d < best) {
+            best = d;
+            lastIndex = uint8_t(i);
+        }
+    }
+    return lastIndex;
+}
+#endif
+
 void TerminalApp::drawRow(int y) {
     const TermFont& f = FONTS[font];
     const Vt::Row& r = s->vt.row(y);
@@ -326,10 +363,21 @@ void TerminalApp::drawRow(int y) {
         glyph(f, c.ch, g);
         if (c.attr & Vt::Underline)
             g[std::min(f.ascent + 1, f.h - 1)] = 0xFFFF;
+#if NILKA_LITE
+        const uint8_t ink = nearest(fg), paper = nearest(bg);
+        uint8_t* d = reinterpret_cast<uint8_t*>(px) + PALETTE_BYTES + size_t(y * f.h) * size_t((stride + 1) / 2);
+        for (int gy = 0; gy < f.h; gy++, d += (stride + 1) / 2)
+            for (int gx = 0; gx < f.w; gx++) {
+                const int at = x * f.w + gx;
+                const uint8_t v = (g[gy] & (0x8000 >> gx)) ? ink : paper;
+                d[at / 2] = at & 1 ? uint8_t((d[at / 2] & 0xF0) | v) : uint8_t((d[at / 2] & 0x0F) | (v << 4));
+            }
+#else
         uint16_t* d = px + size_t(y * f.h) * size_t(stride) + x * f.w;
         for (int gy = 0; gy < f.h; gy++, d += stride)
             for (int gx = 0; gx < f.w; gx++)
                 d[gx] = (g[gy] & (0x8000 >> gx)) ? fg : bg;
+#endif
     }
 }
 

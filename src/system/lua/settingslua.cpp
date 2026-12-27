@@ -422,7 +422,7 @@ struct Typer {
         for (int pass = 0; pass < 2; pass++)
             for (int shift = 0; shift < 2; shift++)
                 for (size_t code = 0; code < l.phys[shift].size(); code++) {
-                    const std::string& ch = l.phys[shift][code];
+                    const std::string ch = l.phys[shift][code];
                     if (ch.empty() || (code >= 0x54 && code <= 0x63) != (pass == 1) || find(ch))
                         continue;
                     map.push_back({ch, uint16_t(code | (shift ? 0x100 : 0))});

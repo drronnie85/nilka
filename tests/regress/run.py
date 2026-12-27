@@ -31,6 +31,7 @@ SIM = ROOT / "build/sim/Release"
 WORK = ROOT / "build/regress"
 CASES = pathlib.Path(__file__).resolve().parent / "cases"
 KEYS = {"up": 0, "down": 1, "left": 2, "right": 3, "a": 4, "b": 5, "c": 6, "d": 7, "select": 8, "start": 9}
+KBD = {"up": 52, "down": 51, "left": 50, "right": "4f", "a": 28, "b": 29, "start": 65}  # USB HID
 PROMPT = re.compile(r"\w+@[\w-]+:[^\n]*[$#] $")
 
 
@@ -269,7 +270,10 @@ class Tester:
             same = 0
             while same < 2:
                 was = self.screen(), self.selected()
-                self.sim(f"enc {step}" if self.board == "knob" else "key 1" if step > 0 else "key 0")
+                if self.board == "knob":
+                    self.sim(f"enc {step}")
+                else:
+                    self.key("down" if step > 0 else "up")
                 time.sleep(0.35)
                 same = same + 1 if (self.screen(), self.selected()) == was else 0
                 yield
@@ -326,7 +330,7 @@ class Tester:
 
     def key(self, *names):
         for n in names:
-            self.sim(f"key {KEYS[n]}")
+            self.sim(f"kbd {KBD[n]}" if self.board in ("cardputer", "tdeck") else f"key {KEYS[n]}")  # там клавіатура, а не кнопки
             time.sleep(0.25)
 
     def shot(self, name):

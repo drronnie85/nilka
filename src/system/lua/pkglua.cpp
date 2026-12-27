@@ -115,6 +115,10 @@ int pkg_info(lua_State* L) {
         what = argPath(L, 1);
     auto* i = box<pkg::Info>(L);
     auto* err = box<std::string>(L);
+#if NILKA_LITE
+    if (isZip(what)) // архів читає окремий стан Lua й розпакувальник
+        lua_gc(L, LUA_GCCOLLECT);
+#endif
     const bool ok = isZip(what) ? pkg::readPackage(what, *i, err) : pkg::get(what, *i);
     if (!ok)
         return failRes(L, err->empty() ? std::string(what) + ": not installed" : *err);
@@ -171,6 +175,9 @@ int pkg_install(lua_State* L) {
         o->force = lua_toboolean(L, 2);
     }
     auto* err = box<std::string>(L);
+#if NILKA_LITE
+    lua_gc(L, LUA_GCCOLLECT);
+#endif
     if (!pkg::install(zip, context(L)->out, *o, err))
         return failRes(L, *err);
     widgetsChanged();

@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sstream>
 #include <string.h>
 
 #include <memory>
@@ -25,6 +26,7 @@
 #include "system/lua/runtime.h"
 #include "system/keepawake.h"
 #include "system/screen.h"
+#include "system/screenshot.h"
 #include "system/version.h"
 
 namespace shell {
@@ -510,6 +512,71 @@ void cmdUiTest(Shell& sh, const Args& a) {
     const std::string what = a.size() > 1 ? a[1] : "", arg = a.size() > 2 ? a[2] : "";
     if (what == "text")
         return sh.o().print(ui::screenText());
+    if (what == "play") { // u d a b — клавіші, l r t — тримати ← → ↑ до наступного кроку (2 с), . — чекати; перед кожною — пам'ять і написи в журнал (консоль можна закрити: exit)
+        ui::post([keys = arg, script = a.size() > 3 ? a[3] : std::string()] { // SCRIPT — запустити перед першою клавішею
+            static std::string first;
+            first = script;
+            lv_timer_create([](lv_timer_t* t) {
+                auto* left = static_cast<std::string*>(lv_timer_get_user_data(t));
+                if (!first.empty()) {
+                    if (first.compare(0, 5, "open:") == 0)
+                        uiopen::open(first.substr(5), "");
+                    else
+                        LuaRunnerApp::launch(first);
+                    first.clear();
+                    return;
+                }
+                const nilka::sys::Heap h = nilka::sys::heapInternal();
+                std::string s;
+                std::istringstream in(ui::screenText());
+                for (std::string l; std::getline(in, l);) { // "x y w h вибраний ТЕКСТ"
+                    size_t p = 0;
+                    for (int i = 0; i < 5 && p != std::string::npos; i++)
+                        p = l.find(' ', p ? p + 1 : 0);
+                    if (p != std::string::npos && l.size() > p + 4)
+                        s += (l[p - 1] == '1' ? " >" : " ") + l.substr(p + 1);
+                }
+                const char c = left->empty() ? 0 : (*left)[0];
+                nilka::os::log("[uitest] RAM %u KB, block %u KB:%s | %c\n", unsigned(h.free / 1024), unsigned(h.largest / 1024),
+                               s.substr(0, 150).c_str(), c ? c : '-');
+                if (!c) {
+                    delete left;
+                    lv_timer_delete(t);
+                    return;
+                }
+                left->erase(0, 1);
+                nilka::kbd::report(0, nullptr, 0);
+                if (c == '.')
+                    return;
+                if (c == 'l' || c == 'r' || c == 't') {
+                    const uint8_t code = c == 'l' ? nilka::kbd::Left : c == 'r' ? nilka::kbd::Right : nilka::kbd::Up;
+                    nilka::kbd::report(0, &code, 1);
+                    return;
+                }
+                if (c == '@') { // @ТЕКСТ@ — набрати клавіатурою (латиниця, цифри): ~ — Enter, # — Tab, % — Esc, ^ — Backspace, _ — пробіл
+                    const size_t end = left->find('@');
+                    for (const char k : left->substr(0, end)) {
+                        static const char PLAIN[] = "abcdefghijklmnopqrstuvwxyz1234567890~%^#_-=[]\\\0;'`,./";
+                        const char* q = static_cast<const char*>(memchr(PLAIN, k, sizeof(PLAIN) - 1));
+                        if (!q)
+                            continue;
+                        const uint8_t code = uint8_t(q - PLAIN + 4);
+                        nilka::kbd::report(0, &code, 1);
+                        nilka::kbd::report(0, nullptr, 0);
+                    }
+                    left->erase(0, end == std::string::npos ? end : end + 1);
+                    return;
+                }
+                nilka::Event e = {};
+                e.key = c == 'u' ? nilka::Key::Up : c == 'd' ? nilka::Key::Down : c == 'a' ? nilka::Key::A : nilka::Key::B;
+                e.type = nilka::EventType::KeyDown;
+                nilka::input.inject(e);
+                e.type = nilka::EventType::KeyUp;
+                nilka::input.inject(e);
+            }, 2000, new std::string(keys));
+        });
+        return;
+    }
     auto* run = new std::function<void()>([what, arg] {
         if (what == "open") {
             uiopen::open(arg, "");
@@ -658,6 +725,19 @@ void cmdSleep(Shell& sh, const Args& a) {
 
 void cmdClear(Shell& sh, const Args&) {
     sh.o().print("\x1b[2J\x1b[H");
+}
+
+// Вбудована, а не Lua: на платі без PSRAM для знімка застосунку на весь екран не лишається пам'яті на стан Lua
+void cmdScreenshot(Shell& sh, const Args& a) {
+    if (a.size() > 2)
+        return sh.fail("usage: screenshot [FILE.png]\n");
+    std::string err;
+    const std::string p = ui::screenshot(a.size() > 1 ? sh.resolve(a[1]) : "", &err);
+    if (p.empty()) {
+        sh.fail("screenshot: %s\n", err.c_str());
+        return;
+    }
+    sh.o().printf("%s\n", p.c_str());
 }
 
 void cmdReboot(Shell& sh, const Args&) {
@@ -1074,7 +1154,7 @@ const Command COMMANDS[] = {
     {"mount", "mount [/sd | [--bind] [-r] SRC DST]", cmdMount},
     {"umount", "umount /sd | DST", cmdUmount},
 #if NILKA_LITE
-    {"uitest", "uitest open NAME|launch PATH|key up|down|a|b|text", cmdUiTest},
+    {"uitest", "uitest open NAME|launch PATH|key up|down|a|b|play KEYS [SCRIPT]|text", cmdUiTest},
 #endif
     {"free", "free", cmdFree},
     {"uptime", "uptime", cmdUptime},
@@ -1084,6 +1164,7 @@ const Command COMMANDS[] = {
     {"sleep", "sleep SECONDS", cmdSleep},
     {"clear", "clear", cmdClear},
     {"reboot", "reboot", cmdReboot},
+    {"screenshot", "screenshot [FILE.png]  (default: ~/screenshots)", cmdScreenshot},
     {"lua", "lua [--screen] [--trust] [-e CODE | FILE [ARG...]]", cmdLua},
     {"sh", "sh FILE [ARG...] | sh -c CMD [NAME [ARG...]]  (or ./FILE.sh)", cmdSh},
     {"source", "source FILE [ARG...]  (or . FILE)", cmdSource},

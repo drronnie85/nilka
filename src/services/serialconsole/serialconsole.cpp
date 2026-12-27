@@ -62,27 +62,23 @@ void consoleTask(void*) {
 }
 
 // Сторож: стек у PSRAM (нічого не пише у flash), лише перевіряє, чи є введення
-void watchTask(void*) {
-    for (;;) {
-        os::sleepMs(200);
-        if (running)
-            continue;
-        if (os::consoleAvailable()) {
-            running = true;
-            // Стек: shell + fs + Lua (парсер рекурсивний) — як у telnet; внутрішня RAM (пише у flash)
-            if (!os::startTask("console", consoleTask, nullptr, NILKA_STACK(24 * 1024, 8 * 1024), 1, -1, true)) { // стек у PSRAM
-                running = false; // пам'ять звільниться — спробуємо знову
-                os::sleepMs(2000);
-            }
+uint32_t watch() {
+    if (!running && os::consoleAvailable()) {
+        running = true;
+        // Стек: shell + fs + Lua (парсер рекурсивний) — як у telnet; внутрішня RAM (пише у flash)
+        if (!os::startTask("console", consoleTask, nullptr, NILKA_STACK(24 * 1024, 8 * 1024), 1, -1, true)) { // стек у PSRAM
+            running = false; // пам'ять звільниться — спробуємо знову
+            return 2000;
         }
     }
+    return 200;
 }
 
 } // namespace
 
 void begin() {
 #ifndef NILKA_SIM
-    os::startTask("console watch", watchTask, nullptr, 3072, 1, -1, true); // 2 КБ переповнював запис у журнал, коли консоль не стартувала
+    os::background("console watch", watch, 3072, true); // 2 КБ переповнював запис у журнал, коли консоль не стартувала
 #endif
 }
 
