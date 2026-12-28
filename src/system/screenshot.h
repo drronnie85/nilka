@@ -12,6 +12,10 @@ namespace ui {
 
 // ui.cpp: row(y, w пікселів RGB565) — згори вниз; будь-який таск, крім LVGL
 bool captureScreen(const std::function<void(int, const uint16_t*)>& row);
+#if NILKA_LITE
+// Полотно без PSRAM має один буфер: скрипт кличе це між кадрами й чекає, доки знімок (якщо його просять) забере цілий кадр
+void frameDone();
+#endif
 
 // PNG у пам'ять; false — немає пам'яті. Не з LVGL-таску (бере ui::Lock).
 bool screenshotPng(std::vector<uint8_t>& png);

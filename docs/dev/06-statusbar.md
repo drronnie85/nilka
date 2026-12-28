@@ -58,6 +58,10 @@
   `Display::setPower`: Knob — підсвітка 0 + DISPOFF; Лілка — GPIO46 = 0 (екран, підсвітка і звук), після ввімкнення — `panelInit()`
   заново; `NILKA_POWER_AUDIO` — поки щось звучить, не вимикати. Lua `screensaver.get().off/screen`, `.screen_off()`; Settings -> Екран -> Гасити екран.
 
+- «Будити рухом» (12.2026, лише з `NILKA_HAS_IMU`): особисте "screensaver"/"motion" (типово ні), Параметри → Екран і звук. Поки екран погашено,
+  `imu::watch(true)` тримає акселерометр в економному режимі з перериванням any-motion, `tick` питає `imu::moved()`. Датчик не лишається
+  увімкненим, коли екран світить. Рукою на пристрої не перевірено.
+
 - Заставка (`system/splash.*`): `/flash/boot.gif` (data/boot.gif — своя, `tools/gen_boot.py`: періодична таблиця -> плитка [Ni]lka, 240x240; більшою за 1:1 не робиться; `splash::wait` — рівно один цикл, не менше 1 с) на чорному екрані від ui::begin до робочого столу
   (statusbar схований; hide — lv_obj_delete_delayed 600 мс).
   NILKA_LITE: та сама анімація (середина кадру, 240x135) — у прошивці, `src/system/boot_lite.bin` (133 КБ, `board_build.embed_files`, пише той

@@ -5,10 +5,16 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <vector>
+
+#ifndef NILKA_SIM
+#include <unistd.h>
+#endif
 
 #include "config.h"
 #include "filesystem.h"
+#include "oom.h"
 #include "os.h"
 #include "prefs.h"
 
@@ -23,7 +29,7 @@ namespace mic {
 
 namespace {
 
-constexpr uint32_t RING = 65536; // семплів (4 с), степінь двійки
+constexpr uint32_t RING = NILKA_LITE ? 4096 : 65536; // семплів (4 с; без PSRAM — 0,26 с), степінь двійки
 constexpr int CHUNK = 256; // 16 мс
 constexpr uint32_t SETTLE = RATE / 5; // перші 200 мс після ввімкнення — клацання мікрофона й фільтра, не віддаємо
 constexpr float PI = 3.14159265f;
@@ -49,6 +55,8 @@ std::atomic<bool> running{false}, failed{false};
 std::atomic<bool> stopping{false}; // таск іде: нового запуску чекати, поки він віддасть I2S
 std::atomic<int> users{0};
 std::atomic<int> on{-1}, gainDb{-1}; // -1 — ще не читали prefs
+
+void freeRing();
 
 void captureTask(void*) {
     int16_t buf[CHUNK];
@@ -89,10 +97,21 @@ void captureTask(void*) {
     }
     if (ok)
         backend::end();
+    else
+        os::log("[mic] can't start\n");
     os::log("[mic] off\n");
     Guard g;
     session++; // ті, хто ще слухає, бачать кінець
     running = stopping = false;
+    freeRing();
+}
+
+// Полегшена: кільце (8 КБ) живе, лише поки хтось слухає. Під Guard
+void freeRing() {
+    if (NILKA_LITE && !users && !running) {
+        os::reallocLarge(ring, 0);
+        ring = nullptr;
+    }
 }
 
 float toDb(float v) { // v — частка від максимуму
@@ -156,7 +175,9 @@ ListenerPtr open(std::string* error) {
         for (int i = 0; i < 200 && stopping; i++)
             os::sleepMs(5);
         Guard g;
-        if (!ring)
+        if (!ring && NILKA_LITE)
+            ring = os::roomForScript(RING * 2, 12 * 1024) ? static_cast<int16_t*>(os::reallocLarge(nullptr, RING * 2)) : nullptr;
+        else if (!ring)
             ring = os::permanentLarge<int16_t>(RING);
         if (!ring) {
             err = "out of memory";
@@ -170,12 +191,19 @@ ListenerPtr open(std::string* error) {
                 running = true;
                 {
                     os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
-                    os::startTask("mic", captureTask, nullptr, 4096, 5, 0, true);
+                    if (!os::startTask("mic", captureTask, nullptr, 4096, 5, 0, true)) {
+                        users--;
+                        running = false;
+                        freeRing();
+                        err = "out of memory";
+                    }
                 }
             }
-            l.reset(new Listener());
-            l->pos = head;
-            l->session = session;
+            if (!err) {
+                l.reset(new Listener());
+                l->pos = head;
+                l->session = session;
+            }
         }
     }
     if (error && err)
@@ -186,6 +214,7 @@ ListenerPtr open(std::string* error) {
 Listener::~Listener() {
     Guard g;
     users--;
+    freeRing();
 }
 
 int Listener::read(int16_t* out, int n, uint32_t timeoutMs) {
@@ -216,6 +245,7 @@ int Listener::read(int16_t* out, int n, uint32_t timeoutMs) {
 
 Level level(int ms) {
     Level r;
+    Guard g; // без PSRAM кільце може зникнути
     if (!ring || !running)
         return r;
     const uint32_t n = std::min<uint32_t>(uint32_t(std::clamp(ms, 10, 1000)) * RATE / 1000, fresh);
@@ -242,7 +272,11 @@ void spectrum(float* out, int n) {
         return;
     std::vector<int16_t> pcm(N);
     std::vector<float> re(N), im(N);
-    latest(pcm.data(), N);
+    {
+        Guard g;
+        if (ring)
+            latest(pcm.data(), N);
+    }
     for (int i = 0, j = 0; i < N; i++) { // вікно Ганна + перестановка бітів
         re[size_t(j)] = float(pcm[size_t(i)]) / 32768 * (0.5f - 0.5f * cosf(2 * PI * float(i) / N));
         int bit = N >> 1;
@@ -286,6 +320,7 @@ struct Recorder::Shared {
     RecordOptions o;
     ListenerPtr in;
     FILE* f = nullptr;
+    std::vector<int16_t> buf; // наперед: забракне пам'яті — відмова одразу, а не порожній файл
     std::atomic<bool> stop{false}, paused{false}, finished{false};
     std::atomic<uint32_t> samples{0};
     std::atomic<const char*> error{nullptr}; // лише сталі рядки
@@ -312,11 +347,10 @@ bool writeHeader(FILE* f, uint32_t samples) {
     return fseek(f, 0, SEEK_SET) == 0 && fwrite(h, 1, sizeof(h), f) == sizeof(h) && fseek(f, 0, SEEK_END) == 0;
 }
 
-void recordTask(void* p) {
-    std::unique_ptr<std::shared_ptr<Recorder::Shared>> arg(static_cast<std::shared_ptr<Recorder::Shared>*>(p));
-    Recorder::Shared& s = **arg;
-    constexpr int BLOCK = 2048;
-    std::vector<int16_t> buf(BLOCK);
+constexpr int BLOCK = NILKA_LITE ? 1024 : 2048;
+
+void capture(Recorder::Shared& s) {
+    std::vector<int16_t>& buf = s.buf;
     uint32_t quiet = 0, saved = 0;
     const uint32_t maxN = s.o.maxSeconds > 0 ? uint32_t(std::min(s.o.maxSeconds, 60000.0f) * RATE) : 0x7FFFFFFF;
     const uint32_t quietN = uint32_t(std::max(0.0f, s.o.silenceSeconds) * RATE);
@@ -356,8 +390,18 @@ void recordTask(void* p) {
             saved = s.samples;
             writeHeader(s.f, saved);
             fflush(s.f);
+#ifndef NILKA_SIM
+            fsync(fileno(s.f)); // FAT пише розмір файлу лише так або при закритті
+#endif
         }
     }
+}
+
+void recordTask(void* p) {
+    std::unique_ptr<std::shared_ptr<Recorder::Shared>> arg(static_cast<std::shared_ptr<Recorder::Shared>*>(p));
+    Recorder::Shared& s = **arg;
+    if (!os::survive("mic rec", [&] { capture(s); })) // записане досі збережеться
+        s.error = "out of memory";
     if (s.in->lost())
         os::log("[mic] %s: lost %u samples\n", s.path.c_str(), unsigned(s.in->lost()));
     s.in.reset();
@@ -374,10 +418,19 @@ std::unique_ptr<Recorder> record(const std::string& path, const RecordOptions& o
     auto s = std::make_shared<Recorder::Shared>();
     s->path = path;
     s->o = o;
+    // Кільце 8 КБ, DMA 3, два стеки 8, буфер 2, файл 4 — ~26 КБ; бракує — сказати до того, як з'явиться файл
+    if (NILKA_LITE && !os::roomForScript(26 * 1024)) {
+        if (error)
+            *error = "out of memory";
+        return nullptr;
+    }
+    s->buf.resize(size_t(BLOCK));
     s->in = open(error);
     if (!s->in)
         return nullptr;
     s->f = fs::open(path, "wb");
+    if (NILKA_LITE && s->f)
+        setvbuf(s->f, nullptr, _IONBF, 0); // пишемо по 2 КБ — буфер файлу зайвий
     if (!s->f || !writeHeader(s->f, 0)) {
         if (s->f)
             fs::close(s->f);
@@ -386,7 +439,15 @@ std::unique_ptr<Recorder> record(const std::string& path, const RecordOptions& o
         return nullptr;
     }
     // Стек у PSRAM: запис у /flash такий таск передає "flashio" сам
-    os::startTask("mic rec", recordTask, new std::shared_ptr<Recorder::Shared>(s), 8 * 1024, 2, 0, true);
+    auto arg = std::make_unique<std::shared_ptr<Recorder::Shared>>(s);
+    if (!os::startTask("mic rec", recordTask, arg.get(), (NILKA_LITE ? 4 : 8) * 1024, 2, 0, true)) {
+        fs::close(s->f);
+        fs::remove(path);
+        if (error)
+            *error = "out of memory";
+        return nullptr;
+    }
+    arg.release();
     return std::unique_ptr<Recorder>(new Recorder(s));
 }
 

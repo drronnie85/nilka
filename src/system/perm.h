@@ -36,6 +36,7 @@ bool canProvide(const std::string& package, const std::string& name, std::string
 // Оголошений сервісом: -- @provides gps "Координати GPS" icon=gps
 struct Provide {
     std::string name, title, icon;
+    bool config = false; // з цим дозволом видно й налаштування скрипта, що його оголосив
 };
 
 // Оголошений у маніфесті: -- @permission net "Завантажувати мапу"

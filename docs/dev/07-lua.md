@@ -119,7 +119,7 @@
   number color pin; `select from=файл.lua` — варіанти з файлу даних, до двох рівнів, читає appconfig.lua). Значення — `luart::dataPath(script, ".config")` = ~/appdata/<шлях без розширення>/config (key=value; state —
   `.../state`; `luart::appDir` — застосунок-папка "x/x.lua" -> ".../x"; ~ — `users::dataHome()` (root -> nilka; `appDir(script, create, homeDir)` — чужа, для purge); без /home — /flash/appdata/<ім'я>; `data/` — `fs.data_dir()`),
   у Lua — глобальна `config` (`setConfig` у runFile), `ui.config()` -> `rom/lua/appconfig.lua` (поля через sys.manifest().fields,
-  sys.app_config/set_app_config; довгий тап — help, «Скинути все»; потім `ui._reload_config` перечитує config). C++ (Files, робочий
+  sys.app_config/set_app_config; довгий тап — help, «Скинути все»; потім `sys.reload_config` перечитує config). C++ (Files, робочий
   стіл) — `LuaRunnerApp::appInfo(what, script)` -> `rom/apps/appinfo` (settings/details/reset/clear); `luart::iconFor`. Діалог числа — `system/dialogs/numberinput.*` (`ui::pickNumber`).
   Іконка: `Menu::add(icon)` — символ або шлях картинки (починається з '/'): `system/icons.*` `ui::iconImage(path, size)` —
   зменшена під висоту шрифту пункту ARGB8888, кеш (ключ — шлях+розмір+розмір файлу); сусіди каруселі — image_opa.

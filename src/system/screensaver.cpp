@@ -73,6 +73,7 @@ bool soundNeedsPower() {
 }
 
 bool stayOn = false;
+bool motionOn = false; // екран погас, датчик руху стежить
 
 void tickOff() {
     const int off = offMinutes();
@@ -101,9 +102,19 @@ void tick(lv_timer_t*) {
             endHold();
     }
     if (!screenPowered()) {
-        if (soundNeedsPower())
+        if (soundNeedsPower() || (motionOn && nilka::imu::moved())) {
+            motionOn = false;
+            nilka::imu::watch(false);
             wake();
+        } else if (!motionOn && nilka::imu::available() && wakeOnMotion()) {
+            motionOn = true;
+            nilka::imu::watch(true);
+        }
         return;
+    }
+    if (motionOn) { // розбудили кнопкою
+        motionOn = false;
+        nilka::imu::watch(false);
     }
     if (app && !stayOn && nilka::os::millis() - lastInput >= 60000)
         tickOff();
@@ -143,6 +154,14 @@ int offMinutes() {
 
 void setOffMinutes(int m) {
     users::putPrefInt(NS, "off", std::max(0, std::min(m, MAX_MINUTES)));
+}
+
+bool wakeOnMotion() {
+    return users::prefInt(NS, "motion", 0) != 0;
+}
+
+void setWakeOnMotion(bool on) {
+    users::putPrefInt(NS, "motion", on ? 1 : 0);
 }
 
 bool keepOn() {

@@ -233,6 +233,7 @@ const Pair UK[] = {
     {"Wallpaper", "Шпалери"},
     {"Screensaver", "Заставка"},
     {"Screen off", "Гасити екран"},
+    {"Wake on motion", "Будити рухом"},
     {"never", "ніколи"},
     {"%d min", "%d хв"},
     {"Keyboard", "Клавіатура"},

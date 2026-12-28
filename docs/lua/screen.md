@@ -20,8 +20,8 @@
 | Функція | Опис |
 |---|---|
 | `screensaver.inhibit(bool)` | `true` — не показувати заставку й не гасити екран, поки вікно цього скрипта (полотно, `ui.Menu`, діалог, консоль) верхнє. `false` — дозволити знову. Знімається саме, коли скрипт завершився. Лише для застосунків: у сервісу, віджета, шпалер — помилка |
-| `screensaver.get() -> {file, minutes, off, screen, inhibited}` | `file` — "" — немає; `minutes` — до заставки; `off` — до вимкнення екрана (0 — ніколи); `screen` — чи увімкнений зараз; `inhibited` — хто зараз не дає гасити (ім'я скрипта) або nil |
-| `screensaver.set{file, minutes, off}` | змінити (файл — `.lua`, як шпалери, або bmp/png/jpg/gif; 1..120 хв) |
+| `screensaver.get() -> {file, minutes, off, motion, screen, inhibited}` | `file` — "" — немає; `minutes` — до заставки; `off` — до вимкнення екрана (0 — ніколи); `screen` — чи увімкнений зараз; `inhibited` — хто зараз не дає гасити (ім'я скрипта) або nil |
+| `screensaver.set{file, minutes, off, motion}` | змінити (`motion = true` — будити екран рухом, коли є [датчик](system.md#imu--датчик-руху); файл — `.lua`, як шпалери, або bmp/png/jpg/gif; 1..120 хв) |
 | `screensaver.show() -> bool` | показати зараз; false — файлу немає |
 | `screensaver.screen_off()` | вимкнути екран зараз |
 | `screensaver.keep_on([bool]) -> bool` | «Не гасити» зі швидких налаштувань: ні заставки, ні вимкнення для всього пристрою, до перезапуску. Без аргументу — як є. Це вибір людини; застосунку потрібен `inhibit` |

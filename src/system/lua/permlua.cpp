@@ -225,7 +225,7 @@ enum OnDeny { NIL = 0, TABLE = 1, FALSE_ = 2, EXEC = 3 }; // що поверну
 // upvalue: 1 — оригінал, 2 — дозвіл, 3 — OnDeny
 int l_permitted(lua_State* L) {
     const char* name = lua_tostring(L, lua_upvalueindex(2));
-    if (!permit(L, name)) {
+    if (!lentUart(L, lua_tocfunction(L, lua_upvalueindex(1))) && !permit(L, name)) {
         if (aborted(L))
             return luaL_error(L, "interrupted");
         switch (lua_tointeger(L, lua_upvalueindex(3))) {

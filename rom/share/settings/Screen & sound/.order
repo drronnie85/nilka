@@ -5,6 +5,7 @@ wallpaper.link
 statusbar.link
 Screensaver
 screen_off.lua
+wake_motion.lua
 Extra
 --- en=Sound | uk=Звук
 volume.lua

@@ -608,6 +608,31 @@ int e_forget(lua_State* L) {
 
 } // namespace
 
+// Відкрити — лише самі позичені піни (обидва); далі — лише порт, який відкрив цей самий скрипт
+bool lentUart(lua_State* L, int (*fn)(lua_State*)) {
+    const std::vector<std::string>& lent = context(L)->lentPins;
+    if (lent.empty())
+        return false;
+    if (fn == e_uart_begin) {
+        const auto ok = [&](int i, bool optional) {
+            if (lua_type(L, i) != LUA_TSTRING || !*lua_tostring(L, i))
+                return optional && (lua_isnoneornil(L, i) || lua_type(L, i) == LUA_TSTRING);
+            const int p = pinOf(lua_tostring(L, i));
+            for (const std::string& n : lent)
+                if (p >= 0 && p == pinOf(n.c_str()))
+                    return true;
+            return false;
+        };
+        return ok(1, false) && ok(2, true);
+    }
+    if ((fn != e_uart_read && fn != e_uart_write && fn != e_uart_available) || !lua_isinteger(L, 1))
+        return false;
+    lua_getfield(L, LUA_REGISTRYINDEX, OWNER_KEY);
+    const uint32_t me = uint32_t(lua_tointeger(L, -1));
+    lua_pop(L, 1);
+    return me && ownerOf(K_UART, int(lua_tointeger(L, 1))) == me;
+}
+
 static void openExt(lua_State* L) {
     static const luaL_Reg fns[] = {
         {"status", e_status},

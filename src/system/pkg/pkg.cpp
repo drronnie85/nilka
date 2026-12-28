@@ -4,7 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
-#include <set>
+#include <functional>
 
 #include <lua.hpp>
 #include <nilka.h>
@@ -132,6 +132,44 @@ bool writeText(const std::string& path, const std::string& s) {
     bool ok = fwrite(s.data(), 1, s.size(), f) == s.size();
     ok = fclose(f) == 0 && ok;
     return ok;
+}
+
+bool writeLines(const std::string& path, const std::vector<std::string>& list) {
+    FILE* f = fs::open(path, "wb");
+    if (!f)
+        return false;
+    bool ok = true;
+    for (const std::string& s : list)
+        ok = ok && fprintf(f, "%s\n", s.c_str()) > 0;
+    return fclose(f) == 0 && ok;
+}
+
+// Записи пакета з бази — по одному, а не всі в пам'яті
+void eachRecord(const std::string& name, const std::function<void(const std::string&)>& fn) {
+    FILE* f = fs::open(dbFile(name, ".list"), "rb");
+    if (!f)
+        return;
+    std::string l;
+    try {
+        for (;;) {
+            const int c = fgetc(f);
+            if (c != '\n' && c != EOF) {
+                l += char(c);
+                continue;
+            }
+            while (!l.empty() && (l.back() == '\r' || l.back() == ' '))
+                l.pop_back();
+            if (!l.empty())
+                fn(l);
+            l.clear();
+            if (c == EOF)
+                break;
+        }
+    } catch (...) {
+        fclose(f);
+        throw;
+    }
+    fclose(f);
 }
 
 std::vector<std::string> lines(const std::string& s) {
@@ -357,6 +395,14 @@ std::string lower(std::string s) {
     return s;
 }
 
+// FAT регістру не розрізняє
+uint64_t pathHash(const std::string& path) {
+    uint64_t h = 1469598103934665603ull;
+    for (const char c : lower(path))
+        h = (h ^ uint8_t(c)) * 1099511628211ull;
+    return h;
+}
+
 bool endsWith(const std::string& s, const char* end) {
     const size_t n = strlen(end);
     return s.size() >= n && s.compare(s.size() - n, n, end) == 0;
@@ -500,13 +546,12 @@ bool hasLink(const std::string& dir, const std::string& target, const std::strin
 struct Installer {
     zip::Reader* z = nullptr;
     std::string name, version, appDir, old;
-    std::set<std::string> oldFiles; // оновлення: записи старої версії
-    std::vector<std::string> rec; // "f шлях", "d шлях", "a app_dir", "s сервіс"
-    std::set<std::string> recSet;
+    // Записи: "f шлях", "d шлях", "a app_dir", "s сервіс". Пошук — перебором: у man 340 файлів, і set забрав би ще ~100 байтів на кожен
+    std::vector<std::string> rec, oldRec; // oldRec — оновлення: записи старої версії
     shell::Output* out = nullptr;
     std::string err;
     bool root = false; // сервіси від root: оголошено (root = "...") і погоджено
-    std::string others = "\n"; // файли інших пакетів, рядками (малими літерами: FAT регістру не розрізняє); set коштував би 100 байтів на файл
+    std::vector<uint64_t> others; // файли інших пакетів: pathHash, за зростанням
 
     // Куди пакету можна: своя тека, команди, бібліотеки, спільне. dst стає канонічним абсолютним шляхом
     bool place(std::string& dst, bool file) {
@@ -525,7 +570,7 @@ struct Installer {
             err = dst + ": built-in command";
             return false;
         }
-        if (file && others.find("\n" + p + "\n") != std::string::npos) {
+        if (file && std::binary_search(others.begin(), others.end(), pathHash(p))) {
             err = dst + ": belongs to another package";
             return false;
         }
@@ -544,14 +589,17 @@ struct Installer {
     // Файл, який поставив цей пакет
     bool mine(const std::string& target0, std::string& target) {
         target = fs::canonical(shell::resolvePath("/", absIn(appDir, target0)));
-        if (recSet.count("f " + target))
+        if (has(rec, "f " + target))
             return true;
         err = target + ": not a file of this package";
         return false;
     }
 
+    static bool has(const std::vector<std::string>& list, const std::string& r) {
+        return std::find(list.rbegin(), list.rend(), r) != list.rend(); // шукають переважно щойно додане
+    }
     void record(const std::string& r) {
-        if (recSet.insert(r).second)
+        if (!has(rec, r))
             rec.push_back(r);
     }
     // Перед створенням: папки, яких ще немає (лише їх прибирати при видаленні, і лише порожні)
@@ -659,7 +707,7 @@ struct Installer {
         // Ярлик — у ~/desktop того, хто в інтерфейсі (тека Apps), і далі він його: перенести чи прибрати
         // можна будь-як, тому серед файлів пакета його немає (видалення пакета — dropLinks). Оновлення не повертає прибраного
         const std::string desk = users::desktop(true);
-        if (oldFiles.count("f " + target) || hasLink(desk, target, args))
+        if (has(oldRec, "f " + target) || hasLink(desk, target, args))
             return true;
         const std::string dir = fs::join(desk, DESKTOP_FOLDER);
         if (!fs::stat(dir, e)) { // теку прибрали чи перейменували
@@ -719,7 +767,7 @@ struct Installer {
             return false;
         }
         svc::Info was;
-        if (svc::get(id, was) && !oldFiles.count("s " + id) && !recSet.count("s " + id)) {
+        if (svc::get(id, was) && !has(oldRec, "s " + id) && !has(rec, "s " + id)) {
             err = "service " + id + " already exists";
             return false;
         }
@@ -1082,12 +1130,21 @@ bool runHook(const std::string& code, const char* hook, Installer& in, shell::Ou
 // Записи всіх встановлених пакетів, крім self: їхнього не чіпаємо. Файл міг перейти до іншого пакета (напр. бібліотеку
 // винесли в окремий пакет: залежність ставиться першою й перезаписує файл, а потім оновлення старого пакета
 // прибирало б його разом зі своїми старими файлами).
-std::set<std::string> othersRecords(const std::string& self) {
-    std::set<std::string> out;
+// Лише ті, що стосуються rec: у man 340 файлів, а на 100 КБ RAM увесь перелік не дав би оновити й дрібний пакет.
+std::vector<std::string> othersRecords(const std::string& self, std::vector<std::string> rec) { // за абеткою
+    std::vector<std::string> out, apps;
+    std::sort(rec.begin(), rec.end());
+    for (const std::string& r : rec)
+        if (r[0] == 'a')
+            apps.push_back("f " + r.substr(2) + "/");
     for (const Info& i : installed())
         if (i.name != self)
-            for (const std::string& r : files(i.name))
-                out.insert(r);
+            eachRecord(i.name, [&](const std::string& r) {
+                if (std::binary_search(rec.begin(), rec.end(), r) ||
+                    std::any_of(apps.begin(), apps.end(), [&](const std::string& a) { return r.compare(0, a.size(), a) == 0; }))
+                    out.push_back(r);
+            });
+    std::sort(out.begin(), out.end());
     return out;
 }
 
@@ -1126,17 +1183,17 @@ void dropLinks(const std::vector<std::string>& rec) {
 
 // Прибрати записане пакетом self (файли, ярлики, сервіси, порожні папки); те, що записав і інший пакет, лишається
 void undo(const std::vector<std::string>& rec, bool keepServices, const std::string& self) {
-    const std::set<std::string> others = rec.empty() ? std::set<std::string>() : othersRecords(self);
+    const std::vector<std::string> others = rec.empty() ? std::vector<std::string>() : othersRecords(self, rec);
     std::vector<std::string> dirs;
     for (const std::string& r : rec) {
         if (r.size() < 3)
             continue;
         const std::string p = r.substr(2);
-        if (others.count(r))
+        if (std::binary_search(others.begin(), others.end(), r))
             continue;
         if (r[0] == 'a') { // папку застосунку цілком — лише якщо всередині немає чужого
             const std::string in = "f " + p + "/";
-            auto it = others.lower_bound(in);
+            auto it = std::lower_bound(others.begin(), others.end(), in);
             if (it != others.end() && it->compare(0, in.size(), in) == 0) {
                 dirs.push_back("d " + p); // лише порожня
                 continue;
@@ -1373,9 +1430,11 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
     in.root = !m.root.empty();
     for (const Info& i : installed())
         if (i.name != m.name)
-            for (const std::string& r : files(i.name))
-                if (r[0] == 'f')
-                    in.others += lower(r.substr(2)) + "\n";
+            eachRecord(i.name, [&](const std::string& r) {
+                if (r[0] == 'f' && r.size() > 2)
+                    in.others.push_back(pathHash(r.substr(2)));
+            });
+    std::sort(in.others.begin(), in.others.end());
     LogOut log;
     if (!in.out)
         in.out = &log;
@@ -1387,7 +1446,9 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
     }
 
     // Оновлення: зупинити сервіси й прибрати старі файли (дані в appdata лишаються)
-    std::vector<std::string> oldRec = files(m.name), oldServices;
+    in.oldRec = files(m.name);
+    const std::vector<std::string>& oldRec = in.oldRec;
+    std::vector<std::string> oldServices;
     if (upgrade) {
         for (const std::string& r : oldRec)
             if (r.size() > 2 && r[0] == 's') {
@@ -1397,7 +1458,6 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
         for (const std::string& s : oldServices)
             svc::waitStopped(s, 6000);
         undo(oldRec, true, m.name);
-        in.oldFiles.insert(oldRec.begin(), oldRec.end());
     }
     mkdirs(in.appDir);
     in.record("a " + in.appDir);
@@ -1406,6 +1466,7 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
     bool ok = true;
     bool hadHook = false;
     const char* hook = upgrade && m.hasUpgrade ? "upgrade" : "install";
+    try { // забракло пам'яті посередині — прибрати поставлене, а не лишити половину
     if (m.hasInstall || (upgrade && m.hasUpgrade)) {
         ok = runHook(code, hook, in, in.out, hadHook, err);
     } else {
@@ -1473,6 +1534,12 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
             if (std::none_of(m.provides.begin(), m.provides.end(), [&](const perm::Provide& d) { return d.name == p.name; }))
                 ok = fail(err, f + ": undeclared @provides " + p.name);
     }
+    } catch (const std::bad_alloc&) {
+        z.close();
+        in.others.clear();
+        in.others.shrink_to_fit();
+        ok = fail(err, "not enough memory");
+    }
     if (!ok) {
         undo(in.rec, false, m.name);
         dropLinks(in.rec);
@@ -1489,7 +1556,7 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
         dropLinks(oldRec);
     // Старі сервіси, яких нова версія не оголосила — прибрати
     for (const std::string& s : oldServices)
-        if (!in.recSet.count("s " + s))
+        if (!Installer::has(in.rec, "s " + s))
             svc::remove(s);
 
     // Нічого не лягло в app_dir (напр. лише команди з bin/) — папку не лишати
@@ -1513,10 +1580,8 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
         if (fs::stat(guess, e) && !e.dir)
             info.main = guess;
     }
-    std::string list;
-    for (const std::string& r : in.rec)
-        list += r + "\n";
-    if (!writeInfo(info) || !writeText(dbFile(m.name, ".list"), list) || !writeText(dbFile(m.name, ".lua"), code))
+    z.close();
+    if (!writeInfo(info) || !writeLines(dbFile(m.name, ".list"), in.rec) || !writeText(dbFile(m.name, ".lua"), code))
         return fail(err, std::string("can't write ") + DB);
     in.say("Done: " + std::to_string(std::count_if(in.rec.begin(), in.rec.end(), [](const std::string& r) {
                return r[0] == 'f';
@@ -1596,10 +1661,9 @@ bool get(const std::string& name, Info& out) {
 }
 
 std::vector<std::string> files(const std::string& name) {
-    std::string s;
-    if (!readText(dbFile(name, ".list"), s))
-        return {};
-    return lines(s);
+    std::vector<std::string> out;
+    eachRecord(name, [&](const std::string& r) { out.push_back(r); });
+    return out;
 }
 
 std::vector<std::string> dataDirs(const std::string& name) {
@@ -1629,10 +1693,12 @@ std::string owner(const std::string& path) {
     const std::string src = lower(fs::real(fs::USR));
     if (p.rfind(src + "/", 0) == 0)
         p = fs::USR + p.substr(src.size());
-    for (const Info& i : installed())
-        for (const std::string& r : files(i.name))
-            if (r.size() > 2 && lower(r.substr(2)) == p)
-                return i.name;
+    for (const Info& i : installed()) {
+        bool own = false;
+        eachRecord(i.name, [&](const std::string& r) { own = own || (r.size() > 2 && lower(r.substr(2)) == p); });
+        if (own)
+            return i.name;
+    }
     return "";
 }
 

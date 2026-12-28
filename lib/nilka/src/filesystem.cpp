@@ -16,6 +16,8 @@
 #include <io.h>
 #include <future>
 #include <thread>
+#else
+#include <unistd.h>
 #endif
 
 #ifdef NILKA_SIM
@@ -457,6 +459,24 @@ FILE* openData(const std::string& data) {
 }
 
 } // namespace
+
+long readDirect(FILE* f, void* buf, size_t n) {
+#ifdef _WIN32
+    const size_t got = fread(buf, 1, n, f);
+    return !got && ferror(f) ? -1 : long(got);
+#else
+    size_t got = 0;
+    while (got < n) {
+        const auto r = ::read(fileno(f), static_cast<uint8_t*>(buf) + got, n - got);
+        if (r < 0)
+            return got ? long(got) : -1;
+        if (!r)
+            break;
+        got += size_t(r);
+    }
+    return long(got);
+#endif
+}
 
 bool close(FILE* f) {
     if (!f)

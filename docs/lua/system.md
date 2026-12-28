@@ -31,6 +31,7 @@ for _i, f in ipairs(fs.list("/sd")) do print(f.name, f.dir and "папка" or f
 | `os.exec(cmd)` | закінчити скрипт і виконати `cmd` замість нього: пам'ять Lua тоді вже вільна. Лише для команд ОС (`/rom`, `lua --trust`) |
 | `sys.manifest([path]) -> {...} \| nil` | маніфест скрипта, перекладений: `name title desc author version icon config requires runnable fields`; `config` — кількість полів, `fields` — самі поля (`key type label default help unit min max step maxlen options option_labels`) |
 | `sys.app_config([script]) -> {key = "..."}`, `sys.set_app_config(script \| nil, key, value)` | налаштування скрипта рядками / записати одне |
+| `sys.reload_config()` | перечитати `config`: сервіс так бачить зміни, зроблені в налаштуваннях, без перезапуску |
 
 Змінні середовища: `os.getenv(name) -> string | nil`, `sys.env() -> {NAME = value, ...}` (копія). Скрипт, запущений
 з оболонки (`lua x.lua`, `x.lua`, telnet / COM), бачить її змінні (`export`); інакше — типові `HOME PATH USER SHELL TMPDIR`.
@@ -41,7 +42,24 @@ for _i, f in ipairs(fs.list("/sd")) do print(f.name, f.dir and "папка" or f
 ## Залізо
 
 - `sys.has("screen" | "uart|ext") -> bool` — чи є залізо (`|` — будь-що з переліченого); `sys.capabilities() -> {...}` —
-  що є: `screen round touch encoder keys audio mic buzzer vibro btaudio btkeyboard ble wifi sd psram uart` (= `serial`) `ext`.
+  що є: `screen round touch encoder keys audio mic buzzer vibro btaudio btkeyboard ble wifi sd psram uart` (= `serial`) `ext imu`.
+
+## imu — датчик руху
+
+Акселерометр і гіроскоп: нахил замість кнопок у грі, рівень, крокомір. Є в Cardputer Adv (`imu.available`). Дозволу не треба.
+
+```lua
+local m = assert(imu.open())
+while true do
+    local x, y = m:tilt()               -- градуси: праворуч і до себе — додатні
+    print(math.floor(x), math.floor(y), m:steps())
+    sys.sleep(100)
+end
+```
+
+- `imu.open() -> m | nil, err` — увімкнути датчик (перший раз — близько 0,3 с); працює, поки хтось тримає його відкритим.
+- `m:tilt() -> x, y` — нахил у градусах; `m:read() -> ax, ay, az, gx, gy, gz` — прискорення в g (лежить нерухомо — `az` близько 1) і оберти
+  в градусах за секунду; `m:steps()` — кроків від `imu.open()`; `m:close()`.
 
 ## users — користувачі й групи
 

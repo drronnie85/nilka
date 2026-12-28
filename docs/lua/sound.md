@@ -45,7 +45,8 @@ if vibro.available then vibro.play("click") end
 
 ## mic — мікрофон
 
-Записати голос, виміряти гучність, намалювати спектр. Мікрофон є в Knob; у Лілці немає (`mic.available`).
+Записати голос, виміряти гучність, намалювати спектр. Мікрофон є в Knob і Cardputer Adv; у Лілці немає (`mic.available`).
+У Cardputer одна мікросхема на мікрофон і динамік: поки йде запис, звуку немає.
 
 ```lua
 local r = assert(mic.record("/sd/media/note.wav", {max = 60, silence = 3}))  -- до хвилини або до 3 с тиші

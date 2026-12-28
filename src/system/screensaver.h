@@ -28,6 +28,9 @@ void setMinutes(int m);
 int offMinutes(); // 0 — не вимикати
 void setOffMinutes(int m);
 
+bool wakeOnMotion(); // «Будити рухом»: екран згас, а пристрій зрушили — увімкнути (є датчик руху, imu.h). Типово — ні
+void setWakeOnMotion(bool on);
+
 bool keepOn();               // «Не гасити екран» зі швидкої панелі: до вимкнення там або перезапуску
 void setKeepOn(bool on);
 

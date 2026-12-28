@@ -64,6 +64,7 @@ struct Context {
     // userArgs — аргументи набрав сам користувач: названі в них файли доступні без дозволу files
     bool trusted = false, userArgs = false;
     int tag = 0;
+    std::vector<std::string> lentPins; // піни з налаштувань пакета, чий дозвіл дали (sys.app_config): UART на них — без дозволу pins
     // Сервіс (svc): ім'я, м'яка зупинка (service.stopping(), sys.sleep прокидається), service.set_status()
     std::string service;
     std::function<bool()> stopRequested;
@@ -184,6 +185,7 @@ void keiraAudio(lua_State* L); // keira.cpp — audio.set_volume... (табли�
 void openPerm(lua_State* L); // permlua.cpp — nilka.permission/request, дозволи os.execute / io.popen
 // Чи є в поточного застосунку дозвіл; ще не питали — спитати (екран / термінал). Не кидає Lua-помилок
 bool permit(lua_State* L, const char* name);
+bool lentUart(lua_State* L, int (*fn)(lua_State*)); // extlua.cpp — ext.uart_* на пінах, позичених пакетом (Context::lentPins)
 int readPath(lua_State* L); // Lua-функція (prompt [, dir]) -> шлях, набраний у терміналі (доступний без files) | nil
 bool permitPath(lua_State* L, const std::string& path); // те саме для файлу (files), якщо він його вимагає
 // Питання системи на екрані; check — підпис перемикача ("" — без). false — скрипт перервали

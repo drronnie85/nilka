@@ -1,6 +1,6 @@
 """Модулі Lua за потребою: створюються при зверненні й лише захищеними, хоч би що скрипт зробив з _G."""
 
-ALL = ("sys fs wifi battery time prefs ui statusbar display controller image audio buzzer vibro rtttl sounds notes mic serial http ext "
+ALL = ("sys fs wifi battery time prefs ui statusbar display controller image audio imu buzzer vibro rtttl sounds notes mic serial http ext "
        "net mqtt crypto httpserver transforms transform geometry term pkg desktop users btaudio btkeyboard ble blekeyboard "
        "usbkeyboard feedback screensaver keyboard wallpaper resources console util perm")
 

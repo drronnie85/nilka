@@ -61,7 +61,7 @@
 #define NILKA_BATTERY_MUL    2
 #define NILKA_BATTERY_DIV    1
 
-// Звук: кодек ES8311 (I2C) -> підсилювач NS4150B з динаміком або навушники. Мікрофона (DIN 46) ще немає
+// Звук: кодек ES8311 (I2C) -> підсилювач NS4150B з динаміком або навушники; мікрофон — через нього ж
 #ifndef NILKA_HAS_AUDIO
 #define NILKA_HAS_AUDIO 1
 #endif
@@ -69,3 +69,13 @@
 #define NILKA_I2S_BCLK 41
 #define NILKA_I2S_LRCK 43
 #define NILKA_I2S_DOUT 42
+#ifndef NILKA_HAS_MIC
+#define NILKA_HAS_MIC 1
+#endif
+#define NILKA_MIC_ES8311 1 // такт спільний з динаміком: або слухає, або звучить
+#define NILKA_I2S_DIN 46
+#define NILKA_MIC_GAIN 18 // решту (24 дБ) підсилює кодек
+
+// Датчик руху BMI270 — та сама I2C
+#define NILKA_HAS_IMU 1
+#define NILKA_BMI270_ADDR 0x69

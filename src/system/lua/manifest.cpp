@@ -204,6 +204,8 @@ void parseProvides(const std::string& rest, std::vector<perm::Provide>& out) {
     for (size_t i = 1; i < t.size(); i++)
         if (t[i].compare(0, 5, "icon=") == 0)
             p.icon = t[i].substr(5);
+        else if (t[i] == "config")
+            p.config = true;
         else if (p.title.empty())
             p.title = t[i];
     out.push_back(std::move(p));
@@ -468,7 +470,21 @@ std::string displayValue(const ConfigField& f, const std::string& value) {
 }
 
 bool mayReadConfig(const std::string& script) {
-    return mayChangeConfig(script) || perm::ownDir(appDir(script, false));
+    if (mayChangeConfig(script) || perm::ownDir(appDir(script, false)))
+        return true;
+    Manifest m;
+    readManifest(script, m);
+    return lentConfig(m);
+}
+
+// @provides gps "..." config: бібліотека пакета читає приймач від імені будь-якого застосунку з цим дозволом
+bool lentConfig(const Manifest& m) {
+    if (perm::ownDir(appDir(m.script, false)))
+        return false;
+    for (const perm::Provide& p : m.provides)
+        if (p.config && (!perm::restricted() || perm::state(nilka::os::appTag(), p.name) == perm::Answer::Allow))
+            return true;
+    return false;
 }
 
 bool mayChangeConfig(const std::string& script) {

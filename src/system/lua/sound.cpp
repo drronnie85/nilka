@@ -111,11 +111,18 @@ int a_stream(lua_State* L) {
     const audio::PlayOptions o = options(L, 2);
     audio::Voice v;
     char err[96] = "";
-    {
+    // Без PSRAM: щойно закрите меню віддає пам'ять, лише коли скінчиться анімація (~350 мс)
+    for (int i = 0; i < (NILKA_LITE ? 12 : 1); i++) {
+        if (i == 1)
+            lua_gc(L, LUA_GCCOLLECT);
+        if (i)
+            nilka::os::sleepMs(60);
         const std::string path = resolve(L, luaL_checkstring(L, 1));
         std::string e;
         v = audio::playFile(path, o, &e);
         snprintf(err, sizeof(err), "%s", e.c_str());
+        if (v || e != "out of memory")
+            break;
     }
     if (!v) {
         lua_pushnil(L);

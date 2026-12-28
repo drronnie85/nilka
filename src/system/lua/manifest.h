@@ -94,6 +94,7 @@ bool saveConfig(const Manifest& m, const ConfigValues& v);
 // Застосунок зі спільним сервісом (svc::common): налаштування одні на пристрій. Читають сам застосунок і той, хто має
 // sudo; міняє лише той, хто має sudo (решта — false; у Lua — через ui.require_admin)
 bool mayReadConfig(const std::string& script);
+bool lentConfig(const Manifest& m); // чужий скрипт, відкритий дозволом (@provides ... config), який застосунок має
 bool mayChangeConfig(const std::string& script);
 // Лічильник збережень налаштувань (будь-якого скрипта): хост статусбару так помічає, що віджет треба перезапустити
 uint32_t configSerial();

@@ -74,7 +74,9 @@
   своїм). `*` — повна довіра (лише з perm/Параметрів). Питає `resolve()` через `permitPath`; саме хук ніколи не питає.
   Види: вбудовані (`BUILTIN`) + `@provides` встановлених пакетів (`packageKinds`: скан скриптів, кеш до packagesChanged / зміни
   мови); конфлікт імен відхиляє pkg::install (`canProvide`), видалення пакета стирає відповіді на його дозволи. Захищено лише стан
-  сервісу (`mayKnow` у modules.cpp).
+  сервісу (`mayKnow` у modules.cpp). Слово `config` у @provides відкриває з цим дозволом і налаштування того скрипта, лише читати
+  (`mayReadConfig` у manifest.cpp): так бібліотека gps знає піни приймача. І UART на пінах із цих
+  налаштувань (`lentPins`, `lentUart` в extlua.cpp): read / write — лише свій порт. Тож програмі досить дозволу `gps`, без `pins`.
   Функції — обгортки `guard()` в openPerm (після всіх модулів); новий модуль із чутливим — додати туди. http — у comm.cpp.
   Обхід через власні сервіси пристрою (telnet/ftp/web на localhost) закрито: `net::ownAddress` у connectTcp і http.
   Питання: на екрані `askOnScreen` (AskApp system: 500 мс не приймає відповідь, вибрано «Ні»), у терміналі — рядком; сервіс,

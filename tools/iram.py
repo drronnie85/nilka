@@ -9,12 +9,19 @@ Import("env")
 
 LIBS = [
     "libesp_new_jpeg.a",  # 6,3 КБ: звичайний код, просто швидший з IRAM
-    "libphy.a",           # 5,2 КБ: CONFIG_ESP_PHY_IRAM_OPT — лише швидкодія
+    # 4,2 КБ: CONFIG_ESP_PHY_IRAM_OPT — лише швидкодія. Крім phy_i2c.o: нею (через таблицю в ROM) esp_restart_noos сповільнює процесор, коли
+    # кеш уже вимкнено; у flash кожен перезапуск зависав на 1 с, і чип піднімав сторожовий таймер («previous run crashed»)
+    "libphy.a:phy_[!i]*",
+    "libphy.a:phy_init.*",
     "libesp_driver_rmt.a",  # 3,1 КБ
     "libesp_ringbuf.a",   # 2,4 КБ: *FromISR кличуть лише драйвери, чиї переривання не IRAM-safe
     "libesp_driver_i2c.a",  # 0,7 КБ
     "libesp_hal_ledc.a",  # 0,4 КБ
     "libesp_hal_mspi.a:spi_flash_hal_gpspi.*",  # ~2 КБ: зовнішня мікросхема flash на SPI2/3 — у нас такої немає
+    "libheap.a",          # 6,5 КБ: як CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH; переривання, що працюють без кешу (I2S, GDMA), купи не чіпають
+    "libesp_driver_dma.a:gdma_link.*",  # ~1 КБ: списки DMA складають таски, не переривання
+    "libspi_flash.a:spi_flash_chip_mxic_opi.*",  # ~1,7 КБ разом: восьмилінійна flash — у наших плат лише чотирилінійна
+    "libspi_flash.a:spi_flash_oct_flash_init.*",
 ]
 
 

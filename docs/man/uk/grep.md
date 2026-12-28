@@ -3,7 +3,7 @@
 Знайти рядки за шаблоном
 
 ```
-grep [-ivncloqEFr] [-e] PATTERN [FILE...]
+grep [-ivncloqEFr] [-A N] [-B N] [-C N] [-e] PATTERN [FILE...]
 ```
 
 - `-i` — без різниці між великими й малими літерами
@@ -15,6 +15,7 @@ grep [-ivncloqEFr] [-e] PATTERN [FILE...]
 - `-q` — нічого не друкувати, лише `$?`
 - `-E` — розширені вирази: `(...)`, `{2,3}` без `\`
 - `-F` — PATTERN — звичайний текст
+- `-A N`, `-B N`, `-C N` — ще N рядків після збігу, перед ним або з обох боків; між групами — `--`
 - `-r` — шукати в папках
 - `-e PATTERN` — шаблон, що починається з `-`
 
@@ -26,6 +27,7 @@ grep [-ivncloqEFr] [-e] PATTERN [FILE...]
 
 ```
 dmesg | grep -i wifi
+dmesg | grep -C 3 error
 grep -rn "TODO" ~/work
 ```
 

@@ -12,6 +12,7 @@
 #include "ext.h"
 #include "filesystem.h"
 #include "http.h"
+#include "imu.h"
 #include "input.h"
 #include "ble.h"
 #include "blekbd.h"

@@ -1095,7 +1095,8 @@ public:
         const size_t bpf = size_t(w.bits / 8 * w.channels);
         // Сирі дані читаємо в кінець того ж буфера (вони не більші за стерео 16 біт) і розгортаємо вперед
         uint8_t* raw = reinterpret_cast<uint8_t*>(lr) + frames * 4 - frames * bpf;
-        frames = fread(raw, bpf, frames, f);
+        const long got = NILKA_LITE ? fs::readDirect(f, raw, frames * bpf) : long(fread(raw, 1, frames * bpf, f));
+        frames = got > 0 ? size_t(got) / bpf : 0;
         for (size_t i = 0; i < frames; i++) {
             const uint8_t* p = raw + i * bpf;
             int16_t l, r;

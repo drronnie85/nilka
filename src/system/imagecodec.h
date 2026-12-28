@@ -14,6 +14,9 @@ struct Sink {
     virtual bool begin(int w, int h) = 0;
     // Прямокутник w x h з (x, y): rgba — w*h*4 байт, рядки підряд
     virtual void block(int x, int y, int w, int h, const uint8_t* rgba) = 0;
+    virtual bool cancelled() { // true — уже не треба (великий JPEG декодується секунди)
+        return false;
+    }
 };
 
 // Формат за вмістом. Повертає "" або текст помилки.
@@ -22,6 +25,10 @@ std::string decode(const uint8_t* data, size_t n, Sink& sink);
 // BMP просто з файлу, рядок за рядком (рядки — у порядку файлу, зазвичай знизу): цілком у пам'ять не читає
 bool bmpSize(const std::string& path, int& w, int& h); // false — не BMP
 std::string decodeBmpFile(const std::string& path, Sink& sink);
+
+// BMP, PNG, JPEG просто з файлу: у пам'яті — лише рядок-другий (~10-20 КБ). tmp — тимчасовий файл для PNG (прибирається). Черезрядкові
+// й 16-бітні PNG — ні
+std::string decodeFile(const std::string& path, const std::string& tmp, Sink& sink);
 
 // Лише розмір (без декодування); false — невідомий формат
 bool size(const uint8_t* data, size_t n, int& w, int& h);

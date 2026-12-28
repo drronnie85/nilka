@@ -31,6 +31,7 @@
 | `http`, `net`, `httpserver`, `mqtt`, `crypto` | [мережа, хеші, шифрування](network.md) |
 | `sys`, `fs`, `time`, `wifi`, `battery`, `users`, `prefs` | [система, файли, час, WiFi](system.md) |
 | `ext`, `serial` | [піни, I2C, SPI, UART](pins.md) |
+| `imu` | [датчик руху: нахил, кроки](system.md#imu--датчик-руху) |
 | `term`, `getopt`, `termui` | [термінал](console.md) |
 | `service` | [сервіси](service.md) |
 | `pkg`, `desktop` | [пакети, ярлики](packages.md) |

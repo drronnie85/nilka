@@ -9,7 +9,6 @@
 #if NILKA_LITE
 #define NILKA_HAS_BLEKBD 0
 #define NILKA_HAS_BTAUDIO 0
-#define NILKA_HAS_MIC 0
 #endif
 // Вибір плати: -DNILKA_BOARD_KNOB, -DNILKA_BOARD_LILKA_V2, -DNILKA_BOARD_LILKA_ENC, -DNILKA_BOARD_TDECK, -DNILKA_BOARD_CARDPUTER_ADV або -DNILKA_BOARD_HEADLESS (див. platformio.ini).
 // Кожна плата описує дисплей (NILKA_DISPLAY_*), піни і що є з вводу (NILKA_HAS_KEYS/ENCODER/TOUCH).
@@ -100,6 +99,9 @@
 #endif
 #ifndef NILKA_HAS_MIC
 #define NILKA_HAS_MIC 0
+#endif
+#ifndef NILKA_HAS_IMU
+#define NILKA_HAS_IMU 0
 #endif
 // Bluetooth-клавіатура (BLE — у самому ESP32-S3): усім, хто має екран. Пам'ять бере, лише коли ввімкнено в налаштуваннях
 #ifndef NILKA_HAS_BLEKBD

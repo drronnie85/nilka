@@ -5,7 +5,7 @@
 namespace sys {
 
 namespace {
-const char* const ALL[] = {"screen", "round", "touch", "encoder", "keys",  "audio", "mic", "buzzer", "vibro",
+const char* const ALL[] = {"screen", "round", "touch", "encoder", "keys",  "audio", "mic", "imu", "buzzer", "vibro",
                            "btaudio", "btkeyboard", "ble", "wifi", "sd",   "psram",   "uart", "ext"};
 } // namespace
 
@@ -24,6 +24,8 @@ bool has(const std::string& cap) {
         return nilka::audio::available();
     if (cap == "mic")
         return nilka::mic::available();
+    if (cap == "imu")
+        return nilka::imu::available();
     if (cap == "buzzer")
         return nilka::buzzer::available();
     if (cap == "vibro")

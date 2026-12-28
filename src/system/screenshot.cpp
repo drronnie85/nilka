@@ -11,6 +11,7 @@
 
 #include "notify.h"
 #include "sounds.h"
+#include "ui.h"
 #include "users.h"
 #include "screen.h"
 #define LODEPNG_NO_COMPILE_CPP // інакше C++-перевантаження в extern "C"
@@ -217,13 +218,44 @@ struct Shot {
 
 } // namespace
 
+#if NILKA_LITE
+static std::atomic<bool> shotWanted{false}, frameHeld{false};
+
+void frameDone() {
+    if (!shotWanted)
+        return;
+    frameHeld = true;
+    for (const uint32_t t0 = os::millis(); shotWanted && os::millis() - t0 < 3000;)
+        os::sleepMs(5);
+    frameHeld = false;
+}
+#endif
+
 // Завжди на ядрі 0: задача з дробовими числами (Lua) назавжди прив'язується до ядра, де почала, — на ядрі 1 поруч із
 // відео чи полотном кодування тривало хвилину.
 static bool shootTo(Sink sink) {
 #if NILKA_LITE
-    if (os::stackLeft() >= 8 * 1024) // ще один стек на 10 КБ поруч із застосунком і командою часто вже не влазить
-        return shoot(sink);
-#endif
+    // Малює таск lvgl: ще один стек на 10 КБ часто вже не влазить, а стек команди малювання зі значками переповнювало
+    if (os::stackLeft() < 1024)
+        return false;
+    auto job = std::make_shared<Shot>();
+    job->sink = std::move(sink);
+    shotWanted = true; // кадр полотна — цілий; 300 мс без кадру — полотна нема або знімає сам скрипт
+    for (const uint32_t t0 = os::millis(); !frameHeld && os::millis() - t0 < 300;)
+        os::sleepMs(5);
+    ui::post([job, uid = os::uid(), tag = os::appTag()] {
+        const int uid0 = os::uid(), tag0 = os::appTag();
+        os::setUid(uid); // файл — від імені того, хто просив
+        os::setAppTag(tag);
+        os::survive("screenshot", [&] { job->ok = shoot(job->sink); });
+        os::setUid(uid0);
+        os::setAppTag(tag0);
+        job->done.give();
+    });
+    job->done.wait(UINT32_MAX);
+    shotWanted = false;
+    return job->ok;
+#else
     auto s = std::make_shared<Shot>();
     s->sink = std::move(sink);
     if (!os::startTask("shot", [](void* p) {
@@ -231,10 +263,11 @@ static bool shootTo(Sink sink) {
             delete static_cast<std::shared_ptr<Shot>*>(p);
             s->ok = shoot(s->sink);
             s->done.give();
-        }, new std::shared_ptr<Shot>(s), NILKA_STACK(16 * 1024, 10 * 1024), 1, 0, true))
+        }, new std::shared_ptr<Shot>(s), 16 * 1024, 1, 0, true))
         return false;
     s->done.wait(UINT32_MAX);
     return s->ok;
+#endif
 }
 
 bool screenshotPng(std::vector<uint8_t>& png) {

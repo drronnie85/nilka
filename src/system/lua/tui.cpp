@@ -203,7 +203,7 @@ end
 
 ui.config = function(script)
   local changed = require("appconfig").edit_text(script)
-  ui._reload_config(script)
+  sys.reload_config(script)
   return changed
 end
 )lua";

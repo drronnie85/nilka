@@ -70,6 +70,7 @@
 #include "runtime.h"
 #include "system/appmanager.h"
 #include "system/keyboard.h"
+#include "system/screenshot.h"
 #include "system/statusbar.h"
 #include "system/theme.h"
 #include "system/ui.h"
@@ -305,7 +306,8 @@ struct Canvas {
     }
     bool widen(Band& b) {
         const size_t len = size_t(w) * BAND;
-        auto* p = nilka::os::roomForScript(len) ? static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, len)) : nullptr;
+        // Запас — скрипту: кольори забрали б усе до межі, і перше ж його виділення зірвалося б
+        auto* p = nilka::os::roomForScript(len, 6 * 1024) ? static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, len)) : nullptr;
         if (!p)
             return false;
         for (int32_t y = 0; y < BAND; y++)
@@ -1438,8 +1440,13 @@ int d_render(lua_State* L) {
     }
     c->frameNo++;
     syncCapture(L, c);
-    if (c->small())
-        return show(L, c);
+    if (c->small()) {
+        show(L, c);
+#if NILKA_LITE
+        ui::frameDone();
+#endif
+        return 0;
+    }
     // Попередній кадр ще передається — чекаємо (зазвичай передача встигає, поки скрипт малює)
     while (c->pushing) {
         if (aborted(L))
@@ -2285,9 +2292,10 @@ int d_image_file(lua_State* L) {
             while (n) {
                 if (off < at || off >= at + have) {
                     at = off / 512 * 512;
-                    have = fseek(f, long(at), SEEK_SET) == 0 ? fread(buf, 1, cap, f) : 0;
+                    const long got = fseek(f, long(at), SEEK_SET) == 0 ? nilka::fs::readDirect(f, buf, cap) : -1;
+                    have = got > 0 ? size_t(got) : 0;
                     if (off >= at + have) {
-                        damaged = feof(f) && !ferror(f);
+                        damaged = got >= 0;
                         return false;
                     }
                 }

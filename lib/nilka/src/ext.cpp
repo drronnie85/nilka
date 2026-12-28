@@ -32,7 +32,7 @@ constexpr uint32_t CLOCK_MS = 500; // і живлення сеансу: моду
 constexpr uint32_t LOST_MS = 3000;
 constexpr uint32_t PAIR_MS = 60000;
 constexpr uint32_t REPLY_MS = 600;
-constexpr int WAITERS = 8;
+constexpr int WAITERS = NILKA_LITE ? 3 : 8; // водночас чекають відповіді; по пів КБ
 constexpr size_t RING = 2048;
 
 os::RecursiveMutex& mtx() {
@@ -748,7 +748,7 @@ void ensureStarted() {
     waiters = new (os::reallocLarge(nullptr, sizeof(Waiter) * WAITERS)) Waiter[WAITERS];
     {
         os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
-        os::startTask("ext", taskFn, nullptr, 6144, 4, 0, true);
+        os::startTask("ext", taskFn, nullptr, NILKA_STACK(6144, 3584), 4, 0, true);
     }
 }
 

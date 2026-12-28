@@ -148,14 +148,17 @@ std::string decodePng(const uint8_t* d, size_t n, Sink& sink) {
 }
 
 struct JpegIn {
-    const uint8_t* d;
+    const uint8_t* d; // nullptr — з файлу f
     size_t n, pos;
+    FILE* f;
     Sink* sink;
     uint8_t* rgba;
 };
 
 size_t jpegRead(JDEC* jd, uint8_t* buf, size_t len) {
     JpegIn* in = static_cast<JpegIn*>(jd->device);
+    if (in->f)
+        return buf ? fread(buf, 1, len, in->f) : fseek(in->f, long(len), SEEK_CUR) == 0 ? len : 0;
     const size_t left = in->n - in->pos;
     if (len > left)
         len = left;
@@ -176,16 +179,16 @@ int jpegOut(JDEC* jd, void* bitmap, JRECT* r) {
         in->rgba[i * 4 + 3] = 255;
     }
     in->sink->block(r->left, r->top, w, h, in->rgba);
-    return 1;
+    return in->sink->cancelled() ? 0 : 1;
 }
 
-std::string decodeJpeg(const uint8_t* d, size_t n, Sink& sink) {
+std::string decodeJpeg(const uint8_t* d, size_t n, FILE* f, Sink& sink) {
     constexpr size_t POOL = 8192;
     void* pool = malloc(POOL);
     JDEC* jd = static_cast<JDEC*>(malloc(sizeof(JDEC)));
     uint8_t* rgba = static_cast<uint8_t*>(malloc(16 * 16 * 4)); // MCU — до 16x16
     std::string err;
-    JpegIn in{d, n, 0, &sink, rgba};
+    JpegIn in{d, n, 0, f, &sink, rgba};
     if (!pool || !jd || !rgba) {
         err = "out of memory";
     } else {
@@ -253,7 +256,7 @@ std::string decode(const uint8_t* d, size_t n, Sink& sink) {
     if (isPng(d, n))
         return decodePng(d, n, sink);
     if (isJpeg(d, n))
-        return decodeJpeg(d, n, sink);
+        return decodeJpeg(d, n, nullptr, sink);
     return "unknown image format";
 }
 
@@ -339,23 +342,22 @@ uint8_t* readFile(const std::string& path, size_t& n) {
     return d;
 }
 
-std::string unpackPng(const std::string& src, const std::string& dst) {
+namespace {
+// PNG рядок за рядком (RGBA): begin(w, h), row(y, rgba) — false зупиняє. tmp — розпакований потік, наприкінці прибирається
+std::string pngRows(const std::string& src, const std::string& tmp, const std::function<bool(uint32_t, uint32_t)>& begin,
+                    const std::function<bool(uint32_t, const uint8_t*)>& onRow) {
     struct Files { // закриває й прибирає за будь-якого виходу
-        FILE *in = nullptr, *mid = nullptr, *out = nullptr;
-        std::string tmp, dst;
-        bool done = false;
+        FILE *in = nullptr, *mid = nullptr;
+        std::string tmp;
         ~Files() {
-            for (FILE* f : {in, mid, out})
+            for (FILE* f : {in, mid})
                 if (f)
                     fclose(f);
             if (mid)
                 nilka::fs::remove(tmp);
-            if (out && !done)
-                nilka::fs::remove(dst);
         }
     } f;
-    f.tmp = dst + ".tmp";
-    f.dst = dst;
+    f.tmp = tmp;
     uint8_t head[33], pal[256][3] = {};
     f.in = nilka::fs::open(src, "rb");
     if (!f.in || fread(head, 1, sizeof(head), f.in) != sizeof(head) || !isPng(head, sizeof(head)))
@@ -428,16 +430,11 @@ std::string unpackPng(const std::string& src, const std::string& dst) {
     if (!ok || got != total)
         return !err.empty() ? err : ok ? "bad PNG" : "write failed";
 
-    std::vector<uint8_t> row(stride + 1), prev(stride + 1), line(w);
-    f.out = nilka::fs::open(dst, "wb");
-    if (!f.out)
-        return "can't write " + dst;
-    RawHead rh;
-    memcpy(rh.magic, RAW_MAGIC, 4);
-    rh.w = uint16_t(w);
-    rh.h = uint16_t(h);
-    if (fseek(f.mid, 0, SEEK_SET) != 0 || fwrite(&rh, 1, sizeof(rh), f.out) != sizeof(rh))
-        return "write failed";
+    std::vector<uint8_t> row(stride + 1), prev(stride + 1), line(size_t(w) * 4);
+    if (fseek(f.mid, 0, SEEK_SET) != 0)
+        return "read failed";
+    if (!begin(w, h))
+        return "image too big";
     for (uint32_t y = 0; y < h; y++) {
         if (fread(row.data(), 1, stride + 1, f.mid) != stride + 1)
             return "read failed";
@@ -460,7 +457,8 @@ std::string unpackPng(const std::string& src, const std::string& dst) {
         }
         for (uint32_t x = 0; x < w; x++) {
             const uint8_t* s = d + size_t(x) * channels;
-            uint8_t v[3];
+            uint8_t* v = &line[size_t(x) * 4];
+            v[3] = type == 6 ? s[3] : type == 4 ? s[1] : 255;
             if (type == 2 || type == 6) {
                 memcpy(v, s, 3);
             } else {
@@ -475,14 +473,75 @@ std::string unpackPng(const std::string& src, const std::string& dst) {
                 else
                     memset(v, g, 3);
             }
-            line[x] = uint8_t((v[0] & 0xE0) | (v[1] & 0xE0) >> 3 | v[2] >> 6);
         }
-        if (fwrite(line.data(), 1, w, f.out) != w)
+        if (!onRow(y, line.data()))
             return "write failed";
         row.swap(prev);
     }
-    f.done = fflush(f.out) == 0;
-    return f.done ? "" : "write failed";
+    return "";
+}
+} // namespace
+
+std::string unpackPng(const std::string& src, const std::string& dst) {
+    FILE* out = nullptr;
+    uint32_t width = 0;
+    std::string err = pngRows(
+        src, dst + ".tmp",
+        [&](uint32_t w, uint32_t h) {
+            out = nilka::fs::open(dst, "wb");
+            RawHead rh;
+            memcpy(rh.magic, RAW_MAGIC, 4);
+            rh.w = uint16_t(w);
+            rh.h = uint16_t(h);
+            width = w;
+            return out && fwrite(&rh, 1, sizeof(rh), out) == sizeof(rh);
+        },
+        [&](uint32_t, const uint8_t* p) {
+            uint8_t line[256];
+            for (uint32_t x = 0; x < width;) {
+                uint32_t n = 0;
+                for (; n < sizeof(line) && x < width; n++, x++, p += 4)
+                    line[n] = uint8_t((p[0] & 0xE0) | (p[1] & 0xE0) >> 3 | p[2] >> 6);
+                if (fwrite(line, 1, n, out) != n)
+                    return false;
+            }
+            return true;
+        });
+    if (out && fclose(out) != 0 && err.empty())
+        err = "write failed";
+    if (out && !err.empty())
+        nilka::fs::remove(dst);
+    return err;
+}
+
+std::string decodeFile(const std::string& path, const std::string& tmp, Sink& sink) {
+    FILE* f = nilka::fs::open(path, "rb");
+    if (!f)
+        return "can't read";
+    uint8_t head[54] = {};
+    const size_t n = fread(head, 1, sizeof(head), f);
+    if (isJpeg(head, n)) {
+        fseek(f, 0, SEEK_SET);
+        std::string err;
+        try {
+            err = decodeJpeg(nullptr, 0, f, sink);
+        } catch (...) {
+            fclose(f);
+            throw;
+        }
+        fclose(f);
+        return err;
+    }
+    fclose(f);
+    if (isBmp(head, n))
+        return decodeBmpFile(path, sink);
+    if (isPng(head, n)) {
+        uint32_t width = 0;
+        return pngRows(
+            path, tmp, [&](uint32_t w, uint32_t h) { return width = w, sink.begin(int(w), int(h)); },
+            [&](uint32_t y, const uint8_t* p) { return sink.block(0, int(y), int(width), 1, p), !sink.cancelled(); });
+    }
+    return "unknown image format";
 }
 
 } // namespace image

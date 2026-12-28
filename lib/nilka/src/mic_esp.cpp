@@ -5,7 +5,10 @@
 #if !defined(NILKA_SIM) && NILKA_HAS_MIC
 
 #include <driver/i2s_pdm.h>
+#include <driver/i2s_std.h>
 
+#include "audio_backend.h"
+#include "oom.h"
 #include "os.h"
 
 #ifndef NILKA_MIC_RIGHT
@@ -20,6 +23,40 @@ namespace {
 i2s_chan_handle_t rx = nullptr;
 } // namespace
 
+#ifdef NILKA_MIC_ES8311
+// Мікрофон за кодеком ES8311: звичайна I2S; кодек налаштовує audio_esp.cpp — після такту, він бере його з BCLK
+bool begin() {
+    if (!os::roomForScript(6 * 1024))
+        return false;
+    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    cc.dma_desc_num = 3;
+    cc.dma_frame_num = 256; // 48 мс
+    if (i2s_new_channel(&cc, nullptr, &rx) != ESP_OK) {
+        rx = nullptr;
+        return false;
+    }
+    i2s_std_config_t sc = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg =
+            {
+                .mclk = I2S_GPIO_UNUSED,
+                .bclk = gpio_num_t(NILKA_I2S_BCLK),
+                .ws = gpio_num_t(NILKA_I2S_LRCK),
+                .dout = I2S_GPIO_UNUSED,
+                .din = gpio_num_t(NILKA_I2S_DIN),
+                .invert_flags = {},
+            },
+    };
+    if (audio::backend::micBegin() && i2s_channel_init_std_mode(rx, &sc) == ESP_OK && i2s_channel_enable(rx) == ESP_OK &&
+        audio::backend::micBegin()) // удруге — вже з тактом
+        return true;
+    i2s_del_channel(rx);
+    rx = nullptr;
+    audio::backend::micEnd();
+    return false;
+}
+#else
 bool begin() {
     i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     cc.dma_desc_num = 6;
@@ -44,17 +81,26 @@ bool begin() {
     }
     return true;
 }
+#endif
 
 int read(int16_t* out, int n) {
     size_t got = 0;
     const esp_err_t e = i2s_channel_read(rx, out, size_t(n) * 2, &got, 200);
-    return e == ESP_OK || (e == ESP_ERR_TIMEOUT && got) ? int(got / 2) : -1;
+    if (e != ESP_OK && !(e == ESP_ERR_TIMEOUT && got))
+        return -1;
+#ifdef NILKA_MIC_ES8311 // кодек шле той самий звук в обох каналах, а «моно» драйвера на S3 їх не відкидає
+    got /= 2;
+    for (size_t i = 0; i < got / 2; i++)
+        out[i] = out[i * 2];
+#endif
+    return int(got / 2);
 }
 
 void end() {
     i2s_channel_disable(rx);
     i2s_del_channel(rx);
     rx = nullptr;
+    audio::backend::micEnd();
 }
 
 } // namespace backend

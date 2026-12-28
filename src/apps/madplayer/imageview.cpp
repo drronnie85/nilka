@@ -2,8 +2,10 @@
 // Назва й розмір — там, де в музики назва й час (audioview.cpp); тап — сховати / показати.
 #include "mediaview.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <vector>
 
 #include <nilka.h>
 
@@ -21,12 +23,22 @@ struct ImageJob {
     std::atomic<bool> done{false};
     std::atomic<bool> cancel{false};
     uint16_t* px = nullptr; // RGB565, w*h (PSRAM)
+    std::vector<lv_draw_buf_t*> strips; // без PSRAM замість px: по STRIP рядків — суцільних 64 КБ на екран там не буває
     int w = 0, h = 0; // після зменшення
     int srcW = 0, srcH = 0;
     std::string error;
     ~ImageJob() {
         nilka::os::reallocLarge(px, 0);
+        for (lv_draw_buf_t* b : strips)
+            lv_draw_buf_destroy(b);
     }
+    uint16_t* row(int y) const {
+        if (!NILKA_LITE)
+            return px + size_t(y) * w;
+        const lv_draw_buf_t* b = strips[size_t(y / STRIP)];
+        return reinterpret_cast<uint16_t*>(b->data + size_t(y % STRIP) * b->header.stride);
+    }
+    static constexpr int STRIP = 8;
 };
 
 namespace {
@@ -51,11 +63,27 @@ struct FitSink : ui::image::Sink {
             j->w = 1;
         if (j->h < 1)
             j->h = 1;
+        if (NILKA_LITE) {
+            for (int y = 0; y < j->h; y += ImageJob::STRIP) {
+                const int rows = std::min(ImageJob::STRIP, j->h - y);
+                lv_draw_buf_t* b = nilka::os::roomForScript(size_t(j->w) * size_t(rows) * 2)
+                                       ? lv_draw_buf_create(uint32_t(j->w), uint32_t(rows), LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO)
+                                       : nullptr;
+                if (!b)
+                    return false;
+                lv_draw_buf_clear(b, nullptr);
+                j->strips.push_back(b);
+            }
+            return true;
+        }
         j->px = static_cast<uint16_t*>(nilka::os::reallocLarge(nullptr, size_t(j->w) * j->h * 2));
         if (!j->px)
             return false;
         memset(j->px, 0, size_t(j->w) * j->h * 2);
         return true;
+    }
+    bool cancelled() override {
+        return j->cancel;
     }
     void block(int x0, int y0, int bw, int bh, const uint8_t* rgba) override {
         // які рядки/стовпці призначення потрапляють у блок
@@ -65,7 +93,7 @@ struct FitSink : ui::image::Sink {
             const int sy = int(int64_t(dy) * j->srcH / j->h) - y0;
             if (sy < 0 || sy >= bh)
                 continue;
-            uint16_t* out = j->px + size_t(dy) * j->w;
+            uint16_t* out = j->row(dy);
             for (int dx = dx0; dx < dx1 && dx < j->w; dx++) {
                 const int sx = int(int64_t(dx) * j->srcW / j->w) - x0;
                 if (sx < 0 || sx >= bw)
@@ -83,6 +111,17 @@ void decodeTask(void* arg) {
     auto* holder = static_cast<std::shared_ptr<ImageJob>*>(arg);
     std::shared_ptr<ImageJob> j = *holder;
     delete holder;
+    if (NILKA_LITE) { // файл — потоком, не цілком
+        if (!nilka::os::survive("image", [&] {
+                FitSink sink(j.get());
+                j->error = ui::image::decodeFile(j->path, "/tmp/.image.tmp", sink);
+            }))
+            j->error = "out of memory";
+        if (!j->error.empty())
+            j->error = ui::tr(j->error == "image too big" ? "out of memory" : j->error.c_str());
+        j->done = true;
+        return;
+    }
     size_t n = 0;
     uint8_t* d = ui::image::readFile(j->path, n);
     if (!d) {
@@ -118,6 +157,19 @@ public:
 private:
     bool loadGif(const std::string& path);
     void dropGif();
+    void dropImage() {
+        setImage(nullptr);
+        if (buf)
+            lv_draw_buf_destroy(buf);
+        buf = nullptr;
+        if (sheet)
+            lv_obj_delete(sheet);
+        sheet = nullptr;
+        for (lv_draw_buf_t* b : strips)
+            lv_draw_buf_destroy(b);
+        strips.clear();
+    }
+    void showStrips(ImageJob& j);
     void setImage(lv_draw_buf_t* b) { // nullptr — немає (порожній lv_image сипав би попередженнями)
         lv_image_set_src(img, b);
         lv_obj_set_flag(img, LV_OBJ_FLAG_HIDDEN, !b);
@@ -130,6 +182,8 @@ private:
     std::string size; // "GIF 240 x 240"; під час декодування — "Loading..."
     std::shared_ptr<ImageJob> job;
     lv_obj_t* img = nullptr;
+    lv_obj_t* sheet = nullptr; // без PSRAM: зображення зі смуг
+    std::vector<lv_draw_buf_t*> strips;
     lv_obj_t* titleLbl = nullptr;
     lv_obj_t* sizeLbl = nullptr;
     lv_obj_t* status = nullptr;
@@ -180,9 +234,29 @@ ImageView::~ImageView() {
     dropGif();
     if (job)
         job->cancel = true;
-    lv_image_set_src(img, nullptr);
-    if (buf)
-        lv_draw_buf_destroy(buf);
+    dropImage();
+}
+
+void ImageView::showStrips(ImageJob& j) {
+    dropImage();
+    strips.swap(j.strips);
+    sheet = lv_obj_create(root);
+    lv_obj_remove_style_all(sheet);
+    lv_obj_set_size(sheet, j.w, j.h);
+    lv_obj_center(sheet);
+    lv_obj_remove_flag(sheet, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(sheet, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_move_to_index(sheet, 0); // під підписами
+    for (size_t i = 0; i < strips.size(); i++) {
+        lv_obj_t* s = lv_image_create(sheet);
+        lv_image_set_src(s, strips[i]);
+        lv_obj_set_pos(s, 0, int32_t(i) * ImageJob::STRIP);
+    }
+    lv_obj_add_flag(status, LV_OBJ_FLAG_HIDDEN);
+    if (!j.error.empty()) { // частково
+        lv_label_set_text(status, j.error.c_str());
+        lv_obj_remove_flag(status, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void ImageView::dropGif() {
@@ -255,11 +329,7 @@ void ImageView::open(const std::string& path, const std::string& where) {
     setTitle(path);
     dropGif();
     if (ui::image::isGifPath(path)) {
-        setImage(nullptr);
-        if (buf) {
-            lv_draw_buf_destroy(buf);
-            buf = nullptr;
-        }
+        dropImage();
         if (loadGif(path)) {
             lv_obj_add_flag(status, LV_OBJ_FLAG_HIDDEN);
         } else {
@@ -269,6 +339,8 @@ void ImageView::open(const std::string& path, const std::string& where) {
         refresh();
         return;
     }
+    if (NILKA_LITE) // два зображення водночас не вмістяться
+        dropImage();
     lv_obj_add_flag(status, LV_OBJ_FLAG_HIDDEN);
     size = ui::tr("Loading...");
     refresh();
@@ -285,7 +357,9 @@ void ImageView::tick() {
     std::shared_ptr<ImageJob> j = job;
     if (!j || !j->done)
         return;
-    if (!j->error.empty() && !j->px) {
+    if (NILKA_LITE && !j->strips.empty() && (j->error.empty() || int(j->strips.size()) * ImageJob::STRIP >= j->h)) {
+        showStrips(*j);
+    } else if (!j->error.empty() && !j->px) {
         lv_label_set_text(status, j->error.c_str());
         lv_obj_remove_flag(status, LV_OBJ_FLAG_HIDDEN);
         setImage(nullptr);

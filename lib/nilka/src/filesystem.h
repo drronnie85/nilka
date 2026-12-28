@@ -127,6 +127,8 @@ bool list(const std::string& dir, std::vector<Entry>& out);
 bool stat(const std::string& path, Entry& out);
 
 FILE* open(const std::string& path, const char* mode);
+// Читання файлу без буфера (setvbuf _IONBF): fread у newlib тоді бере по байту — 30 КБ/с. Прочитано байтів; -1 — помилка
+long readDirect(FILE* f, void* buf, size_t n);
 bool remove(const std::string& path); // файл або порожня папка
 bool removeAll(const std::string& path); // файл або папка з усім вмістом
 // Ярлик (як у автозапуску й на робочому столі): файл "NAME.link", перший рядок — шлях цілі

@@ -982,7 +982,9 @@ NOINLINE void pushInhibited(lua_State* L) {
 }
 
 int ss_get(lua_State* L) {
-    lua_createtable(L, 0, 5);
+    lua_createtable(L, 0, 6);
+    lua_pushboolean(L, ui::screensaver::wakeOnMotion());
+    lua_setfield(L, -2, "motion");
     lua_pushstring(L, ui::screensaver::file().c_str());
     lua_setfield(L, -2, "file");
     lua_pushinteger(L, ui::screensaver::minutes());
@@ -1017,7 +1019,10 @@ int ss_set(lua_State* L) {
     const char* file = lua_getfield(L, 1, "file") == LUA_TNIL ? nullptr : luaL_checkstring(L, -1);
     const int min = lua_getfield(L, 1, "minutes") == LUA_TNIL ? 0 : int(luaL_checknumber(L, -1));
     const int off = lua_getfield(L, 1, "off") == LUA_TNIL ? -1 : int(luaL_checknumber(L, -1));
+    const int motion = lua_getfield(L, 1, "motion") == LUA_TNIL ? -1 : lua_toboolean(L, -1);
     ui::Lock lock;
+    if (motion >= 0)
+        ui::screensaver::setWakeOnMotion(motion != 0);
     if (off >= 0)
         ui::screensaver::setOffMinutes(off);
     if (file)

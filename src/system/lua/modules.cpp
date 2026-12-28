@@ -972,6 +972,13 @@ int sys_app_config(lua_State* L) {
         luart::Manifest m;
         luart::readManifest(path, m);
         const luart::ConfigValues v = luart::loadConfig(m);
+        if (luart::lentConfig(m)) {
+            auto& lent = luart::context(L)->lentPins;
+            lent.clear();
+            for (const luart::ConfigField& f : m.config)
+                if (f.type == "pin" && !v.at(f.key).empty())
+                    lent.push_back(v.at(f.key));
+        }
         lua_createtable(L, 0, int(v.size()));
         for (const auto& kv : v) {
             lua_pushlstring(L, kv.second.data(), kv.second.size());
@@ -1018,8 +1025,8 @@ int ui_tr(lua_State* L) {
     return 1;
 }
 
-// ui._reload_config([script]) — перечитати глобальну config, якщо це налаштування цього скрипта
-int ui_reload_config(lua_State* L) {
+// sys.reload_config([script]) — перечитати глобальну config, якщо це налаштування цього скрипта
+int sys_reload_config(lua_State* L) {
     const std::string own = context(L)->script;
     if (own.empty())
         return 0;
@@ -2696,7 +2703,7 @@ int ui_config(lua_State* L) {
     lua_replace(L, 2);
     lua_gc(L, LUA_GCCOLLECT);
 #endif
-    lua_pushcfunction(L, ui_reload_config);
+    lua_pushcfunction(L, sys_reload_config);
     lua_pushvalue(L, 1);
     lua_call(L, 1, 0);
     return 1; // changed
@@ -3001,6 +3008,7 @@ void openSys(lua_State* L) {
         {"manifest", sys_manifest},
         {"app_config", sys_app_config},
         {"set_app_config", sys_set_app_config},
+        {"reload_config", sys_reload_config},
         {nullptr, nullptr},
     };
     lib(L, "sys", sys);
@@ -3109,7 +3117,6 @@ void openUi(lua_State* L) {
         {"input", ui_input},
         {"pick_color", ui_pick_color},
         {"tr", ui_tr},
-        {"_reload_config", ui_reload_config},
 #if NILKA_HAS_DISPLAY
         {"_menu", menu_new},
         {"pick_number", ui_pick_number},

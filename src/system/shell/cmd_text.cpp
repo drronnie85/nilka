@@ -195,6 +195,8 @@ struct GrepOpts {
     std::string pat;
     Regex re;
     bool ic, inv, num, count, names, fixed, quiet, multi, only;
+    long before = 0, after = 0; // -B / -A / -C: рядків довкола збігу
+    bool shown = false;         // щось уже надруковано: між групами — "--" (і між файлами)
 };
 
 bool grepMatch(const GrepOpts& g, const std::string& line) {
@@ -207,13 +209,32 @@ bool grepMatch(const GrepOpts& g, const std::string& line) {
 }
 
 // Кількість збігів у джерелі
-long grepOne(Shell& sh, const GrepOpts& g, const std::string& name, Input& in) {
+long grepOne(Shell& sh, GrepOpts& g, const std::string& name, Input& in) {
     long n = 0, ln = 0;
     std::string l;
+    const bool around = (g.before || g.after) && !g.only;
+    std::deque<std::string> prev; // останні before рядків, ще не надруковані
+    long left = 0, last = 0;      // скільки ще друкувати після збігу; номер останнього надрукованого
+    // Рядок довкола збігу: як у GNU, замість ":" — "-"
+    const auto context = [&](long no, const std::string& s) {
+        sh.o().print((g.multi ? name + "-" : "") + (g.num ? std::to_string(no) + "-" : "") + s + "\n");
+        last = no;
+    };
     while (in.getline(l)) {
         ln++;
-        if (!grepMatch(g, l))
+        if (!grepMatch(g, l)) {
+            if (left > 0) {
+                left--;
+                context(ln, l);
+            } else if (g.before) {
+                prev.push_back(l);
+                if (long(prev.size()) > g.before)
+                    prev.pop_front();
+            }
+            if (sh.interrupted && sh.interrupted())
+                break;
             continue;
+        }
         n++;
         if (g.quiet)
             return n;
@@ -223,6 +244,17 @@ long grepOne(Shell& sh, const GrepOpts& g, const std::string& name, Input& in) {
         }
         if (g.count)
             continue;
+        if (around) {
+            const long from = ln - long(prev.size());
+            if (g.shown && (!last || from > last + 1))
+                sh.o().print("--\n");
+            for (size_t i = 0; i < prev.size(); i++)
+                context(from + long(i), prev[i]);
+            prev.clear();
+            left = g.after;
+            last = ln;
+            g.shown = true;
+        }
         std::string pre = g.multi ? name + ":" : "";
         if (g.num)
             pre += std::to_string(ln) + ":";
@@ -253,7 +285,7 @@ long grepOne(Shell& sh, const GrepOpts& g, const std::string& name, Input& in) {
     return n;
 }
 
-long grepTree(Shell& sh, const GrepOpts& g, const std::string& path, const std::string& shown) {
+long grepTree(Shell& sh, GrepOpts& g, const std::string& path, const std::string& shown) {
     if (isDir(path)) {
         std::vector<fs::Entry> list;
         if (!fs::list(path, list))
@@ -270,8 +302,26 @@ long grepTree(Shell& sh, const GrepOpts& g, const std::string& path, const std::
 }
 
 void cmdGrep(Shell& sh, const Args& a) {
-    const Opts o = parseOpts(a, "e");
+    const Opts o = parseOpts(a, "eABC");
     GrepOpts g{};
+    for (const char k : {'A', 'B', 'C'}) {
+        const std::string v = o.value(k);
+        if (!o.has(k))
+            continue;
+        if (v.empty() || v.size() > 4 || v.find_first_not_of("0123456789") != std::string::npos) {
+            sh.o().print("grep: " + v + ": invalid context length\n");
+            sh.status = 2;
+            return;
+        }
+        const long c = atol(v.c_str());
+        // -A і -B точніші за -C: порядок не важить
+        if (k == 'A' || (k == 'C' && !o.has('A')))
+            g.after = c;
+        if (k == 'B' || (k == 'C' && !o.has('B')))
+            g.before = c;
+    }
+    if (o.has('c') || o.has('l') || o.has('q'))
+        g.before = g.after = 0;
     Args files = o.rest;
     if (!o.value('e').empty()) {
         g.pat = o.value('e');
@@ -939,7 +989,7 @@ extern const Command TEXT_COMMANDS[] = {
     {"head", "head [-n N | -N | -c BYTES] [FILE...]", cmdHead},
     {"tail", "tail [-n N | -N | -c BYTES] [-f] [FILE]  (-f - follow, ^C stops)", cmdTail},
     {"wc", "wc [-lwc] [FILE...]", cmdWc},
-    {"grep", "grep [-ivncloqEFr] PATTERN [FILE...]  (regex: . * + ? [] ^ $ | \\d \\w \\s; -E: () {N,M})", cmdGrep},
+    {"grep", "grep [-ivncloqEFr] [-A N] [-B N] [-C N] PATTERN [FILE...]  (regex: . * + ? [] ^ $ | \\d \\w \\s; -E: () {N,M})", cmdGrep},
     {"sort", "sort [-rnuf] [-k N] [-t SEP] [FILE...]", cmdSort},
     {"uniq", "uniq [-cdui] [FILE]", cmdUniq},
     {"cut", "cut -f LIST [-d SEP] [-s] | -c LIST [FILE...]  (LIST: 1,3-5,7-)", cmdCut},
