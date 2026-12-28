@@ -1,10 +1,13 @@
 # Заставка завантаження data/boot.gif (на пристрої — /flash/boot.gif): шматок періодичної таблиці, у якому займається
 # плитка нікелю; вона вилітає вперед, решта гасне, а поруч проступає «lka» — [Ni]lka. Чорне тло — як екран заставки
 # (src/system/splash.cpp). 240x240 — 1:1 і в колі Knob (вписаний квадрат 254), і на Лілці.
+# Заразом — src/system/boot_lite.bin: середина тих самих кадрів, 240x135, для плат без PSRAM (Cardputer; лежить у прошивці).
 #   python tools/gen_boot.py [кадри.png]     потрібен Pillow; шрифт — зі складу LVGL (після першої збірки)
 import math
 import os
+import struct
 import sys
+import zlib
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -129,6 +132,33 @@ q = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
 path = os.path.join(ROOT, "data", "boot.gif")
 q[0].save(path, save_all=True, append_images=q[1:], duration=times, loop=0, optimize=False)
 print(os.path.getsize(path), "bytes,", len(q), "frames,", sum(times) / 1000, "s")
+# Без PSRAM: розмітка — у splash.cpp (Player). Останній кадр не повторюється, а триває довше
+LW, LH = 240, 135
+top = (S - LH) // 2
+small = [f.crop((0, top, LW, top + LH)) for f in frames]
+strip = Image.new("RGB", (LW, LH * 8))
+for i, k in enumerate((2, 6, 10, 14, 18, 22, 26, len(frames) - 1)):
+    strip.paste(small[k], (0, LH * i))
+pal = strip.quantize(128, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+colors = pal.getpalette()[:384]
+colors += [0] * (384 - len(colors))
+colors[:3] = [0, 0, 0] if sum(colors[:3]) < 20 else colors[:3]
+pal.putpalette(colors)
+raw, ms = [], []
+for f, t in zip(small, times):
+    b = f.quantize(palette=pal, dither=Image.Dither.NONE).tobytes()
+    if raw and raw[-1] == b:
+        ms[-1] += t
+    else:
+        raw.append(b)
+        ms.append(t)
+z = zlib.compressobj(9, zlib.DEFLATED, -12)  # вікно 4 КБ
+body = z.compress(b"".join(raw)) + z.flush()
+rgb = [(r >> 3) << 11 | (g >> 2) << 5 | b >> 3 for r, g, b in zip(colors[::3], colors[1::3], colors[2::3])]
+path = os.path.join(ROOT, "src", "system", "boot_lite.bin")
+with open(path, "wb") as f:
+    f.write(struct.pack("<4H", LW, LH, len(raw), 128) + struct.pack(">128H", *rgb) + struct.pack("<%dH" % len(ms), *ms) + body)
+print(os.path.getsize(path), "bytes lite,", len(raw), "frames,", sum(ms) / 1000, "s")
 if len(sys.argv) > 1:  # усі кадри одним малюнком
     sheet = Image.new("RGB", (S * 7, S * ((len(q) + 6) // 7)))
     for i, f in enumerate(q):

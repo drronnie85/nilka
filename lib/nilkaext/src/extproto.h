@@ -45,9 +45,11 @@ enum Msg : uint8_t {
     M_UART_WRITE = 0x41,  // u8 port, байти...
     M_SPI_SETUP = 0x50,   // u8 bus, u8 sck, u8 miso, u8 mosi (255 — немає), u32 freq (0 — закрити), u8 mode (0..3)
     M_SPI_XFER = 0x51,    // u8 bus, u8 tag, кроки (SpiOp)...  -> M_SPI_RESULT
-    M_PULSE_SEND = 0x60,  // u8 pin, u8 first_level, u16 repeat, u16 gap_us, u16 durations... (відтворити OOK)
+    M_PULSE_SEND = 0x60,  // u8 pin, u8 first_level, u16 count, u16 repeat, u32 gap_us, u32 carrier_hz (0 — без несучої), u8 duty_% —
+                          // відтворити перші count тривалостей з M_PULSE_LOAD
     M_PULSE_CAPTURE = 0x61, // u8 pin, u16 idle_gap_us, u16 min_us, u16 timeout_ms, u16 max_edges -> M_PULSE_REPORT
     M_PULSE_STOP = 0x62,  // u8 pin: скасувати захоплення / відтворення
+    M_PULSE_LOAD = 0x63,  // u16 offset, u16 durations... — тривалості для M_PULSE_SEND (шматками, від 0)
     // модуль -> хост
     M_IDENTIFY_R = 0x81,  // u16 offset, u16 total, текст словника (шматок)
     M_CLOCK_R = 0x82,     // u8 tag, u64 clock_us
@@ -85,11 +87,12 @@ enum SpiOp : uint8_t {
 
 enum SpiStatus : uint8_t { SPI_OK = 0, SPI_NOT_SETUP = 1, SPI_BAD_OPS = 2, SPI_BAD_PIN = 3, SPI_TIMEOUT = 4 };
 
-// Імпульси OOK (433 МГц): тривалості у мкс, рівень чергується (перша — first_level). Захоплення й відтворення —
-// на модулі (RMT, тик 1 мкс): через радіо такі таймінги не витримати.
+// Імпульси (пульти 433 МГц, ІЧ): тривалості у мкс, рівень чергується (перша — first_level). Захоплення й відтворення —
+// на модулі (RMT, тик 1 мкс): через радіо такі таймінги не витримати. Несуча (ІЧ — 36-40 кГц) заповнює рівень 1.
 constexpr uint16_t PULSE_MAX_US = 32767;       // межа одного символа RMT (15 біт, тик 1 мкс)
 constexpr size_t PULSE_CHUNK = (MAX_MTU - HDR - 2 - 6) / 2; // тривалостей в одному M_PULSE_REPORT
-constexpr size_t PULSE_MAX_SEND = (MAX_MTU - HDR - 2 - 6) / 2; // країв в одному M_PULSE_SEND
+constexpr size_t PULSE_LOAD_CHUNK = (MAX_MTU - HDR - 2 - 2) / 2; // тривалостей в одному M_PULSE_LOAD
+constexpr size_t PULSE_MAX_SEND = 600; // тривалостей у кадрі M_PULSE_SEND (кондиціонери — до ~580)
 
 constexpr uint32_t SPI_MAX_WAIT_US = 100000; // сума SO_DELAY і SO_WAIT в одному повідомленні
 constexpr uint32_t SPI_MIN_HZ = 10000; // повільніше — повне повідомлення надовго зайняло б модуль

@@ -18,10 +18,10 @@ end
 
 ## ext — піни розширення
 
-GPIO, ШІМ, АЦП, I2C, SPI, UART — однаково, звідки б не були піни: модуль extbridge по ESP-NOW (Knob) чи роз'єм
-розширення Лілки ([протокол](../ext-protocol.md), Параметри → Пристрій → GPIO → Розширення); обидва — одночасно.
+GPIO, ШІМ, АЦП, I2C, SPI, UART — однаково, звідки б не були піни: модуль extbridge по ESP-NOW (Knob), роз'єм
+розширення Лілки чи Grove і Cap на Cardputer (без SPI) ([протокол](../ext-protocol.md), Параметри → Пристрій → GPIO → Розширення); обидва — одночасно.
 
-`pin` — назва: `"EXT 4"` (модуль; годиться й `"ext4"`), `"P3"` (плата) або число — GPIO модуля.
+`pin` — назва: `"EXT 4"` (модуль; годиться й `"ext4"`), `"P3"` (плата; на Cardputer — `"IR"`, `"G1"`…) або число — GPIO модуля.
 Перелік дозволених пінів задає сам пристрій: `ext.pins()`.
 
 | Функція | Опис |
@@ -40,7 +40,7 @@ GPIO, ШІМ, АЦП, I2C, SPI, UART — однаково, звідки б не 
 | `ext.spi_begin(sck, miso, mosi [, hz [, mode]]) -> bus`, `ext.spi_end(bus)` | SPI: типово 4 МГц, mode 0; непотрібний `miso` або `mosi` — `nil` |
 | `ext.spi(bus, cs, s [, n])` | обмін під CS: передати `s` і ще `n` нулів -> усе прийняте (`#s + n` байтів) або nil |
 | `ext.spi_run(bus, кроки)` | кілька дій за раз, без радіо між ними ([нижче](#spi)) -> прийняте або nil |
-| `ext.pulse_send(pin, {d1,d2,...} [, {first_high=, repeat=, gap=}])` | відтворити OOK 433 (тривалості мкс; [нижче](#імпульси-433-ook)) -> bool |
+| `ext.pulse_send(pin, {d1,d2,...} [, {first_high=, repeat=, gap=, carrier=, duty=}])` | відтворити імпульси (тривалості мкс; [433 МГц](#імпульси-433-ook), [ІЧ](#інфрачервоні-пульти); таблиця або рядок `"9000 4500 560"`) -> bool, мкс кадру |
 | `ext.pulse_capture(pin [, {gap=, min=, timeout=, max=}])` | захопити OOK 433 -> `{тривалості мкс}`, first_level або nil |
 | `ext.uart_begin(rx, tx, baud) -> port`, `ext.uart_end(port)`, `ext.uart_write(port, s)`, `ext.uart_available(port)`, `ext.uart_read(port [, n])` | UART; непотрібний пін — `nil` або `""` |
 | `ext.keep_open()` | не закривати шини й порти з кінцем скрипта |
@@ -95,7 +95,23 @@ end
 ```
 
 `pulse_capture` блокує до `timeout` мс (тиша -> порожня таблиця); `gap` — пауза, що завершує кадр, `min` — фільтр глітчів,
-`max` — межа країв (кадр — до 384 країв на S3, до 192 на C3; довший обрізається). `pulse_send` — до 119 країв за раз, `gap` — пауза між повторами (мкс). Скан частоти й розбір протоколів — уже на Lua.
+`max` — межа країв (кадр — до 384 країв на S3, до 192 на C3; довший обрізається). `pulse_send` — до 600 тривалостей за раз, `gap` — пауза між повторами (мкс); повертається одразу, передача ще йде. Скан частоти й розбір протоколів — уже на Lua.
+
+### Інфрачервоні пульти
+
+Передавач — ІЧ-світлодіод (на Cardputer вбудований, пін `"IR"`), приймач — TSOP38238 чи VS1838B (його вихід на будь-який вхід). Протоколи
+(NEC, Samsung, Sony, RC5, RC6, Panasonic, JVC), файли `.ir` від Flipper і вибір пінів — у бібліотеці з пакета `ir`:
+
+```lua
+local ir = require("ir")
+local dev = ir.open()                                          -- піни з налаштувань «ІЧ-пульт»; або ir.open{tx = "EXT 4", rx = "EXT 5"}
+dev:send{protocol = "NEC", address = 0x04, command = 0x08}     -- LG: увімкнути / вимкнути; true або nil, помилка
+local code, err = dev:receive{timeout = 5000}                  -- розпізнаний код, сирий {frequency, duty, data} або nil — тиша
+if code then print(ir.describe(code)) end
+for _, b in ipairs(ir.load("/sd/tv.ir")) do print(b.name, ir.describe(b)) end
+```
+
+Без бібліотеки — `ext.pulse_send(pin, тривалості, {carrier = 38000, duty = 0.33})`: `carrier` (Гц) заповнює рівень 1 несучою.
 
 ## serial
 

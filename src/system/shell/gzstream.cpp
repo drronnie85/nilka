@@ -36,11 +36,23 @@ uint32_t crcUpdate(uint32_t crc, const uint8_t* d, size_t n) {
 
 // ---------------------------------------------------------------- inflate (RFC 1951)
 
-constexpr int FAST_BITS = 9;
+constexpr int FAST_BITS = NILKA_LITE ? 8 : 9;
 constexpr size_t WINDOW = 32768, INBUF = NILKA_LITE ? 1024 : 4096;
-// Вікно — сторінками, кожна береться, коли до неї дійшло: без PSRAM цілого шматка на 32 КБ у купі вже немає, а 4 КБ — є
-constexpr size_t PAGE = NILKA_LITE ? 4096 : WINDOW;
+// Вікно — сторінками, кожна береться, коли до неї дійшло: без PSRAM цілого шматка на 32 КБ у купі вже немає, а 2 КБ — є
+constexpr size_t PAGE = NILKA_LITE ? 2048 : WINDOW;
 constexpr size_t SPARE = 16 * 1024; // з History вікно не росте, коли вільної RAM лишилось менше
+
+// Без PSRAM пам'яті може бракувати лише на мить (прийом WiFi бере до 8 КБ) — почекати, а не зривати розпакування
+void* grab(size_t n) {
+    void* p = nilka::os::reallocLarge(nullptr, n);
+#if NILKA_LITE
+    for (int i = 0; !p && i < 20; i++) {
+        nilka::os::sleepMs(50);
+        p = nilka::os::reallocLarge(nullptr, n);
+    }
+#endif
+    return p;
+}
 
 struct Huffman {
     uint16_t fast[1 << FAST_BITS]; // символ << 4 | довжина; 0 — код довший за FAST_BITS або не існує
@@ -298,9 +310,9 @@ private:
                 return false;
             for (uint32_t i = 1; !p && i < N; i++)
                 std::swap(p, pages[(cur + i) % N]);
-            if (!p) // перша — потрібна хоч одна
-                p = static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, std::min<size_t>(PAGE, windowSize)));
         }
+        if (!p) // без History потрібна кожна, з нею — хоч одна
+            p = static_cast<uint8_t*>(grab(std::min<size_t>(PAGE, windowSize)));
         noMemory = !p;
         return p;
     }
@@ -475,7 +487,7 @@ bool unpack(const Source& in, const Sink& out, std::string& err, bool raw, size_
     while (win < WINDOW && (!size || win < size))
         win *= 2;
     // До 32 КБ вікна й ~7 КБ решти: у PSRAM, не на стеку
-    void* mem = nilka::os::reallocLarge(nullptr, sizeof(Inflater));
+    void* mem = grab(sizeof(Inflater));
     if (!mem) {
         err = "out of memory";
         return false;

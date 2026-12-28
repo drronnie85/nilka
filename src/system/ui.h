@@ -32,6 +32,7 @@ lv_indev_t* encoderIndev(); // ENCODER-indev для lv_group (Rotate / кноп�
 // Виконати fn у LVGL-таску наступним циклом. Для дій, що видаляють поточний екран
 // (відкрити/закрити застосунок) з колбеків його ж віджетів. Викликати з LVGL-таску або під Lock.
 void post(std::function<void()> fn);
+bool ranOutSince(uint32_t ms); // після моменту ms (os::millis) пам'ять скінчилась в екрана, і застосунки закрито
 // Решту поточного руху енкодера (до перерви) не віддавати нікому: рух уже спрацював, time — його остання подія. Під Lock.
 void ignoreSpin(uint32_t time);
 // Жести енкодера: різкий поворот праворуч — A, ліворуч — B (nilka::input). Особисте "input"/"spin"; load — при вході
@@ -68,6 +69,10 @@ void setBrightness(int percent, bool save = true);
 // Рендерить LVGL у таску, що викликає (смужка під статусбаром), — стек як у LVGL-таску (8+ КБ).
 // canvas — об'єкт, що показує цей кадр (його місце на екрані — зсув; під статусбаром кадр складає LVGL).
 bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t& area);
+// Рядки y..y+rows-1 на всю ширину без кадру в пам'яті: fill пише їх (RGB565, байти панелі) просто в буфер передачі.
+// false — scr не активний, іде анімація або рядків більше, ніж вміщає буфер (maxPushRows). Без Lock.
+bool pushRows(lv_obj_t* scr, int32_t y, int32_t rows, const std::function<void(uint16_t*)>& fill);
+int32_t maxPushRows();
 // Кадри pushFrame з накладкою статусбару йдуть просто зараз (останній < 150 мс тому): зміну статусбару покаже
 // наступний кадр сам — LVGL не треба перемальовувати під ним полотно (~40 мс з PSRAM). Під Lock.
 bool overlayStreaming();

@@ -13,7 +13,8 @@
 //   ext.i2c(bus, addr, write_str, read_n) -> статус (0 — ок), прочитаний рядок
 //   ext.spi_begin(sck, miso, mosi [, hz = 4000000 [, mode = 0]]) -> bus | nil (miso або mosi nil — не потрібен);  ext.spi_end(bus)
 //   ext.spi(bus, cs, str [, n]) -> прийняте (#str + n байтів; n — ще стільки ж нулів передати) | nil
-//   ext.pulse_send(pin, {d1,d2,...} [, {first_high=true, repeat=1, gap=0}]) -> bool — відтворити OOK (мкс)
+//   ext.pulse_send(pin, {d1,d2,...} [, {first_high=true, repeat=1, gap=0, carrier=0, duty=0.33}]) -> bool, мкс кадру — відтворити
+//       (замість таблиці — рядок "9000 4500 560"; carrier — Гц, ІЧ)
 //   ext.pulse_capture(pin [, {gap=5000, min=60, timeout=5000, max=512}]) -> {тривалості мкс}, first_level | nil
 //   ext.spi_run(bus, {{"select", cs}, {"wait", pin, рівень, мкс}, {"xfer", str}, {"write", str}, {"read", n}, {"delay", мкс},
 //       {"pin", pin, рівень}, {"deselect"}}) -> прийняте xfer і read підряд | nil — кроки одним повідомленням, виконує модуль
@@ -25,6 +26,7 @@
 #include <nilka.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <atomic>
@@ -424,9 +426,10 @@ int e_spi_run(lua_State* L) {
 
 int e_pulse_send(lua_State* L) {
     const int p = pin(L, 1);
-    luaL_checktype(L, 2, LUA_TTABLE);
+    if (lua_type(L, 2) != LUA_TSTRING)
+        luaL_checktype(L, 2, LUA_TTABLE);
     bool first = true;
-    int repeat = 1, gap = 0;
+    int repeat = 1, gap = 0, carrier = 0, duty = 33;
     if (lua_istable(L, 3)) {
         lua_getfield(L, 3, "first_high");
         if (!lua_isnil(L, -1))
@@ -438,18 +441,40 @@ int e_pulse_send(lua_State* L) {
         lua_getfield(L, 3, "gap");
         gap = int(luaL_optinteger(L, -1, 0));
         lua_pop(L, 1);
-    }
-    const lua_Integer n = luaL_len(L, 2);
-    luaL_argcheck(L, n > 0 && n <= lua_Integer(extp::PULSE_MAX_SEND), 2, "1..119 durations");
-    std::vector<uint16_t> d(size_t(n), uint16_t(0));
-    for (lua_Integer i = 0; i < n; i++) {
-        lua_rawgeti(L, 2, i + 1);
-        const lua_Integer v = luaL_checkinteger(L, -1);
+        lua_getfield(L, 3, "carrier");
+        carrier = int(luaL_optinteger(L, -1, 0));
         lua_pop(L, 1);
-        luaL_argcheck(L, v >= 0 && v <= 65535, 2, "duration 0..65535 us");
-        d[size_t(i)] = uint16_t(v);
+        lua_getfield(L, 3, "duty");
+        duty = int(luaL_optnumber(L, -1, 0.33f) * 100 + 0.5f);
+        lua_pop(L, 1);
+        luaL_argcheck(L, carrier == 0 || (carrier >= 1000 && carrier <= 1000000), 3, "carrier 1000..1000000 Hz");
     }
-    return result(L, ext::pulseSend(p, d.data(), d.size(), first, repeat, gap));
+    // Буфер — userdata, не vector: помилка нижче — longjmp
+    constexpr size_t MAX = extp::PULSE_MAX_SEND;
+    auto* d = static_cast<uint16_t*>(lua_newuserdatauv(L, (MAX + 1) * 2, 0));
+    size_t n = 0;
+    lua_Integer us = 0;
+    auto add = [&](lua_Integer v) {
+        luaL_argcheck(L, v >= 1 && v <= 65535, 2, "duration 1..65535 us");
+        d[n++] = uint16_t(v);
+        us += v;
+    };
+    if (const char* text = lua_type(L, 2) == LUA_TSTRING ? lua_tostring(L, 2) : nullptr) {
+        char* end = nullptr;
+        for (long v = strtol(text, &end, 10); end != text && n <= MAX; v = strtol(text, &end, 10)) {
+            add(v);
+            text = end;
+        }
+    } else {
+        for (lua_Integer i = 1, len = luaL_len(L, 2); i <= len && n <= MAX; i++) {
+            lua_rawgeti(L, 2, i);
+            add(luaL_checkinteger(L, -1));
+            lua_pop(L, 1);
+        }
+    }
+    lua_pushboolean(L, ext::pulseSend(p, d, n, first, repeat, gap, carrier, duty)); // 0 чи понад MAX — помилка там
+    lua_pushinteger(L, us);
+    return 2;
 }
 
 int e_pulse_capture(lua_State* L) {

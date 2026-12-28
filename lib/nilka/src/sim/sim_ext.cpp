@@ -66,6 +66,9 @@ struct FakeModule {
     bool pulseCap = false;
     uint32_t pulseAt = 0;
     uint8_t pulsePin = 0;
+    std::vector<uint16_t> pulseBuf; // LOAD
+    static inline std::vector<uint16_t> pulseSent; // надіслане — «приймач навпроти»: його й віддає наступне захоплення
+    static inline uint8_t pulseFirst = 1;
     uint8_t spiReg = 0; // CC1101: перший байт під CS
     bool spiFirst = false;
     bool uartOn[2] = {};
@@ -329,8 +332,34 @@ struct FakeModule {
             pulseAt = ms() + 80; // вдавана затримка до сигналу
             break;
         }
-        case M_PULSE_SEND:
-            break; // сим: відтворення нічого не робить
+        case M_PULSE_LOAD: {
+            const size_t off = r.u16();
+            if (off + r.left() / 2 > PULSE_MAX_SEND) {
+                error(id, E_BAD_ARG, 0);
+                break;
+            }
+            pulseBuf.resize(off + r.left() / 2);
+            for (size_t i = off; i < pulseBuf.size(); i++)
+                pulseBuf[i] = r.u16();
+            break;
+        }
+        case M_PULSE_SEND: {
+            const uint8_t g = r.u8(), first = r.u8();
+            const size_t n = r.u16();
+            r.u16();
+            r.u32();
+            const uint32_t carrier = r.u32();
+            if (!okPin(id, g))
+                break;
+            if (n == 0 || n > pulseBuf.size()) {
+                error(id, E_BAD_ARG, g);
+                break;
+            }
+            pulseSent.assign(pulseBuf.begin(), pulseBuf.begin() + std::ptrdiff_t(n));
+            // ІЧ-приймач знімає несучу й перевертає рівень; OOK — як є
+            pulseFirst = carrier ? !first : first;
+            break;
+        }
         case M_PULSE_STOP:
             pulseCap = false;
             break;
@@ -448,15 +477,21 @@ struct FakeModule {
             // вигаданий OOK-кадр (first_level 1)
             static const uint16_t demo[] = {350, 350, 1050, 350, 350, 1050, 1050, 350,
                                             350, 1050, 350, 350, 1050, 350, 350, 1050};
-            uint8_t b[MAX_MTU];
-            Writer w(b, MAX_MTU - HDR - 2);
-            w.u8(pulsePin);
-            w.u16(0);
-            w.u16(uint16_t(sizeof demo / sizeof demo[0]));
-            w.u8(1);
-            for (uint16_t d : demo)
-                w.u16(d);
-            send(M_PULSE_REPORT, w.p, w.n);
+            const bool own = !pulseSent.empty();
+            const std::vector<uint16_t> all = own ? pulseSent : std::vector<uint16_t>(demo, demo + sizeof demo / sizeof demo[0]);
+            pulseSent.clear();
+            const size_t total = std::min<size_t>(all.size(), 384); // як S3
+            for (size_t off = 0; off < total; off += PULSE_CHUNK) {
+                uint8_t b[MAX_MTU];
+                Writer w(b, MAX_MTU - HDR - 2);
+                w.u8(pulsePin);
+                w.u16(uint16_t(off));
+                w.u16(uint16_t(total));
+                w.u8(own ? pulseFirst : 1);
+                for (size_t i = off; i < std::min(total, off + PULSE_CHUNK); i++)
+                    w.u16(all[i]);
+                send(M_PULSE_REPORT, w.p, w.n);
+            }
         }
         if (int32_t(now - gpsNext) >= 0) {
             gpsNext = now + 1000;
@@ -567,7 +602,7 @@ void localStart(ReplyFn reply) {
     for (const extp::PinInfo& p : PINS) {
         board->gpios.push_back(p.gpio);
         const std::string g = std::to_string(p.gpio);
-        pins += g + (p.caps & CAP_ADC ? ":ioap " : ":iop ");
+        pins += g + (p.caps & CAP_ADC ? ":ioap " : p.caps & CAP_IN ? ":iop " : ":op ");
         names += g + ":" + p.name + " ";
     }
     board->dict = "nilka-ext 1\nfw=sim\nchip=" NILKA_BOARD_NAME "\nmac=-\ni2c=1\nspi=1\nuart=1\n" + pins + "\n" + names + "\n";
@@ -576,7 +611,15 @@ void localHandle(uint8_t id, const uint8_t* body, size_t len) {
     board->handle(id, body, len);
 }
 void localPoll() {
-    board->poll();
+    if (board)
+        board->poll();
+}
+bool localPulsing() {
+    return board && board->pulseCap;
+}
+void localStop() {
+    delete board;
+    board = nullptr;
 }
 #else
 bool localSupported() {
@@ -585,6 +628,10 @@ bool localSupported() {
 void localStart(ReplyFn) {}
 void localHandle(uint8_t, const uint8_t*, size_t) {}
 void localPoll() {}
+bool localPulsing() {
+    return false;
+}
+void localStop() {}
 #endif
 int64_t localUntilTimerUs() {
     return -1;

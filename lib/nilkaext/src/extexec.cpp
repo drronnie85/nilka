@@ -32,6 +32,9 @@ constexpr size_t PULSE_RX_BLOCKS = 2;
 constexpr size_t PULSE_MAX_SYMBOLS = 48 * PULSE_RX_BLOCKS; // S3 — до 384 країв, C3 — 192
 constexpr uint16_t PULSE_HW_FILTER_US = 3;     // апаратний фільтр RMT — до 255 тактів APB 80 МГц (~3.2 мкс); довші — програмно
 
+constexpr size_t PULSE_SPLITS = 32; // запас половинок символів: тривалість, довша за PULSE_MAX_US, займає дві
+constexpr size_t PULSE_BUF = PULSE_MAX_SEND + PULSE_SPLITS > PULSE_MAX_SYMBOLS * 2 ? PULSE_MAX_SEND + PULSE_SPLITS : PULSE_MAX_SYMBOLS * 2;
+
 enum Use : uint8_t { U_NONE, U_GPIO, U_PWM, U_PULSE, U_I2C, U_UART, U_SPI };
 
 inline bool onBus(uint8_t use) {
@@ -80,7 +83,8 @@ struct Pulse {
     bool capturing = false, sending = false;
     uint32_t deadline = 0;    // millis: кінець захоплення
     uint32_t nextAt = 0;      // micros: коли повторити
-    uint16_t maxEdges = 0, repeatLeft = 0, gapUs = 0, minUs = 0;
+    uint32_t gapUs = 0;
+    uint16_t maxEdges = 0, repeatLeft = 0, minUs = 0;
     uint8_t firstLevel = 0;
     size_t sendSym = 0;       // символів у кадрі (для повтору)
     size_t symNum = 0;        // RMT RX: місткість -> кількість
@@ -102,8 +106,11 @@ struct Executor::State {
     Bus buses[MAX_BUSES];
     Spi spis[MAX_BUSES];
     Pulse pulse;
-    rmt_data_t* psym = nullptr;
+    rmt_data_t* psym = nullptr; // PULSE_BUF половинок: символи RMT або (M_PULSE_LOAD) самі тривалості
     Port ports[MAX_UARTS];
+    ~State() {
+        free(psym);
+    }
 };
 
 Executor::Executor(const Config& c, ReplyFn r, RoomFn rm, void* x)
@@ -141,6 +148,14 @@ Executor::Executor(const Config& c, ReplyFn r, RoomFn rm, void* x)
     dict += '\n';
     if (!names.empty())
         dict += "names=" + names + "\n";
+}
+
+Executor::~Executor() {
+    delete s;
+}
+
+bool Executor::pulsing() const {
+    return s->pulse.capturing || s->pulse.sending;
 }
 
 void Executor::begin() {
@@ -458,7 +473,7 @@ bool Executor::claimBus(uint8_t msg, int gpio, uint8_t use) {
 
 bool Executor::ensurePulseBuf() {
     if (!s->psym)
-        s->psym = static_cast<rmt_data_t*>(malloc(PULSE_MAX_SYMBOLS * sizeof(rmt_data_t)));
+        s->psym = static_cast<rmt_data_t*>(malloc(PULSE_BUF * sizeof(uint16_t)));
     return s->psym != nullptr;
 }
 
@@ -871,7 +886,7 @@ void Executor::handle(uint8_t id, const uint8_t* body, size_t len) {
         }
         if (!claimable(id, g, CAP_IN))
             break;
-        if (s->pulse.capturing || s->pulse.sending) {
+        if (pulsing()) {
             error(id, E_BUSY, g);
             break;
         }
@@ -902,46 +917,66 @@ void Executor::handle(uint8_t id, const uint8_t* body, size_t len) {
         }
         break;
     }
+    case M_PULSE_LOAD: {
+        const size_t off = r.u16();
+        if (!r.ok || off + r.left() / 2 > PULSE_MAX_SEND) {
+            error(id, E_BAD_ARG, 0);
+            break;
+        }
+        if (pulsing()) {
+            error(id, E_BUSY, uint8_t(s->pulse.pin));
+            break;
+        }
+        if (!ensurePulseBuf()) {
+            error(id, E_UNSUPPORTED, 0);
+            break;
+        }
+        uint16_t* d = reinterpret_cast<uint16_t*>(s->psym) + off;
+        while (r.left() >= 2)
+            *d++ = r.u16();
+        break;
+    }
     case M_PULSE_SEND: {
         const uint8_t g = r.u8(), first = r.u8();
-        const uint16_t rep = r.u16(), gap = r.u16();
-        if (!r.ok) {
+        const size_t count = r.u16();
+        const uint16_t rep = r.u16();
+        const uint32_t gap = r.u32(), carrier = r.u32();
+        const uint8_t duty = r.u8();
+        if (!r.ok || count == 0 || count > PULSE_MAX_SEND || !s->psym) {
             error(id, E_BAD_ARG, g);
             break;
         }
         if (!claimable(id, g, CAP_OUT))
             break;
-        if (s->pulse.capturing || s->pulse.sending) {
+        if (pulsing()) {
             error(id, E_BUSY, g);
             break;
         }
-        if (!ensurePulseBuf()) {
-            error(id, E_UNSUPPORTED, g);
-            break;
+        // Тривалості -> половинки символів RMT (15 біт часу + рівень) на місці, з кінця: довга ділиться надвоє й зсуває хвіст
+        uint16_t* d = reinterpret_cast<uint16_t*>(s->psym);
+        size_t halves = count;
+        bool zero = false;
+        for (size_t i = 0; i < count; i++) {
+            halves += d[i] > PULSE_MAX_US ? (d[i] > 2 * PULSE_MAX_US ? 2 : 1) : 0;
+            zero = zero || d[i] == 0; // для RMT 0 — кінець
         }
-        size_t ns = 0, edges = 0;
-        while (r.left() >= 2 && ns < PULSE_MAX_SYMBOLS) {
-            const uint16_t a = r.u16();
-            const uint8_t la = (first ^ (edges & 1)) ? 1 : 0;
-            edges++;
-            uint16_t bdur = 0;
-            uint8_t lb = 0;
-            if (r.left() >= 2) {
-                bdur = r.u16();
-                lb = (first ^ (edges & 1)) ? 1 : 0;
-                edges++;
-            }
-            rmt_data_t& d = s->psym[ns++];
-            d.val = 0;
-            d.duration0 = a > PULSE_MAX_US ? PULSE_MAX_US : a;
-            d.level0 = la;
-            d.duration1 = bdur > PULSE_MAX_US ? PULSE_MAX_US : bdur;
-            d.level1 = lb;
-        }
-        if (ns == 0) {
+        if (zero || halves + 1 > PULSE_MAX_SEND + PULSE_SPLITS) {
             error(id, E_BAD_ARG, g);
             break;
         }
+        if (halves & 1)
+            d[halves] = 0;
+        size_t o = halves;
+        for (size_t i = count; i-- > 0;) {
+            uint32_t us = d[i];
+            const uint16_t level = (first ^ (i & 1)) & 1 ? 0x8000 : 0;
+            while (us > PULSE_MAX_US) {
+                d[--o] = uint16_t(PULSE_MAX_US | level);
+                us -= PULSE_MAX_US;
+            }
+            d[--o] = uint16_t(us | level);
+        }
+        const size_t ns = (halves + 1) / 2;
         releasePin(g);
         if (!rmtInit(g, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_2, 1000000)) {
             error(id, E_BAD_ARG, g);
@@ -956,7 +991,7 @@ void Executor::handle(uint8_t id, const uint8_t* body, size_t len) {
         p.repeatLeft = rep ? rep : 1;
         p.gapUs = gap;
         p.nextAt = 0;
-        if (!rmtWriteAsync(g, s->psym, ns)) {
+        if ((carrier && !rmtSetCarrier(g, true, true, carrier, float(duty ? duty : 33) / 100)) || !rmtWriteAsync(g, s->psym, ns)) {
             closePulse();
             error(id, E_BAD_ARG, g);
             break;

@@ -48,10 +48,14 @@ public:
     using RoomFn = size_t (*)(void* ctx); // скільки байтів тіла ще влізе у відповіді
 
     Executor(const Config& cfg, ReplyFn reply, RoomFn room, void* ctx);
+    ~Executor(); // спершу shutdown()
+    Executor(const Executor&) = delete;
+    Executor& operator=(const Executor&) = delete;
     void begin(); // усі піни — входи
     void handle(uint8_t id, const uint8_t* body, size_t len);
     void poll(); // M_AT, стеження, потоки АЦП, прийом UART; викликати часто (~1 мс)
     void shutdown(); // безпечний стан
+    bool pulsing() const; // іде захоплення чи відтворення імпульсів — poll() потрібен щомілісекунди
     int64_t untilTimerUs() const; // мкс до найближчої події M_AT, -1 — немає
     const std::string& dictionary() const { return dict; }
 

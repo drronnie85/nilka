@@ -165,8 +165,14 @@ namespace {
 const extp::PinInfo LOCAL_PINS[] = NILKA_EXT_PINS;
 TwoWire localWire(1); // Wire (0) — може бути зайнятий платою
 TwoWire* const LOCAL_WIRES[] = {&localWire};
+#ifdef NILKA_SD_SCK // картка — на своїй шині SPI3
+constexpr int LOCAL_SPI_COUNT = 0; // SPI3 — картка, SPI2 — екран
+SPIClass* const* const LOCAL_SPIS = nullptr;
+#else
+constexpr int LOCAL_SPI_COUNT = 1;
 SPIClass localSpi(HSPI); // SPI3: SPI2 — екран і картка
 SPIClass* const LOCAL_SPIS[] = {&localSpi};
+#endif
 #if NILKA_HAS_BTAUDIO
 HardwareSerial* const LOCAL_UARTS[] = {&Serial2}; // UART1 — міст BT; той самий UART2, що й nilka::uart (Lua serial) — разом не можна
 #else
@@ -255,7 +261,7 @@ void localStart(ReplyFn reply) {
     esp_read_mac(m, ESP_MAC_WIFI_STA);
     char mac[18];
     snprintf(mac, sizeof mac, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
-    extp::Executor::Config c{LOCAL_PINS, int(sizeof LOCAL_PINS / sizeof LOCAL_PINS[0]), LOCAL_WIRES, 1, LOCAL_SPIS, 1, LOCAL_UARTS, 1,
+    extp::Executor::Config c{LOCAL_PINS, int(sizeof LOCAL_PINS / sizeof LOCAL_PINS[0]), LOCAL_WIRES, 1, LOCAL_SPIS, LOCAL_SPI_COUNT, LOCAL_UARTS, 1,
                              NILKA_BOARD_NAME, "nilka", mac, SHARED_SPI};
     exec = new extp::Executor(c, execReply, execRoom, nullptr);
     exec->begin();
@@ -271,6 +277,17 @@ void localPoll() {
         exec->poll();
 }
 
+bool localPulsing() {
+    return exec && exec->pulsing();
+}
+
+void localStop() {
+    if (exec)
+        exec->shutdown();
+    delete exec;
+    exec = nullptr;
+}
+
 int64_t localUntilTimerUs() {
     return exec ? exec->untilTimerUs() : -1;
 }
@@ -281,6 +298,10 @@ bool localSupported() {
 void localStart(ReplyFn) {}
 void localHandle(uint8_t, const uint8_t*, size_t) {}
 void localPoll() {}
+bool localPulsing() {
+    return false;
+}
+void localStop() {}
 int64_t localUntilTimerUs() {
     return -1;
 }

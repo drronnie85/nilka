@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <string.h>
 #include <utime.h>
+#include <esp_heap_caps.h>
 #include <sdmmc_cmd.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -38,8 +39,8 @@ sdmmc_card_t rawCard; // режим USB-флешки
 bool raw = false;
 
 // Буфери файлів лежать у PSRAM, а такі драйвер картки передає через тимчасовий DMA-буфер — типово по ОДНОМУ сектору
-// (запис ~200 КБ/с). Секторів за раз (8 КБ внутрішньої RAM на час передачі):
-constexpr size_t SD_CHUNK = 16;
+// (запис ~200 КБ/с). Секторів за раз (8 КБ внутрішньої RAM на час передачі; без PSRAM — 1 КБ сталих):
+constexpr size_t SD_CHUNK = NILKA_LITE ? 2 : 16;
 // Буфер stdio: типовий — сотні байтів, кожне скидання — окремий запис на картку
 constexpr size_t FILE_BUF = NILKA_LITE ? 1024 : 8192; // без PSRAM 8 КБ одним блоком на кожен відкритий файл — задорого
 
@@ -94,6 +95,11 @@ sdmmc_host_t sdHost() {
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
     host.slot = SD_SPI;
     host.unaligned_multi_block_rw_max_chunk_size = SD_CHUNK;
+#if NILKA_LITE
+    // Свій буфер назавжди: тимчасового в мить, коли купа порожня, немає — і читання зривається («corrupt data» у pkg)
+    static void* buffer = heap_caps_malloc(SD_CHUNK * 512, MALLOC_CAP_DMA);
+    host.dma_aligned_buffer = buffer;
+#endif
     return host;
 }
 

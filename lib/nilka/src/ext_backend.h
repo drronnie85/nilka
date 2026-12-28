@@ -40,6 +40,8 @@ bool localSupported();
 void localStart(ReplyFn reply); // ліниво при першому використанні
 void localHandle(uint8_t id, const uint8_t* body, size_t len);
 void localPoll();
+bool localPulsing(); // іде захоплення чи відтворення імпульсів
+void localStop(); // віддати пам'ять; далі — знову localStart
 int64_t localUntilTimerUs();
 
 } // namespace backend

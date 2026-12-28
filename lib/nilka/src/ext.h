@@ -119,9 +119,11 @@ bool spiTransfer(int bus, int cs, const uint8_t* wr, uint8_t* rd, size_t n);
 // Кілька кроків (extp::SpiOp, docs/ext-protocol.md) за один раз, без радіо між ними. -> прийнято байтів або -1 (lastError)
 int spiSequence(int bus, const uint8_t* ops, size_t n, uint8_t* rd, size_t cap);
 
-// --- Імпульси OOK (433 МГц): тривалості у мкс, рівень чергується (перша — firstHigh). Захоплення/
+// --- Імпульси (пульти 433 МГц, ІЧ): тривалості у мкс, рівень чергується (перша — firstHigh). Захоплення/
 // відтворення — на модулі (RMT), бо через радіо такі таймінги не передати. Для CC1101 в async OOK: GDO0.
-bool pulseSend(int pin, const uint16_t* durs, size_t n, bool firstHigh = true, int repeat = 1, int gapUs = 0);
+// carrierHz — несуча, що заповнює рівень 1 (ІЧ — 36000..40000; 0 — немає), duty — її шпаруватість, %. До extp::PULSE_MAX_SEND тривалостей.
+// Повертається одразу, передача ще йде.
+bool pulseSend(int pin, const uint16_t* durs, size_t n, bool firstHigh = true, int repeat = 1, int gapUs = 0, int carrierHz = 0, int duty = 33);
 // Захопити один кадр; блокує до timeoutMs. -> кількість тривалостей (0 — тиша) або -1. firstLevel — рівень першої
 int pulseCapture(int pin, uint16_t* out, size_t cap, int* firstLevel = nullptr, int idleGapUs = 5000,
                  int minUs = 60, int timeoutMs = 5000, int maxEdges = 512);

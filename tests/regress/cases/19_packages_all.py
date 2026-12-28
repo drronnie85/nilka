@@ -1,7 +1,9 @@
 """Справжні пакети (../nilka_pkgs): ставляться, відкриваються без дозволів і з ними, видаляються начисто."""
+import io
 import pathlib
 import re
 import time
+import zipfile
 
 REPO = pathlib.Path(__file__).resolve().parents[4] / "nilka_pkgs"
 BOARDS = ("knob", "lilka")
@@ -10,7 +12,14 @@ VARIANTS = tuple(sorted(p.name for p in (REPO / "packages").iterdir())) if REPO.
 
 def newest(name):
     found = [p for p in (REPO / "pkgs").glob("*.zip") if re.match(re.escape(name) + r"-[\d.]+\.zip$", p.name)]
-    return max(found, key=lambda p: [int(x) for x in re.findall(r"\d+", p.stem[len(name):])])
+    if found:
+        return max(found, key=lambda p: [int(x) for x in re.findall(r"\d+", p.stem[len(name):])]).read_bytes()
+    buf, root = io.BytesIO(), REPO / "packages" / name  # ще не зібраний (tools/build.py) — просто з теки
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in sorted(root.rglob("*")):
+            if p.is_file():
+                z.write(p, p.relative_to(root).as_posix())
+    return buf.getvalue()
 
 
 def install(t, name):
@@ -18,7 +27,7 @@ def install(t, name):
     m = re.search(r"\bdepends\s*=\s*{(.*?)}", text)
     for dep in re.findall(r'"([\w-]+)', m[1] if m else ""):
         install(t, dep)
-    t.write(f"/sd/{name}.zip", newest(name).read_bytes())
+    t.write(f"/sd/{name}.zip", newest(name))
     out = t.sh.sudo(f"pkg install -f /sd/{name}.zip", 40)
     t.has(t.sh.run("pkg list"), rf"(?m)^{re.escape(name)}\b", out)
     return text

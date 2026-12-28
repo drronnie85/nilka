@@ -506,7 +506,7 @@ struct Installer {
     shell::Output* out = nullptr;
     std::string err;
     bool root = false; // сервіси від root: оголошено (root = "...") і погоджено
-    std::set<std::string> others; // файли інших пакетів (малими літерами: FAT регістру не розрізняє)
+    std::string others = "\n"; // файли інших пакетів, рядками (малими літерами: FAT регістру не розрізняє); set коштував би 100 байтів на файл
 
     // Куди пакету можна: своя тека, команди, бібліотеки, спільне. dst стає канонічним абсолютним шляхом
     bool place(std::string& dst, bool file) {
@@ -525,7 +525,7 @@ struct Installer {
             err = dst + ": built-in command";
             return false;
         }
-        if (file && others.count("f " + p)) {
+        if (file && others.find("\n" + p + "\n") != std::string::npos) {
             err = dst + ": belongs to another package";
             return false;
         }
@@ -1371,8 +1371,11 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
     in.appDir = fs::join(appsRoot(), m.name);
     in.out = out;
     in.root = !m.root.empty();
-    for (const std::string& r : othersRecords(m.name))
-        in.others.insert(r[0] == 'f' ? lower(r) : r);
+    for (const Info& i : installed())
+        if (i.name != m.name)
+            for (const std::string& r : files(i.name))
+                if (r[0] == 'f')
+                    in.others += lower(r.substr(2)) + "\n";
     LogOut log;
     if (!in.out)
         in.out = &log;

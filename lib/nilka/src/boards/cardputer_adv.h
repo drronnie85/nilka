@@ -50,6 +50,12 @@
 #define NILKA_EXT_UART_RX    1
 #define NILKA_EXT_UART_TX    2
 
+// Власні піни для застосунків (ext): ІЧ-світлодіод, Grove (G1, G2) і вільні контакти гнізда Cap. Решта Cap — шина картки
+// (G14 G39 G40) та I2C клавіатури (G8 G9). Другого SPI немає: SPI3 — картка, SPI2 — екран
+#define NILKA_EXT_PINS                                                                                             \
+    {{44, 10, "IR"}, {1, 15, "G1"}, {2, 15, "G2"}, {3, 31, "G3"}, {4, 15, "G4"}, {5, 15, "G5"}, {6, 15, "G6"},     \
+     {13, 11, "G13"}, {15, 11, "G15"}}
+
 // Батарея: дільник 1:2
 #define NILKA_BATTERY_PIN    10
 #define NILKA_BATTERY_MUL    2

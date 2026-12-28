@@ -156,8 +156,12 @@ bool localReply(uint8_t id, const uint8_t* body, size_t len) {
     return true;
 }
 
+void needLocal();
+
 // Надіслати повідомлення (під Guard); target — пін/шина/порт: LOCAL — власні піни. false — немає зв'язку.
 bool post(int target, uint8_t id, const void* body, size_t n) {
+    if (target & LOCAL)
+        needLocal();
     if (!started) {
         err = "module not connected";
         return false;
@@ -218,6 +222,8 @@ int request(uint8_t id, const uint8_t* pre, size_t preN, const uint8_t* post_, s
     int slot = -1;
     {
         Guard g;
+        if (key & LOCAL)
+            needLocal();
         if (!started) {
             err = "module not connected";
             return -1;
@@ -617,6 +623,8 @@ void tick() {
     const bool want = wantRadio();
     if (want != radioOn) {
         if (want) {
+            if (!link) // ~6 КБ: лише для модуля
+                link = new Link(MAX_MTU, 40, linkSend, linkDeliver, nullptr);
             radioOn = b::radioStart(wake);
             if (!radioOn) {
                 err = "radio start failed";
@@ -689,15 +697,38 @@ bool localBusy() {
     return !journal.empty() && (journal.rbegin()->first & uint32_t(LOCAL) << 8); // ключі LOCAL — найбільші
 }
 
+// Без PSRAM: власні піни піднімаються з першим зверненням і зникають, коли кілька секунд нікому не потрібні (~12 КБ RAM)
+uint32_t localUsed = 0;
+constexpr uint32_t LOCAL_IDLE_MS = 3000;
+
+bool unused() {
+    if (!NILKA_LITE || !b::localSupported() || radioOn || wantRadio() || pcap.active || !journal.empty() /* налаштовані піни, шини, порти */ || b::localPulsing() ||
+        os::millis() - localUsed < LOCAL_IDLE_MS)
+        return false;
+    for (int i = 0; i < WAITERS; i++)
+        if (waiters[i].used)
+            return false;
+    return true;
+}
+
 void taskFn(void*) {
     for (;;) {
         int idle;
         {
             Guard g;
             tick();
+            if (unused()) {
+                b::localStop();
+                delete link;
+                link = nullptr;
+                os::reallocLarge(waiters, 0);
+                waiters = nullptr;
+                started = false;
+                return;
+            }
             // радіо — скільки дозволяє лінк (кадр чи нова команда будять раніше); інакше — рідко. Власні піни в роботі —
             // кожну 1 мс: стеження, розклад, прийом UART
-            idle = localBusy() ? 1 : !radioOn ? 50 : welcomed ? link->waitMs(os::millis()) : 10;
+            idle = localBusy() || b::localPulsing() ? 1 : !radioOn ? 50 : welcomed ? link->waitMs(os::millis()) : 10;
         }
         wake->wait(idle);
     }
@@ -707,13 +738,14 @@ void ensureStarted() {
     if (started)
         return;
     started = true;
-    wake = new os::Signal;
+    if (!wake) {
+        wake = new os::Signal;
+        for (auto& s : waitSig)
+            s = new os::Signal;
+        events = new os::Queue(sizeof(Event), NILKA_LITE ? 16 : 64);
+        pulseSig = new os::Signal;
+    }
     waiters = new (os::reallocLarge(nullptr, sizeof(Waiter) * WAITERS)) Waiter[WAITERS];
-    for (auto& s : waitSig)
-        s = new os::Signal;
-    events = new os::Queue(sizeof(Event), 64);
-    pulseSig = new os::Signal;
-    link = new Link(MAX_MTU, 40, linkSend, linkDeliver, nullptr);
     {
         os::NoAppTag clean; // спільна служба — не від імені застосунку, що перший її торкнувся
         os::startTask("ext", taskFn, nullptr, 6144, 4, 0, true);
@@ -723,12 +755,26 @@ void ensureStarted() {
 // Перелік власних пінів — раз: вони відповідають одразу
 void startLocal() {
     b::localStart(localReply);
+    if (!localInf.pins.empty())
+        return; // перелік сталий
     for (size_t before = 1; before != localDict.size();) {
         before = localDict.size();
         const uint8_t q[2] = {uint8_t(before), uint8_t(before >> 8)};
         b::localHandle(M_IDENTIFY, q, 2);
     }
     localInf = parseDictionary(localDict);
+    std::string().swap(localDict);
+}
+
+// Власні піни знадобились (під Guard)
+void needLocal() {
+    if (!b::localSupported())
+        return;
+    localUsed = os::millis();
+    if (started)
+        return;
+    startLocal();
+    ensureStarted();
 }
 
 const Info& side(bool local) {
@@ -821,9 +867,9 @@ void begin() {
     const std::string dict = prefs::getString(NS, "dict");
     if (isPaired && !dict.empty())
         inf = parseDictionary(dict);
-    if (hasLocal())
+    if (hasLocal() && !NILKA_LITE)
         startLocal();
-    if (hasLocal() || (!NILKA_LITE && en && isPaired)) // інакше — коли увімкнуть чи сполучать
+    if ((hasLocal() && !NILKA_LITE) || (!NILKA_LITE && en && isPaired)) // інакше — коли увімкнуть чи сполучать
         ensureStarted();
 }
 
@@ -976,6 +1022,7 @@ int pinByName(const std::string& name) {
     if (s.empty())
         return -1;
     Guard g;
+    needLocal();
     for (bool local : {true, false})
         for (const Pin& p : side(local).pins)
             if (!p.name.empty() && p.name == s)
@@ -995,6 +1042,7 @@ int pinByName(const std::string& name) {
 std::vector<PinInfo> pins(uint8_t need) {
     std::vector<PinInfo> out;
     Guard g;
+    needLocal();
     for (bool local : {true, false})
         for (const Pin& p : side(local).pins) {
             if ((p.caps & need) != need)
@@ -1316,27 +1364,43 @@ bool spiTransfer(int bus, int cs, const uint8_t* wr, uint8_t* rd, size_t n) {
     return true;
 }
 
-bool pulseSend(int pin, const uint16_t* durs, size_t n, bool firstHigh, int repeat, int gapUs) {
-    Guard g;
+bool pulseSend(int pin, const uint16_t* durs, size_t n, bool firstHigh, int repeat, int gapUs, int carrierHz, int duty) {
     if (n == 0 || n > PULSE_MAX_SEND) {
+        Guard g;
         err = n == 0 ? "no pulses" : "too many pulses for one frame";
         return false;
     }
+    static os::RecursiveMutex one; // тривалості йдуть кількома повідомленнями в спільний буфер
+    struct Hold {
+        Hold() { one.lock(); }
+        ~Hold() { one.unlock(); }
+    } hold;
     uint8_t body[MAX_MTU];
+    for (size_t i = 0; i < n;) {
+        Writer w(body, sizeof body);
+        w.u16(uint16_t(i));
+        for (size_t k = 0; k < PULSE_LOAD_CHUNK && i < n; k++)
+            w.u16(durs[i++]);
+        if (!postWait(pin, M_PULSE_LOAD, body, w.n))
+            return false;
+    }
     Writer w(body, sizeof body);
     w.u8(uint8_t(pin));
     w.u8(firstHigh ? 1 : 0);
+    w.u16(uint16_t(n));
     w.u16(uint16_t(repeat < 1 ? 1 : repeat > 65535 ? 65535 : repeat));
-    w.u16(uint16_t(gapUs < 0 ? 0 : gapUs > 65535 ? 65535 : gapUs));
-    for (size_t i = 0; i < n; i++)
-        w.u16(durs[i]);
-    return post(pin, M_PULSE_SEND, body, w.n);
+    w.u32(uint32_t(gapUs < 0 ? 0 : gapUs));
+    w.u32(uint32_t(carrierHz < 0 ? 0 : carrierHz));
+    w.u8(uint8_t(duty < 1 ? 1 : duty > 100 ? 100 : duty));
+    return postWait(pin, M_PULSE_SEND, body, w.n);
 }
 
 int pulseCapture(int pin, uint16_t* out, size_t cap, int* firstLevel, int idleGapUs, int minUs, int timeoutMs,
                  int maxEdges) {
     {
         Guard g;
+        if (pin & LOCAL)
+            needLocal();
         if (!started) {
             err = "module not connected";
             return -1;

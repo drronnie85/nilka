@@ -49,9 +49,7 @@ void startOs() {
     {
         ui::Lock l;
         ui::statusbar::setVisible(false);
-#if !NILKA_LITE
-        ui::splash::show(); // /flash/boot.gif, поки стартують сервіси
-#endif
+        ui::splash::show(); // логотип, поки стартують сервіси
     }
     memStep("ui");
 #endif
@@ -72,15 +70,13 @@ void startOs() {
 
     ui::loadLanguage();
 #if NILKA_HAS_DISPLAY
-#if !defined(NILKA_SIM) && !NILKA_LITE
+#ifndef NILKA_SIM
     ui::splash::wait(); // у симуляторі вікно оживає лише після startOs — чекати нічого
 #endif
     ui::Lock l;
     memStep("language");
     login::start(); // автовхід (робочий стіл) або екран входу
-#if !NILKA_LITE
     ui::splash::hide();
-#endif
     ui::AppManager::setSettings(launchSettings); // жест / кнопка «налаштування» звідусіль
     ui::wallpaper::apply(); // шпалери під усіма звичайними екранами
     ui::screensaver::begin();

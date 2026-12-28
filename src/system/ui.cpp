@@ -338,9 +338,12 @@ void runPosted() {
         nilka::os::survive("ui post", fn);
 }
 
+std::atomic<uint32_t> ranOutAt{0};
+
 // LVGL уже взяв запас (lvmem.cpp): закрити все до столу, доки він не скінчився
 void freeMemory() {
     static uint32_t told = 0;
+    ranOutAt = nilka::os::millis() | 1;
     AppManager::home(LV_SCR_LOAD_ANIM_NONE);
     lvMemoryReserve();
     if (told && nilka::os::millis() - told < 10000)
@@ -952,6 +955,34 @@ bool pushFrame(lv_obj_t* scr, lv_obj_t* canvas, const void* px, const lv_area_t&
     return pushFrameImpl(scr, canvas, px, area, false);
 }
 
+int32_t maxPushRows() {
+    return int32_t(bufBytes / (size_t(nilka::display.width()) * 2));
+}
+
+bool pushRows(lv_obj_t* scr, int32_t y, int32_t rows, const std::function<void(uint16_t*)>& fill) {
+    const int32_t w = nilka::display.width();
+    if (rows < 1 || rows > maxPushRows() || y < 0 || y + rows > nilka::display.height())
+        return false;
+    {
+        Lock l;
+        if (screenOff || firstFrame || lv_screen_active() != scr || lv_display_get_screen_prev(disp) != nullptr)
+            return false;
+        while (lvglFlushing)
+            nilka::os::sleepMs(1);
+        direct = true;
+    }
+    auto* dst = static_cast<uint16_t*>(bufs[0]);
+    fill(dst);
+    dimPixels(dst, size_t(rows) * size_t(w));
+    pending = 1;
+    if (!nilka::display.drawBitmap(0, int(y), int(w) - 1, int(y + rows) - 1, dst))
+        pending = 0;
+    const bool ok = waitPending(0);
+    pending = 0;
+    direct = false;
+    return ok;
+}
+
 bool pushWallpaper(lv_obj_t* view, const void* px, const lv_area_t& area) {
     lv_obj_t* scr;
     {
@@ -1166,6 +1197,11 @@ void loadSpinGestures() {
 void ignoreSpin(uint32_t time) {
     spinIgnored = true;
     spinAt = time;
+}
+
+bool ranOutSince(uint32_t ms) {
+    const uint32_t at = ranOutAt;
+    return at && int32_t(at - ms) >= 0;
 }
 
 void post(std::function<void()> fn) {

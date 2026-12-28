@@ -23,7 +23,7 @@ MTU = 250
 
 M = dict(IDENTIFY=0x01, CLOCK=0x02, AT=0x03, SHUTDOWN=0x04, PIN_MODE=0x10, PIN_WRITE=0x11, PIN_READ=0x12,
          PIN_WATCH=0x13, PWM=0x18, ADC_READ=0x20, ADC_STREAM=0x21, I2C_SETUP=0x30, I2C_XFER=0x31,
-         SPI_SETUP=0x50, SPI_XFER=0x51, SPI_RESULT=0xD1, PULSE_SEND=0x60, PULSE_CAPTURE=0x61, PULSE_STOP=0x62, PULSE_REPORT=0xC2, UART_SETUP=0x40, UART_WRITE=0x41, IDENTIFY_R=0x81, CLOCK_R=0x82, PIN_VALUE=0x92, PIN_EVENT=0x93,
+         SPI_SETUP=0x50, SPI_XFER=0x51, SPI_RESULT=0xD1, PULSE_SEND=0x60, PULSE_CAPTURE=0x61, PULSE_STOP=0x62, PULSE_LOAD=0x63, PULSE_REPORT=0xC2, UART_SETUP=0x40, UART_WRITE=0x41, IDENTIFY_R=0x81, CLOCK_R=0x82, PIN_VALUE=0x92, PIN_EVENT=0x93,
          ADC_VALUE=0xA0, ADC_REPORT=0xA1, I2C_RESULT=0xB1, UART_DATA=0xC1, ERROR=0xF0)
 NAMES = {v: k for k, v in M.items()}
 ERRORS = {1: "bad pin", 2: "bad arg", 3: "busy", 4: "unsupported", 5: "overflow", 6: "late", 7: "not setup"}
@@ -327,8 +327,9 @@ def run(m, line):
         m.send("PULSE_CAPTURE", struct.pack("<BHHHH", n(0), n(1, 5000), n(2, 60), n(3, 5000), n(4, 512)))
     elif c == "tx":
         durs = [int(x, 0) for x in a[1:]]
-        body = struct.pack("<BBHH", n(0), 1, 1, 0) + b"".join(struct.pack("<H", d) for d in durs)
-        m.send("PULSE_SEND", body)
+        for i in range(0, len(durs), 100):
+            m.send("PULSE_LOAD", struct.pack("<H", i) + b"".join(struct.pack("<H", d) for d in durs[i:i + 100]))
+        m.send("PULSE_SEND", struct.pack("<BBHHIIB", n(0), 1, len(durs), 1, 0, 0, 33))
     elif c == "uart":
         m.send("UART_SETUP", struct.pack("<BBBIB", n(0), n(1), n(2), n(3), 3))
     elif c == "send":

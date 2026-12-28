@@ -116,6 +116,7 @@ struct LuaRun {
         users::becomeSession(); // від імені того, хто в інтерфейсі
 
         // Пам'ять до/після — у Serial (шукати витоки: різниця має бути ~0 після закриття полотна)
+        const uint32_t started = nilka::os::millis();
         const uint32_t ram0 = nilka::sys::freeHeap(), ps0 = nilka::sys::freePsram();
         nilka::os::log("[lua] start %s: RAM %u KB, PSRAM %u KB free\n", r->path.c_str(), unsigned(ram0 / 1024), unsigned(ps0 / 1024));
         Out out(r.get());
@@ -154,7 +155,7 @@ struct LuaRun {
         if (r->quiet) {
             std::vector<std::string> again;
             const bool relaunch = launched().remove(r->path, &again);
-            if (!r->ok && !relaunch && ctx.noMemory && offerWithoutWifi(*r)) {
+            if (!relaunch && ((!r->ok && ctx.noMemory) || ui::ranOutSince(started)) && offerWithoutWifi(*r)) {
             } else if (!r->ok) { // перший рядок помилки
                 std::string m = r->pending;
                 const size_t nl = m.find('\n');
