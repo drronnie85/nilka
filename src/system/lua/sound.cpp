@@ -93,7 +93,17 @@ int a_play(lua_State* L) {
         return 0;
     audio::SoundPtr* s = checkSound(L, 1);
     const audio::PlayOptions o = options(L, 2);
-    pushVoice(L, audio::play(*s, o));
+    audio::Voice v = audio::play(*s, o);
+    if (NILKA_LITE && !v) {
+        // Виходу звуку треба ~12 КБ, а їх часто тримає сміття скрипта. Не помогло — секунду не прибирати знову: гра не має гальмувати
+        static uint32_t failed = 0;
+        if (!failed || nilka::os::millis() - failed > 1000) {
+            lua_gc(L, LUA_GCCOLLECT);
+            v = audio::play(*s, o);
+            failed = v ? 0 : nilka::os::millis();
+        }
+    }
+    pushVoice(L, v);
     return 1;
 }
 

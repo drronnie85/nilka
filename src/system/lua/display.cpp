@@ -220,10 +220,18 @@ struct Canvas {
     std::function<void(const void*)> widgetHook;
 
     // Без PSRAM два кадри RGB565 (130 КБ на 240x135) не вміщаються, а цілого шматка на 65 КБ у купі нема й на порожньому
-    // пристрої. Тому кадр один, по байту на піксель (RGB332), смужками; прості фігури пишуться просто в нього, а LVGL малює в
-    // backMem — SCRATCH рядків, які туди й назад переписує draw(). Показує кадр LVGL: show()
-    static constexpr int32_t BAND = 2, SCRATCH = 4;
-    std::vector<uint8_t*> bands; // порожньо — звичайні буфери або (banded) кадр віддано: releaseCanvas
+    // пристрої. Тому кадр один, у кольорах RGB332, смужками по BAND рядків: до 16 кольорів у смужці — пів байта на піксель і своя
+    // палітра (~17 КБ замість 32 на 240x135), більше — смужка стає ширшою (байт на піксель), а нема на це пам'яті — бере найближчі
+    // кольори. Прості фігури пишуться просто в кадр, а LVGL малює в backMem — SCRATCH рядків, які туди й назад переписує draw().
+    // Показує кадр LVGL: show()
+    static constexpr int32_t BAND = 2, SCRATCH = 4, MAX_W = 320;
+    struct Band {
+        uint8_t* px = nullptr;
+        uint8_t n = 1; // кольорів у pal
+        bool wide = false, poor = false; // байт на піксель; ширшою стати не змогла
+        uint8_t pal[16] = {};
+    };
+    std::vector<Band> bands; // порожньо — звичайні буфери або (banded) кадр віддано: releaseCanvas
     bool banded = false;
     bool goHome = false; // вийти не на попередній екран, а на стіл
     std::shared_ptr<void> pics; // Pics: картинки display.image_file
@@ -232,8 +240,130 @@ struct Canvas {
     bool small() const {
         return NILKA_LITE && banded;
     }
-    uint8_t* row8(int32_t y) const {
-        return bands[size_t(y / BAND)] + (y % BAND) * w;
+    size_t stride(const Band& b) const {
+        return b.wide ? size_t(w) : size_t(w + 1) / 2;
+    }
+    static uint8_t nibble(const uint8_t* p, int32_t x) {
+        return x & 1 ? p[x >> 1] & 15 : p[x >> 1] >> 4;
+    }
+    static void setNibble(uint8_t* p, int32_t x, uint8_t i) {
+        uint8_t& b = p[x >> 1];
+        b = x & 1 ? uint8_t((b & 0xF0) | i) : uint8_t((b & 15) | i << 4);
+    }
+    // Рядок y, [x, x + n) -> кольори
+    void get(int32_t y, int32_t x, int32_t n, uint8_t* out) const {
+        const Band& b = bands[size_t(y / BAND)];
+        const uint8_t* p = b.px + size_t(y % BAND) * stride(b);
+        if (b.wide) {
+            memcpy(out, p + x, size_t(n));
+            return;
+        }
+        for (int32_t i = 0; i < n; i++)
+            out[i] = b.pal[nibble(p, x + i)];
+    }
+    // Номер кольору в палітрі смужки; -1 — смужка стала широкою
+    int slot(Band& b, uint8_t v) {
+        for (int i = 0; i < b.n; i++)
+            if (b.pal[i] == v)
+                return i;
+        if (b.n == 16 && !b.poor) {
+            ui::Lock lock; // смужку саме може читати LVGL (bandsEvent)
+            compact(b);
+            if (b.n > 12 && widen(b)) // майже повна — не прибирати її щоразу
+                return -1;
+            b.poor = b.n == 16;
+        }
+        if (b.n < 16) {
+            b.pal[b.n] = v;
+            return b.n++;
+        }
+        int best = 0, least = INT32_MAX;
+        for (int i = 0; i < 16; i++) {
+            const int r = (b.pal[i] >> 5) - (v >> 5), g = (b.pal[i] >> 2 & 7) - (v >> 2 & 7), bl = 2 * ((b.pal[i] & 3) - (v & 3));
+            if (r * r + g * g + bl * bl < least) {
+                least = r * r + g * g + bl * bl;
+                best = i;
+            }
+        }
+        return best;
+    }
+    // Викинути з палітри кольори, яких у смужці вже немає
+    void compact(Band& b) {
+        const size_t len = stride(b) * BAND;
+        uint32_t used = 0;
+        for (size_t i = 0; i < len; i++)
+            used |= 1u << (b.px[i] >> 4) | 1u << (b.px[i] & 15);
+        uint8_t to[16] = {}, n = 0;
+        for (int i = 0; i < 16; i++)
+            if (used >> i & 1) {
+                b.pal[n] = b.pal[i];
+                to[i] = n++;
+            }
+        for (size_t i = 0; i < len; i++)
+            b.px[i] = uint8_t(to[b.px[i] >> 4] << 4 | to[b.px[i] & 15]);
+        b.n = n;
+    }
+    bool widen(Band& b) {
+        const size_t len = size_t(w) * BAND;
+        auto* p = nilka::os::roomForScript(len) ? static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, len)) : nullptr;
+        if (!p)
+            return false;
+        for (int32_t y = 0; y < BAND; y++)
+            for (int32_t x = 0; x < w; x++)
+                p[y * w + x] = b.pal[nibble(b.px + size_t(y) * stride(b), x)];
+        nilka::os::reallocLarge(b.px, 0);
+        b.px = p;
+        b.wide = true;
+        return true;
+    }
+    // n пікселів кольору v від (x, y)
+    void run(int32_t y, int32_t x, int32_t n, uint8_t v) {
+        Band& b = bands[size_t(y / BAND)];
+        const int i = b.wide ? -1 : slot(b, v);
+        uint8_t* p = b.px + size_t(y % BAND) * stride(b); // після slot: смужка могла змінитись
+        if (i < 0) {
+            memset(p + x, v, size_t(n));
+            return;
+        }
+        if (n > 0 && x & 1) {
+            setNibble(p, x++, uint8_t(i));
+            n--;
+        }
+        if (n > 1)
+            memset(p + (x >> 1), i * 17, size_t(n >> 1));
+        if (n > 0 && n & 1)
+            setNibble(p, x + n - 1, uint8_t(i));
+    }
+    void copy(int32_t y, int32_t x, const uint8_t* s, int32_t n) {
+        for (int32_t i = 0; i < n;) {
+            Band& b = bands[size_t(y / BAND)];
+            if (b.wide) {
+                memcpy(b.px + size_t(y % BAND) * size_t(w) + x + i, s + i, size_t(n - i));
+                return;
+            }
+            int32_t m = 1;
+            while (i + m < n && s[i + m] == s[i])
+                m++;
+            run(y, x + i, m, s[i]);
+            i += m;
+        }
+    }
+    void fill(const lv_area_t& a, uint8_t v) {
+        for (int32_t y = a.y1; y <= a.y2; y++) {
+            const int32_t last = LV_MIN(y + BAND, h) - 1;
+            if (y % BAND == 0 && last <= a.y2 && a.x1 == 0 && a.x2 == w - 1) { // уся смужка — палітра заново
+                Band& b = bands[size_t(y / BAND)];
+                if (!b.wide) {
+                    b.n = 1;
+                    b.poor = false;
+                    b.pal[0] = v;
+                }
+                memset(b.px, b.wide ? v : 0, stride(b) * BAND);
+                y = last;
+            } else {
+                run(y, a.x1, a.x2 - a.x1 + 1, v);
+            }
+        }
     }
     bool makeBands() {
         banded = true;
@@ -243,20 +373,21 @@ struct Canvas {
             return false;
         backBuf.data = reinterpret_cast<uint8_t*>(backMem); // після releaseCanvas адреса інша
         backBuf.unaligned_data = backMem;
-        bands.assign(size_t((h + BAND - 1) / BAND), nullptr);
-        for (uint8_t*& b : bands) {
-            if (nilka::os::roomForScript(size_t(BAND) * size_t(w)))
-                b = static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, size_t(BAND) * size_t(w)));
-            if (!b)
+        bands.assign(size_t((h + BAND - 1) / BAND), Band());
+        for (Band& b : bands) {
+            const size_t len = stride(b) * BAND;
+            if (nilka::os::roomForScript(len))
+                b.px = static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, len));
+            if (!b.px)
                 return false;
-            memset(b, 0, size_t(BAND) * size_t(w));
+            memset(b.px, 0, len);
         }
         return true;
     }
 
     void freeRows() {
-        for (uint8_t* b : bands)
-            nilka::os::reallocLarge(b, 0);
+        for (Band& b : bands)
+            nilka::os::reallocLarge(b.px, 0);
         bands.clear();
     }
 
@@ -315,9 +446,10 @@ void bandsEvent(lv_event_t* e) {
     if (!layer->draw_buf && !lv_draw_layer_alloc_buf(layer))
         return;
     const uint16_t* lut = from332();
-    static const uint8_t none[512] = {}; // кадр віддано (releaseCanvas): хто накрив полотно й пішов — лишає чорне до render()
+    uint8_t s[Canvas::MAX_W] = {}; // кадр віддано (releaseCanvas): хто накрив полотно й пішов — лишає чорне до render()
     for (int32_t y = a.y1; y <= a.y2; y++) {
-        const uint8_t* s = c->bands.empty() ? none : c->row8(y - at.y1) + (a.x1 - at.x1);
+        if (!c->bands.empty())
+            c->get(y - at.y1, a.x1 - at.x1, a.x2 - a.x1 + 1, s);
         void* to = lv_draw_buf_goto_xy(layer->draw_buf, uint32_t(a.x1 - layer->buf_area.x1), uint32_t(y - layer->buf_area.y1));
         const int32_t n = a.x2 - a.x1 + 1;
         if (layer->color_format == LV_COLOR_FORMAT_RGB565_SWAPPED) {
@@ -636,7 +768,7 @@ void needRows(lua_State* L, Canvas* c) {
         else
             nilka::os::sleepMs(50);
         // Спершу чекаємо запасу на сам скрипт: під полотном ще закривається стіл (350 мс), і кадр упритул лишив би Lua без пам'яті
-        if (i < 16 && nilka::sys::freeHeap() < size_t(c->w) * size_t(c->h) + FRAME_SPARE)
+        if (i < 16 && nilka::sys::freeHeap() < size_t(c->w) * size_t(c->h) / 2 + FRAME_SPARE)
             continue;
         ui::Lock lock;
         ok = c->makeBands();
@@ -713,7 +845,7 @@ inline void put(Canvas* c, size_t i, uint32_t v) {
     if (c->argb)
         c->back32()[i] = v;
     else if (c->small())
-        c->row8(int32_t(i) / c->w)[int32_t(i) % c->w] = to332(v);
+        c->run(int32_t(i) / c->w, int32_t(i) % c->w, 1, to332(v));
     else
         c->backMem[i] = uint16_t(v);
 }
@@ -755,13 +887,15 @@ void draw(Canvas* c, Fn fn) {
     if (c->small()) {
         const lv_area_t box = c->lastInk;
         const uint16_t* lut = from332();
+        const int32_t n = box.x2 - box.x1 + 1;
+        uint8_t line[Canvas::MAX_W];
         for (int32_t top = box.y1; top <= box.y2; top += Canvas::SCRATCH) {
             const int32_t end = LV_MIN(top + Canvas::SCRATCH - 1, box.y2);
             for (int32_t y = top; y <= end; y++) {
-                const uint8_t* s = c->row8(y);
-                uint16_t* d = c->backMem + size_t(y - top) * size_t(c->w);
-                for (int32_t x = box.x1; x <= box.x2; x++)
-                    d[x] = lut[s[x]];
+                c->get(y, box.x1, n, line);
+                uint16_t* d = c->backMem + size_t(y - top) * size_t(c->w) + box.x1;
+                for (int32_t x = 0; x < n; x++)
+                    d[x] = lut[line[x]];
             }
             lv_canvas_init_layer(c->back, &layer);
             layer.buf_area = {0, top, c->w - 1, top + Canvas::SCRATCH - 1};
@@ -770,10 +904,10 @@ void draw(Canvas* c, Fn fn) {
             ui::OwnInvalidation own;
             lv_canvas_finish_layer(c->back, &layer);
             for (int32_t y = top; y <= end; y++) {
-                uint8_t* d = c->row8(y);
-                const uint16_t* s = c->backMem + size_t(y - top) * size_t(c->w);
-                for (int32_t x = box.x1; x <= box.x2; x++)
-                    d[x] = to332(s[x]);
+                const uint16_t* s = c->backMem + size_t(y - top) * size_t(c->w) + box.x1;
+                for (int32_t x = 0; x < n; x++)
+                    line[x] = to332(s[x]);
+                c->copy(y, box.x1, line, n);
             }
         }
         return;
@@ -816,8 +950,7 @@ int d_clear(lua_State* L) {
     const uint16_t v = px565(lua_isnoneornil(L, 1) ? lv_color_black() : color(L, 1));
     if (c->small()) {
         const lv_area_t a = c->backBg == int64_t(v) ? c->backInk : lv_area_t{0, 0, c->w - 1, c->h - 1};
-        for (int32_t y = a.y1; y <= a.y2; y++)
-            memset(c->row8(y) + a.x1, to332(v), size_t(a.x2 - a.x1 + 1));
+        c->fill(a, to332(v));
         c->backBg = v;
         c->backInk = NONE;
         return 0;
@@ -873,8 +1006,7 @@ void fillDirect(Canvas* c, const lv_area_t& a, uint32_t v) {
         return;
     }
     if (c->small()) {
-        for (int32_t y = a.y1; y <= a.y2; y++)
-            memset(c->row8(y) + a.x1, to332(v), size_t(a.x2 - a.x1 + 1));
+        c->fill(a, to332(v));
         return;
     }
     for (int32_t y = a.y1; y <= a.y2; y++) {
@@ -1556,6 +1688,10 @@ struct Image {
     uint8_t* rle = nullptr;
     void* rowAt = nullptr; // зсуви рядків у rle: uint16_t, а для великих картинок — uint32_t
     uint32_t len = 0, cap = 0;
+    uint8_t colors = 0; // 1..4 — палітра pal, рядок — байти індекс << 6 | довжина - 1; 0 — шматки LITERAL / RUN / SKIP
+    uint8_t clear = 4; // індекс прозорого в pal; 4 — немає
+    uint8_t pal[4] = {};
+    void shrink(); // до 4 кольорів (спрайти, написи) — байт на відрізок замість двох; тоді ж віддає запас
     bool wide() const {
         return size_t(w) * size_t(h) > 40000; // найгірший рядок — півтора байти на піксель
     }
@@ -1580,6 +1716,15 @@ constexpr uint16_t CLEAR = 256;
 template <typename Fn>
 void spans(const Image* img, int32_t y, Fn fn) {
     const uint8_t* s = img->rle + img->row(y);
+    if (img->colors) {
+        for (int32_t x = 0; x < img->w; s++) {
+            const uint8_t i = *s >> 6;
+            const int32_t n = (*s & 63) + 1;
+            fn(i == img->clear ? SKIP : RUN, x, n, &img->pal[i]);
+            x += n;
+        }
+        return;
+    }
     for (int32_t x = 0; x < img->w;) {
         const uint8_t kind = *s >> 6;
         const int32_t n = (*s++ & 63) + 1;
@@ -1627,21 +1772,116 @@ bool packRow(Image* img, int32_t y, const uint16_t* p) {
     return true;
 }
 
-// Розгорнути в out[w * h]
-void unpack(const Image* img, uint16_t* out) {
-    for (int32_t y = 0; y < img->h; y++, out += img->w)
-        spans(img, y, [&](uint8_t kind, int32_t x, int32_t n, const uint8_t* s) {
-            for (int32_t i = 0; i < n; i++)
-                out[x + i] = kind == SKIP ? CLEAR : kind == RUN ? s[0] : s[i];
+void Image::shrink() {
+    uint16_t used[4];
+    int n = 0;
+    bool few = rle && !colors;
+    auto index = [&](uint16_t v) {
+        int i = 0;
+        while (i < n && used[i] != v)
+            i++;
+        return i;
+    };
+    for (int32_t y = 0; few && y < h; y++)
+        spans(this, y, [&](uint8_t kind, int32_t, int32_t len, const uint8_t* s) {
+            for (int32_t k = 0; few && k < (kind == LITERAL ? len : 1); k++) {
+                const uint16_t v = kind == SKIP ? CLEAR : s[k];
+                if (index(v) < n)
+                    continue;
+                if (n == 4)
+                    few = false;
+                else
+                    used[n++] = v;
+            }
         });
+    if (few) { // на місці: новий запис ніколи не довший за прочитане
+        const uint8_t* s = rle;
+        uint8_t* o = rle;
+        const bool up = h > 1 && row(0) > row(h - 1); // рядки лежать у порядку декодування: BMP — знизу вгору
+        for (int32_t i = 0; i < h; i++) {
+            const int32_t y = up ? h - 1 - i : i;
+            if (wide())
+                static_cast<uint32_t*>(rowAt)[y] = uint32_t(o - rle);
+            else
+                static_cast<uint16_t*>(rowAt)[y] = uint16_t(o - rle);
+            for (int32_t x = 0; x < w;) {
+                const uint8_t kind = *s >> 6;
+                const int32_t len = (*s++ & 63) + 1;
+                x += len;
+                if (kind != LITERAL) {
+                    *o++ = uint8_t(index(kind == SKIP ? CLEAR : *s) << 6 | (len - 1));
+                    s += kind == RUN;
+                    continue;
+                }
+                for (int32_t k = 0; k < len;) {
+                    const uint8_t v = *s;
+                    int32_t m = 0;
+                    while (k < len && *s == v)
+                        s++, k++, m++;
+                    *o++ = uint8_t(index(v) << 6 | (m - 1));
+                }
+            }
+        }
+        len = uint32_t(o - rle);
+        colors = uint8_t(n);
+        for (int i = 0; i < n; i++) {
+            if (used[i] == CLEAR)
+                clear = uint8_t(i);
+            else
+                pal[i] = uint8_t(used[i]);
+        }
+    }
+    trim();
 }
 
-// Тимчасові пікселі src; звільняє деструктор — помилок Lua, поки він живий, не кидати
+// Тимчасові пікселі src з довільним доступом: з палітрою — 2 біти на піксель, інакше байт. Звільняє деструктор — помилок Lua, поки
+// він живий, не кидати
 struct Unpacked {
-    uint16_t* px;
-    explicit Unpacked(const Image* img) : px(static_cast<uint16_t*>(nilka::os::reallocLarge(nullptr, size_t(img->w) * size_t(img->h) * 2))) {
-        if (px)
-            unpack(img, px);
+    const Image* img;
+    uint8_t* px;
+    uint8_t none = 1; // байт прозорого: колір, якого в картинці немає (є всі 256 — майже чорний, його пікселі стають чорними)
+    explicit Unpacked(const Image* i) : img(i) {
+        const size_t n = size_t(img->w) * size_t(img->h);
+        px = static_cast<uint8_t*>(nilka::os::reallocLarge(nullptr, img->colors ? n / 4 + 1 : n));
+        if (!px)
+            return;
+        if (img->colors) {
+            memset(px, 0, n / 4 + 1);
+            size_t at = 0;
+            for (int32_t y = 0; y < img->h; y++)
+                spans(img, y, [&](uint8_t kind, int32_t, int32_t len, const uint8_t* s) {
+                    const int c = kind == SKIP ? img->clear : int(s - img->pal);
+                    for (int32_t k = 0; k < len; k++, at++)
+                        px[at >> 2] |= uint8_t(c << (at & 3) * 2);
+                });
+            return;
+        }
+        uint8_t used[32] = {};
+        for (int32_t y = 0; y < img->h; y++)
+            spans(img, y, [&](uint8_t kind, int32_t, int32_t len, const uint8_t* s) {
+                for (int32_t k = 0; k < (kind == LITERAL ? len : kind == RUN ? 1 : 0); k++)
+                    used[s[k] >> 3] |= uint8_t(1 << (s[k] & 7));
+            });
+        for (int v = 1; v < 256; v++)
+            if (!(used[v >> 3] & 1 << (v & 7))) {
+                none = uint8_t(v);
+                break;
+            }
+        uint8_t* out = px;
+        for (int32_t y = 0; y < img->h; y++, out += img->w)
+            spans(img, y, [&](uint8_t kind, int32_t x, int32_t len, const uint8_t* s) {
+                for (int32_t k = 0; k < len; k++) {
+                    const uint8_t v = kind == SKIP ? none : kind == RUN ? s[0] : s[k];
+                    out[x + k] = v == none && kind != SKIP ? 0 : v;
+                }
+            });
+    }
+    uint16_t at(size_t i) const {
+        if (img->colors) {
+            const int c = px[i >> 2] >> (i & 3) * 2 & 3;
+            return c == img->clear ? CLEAR : img->pal[c];
+        }
+        return px[i] == none ? CLEAR : px[i];
     }
     ~Unpacked() {
         nilka::os::reallocLarge(px, 0);
@@ -1762,7 +2002,8 @@ struct ImageSink : ui::image::Sink {
             e = "out of memory";
         if (alpha && img->key < 0)
             img->key = ALPHA_KEY;
-        img->trim();
+        if (e.empty())
+            img->shrink();
 #endif
         return e;
     }
@@ -1874,12 +2115,13 @@ int img_rotate(lua_State* L) {
             for (int32_t x = 0; x < dst->w; x++) {
                 const float dx = x - cx;
                 const int32_t sx = int32_t(lroundf(dx * cs + dy * sn + cx)), sy = int32_t(lroundf(-dx * sn + dy * cs + cy));
-                const uint16_t p = sx >= 0 && sy >= 0 && sx < src->w && sy < src->h ? from.px[size_t(sy) * src->w + sx] : corner;
+                const uint16_t p = sx >= 0 && sy >= 0 && sx < src->w && sy < src->h ? from.at(size_t(sy) * src->w + sx) : corner;
                 row[size_t(x)] = p == drop ? CLEAR : p;
             }
             ok = packRow(dst, y, row.data());
         }
-        dst->trim();
+        if (ok)
+            dst->shrink();
     }
     if (!ok)
         return luaL_error(L, "image: out of memory (%dx%d)", int(dst->w), int(dst->h));
@@ -1946,7 +2188,7 @@ int imageTransformed(lua_State* L, Image* img, int32_t x0, int32_t y0, Canvas* c
             if (sx < 0 || sy < 0 || sx >= img->w || sy >= img->h)
                 continue;
 #if NILKA_LITE
-            const uint16_t v = from.px[size_t(sy) * img->w + sx], p = v == CLEAR ? 0 : from332()[v];
+            const uint16_t v = from.at(size_t(sy) * img->w + sx), p = v == CLEAR ? 0 : from332()[v];
             if (v != CLEAR)
 #else
             const uint16_t p = img->px[size_t(sy) * img->w + sx];
@@ -1972,9 +2214,9 @@ void blit(Canvas* c, const Image* img, int32_t x0, int32_t y0) {
                 return;
             if (c->small()) {
                 if (kind == RUN)
-                    memset(c->row8(y) + from, s[0], size_t(to - from + 1));
+                    c->run(y, from, to - from + 1, s[0]);
                 else
-                    memcpy(c->row8(y) + from, s + (from - x0 - x), size_t(to - from + 1));
+                    c->copy(y, from, s + (from - x0 - x), to - from + 1);
                 return;
             }
             for (int32_t i = from; i <= to; i++) {
@@ -2065,8 +2307,12 @@ int d_image_file(lua_State* L) {
             const lv_area_t a = clip(area(x0, y0, h.w, h.h), c->w, c->h);
             if (!isEmpty(a))
                 ink(c, a, 0);
-            for (int32_t y = a.y1; ok && !isEmpty(a) && y <= a.y2; y++)
-                ok = read(sizeof(h) + size_t(y - y0) * h.w + size_t(a.x1 - x0), c->row8(y) + a.x1, size_t(a.x2 - a.x1 + 1));
+            uint8_t line[Canvas::MAX_W];
+            for (int32_t y = a.y1; ok && !isEmpty(a) && y <= a.y2; y++) {
+                ok = read(sizeof(h) + size_t(y - y0) * h.w + size_t(a.x1 - x0), line, size_t(a.x2 - a.x1 + 1));
+                if (ok)
+                    c->copy(y, a.x1, line, a.x2 - a.x1 + 1);
+            }
         }
         if (f)
             fclose(f);

@@ -465,7 +465,7 @@ void task(void*);
 bool openOutput() {
     if (running)
         return true;
-    if (!os::roomForScript(12 * 1024, 4 * 1024))
+    if (!os::roomForScript(12 * 1024, 2 * 1024))
         return false;
     acc = static_cast<int32_t*>(os::reallocLarge(nullptr, CHUNK * 2 * sizeof(int32_t)));
     scopeBuf = static_cast<int16_t*>(os::reallocLarge(nullptr, SCOPE * sizeof(int16_t)));
