@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include <memory>
+#include <utility>
 
 #include <nilka.h>
 
@@ -752,6 +753,7 @@ void cmdReboot(Shell& sh, const Args&) {
 // lua -e CODE    — виконати рядок
 // lua FILE [ARG...]
 void cmdLua(Shell& sh, const Args& args) {
+    std::string* const tail = std::exchange(sh.tail, nullptr);
     // "--shell-cwd" (ставить оболонка для команд з PATH): поточна папка — оболонки, не скрипта
     const bool shellCwd = args.size() > 2 && args[1] == "--shell-cwd";
     Args a = args;
@@ -834,10 +836,19 @@ void cmdLua(Shell& sh, const Args& args) {
         const std::string path = sh.resolve(a[1]);
         if (!shellCwd)
             vm->ctx.cwd = nilka::fs::parent(path);
+        vm->ctx.canExec = true;
         ok = luart::runFile(vm->L, path, Args(a.begin() + 2, a.end()));
     }
     // $?: os.exit(code); помилка Lua — 1; інакше 0 (запис у io.stderr код не змінює)
     sh.status = vm->ctx.exited ? vm->ctx.exitCode : ok ? 0 : 1;
+    if (vm->ctx.exited && !vm->ctx.next.empty()) { // os.exec
+        const std::string next = std::move(vm->ctx.next);
+        vm.reset();
+        if (tail)
+            *tail = next;
+        else
+            sh.runSub(next);
+    }
 }
 
 void runScriptCmd(Shell& sh, const Args& a, bool subshell) {

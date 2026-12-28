@@ -98,7 +98,7 @@ What Settings change is stored as namespace / key pairs in a separate memory of 
 
 Erased: apps with their data, all users and **everything in `/home`**, settings, logs, both on the card and in the internal memory. Kept: music,
 photos and the rest of the card's root, and `/flash/lua`. `-k` keeps WiFi, `-n` only shows what would be erased, `-y` doesn't ask, `-r` restarts
-at the end. Make a [backup](backup.md) first. To erase the card itself, `mkfs /sd`.
+at the end (a message and a 5 s pause), `-v` shows every step. Make a [backup](backup.md) first. To erase the card itself, `mkfs /sd`.
 
 `$?`: 0 is done, 1 is cancelled, 2 is wrong arguments.
 

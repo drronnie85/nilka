@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include <config.h>
 #include <os.h>
 
 class Vt {
@@ -19,7 +20,7 @@ public:
         uint16_t fg, bg; // RGB565
         uint8_t attr;
     };
-    using Row = std::vector<Cell, nilka::os::LargeAllocator<Cell>>; // ~400 Б на рядок, з історією — понад 100 КБ
+    using Row = std::vector<Cell, nilka::os::LargeAllocator<Cell>>; // ~400 Б на рядок
 
     static constexpr uint16_t FG = 0xD6BA, BG = 0x0000;
 
@@ -34,7 +35,7 @@ public:
         return h;
     }
     // Рядок y, як його видно: scroll() рядків назад в історію
-    const Row& row(int y) const;
+    const Row& row(int y) const; // дійсний до наступного row()
     int scroll() const {
         return view;
     }
@@ -66,8 +67,15 @@ private:
     int arg(size_t i, int def) const; // 0 і відсутній — def
 
     int w, h;
-    std::vector<Row> main, other; // other — екран, якого зараз не видно
-    std::deque<Row> history;
+    std::vector<Row> main, other; // other — екран, якого зараз не видно (порожній, поки програма не попросила другий)
+    // Історія — стиснуто (клітинками було понад 100 КБ): відрізки однакового кольору [fg 2, bg 2, attr, довжина] + UTF-8,
+    // порожній кінець рядка відкинуто
+    using Line = std::vector<char, nilka::os::LargeAllocator<char>>;
+    static Line pack(const Row& r);
+    void unpack(const Line& l, Row& r) const;
+    void remember(const Row& r);
+    std::deque<Line> history;
+    mutable Row past; // розгорнутий рядок історії для row()
     int view = 0;
     int cx = 0, cy = 0;
     bool wrapNext = false; // курсор за останнім стовпцем: наступний символ — з нового рядка

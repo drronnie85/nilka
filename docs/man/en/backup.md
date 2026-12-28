@@ -13,7 +13,7 @@ Users, home folders, apps, services and settings go into one `.zip` file. Withou
 - `-x PATTERN` — skip by mask: `-x '*.gif'`; can be repeated
 - `-k N` — keep the N newest copies, delete the older ones
 - `-n` — only show what would be saved
-- `-v` — name every file
+- `-v` — show every step and file; always on from Settings
 - `-q` — print only errors
 - `-l` — list the copies
 

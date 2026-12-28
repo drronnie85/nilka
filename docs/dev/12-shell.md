@@ -80,5 +80,5 @@
   cal bc sync (API `net.trace`, `net.connections`). `screen` (`cmd_screen.cpp`: таск з Terminal, кільце 16 КБ, до 4; клієнт —
   `Shell::rawKeys/readRaw`; Ctrl-A d/k/a). ^C у Lua: скрипт, що перехопив "interrupted" pcall-ом, має 1 с на підсумок (`abortThrown`).
 - `apps/terminal` — «Термінал» (робочий стіл, `ui.open("terminal")`): `shell::Terminal` у таску "terminal" (24 КБ PSRAM) від користувача сеансу + `Vt`
-  (vt.* — UTF-8/ANSI -> клітинки, історія 300 рядків, без LVGL) -> свій RGB565-кадр, lv_canvas, таймер 30 мс малює лише змінені рядки.
+  (vt.* — UTF-8/ANSI -> клітинки, історія 300 рядків (без PSRAM — 150), стиснута, без LVGL) -> свій RGB565-кадр, lv_canvas, таймер 30 мс малює лише змінені рядки.
   Шрифти — `tools/mkterm.py` (misc-fixed з u8g2 -> termfonts.inc), рамки малюються кодом. Розмір — особисте "terminal"/font.

@@ -6,7 +6,7 @@
 
 namespace {
 
-constexpr size_t HISTORY = 300; // рядків
+constexpr size_t HISTORY = NILKA_LITE ? 150 : 300; // рядків, ~50 Б кожен
 constexpr int TAB = 8;
 
 constexpr uint16_t rgb(int r, int g, int b) {
@@ -39,7 +39,6 @@ uint16_t ansiColor(int i) {
 
 Vt::Vt(int cols, int rows) : w(std::max(cols, 2)), h(std::max(rows, 2)) {
     main.assign(size_t(h), Row(size_t(w), blank()));
-    other = main;
     bottom = h - 1;
     dirty.assign(size_t(h), true);
 }
@@ -56,6 +55,8 @@ void Vt::resize(int cols, int rows) {
     const Cell empty{' ', FG, BG, 0};
     for (std::vector<Row>* scr : {&main, &other}) {
         const bool active = scr == &main;
+        if (scr->empty()) // другого екрана ще немає
+            continue;
         // Менше рядків: прибираємо зверху (в історію), щоб рядок з курсором лишився видимим
         while (int(scr->size()) > rows) {
             if (active && cy < rows) {
@@ -65,7 +66,7 @@ void Vt::resize(int cols, int rows) {
             if (active) {
                 cy--;
                 if (!altOn)
-                    history.push_back(std::move(scr->front()));
+                    remember(scr->front());
             }
             scr->erase(scr->begin());
         }
@@ -95,7 +96,73 @@ void Vt::touchAll() {
 
 const Vt::Row& Vt::row(int y) const {
     const int i = y - view;
-    return i >= 0 ? main[size_t(i)] : history[history.size() + size_t(i)];
+    if (i >= 0)
+        return main[size_t(i)];
+    unpack(history[history.size() + size_t(i)], past);
+    return past;
+}
+
+Vt::Line Vt::pack(const Row& r) {
+    size_t n = r.size();
+    while (n && r[n - 1].ch == ' ' && r[n - 1].bg == BG && !(r[n - 1].attr & (Underline | Reverse)))
+        n--;
+    std::string s;
+    for (size_t i = 0; i < n;) {
+        const Cell& c = r[i];
+        size_t e = i + 1;
+        while (e < n && e - i < 255 && r[e].fg == c.fg && r[e].bg == c.bg && r[e].attr == c.attr)
+            e++;
+        for (const int v : {c.fg & 255, c.fg >> 8, c.bg & 255, c.bg >> 8, int(c.attr), int(e - i)})
+            s += char(v);
+        for (; i < e; i++) {
+            const uint16_t u = r[i].ch;
+            if (u < 0x80) {
+                s += char(u);
+            } else if (u < 0x800) {
+                s += char(0xC0 | u >> 6);
+                s += char(0x80 | (u & 63));
+            } else {
+                s += char(0xE0 | u >> 12);
+                s += char(0x80 | (u >> 6 & 63));
+                s += char(0x80 | (u & 63));
+            }
+        }
+    }
+    return Line(s.begin(), s.end());
+}
+
+void Vt::unpack(const Line& l, Row& r) const {
+    r.assign(size_t(w), Cell{' ', FG, BG, 0});
+    auto b = [&](size_t i) { return uint16_t(uint8_t(l[i])); };
+    size_t x = 0;
+    for (size_t i = 0; i + 6 <= l.size();) {
+        Cell c{' ', uint16_t(b(i) | b(i + 1) << 8), uint16_t(b(i + 2) | b(i + 3) << 8), uint8_t(l[i + 4])};
+        int n = b(i + 5);
+        for (i += 6; n > 0; n--) {
+            const uint16_t u = b(i);
+            if (u < 0x80) {
+                c.ch = u;
+                i += 1;
+            } else if (u < 0xE0) {
+                c.ch = uint16_t((u & 31) << 6 | (b(i + 1) & 63));
+                i += 2;
+            } else {
+                c.ch = uint16_t((u & 15) << 12 | (b(i + 1) & 63) << 6 | (b(i + 2) & 63));
+                i += 3;
+            }
+            if (x < r.size())
+                r[x++] = c;
+        }
+    }
+}
+
+// Рядок пішов угору за екран
+void Vt::remember(const Row& r) {
+    history.push_back(pack(r));
+    if (history.size() > HISTORY)
+        history.pop_front();
+    else if (view) // дивляться історію — хай рядки стоять на місці
+        view++;
 }
 
 void Vt::scrollBy(int lines) {
@@ -134,14 +201,8 @@ void Vt::scrollUp(int t, int b, int n) {
     for (n = std::min(n, b - t + 1); n > 0; n--) {
         Row r = std::move(main[size_t(t)]);
         main.erase(main.begin() + t);
-        if (t == 0 && !altOn) {
-            history.push_back(std::move(r));
-            if (history.size() > HISTORY)
-                history.pop_front();
-            else if (view) // дивляться історію — хай рядки стоять на місці
-                view++;
-            r = Row();
-        }
+        if (t == 0 && !altOn)
+            remember(r);
         r.assign(size_t(w), blank());
         main.insert(main.begin() + b, std::move(r));
     }
@@ -342,7 +403,11 @@ void Vt::setAlt(bool on, bool saveCursor) {
         savedMain = {cx, cy, fg, bg, attr};
     view = 0;
     altOn = on;
+    if (on)
+        other.assign(size_t(h), Row(size_t(w), blank()));
     main.swap(other);
+    if (!on)
+        std::vector<Row>().swap(other);
     if (on)
         for (int y = 0; y < h; y++)
             clear(y, 0, w);

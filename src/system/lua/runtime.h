@@ -52,6 +52,8 @@ struct Context {
     bool exited = false; // скрипт викликав os.exit()
     uint32_t abortThrown = 0; // коли вперше кинули "interrupted": секунда на завершення в pcall (підсумок ping)
     bool interrupted = false; // ^C у терміналі: про помилку не повідомляти
+    bool canExec = false; // os.exec можна: скрипт запустила оболонка
+    std::string next; // os.exec(cmd): виконати після закриття стану
     int exitCode = 0; // os.exit(code): true/відсутній — 0, false — 1 (для $? оболонки)
     // Звук цього скрипта (sound.cpp): наприкінці зупиняється лише він — інші скрипти (сервіс-сирена) грають далі
     std::vector<uint32_t> voices; // голоси nilka::audio

@@ -1693,7 +1693,15 @@ bool Shell::runProgram(const std::string& text) {
         status = 2;
         return false;
     }
+    std::string next;
+    std::string* const outer = tail;
+    const std::string first = text.substr(0, text.find(' '));
+    const bool simple = text.find_first_of(";|&<>(){}$`=\n") == std::string::npos && !functions.count(first) && !aliases.count(first);
+    tail = simple ? &next : nullptr;
     Exec::runList(*this, prog);
+    tail = outer;
+    if (!next.empty())
+        runSub(next);
     return true;
 }
 

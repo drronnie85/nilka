@@ -20,9 +20,15 @@ return {
     ["Everything on the device (apps, users, /home) will be replaced. Type yes: "] =
         "Усе на пристрої (застосунки, користувачі, /home) буде замінено. Введіть yes: ",
     ["can't copy %s"] = "не вдалося скопіювати %s",
+    ["can't write %s"] = "не вдалося записати %s",
     ["reset failed"] = "скидання не вдалося",
     ["some files were not restored (see above)"] = "деякі файли не відновлено (див. вище)",
     ["Done"] = "Готово",
-    ["Done, rebooting"] = "Готово, перезапуск",
+    ["show every step and file"] = "показувати кожен крок і файл",
+    ["Copying the archive to %s"] = "Копіюю архів у %s",
+    ["Resetting the device..."] = "Скидаю пристрій...",
+    ["Restoring files..."] = "Відновлюю файли...",
+    ["Restoring settings..."] = "Відновлюю налаштування...",
+    ["Done.\nThe device will reboot in %d s"] = "Готово.\nПристрій перезавантажиться за %d с",
     ["Done; reboot to apply"] = "Готово; перезапустіть, щоб застосувати",
 }

@@ -159,6 +159,9 @@ public:
     std::map<std::string, std::shared_ptr<Node>> functions;
     // Виконати програму (кілька рядків, керувальні конструкції). false — синтаксична помилка (повідомлено)
     bool runProgram(const std::string& text);
+    // Рядок — одна проста команда: сюди вона може покласти продовження (Lua os.exec), яке виконається, коли її кадри вже звільнили
+    // стек. nullptr — не можна. Команда забирає вказівник собі
+    std::string* tail = nullptr;
     bool needsMore(const std::string& text); // конструкція не закінчена (if без fi, лапки...)
     void cancelPending(); // ^C у терміналі — відкинути зібрані рядки незакінченої конструкції
     // Рядок stdin для read (у циклі while read ... done < файл — читає далі, а не з початку)

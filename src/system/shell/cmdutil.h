@@ -13,17 +13,21 @@
 namespace shell {
 
 // Прапорці на кшталт -l, -r, -n 10; решта — операнди. withValue — прапорці зі значенням ("n", "dfk"):
-// -n 10, -n10, -d: — значення в values[буква]
+// -n 10, -n10, -d: — значення: value(буква). На стеку кожної команди: масив на 128 рядків тут коштував 3 КБ
 struct Opts {
     std::string flags;
     Args rest;
     int n = -1;
-    std::string values[128];
+    std::vector<std::pair<char, std::string>> values;
     bool has(char f) const {
         return flags.find(f) != std::string::npos;
     }
     const std::string& value(char f) const {
-        return values[uint8_t(f) & 127];
+        static const std::string none;
+        for (size_t i = values.size(); i--;) // останнє задане
+            if (values[i].first == f)
+                return values[i].second;
+        return none;
     }
 };
 
@@ -47,7 +51,7 @@ inline Opts parseOpts(const Args& a, const char* withValue = "") {
                     std::string v = s.substr(k + 1);
                     if (v.empty() && i + 1 < a.size())
                         v = a[++i];
-                    o.values[uint8_t(f) & 127] = v;
+                    o.values.emplace_back(f, v);
                     if (f == 'n')
                         o.n = atoi(v.c_str());
                     break;

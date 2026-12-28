@@ -198,6 +198,8 @@ void sessionTask(void* p) {
         while (term.alive() && !s->quit) {
             term.poll();
             s->busy = term.busy();
+            if (!s->command.empty() && !s->busy)
+                break; // модальний: лише ця команда, далі root-оболонки не лишаємо
             std::string in;
             {
                 std::lock_guard<std::mutex> l(s->m);
@@ -213,6 +215,11 @@ void sessionTask(void* p) {
                 s->wake.wait(20);
         }
     });
+    if (!s->command.empty()) {
+        const std::string text = std::string("\r\x1b[K\r\n") + ui::tr(NILKA_HAS_TOUCH ? "Tap to close" : "Press any key to close");
+        std::lock_guard<std::mutex> l(s->m);
+        s->vt.write(text.data(), text.size());
+    }
     s->done = true;
 }
 
@@ -382,11 +389,7 @@ void TerminalApp::drawRow(int y) {
 }
 
 void TerminalApp::paint() {
-    if (modal && !s->busy) { // команда скінчилась і не перезавантажила — можна закрити
-        modal = false;
-        ui::notify(ui::tr("Done"), 2000, ui::NotifyKind::Silent);
-    }
-    if (s->done) {
+    if (s->done && !modal) {
         close();
         return;
     }
@@ -545,25 +548,45 @@ void TerminalApp::keysMenu() {
     ui::AppManager::open(m);
 }
 
+// Модальний: ні вводу, ні виходу, лише гортати; команда скінчилась — будь-яка інша дія закриває
+bool TerminalApp::modalEvent(const nilka::Event& e) {
+    using nilka::EventType;
+    using nilka::Key;
+    int lines = 0;
+    const bool key = e.type == EventType::KeyDown || e.type == EventType::KeyRepeat;
+    const bool kb = e.type == EventType::KbdDown || e.type == EventType::KbdRepeat;
+    if (e.type == EventType::Rotate) {
+        lines = -2 * e.delta;
+    } else if (e.type == EventType::TouchDown) {
+        dragY = e.pt.y;
+    } else if (e.type == EventType::TouchMove) {
+        lines = (e.pt.y - dragY) / FONTS[font].h;
+        dragY += lines * FONTS[font].h;
+    } else if ((key && e.key == Key::Up) || (kb && e.kbd.code == kbd::Up)) {
+        lines = 1;
+    } else if ((key && e.key == Key::Down) || (kb && e.kbd.code == kbd::Down)) {
+        lines = -1;
+    } else if (kb && (e.kbd.code == kbd::PageUp || e.kbd.code == kbd::PageDown)) {
+        lines = e.kbd.code == kbd::PageUp ? rows - 1 : 1 - rows;
+    } else if (s->done) {
+        if (e.type == EventType::KeyDown || e.type == EventType::KbdDown || e.action == nilka::Action::Activate) {
+            close();
+            return true;
+        }
+        return e.action != nilka::Action::Back; // Back — закриває AppManager
+    }
+    if (lines) {
+        std::lock_guard<std::mutex> l(s->m);
+        s->vt.scrollBy(lines);
+    }
+    return true;
+}
+
 bool TerminalApp::onEvent(const nilka::Event& e) {
     using nilka::EventType;
     using nilka::Key;
-    if (modal) { // ні вводу, ні виходу: лише гортати
-        if (e.type == EventType::Rotate) {
-            std::lock_guard<std::mutex> l(s->m);
-            s->vt.scrollBy(-2 * e.delta);
-        } else if (e.type == EventType::TouchDown) {
-            dragY = e.pt.y;
-        } else if (e.type == EventType::TouchMove) {
-            const int step = FONTS[font].h, n = (e.pt.y - dragY) / step;
-            if (n) {
-                dragY += n * step;
-                std::lock_guard<std::mutex> l(s->m);
-                s->vt.scrollBy(n);
-            }
-        }
-        return true;
-    }
+    if (modal)
+        return modalEvent(e);
     switch (e.type) {
         case EventType::KbdDown:
         case EventType::KbdUp:

@@ -1,4 +1,5 @@
 """Резервна копія: усе повертається, зайве зникає, пошкоджений архів нічого не чіпає."""
+import re
 
 APP = "print('hello app')\n"
 INSTALL = 'return { name="bkp", version="1.0", main="bkp.lua", services={{name="bkp", script="bkp.lua", args="--service"}} }'
@@ -23,6 +24,7 @@ def run(t):
     t.has(sh.sudo("backup -n"), r"/home\n")
     out = sh.sudo("backup " + FILE, 60)
     t.has(out, "Done|Готово")
+    t.hasnt(out, "not found|skipped|sh:")
     t.hasnt(sh.run("unzip -p " + FILE + " nilka-backup/prefs.lua"), "value1", "архів читає лише root")
     listing = sh.sudo("restore -l " + FILE)
     t.has(listing, "home/nilka/notes.txt")
@@ -56,7 +58,8 @@ def run(t):
     sh.sudo("prefs set wifi test1 other")
     sh.sudo("prefs set junk key 1")
     out = sh.sudo(f"restore -y {FILE}", 90)
-    t.hasnt(out, "failed|not restored|can't", "відновлення")
+    t.hasnt(out, "failed|not restored|can't|not found|too deep", "відновлення")
+    t.hasnt(out, "new.txt|Restoring|Відновлюю", "без -v — без журналу")
     t.restart()
     sh = t.sh
     t.equal(t.read("/home/nilka/new.txt"), None, "нового файлу немає")
@@ -70,6 +73,17 @@ def run(t):
     t.hasnt(sh.sudo("prefs list"), "junk")
     t.has(t.read("/sd/etc/permissions/nilka.conf") or "", "x.lua", "дозволи")
     t.has(sh.run("id service"), "uid=900")
+
+    # -v — журнал кроків
+    t.has(sh.sudo("backup -v /sd/backup/two.zip", 60), "notes.txt")
+    t.hasnt(sh.sudo("backup /sd/backup/two.zip", 60), "notes.txt")
+    out = sh.sudo("restore -y -v /sd/backup/two.zip", 90)
+    t.has(out, "Removing: |Видаляю: ")
+    t.has(out, "notes.txt")
+    t.equal(len(re.findall("reboot to apply|перезапустіть, щоб", out)), 1, "підказка про перезапуск — одна")
+    t.hasnt(out, "перезавантажте, щоб")
+    t.restart()
+    sh = t.sh
 
     # Ротація: лишаються N найновіших зі стандартним ім'ям, чужі не чіпаються
     for i in range(3):

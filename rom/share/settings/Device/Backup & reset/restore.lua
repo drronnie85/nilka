@@ -1,6 +1,6 @@
 -- @type desklet
 require "setting"
--- Відновити з вибраного архіву: скидання + архів + перезапуск
+-- Відновити з вибраного архіву: скидання + архів + перезапуск; модальна консоль, як у скидання
 local function quote(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
 
 return {
@@ -10,8 +10,7 @@ return {
     local p = ui.pick_file(_("Restore"), dir, {"zip"})
     if not p then return end
     if ui.ask(_("Restore from backup?"), _("Apps, users and all files in /home will be replaced. The device will reboot"), false) then
-      ui.notify(_("Restoring..."), 600000)
-      if not os.execute("restore -y -r " .. quote(p)) then ui.notify(_("Restore failed")) end
+      ui.console("restore -y -v -r " .. quote(p))
     end
   end,
 }

@@ -1,2 +1,2 @@
-: -l -n -y -r @files
-* ...: -y -r @files
+: -l -n -y -r -v @files
+* ...: -y -r -v @files

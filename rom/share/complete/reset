@@ -1,1 +1,1 @@
-: -k --keep-wifi -y -r --reboot -n --dry-run
+: -k --keep-wifi -y -r --reboot -n --dry-run -v --verbose

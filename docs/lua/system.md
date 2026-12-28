@@ -28,7 +28,7 @@ for _i, f in ipairs(fs.list("/sd")) do print(f.name, f.dir and "папка" or f
 | `sys.inputs()`, `sys.audio()` | рядком: `"touch, encoder"`, `"i2s, buzzer, vibro"` |
 | `sys.screenshot([path]) -> path \| nil, err` | знімок екрана, типово `~/screenshots/ДАТА_ЧАС.png` |
 | `sys.reboot()` | перезапустити (root) |
-| `sys.factory_reset([keep_wifi]) -> bool` | [скинути](../shell/system.md#скидання) й перезапустити (root) |
+| `os.exec(cmd)` | закінчити скрипт і виконати `cmd` замість нього: пам'ять Lua тоді вже вільна. Лише для команд ОС (`/rom`, `lua --trust`) |
 | `sys.manifest([path]) -> {...} \| nil` | маніфест скрипта, перекладений: `name title desc author version icon config requires runnable fields`; `config` — кількість полів, `fields` — самі поля (`key type label default help unit min max step maxlen options option_labels`) |
 | `sys.app_config([script]) -> {key = "..."}`, `sys.set_app_config(script \| nil, key, value)` | налаштування скрипта рядками / записати одне |
 

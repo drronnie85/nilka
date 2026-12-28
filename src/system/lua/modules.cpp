@@ -31,6 +31,7 @@
 #include "system/dialogs/textinput.h"
 #include "system/dialogs/auth.h"
 #include "system/dialogs/numberinput.h"
+#include "apps/terminal/terminalapp.h"
 #include "apps/textviewer/textviewer.h"
 #include "system/menuapp.h"
 #include "system/statusbar.h"
@@ -42,7 +43,6 @@
 #include "system/version.h"
 #include "system/svc.h"
 #include "system/caps.h"
-#include "system/factoryreset.h"
 #include "system/users.h"
 #include "system/screen.h"
 #include "services/network/network.h"
@@ -1029,11 +1029,18 @@ int ui_reload_config(lua_State* L) {
     return 0;
 }
 
-// sys.factory_reset([keep_wifi]) -> bool — скидання з перезавантаженням (команда reset; root): з екраном — модальна консоль
-int sys_factory_reset(lua_State* L) {
-    lua_pushboolean(L, sys::factoryReset(lua_toboolean(L, 1)));
-    return 1;
+#if NILKA_HAS_DISPLAY
+// ui.console(command) — виконати команду від root у модальній консолі на весь екран (скидання, копія, відновлення); root
+int ui_console(lua_State* L) {
+    const char* cmd = luaL_checkstring(L, 1);
+    {
+        const std::string command = cmd;
+        ui::Lock lock; // кличуть з Lua-таску
+        ui::post([command] { ui::AppManager::open(new TerminalApp(command, "root")); });
+    }
+    return 0;
 }
+#endif
 
 int sys_capabilities(lua_State* L) {
     {
@@ -2994,7 +3001,6 @@ void openSys(lua_State* L) {
         {"manifest", sys_manifest},
         {"app_config", sys_app_config},
         {"set_app_config", sys_set_app_config},
-        {"factory_reset", sys_factory_reset},
         {nullptr, nullptr},
     };
     lib(L, "sys", sys);
@@ -3109,6 +3115,7 @@ void openUi(lua_State* L) {
         {"pick_number", ui_pick_number},
         {"view_text", ui_view_text},
         {"require_admin", ui_require_admin},
+        {"console", ui_console},
 #endif
         {nullptr, nullptr},
     };

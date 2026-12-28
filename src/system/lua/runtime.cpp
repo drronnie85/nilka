@@ -308,6 +308,19 @@ int l_exit(lua_State* L) {
     return lua_error(L);
 }
 
+// os.exec(cmd) — закінчити скрипт і виконати cmd замість нього (як exec в Unix): пам'ять Lua тоді вже вільна. $? — її код.
+// Лише команди ОС (без мітки застосунку): після скрипта його обмеження вже не діють
+int l_execNext(lua_State* L) {
+    Context* c = context(L);
+    size_t n;
+    const char* cmd = luaL_checklstring(L, 1, &n);
+    if (!c->canExec || nilka::os::appTag())
+        return luaL_error(L, "os.exec: system shell commands only");
+    c->next.assign(cmd, n);
+    lua_settop(L, 0);
+    return l_exit(L);
+}
+
 // Обгортка функції з шляхами: upvalue 1 — оригінал, upvalue 2 — бітова маска аргументів-шляхів.
 // Шлях -> абсолютний шлях пристрою -> native() (у симуляторі — папка на диску).
 // Окрема функція: у кадрі з lua_call (нижче) не лишається C++-об'єктів. MSVC розкручує longjmp помилки Lua
@@ -480,10 +493,10 @@ struct RootRule {
     const char* names[12];
 };
 const RootRule ROOT_RULES[] = {
-    {"sys", {"reboot", "factory_reset"}},
+    {"sys", {"reboot"}},
     {"time", {"sync", "set_zone"}},
     {"fs", {"set_home"}},
-    {"ui", {"inject", "screen_text", "set_buffer_lines"}},
+    {"ui", {"inject", "screen_text", "set_buffer_lines", "console"}},
     {"wifi", {"set_enabled", "connect", "disconnect", "forget", "set_hostname", "set_txpower", "set_setup", "set_fallback", "set_setup_password"}},
     {"prefs", {"set", "remove", "clear"}},
     {"service", {"start", "stop", "restart", "enable", "disable", "add", "remove", "set_restart", "reload"}},
@@ -1488,6 +1501,8 @@ int setup(lua_State* L) {
     lua_getglobal(L, "os");
     lua_pushcfunction(L, l_exit);
     lua_setfield(L, -2, "exit");
+    lua_pushcfunction(L, l_execNext);
+    lua_setfield(L, -2, "exec");
     lua_pushcfunction(L, l_tmpname);
     lua_setfield(L, -2, "tmpname");
     lua_pushcfunction(L, l_getenv);

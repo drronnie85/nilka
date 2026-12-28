@@ -5,11 +5,12 @@
 -- @icon    trash
 
 -- Команда оболонки (вбудована /rom/bin, у PATH):
---   reset [--keep-wifi] [-y] [--reboot] [-n]
--- Налаштування -> Система -> Скидання налаштувань викликає `reset -y --reboot [--keep-wifi]`.
+--   reset [--keep-wifi] [-y] [--reboot] [-n] [-v]
+-- Параметри -> Пристрій -> Копія й скидання викликає `reset -y -v --reboot [--keep-wifi]` у консолі на екрані.
 -- Коди виходу ($?): 0 — готово, 1 — скасовано, 2 — неправильні аргументи.
 
 local getopt = require("getopt")
+local B = require("backuplib")
 local opts = getopt(arg, {
     usage = "reset [OPTIONS]",
     desc = _("Return the device to the factory state: OS settings, apps, users and everything in /home are removed. Media on the SD card and /flash/lua are kept"),
@@ -17,9 +18,11 @@ local opts = getopt(arg, {
     {"y", "yes", _("don't ask for confirmation")},
     {"r", "reboot", _("reboot when done")},
     {"n", "dry-run", _("only show what would be removed")},
+    {"v", "verbose", _("show every step")},
     max = 0,
 })
 local keep_wifi, yes, reboot, dry = opts.keep_wifi, opts.yes, opts.reboot, opts.dry_run
+local function log(...) if opts.verbose then print(_(...)) end end
 
 -- Простори ESP-IDF (nvs.net80211, phy, misc) — не наші, не чіпаємо
 local function ours(ns)
@@ -52,15 +55,15 @@ if home and (home:match("^/sd/.") or home:match("^/flash/.")) and home ~= "/sd/h
     add_children(home)
 end
 
-local names = {}
-for _i, p in ipairs(packages) do names[#names + 1] = p.name end
-print(_("Apps: %s", #names > 0 and table.concat(names, " ") or "-"))
-print(_("Settings: %s", #spaces > 0 and table.concat(spaces, " ") or "-"))
-for _i, f in ipairs(files) do
-    if fs.exists(f) then print(_("Remove: %s", f)) end
+if dry then
+    local names = {}
+    for _i, p in ipairs(packages) do names[#names + 1] = p.name end
+    print(_("Apps: %s", #names > 0 and table.concat(names, " ") or "-"))
+    print(_("Settings: %s", #spaces > 0 and table.concat(spaces, " ") or "-"))
+    for _i, f in ipairs(files) do print(_("Remove: %s", f)) end
+    if keep_wifi then print(_("WiFi networks are kept")) end
+    os.exit(0)
 end
-if keep_wifi then print(_("WiFi networks are kept")) end
-if dry then os.exit(0) end
 
 if not yes then
     io.write(_("Reset settings? Type yes: "))
@@ -73,21 +76,27 @@ end
 
 -- Спершу пакети: їхні сервіси описані в /etc/services.d, дані — в ~/appdata
 for _i, p in ipairs(packages) do
+    log("Removing app: %s", p.name)
     local ok, err = pkg.remove(p.name, true)
     if not ok then io.stderr:write("reset: ", p.name, ": ", tostring(err), "\n") end
 end
 for _i, f in ipairs(files) do
-    if fs.exists(f) and not fs.remove_all(f) then io.stderr:write("reset: ", f, ": can't remove\n") end
+    if fs.exists(f) then
+        log("Removing: %s", f)
+        if not fs.remove_all(f) then io.stderr:write("reset: ", f, ": can't remove\n") end
+    end
 end
-for _i, ns in ipairs(spaces) do prefs.clear(ns) end
+for _i, ns in ipairs(spaces) do
+    log("Clearing settings: %s", ns)
+    prefs.clear(ns)
+end
+if keep_wifi then log("WiFi networks are kept") end
 -- Як на новому пристрої (users::begin при старті створює те саме) — щоб і без перезапуску було куди зайти
 for _i, d in ipairs({"/home/root", "/home/nilka", "/home/public", "/var", "/var/lib", "/var/lib/service"}) do fs.mkdir(d) end
 sys.log("[reset] settings cleared" .. (keep_wifi and " (WiFi kept)" or ""))
 
 if reboot then
-    print(_("Done, rebooting"))
-    sys.sleep(300)
-    sys.reboot()
-else
+    B.reboot(_("Done.\nThe device will reboot in %d s", B.REBOOT_S))
+elseif os.getenv("NILKA_RESTORE") ~= "1" then -- скидання — лише крок restore: далі ще файли з архіву
     print(_("Done; reboot to apply"))
 end

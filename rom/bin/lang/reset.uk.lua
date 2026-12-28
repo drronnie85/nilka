@@ -13,6 +13,10 @@ return {
     ["WiFi networks are kept"] = "Мережі WiFi лишаються",
     ["Reset settings? Type yes: "] = "Скинути налаштування? Введіть yes: ",
     ["Cancelled"] = "Скасовано",
-    ["Done, rebooting"] = "Готово, перезавантаження",
+    ["show every step"] = "показувати кожен крок",
+    ["Removing app: %s"] = "Видаляю застосунок: %s",
+    ["Removing: %s"] = "Видаляю: %s",
+    ["Clearing settings: %s"] = "Очищую налаштування: %s",
+    ["Done.\nThe device will reboot in %d s"] = "Готово.\nПристрій перезавантажиться за %d с",
     ["Done; reboot to apply"] = "Готово; перезавантажте, щоб застосувати",
 }
