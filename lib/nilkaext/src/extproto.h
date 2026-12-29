@@ -50,6 +50,8 @@ enum Msg : uint8_t {
     M_PULSE_CAPTURE = 0x61, // u8 pin, u16 idle_gap_us, u16 min_us, u16 timeout_ms, u16 max_edges -> M_PULSE_REPORT
     M_PULSE_STOP = 0x62,  // u8 pin: скасувати захоплення / відтворення
     M_PULSE_LOAD = 0x63,  // u16 offset, u16 durations... — тривалості для M_PULSE_SEND (шматками, від 0)
+    M_PULSE_IN = 0x64,    // u8 pin, u8 level (0 / 1 — почати з такого рівня, 2 — з будь-якого), u16 count, u16 timeout_ms, u8 trigger
+                          // (255 — немає; пін, на який спершу дати 1 на PULSE_TRIGGER_US)  -> M_PULSE_IN_R
     // модуль -> хост
     M_IDENTIFY_R = 0x81,  // u16 offset, u16 total, текст словника (шматок)
     M_CLOCK_R = 0x82,     // u8 tag, u64 clock_us
@@ -61,6 +63,7 @@ enum Msg : uint8_t {
     M_UART_DATA = 0xC1,   // u8 port, байти...
     M_SPI_RESULT = 0xD1,  // u8 tag, u8 status (SpiStatus), прийняте кроками XFER і READ підряд
     M_PULSE_REPORT = 0xC2, // u8 pin, u16 offset, u16 total, u8 first_level, u16 durations... (шматками; total 0 — нічого)
+    M_PULSE_IN_R = 0xC3,  // u8 pin, u16 offset, u16 total, u8 first_level, u32 durations... (шматками; total менший за count — вийшов час)
     M_ERROR = 0xF0,       // u8 msg id, u8 code (Err), u8 arg (pin/port/tag)
 };
 
@@ -93,6 +96,12 @@ constexpr uint16_t PULSE_MAX_US = 32767;       // межа одного симв
 constexpr size_t PULSE_CHUNK = (MAX_MTU - HDR - 2 - 6) / 2; // тривалостей в одному M_PULSE_REPORT
 constexpr size_t PULSE_LOAD_CHUNK = (MAX_MTU - HDR - 2 - 2) / 2; // тривалостей в одному M_PULSE_LOAD
 constexpr size_t PULSE_MAX_SEND = 600; // тривалостей у кадрі M_PULSE_SEND (кондиціонери — до ~580)
+
+// M_PULSE_IN: рівно count тривалостей від першого краю, тиші не чекає (pulseIn, ШІМ, тахометр). Рахує переривання GPIO: похибка —
+// кілька мкс, зате імпульс будь-якої довжини й підтяжка піна лишається.
+constexpr size_t PULSE_IN_MAX = 200;
+constexpr size_t PULSE_IN_CHUNK = (MAX_MTU - HDR - 2 - 6) / 4;
+constexpr uint32_t PULSE_TRIGGER_US = 10;
 
 constexpr uint32_t SPI_MAX_WAIT_US = 100000; // сума SO_DELAY і SO_WAIT в одному повідомленні
 constexpr uint32_t SPI_MIN_HZ = 10000; // повільніше — повне повідомлення надовго зайняло б модуль

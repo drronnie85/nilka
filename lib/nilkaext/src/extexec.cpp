@@ -35,6 +35,8 @@ constexpr uint16_t PULSE_HW_FILTER_US = 3;     // апаратний фільт�
 constexpr size_t PULSE_SPLITS = 32; // запас половинок символів: тривалість, довша за PULSE_MAX_US, займає дві
 constexpr size_t PULSE_BUF = PULSE_MAX_SEND + PULSE_SPLITS > PULSE_MAX_SYMBOLS * 2 ? PULSE_MAX_SEND + PULSE_SPLITS : PULSE_MAX_SYMBOLS * 2;
 
+static_assert(PULSE_IN_MAX * 2 <= PULSE_BUF);
+
 enum Use : uint8_t { U_NONE, U_GPIO, U_PWM, U_PULSE, U_I2C, U_UART, U_SPI };
 
 inline bool onBus(uint8_t use) {
@@ -88,7 +90,38 @@ struct Pulse {
     uint8_t firstLevel = 0;
     size_t sendSym = 0;       // символів у кадрі (для повтору)
     size_t symNum = 0;        // RMT RX: місткість -> кількість
+    // M_PULSE_IN: пише edgeIsr, доки не full; режим піна (PinState) — той, що був
+    bool edges = false;
+    uint8_t want = 2, last = 0;
+    uint16_t count = 0;
+    uint32_t* durs = nullptr;
+    uint32_t edgeAt = 0;
+    volatile bool started = false, full = false;
+    volatile uint16_t got = 0;
 };
+
+void edgeIsr(void* arg) {
+    Pulse& p = *static_cast<Pulse*>(arg);
+    const uint32_t now = clock32();
+    if (!p.edges || p.full)
+        return;
+    const uint8_t v = uint8_t(gpio_get_level(gpio_num_t(p.pin)));
+    if (!p.started) {
+        if (p.want < 2 && v != p.want)
+            return;
+        p.firstLevel = v;
+        p.started = true;
+    } else {
+        if (v == p.last)
+            return; // пара країв, коротша за саме переривання: глітч — тривалість триває
+        const uint16_t n = p.got;
+        p.durs[n] = now - p.edgeAt;
+        p.got = uint16_t(n + 1);
+        p.full = n + 1 >= p.count;
+    }
+    p.last = v;
+    p.edgeAt = now;
+}
 
 struct Port {
     int rx = -1, tx = -1;
@@ -201,7 +234,7 @@ int64_t Executor::untilTimerUs() const {
 
 void Executor::applyWrite(uint8_t gpio, uint8_t v) {
     PinState& p = s->pins[gpio];
-    if (p.use == U_PWM || p.use == U_PULSE)
+    if (p.use == U_PWM || s->pulse.pin == gpio)
         releasePin(gpio);
     p.use = U_GPIO;
     if (p.mode != PM_OUTPUT && p.mode != PM_OPEN_DRAIN) {
@@ -221,7 +254,7 @@ bool Executor::applyPwm(uint8_t gpio, uint32_t freq, uint16_t duty) {
     }
     if (p.use != U_PWM || p.freq != freq) {
         int res = 0;
-        while (res < 14 && (80000000u >> (res + 1)) >= freq)
+        while (res < 14 && (40000000u >> (res + 1)) >= freq) // такт ledc в Arduino на S3 і C3 — кварц, 40 МГц
             res++;
         if (res < 1)
             return false;
@@ -278,7 +311,7 @@ void Executor::releasePin(uint8_t gpio) {
     PinState& p = s->pins[gpio];
     if (p.use == U_PWM)
         ledcDetach(gpio);
-    if (p.use == U_PULSE && s->pulse.pin == gpio)
+    if (s->pulse.pin == gpio)
         closePulse(); // інакше RMT лишився б на піні, а closePulse згодом скинув би чужий режим
     p = PinState{};
     idlePin(gpio);
@@ -479,7 +512,9 @@ bool Executor::ensurePulseBuf() {
 
 void Executor::closePulse() {
     Pulse& p = s->pulse;
-    if (p.pin >= 0) {
+    if (p.edges) {
+        detachInterrupt(uint8_t(p.pin));
+    } else if (p.pin >= 0) {
         rmtDeinit(p.pin);
         pinMode(p.pin, INPUT);
         if (p.pin < MAX_GPIO)
@@ -490,7 +525,27 @@ void Executor::closePulse() {
 
 void Executor::pollPulse() {
     Pulse& p = s->pulse;
-    if (p.capturing) {
+    if (p.edges) {
+        if (!p.full && int32_t(millis() - p.deadline) < 0)
+            return;
+        detachInterrupt(uint8_t(p.pin)); // далі буфер не змінюється
+        const size_t total = p.got;
+        size_t off = 0;
+        do {
+            const size_t cnt = total - off < PULSE_IN_CHUNK ? total - off : PULSE_IN_CHUNK;
+            uint8_t b[MAX_MTU];
+            Writer w(b, sizeof b);
+            w.u8(uint8_t(p.pin));
+            w.u16(uint16_t(off));
+            w.u16(uint16_t(total));
+            w.u8(p.firstLevel);
+            for (size_t j = 0; j < cnt; j++)
+                w.u32(p.durs[off + j]);
+            reply(M_PULSE_IN_R, b, w.n);
+            off += cnt;
+        } while (off < total);
+        closePulse();
+    } else if (p.capturing) {
         if (rmtReceiveCompleted(p.pin)) {
             // Тривалості підряд (на місці: символ — 4 байти, дві тривалості u16 — теж 4)
             uint16_t* d = reinterpret_cast<uint16_t*>(s->psym);
@@ -613,7 +668,7 @@ void Executor::handle(uint8_t id, const uint8_t* body, size_t len) {
         if (!claimable(id, g, out_ ? CAP_OUT : CAP_IN))
             break;
         PinState& p = s->pins[g];
-        if (p.use == U_PWM)
+        if (p.use == U_PWM || s->pulse.pin == g)
             releasePin(g);
         p.use = U_GPIO;
         p.mode = mode;
@@ -914,6 +969,55 @@ void Executor::handle(uint8_t id, const uint8_t* body, size_t len) {
         if (!rmtReadAsync(g, s->psym, &p.symNum)) {
             closePulse();
             error(id, E_BAD_ARG, g);
+        }
+        break;
+    }
+    case M_PULSE_IN: {
+        const uint8_t g = r.u8(), level = r.u8();
+        const uint16_t count = r.u16(), tmo = r.u16();
+        const uint8_t trig = r.u8();
+        if (!r.ok || level > 2 || count == 0 || count > PULSE_IN_MAX || trig == g) {
+            error(id, E_BAD_ARG, g);
+            break;
+        }
+        if (!claimable(id, g, CAP_IN))
+            break;
+        const PinInfo* ti = trig < MAX_GPIO ? pinInfo(trig) : nullptr;
+        if (trig != 0xFF && (!ti || !(ti->caps & CAP_OUT) || onBus(s->pins[trig].use))) {
+            error(id, E_BAD_PIN, g); // arg — пін виміру: за ним хост упізнає відмову
+            break;
+        }
+        if (pulsing()) {
+            error(id, E_BUSY, g);
+            break;
+        }
+        if (!ensurePulseBuf()) {
+            error(id, E_UNSUPPORTED, g);
+            break;
+        }
+        PinState& ps = s->pins[g];
+        if (ps.use == U_PWM || ps.mode == PM_OUTPUT || ps.mode == PM_OPEN_DRAIN)
+            releasePin(g);
+        if (ps.use == U_NONE) {
+            ps.use = U_GPIO;
+            pinMode(g, INPUT);
+        }
+        if (trig != 0xFF)
+            applyWrite(trig, 0);
+        Pulse& p = s->pulse;
+        p.pin = g;
+        p.capturing = true;
+        p.want = level;
+        p.count = count;
+        p.durs = reinterpret_cast<uint32_t*>(s->psym);
+        p.deadline = millis() + (tmo ? tmo : 1000);
+        p.edges = true;
+        attachInterruptArg(g, edgeIsr, &p, CHANGE);
+        if (trig != 0xFF) {
+            delayMicroseconds(4); // чистий нуль перед запуском
+            digitalWrite(trig, HIGH);
+            delayMicroseconds(PULSE_TRIGGER_US);
+            digitalWrite(trig, LOW);
         }
         break;
     }

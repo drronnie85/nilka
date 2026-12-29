@@ -114,7 +114,9 @@ struct PulseCap {
     int pin = -1;
     uint16_t total = 0, got = 0;
     uint8_t first = 0;
-    uint16_t* out = nullptr;
+    uint8_t msg = 0;         // запит: M_PULSE_CAPTURE чи M_PULSE_IN
+    uint16_t* out = nullptr; // тривалості: 16 біт (CAPTURE)
+    uint32_t* out32 = nullptr; // чи 32 (IN)
     size_t cap = 0;
 } pcap;
 os::Signal* pulseSig = nullptr;
@@ -470,21 +472,27 @@ void onMessage(bool local, uint8_t id, const uint8_t* body, size_t len) {
         }
         break;
     }
-    case M_PULSE_REPORT: {
+    case M_PULSE_REPORT:
+    case M_PULSE_IN_R: {
+        const bool wide = id == M_PULSE_IN_R;
         const uint8_t pin = r.u8();
         const uint16_t off = r.u16(), total = r.u16();
         const uint8_t first = r.u8();
         if (!r.ok)
             break;
-        const int id = local ? (pin | LOCAL) : pin;
-        if (pcap.active && !pcap.done && pcap.pin == id && off == pcap.got) {
+        if (pcap.active && !pcap.done && pcap.pin == (local ? (pin | LOCAL) : pin) && off == pcap.got && wide == (pcap.out32 != nullptr)) {
             if (off == 0) {
                 pcap.total = total;
                 pcap.first = first;
                 pcap.got = 0;
             }
-            while (r.left() >= 2 && pcap.got < pcap.cap)
-                pcap.out[pcap.got++] = r.u16();
+            while (r.left() >= (wide ? 4u : 2u) && pcap.got < pcap.cap) {
+                if (wide)
+                    pcap.out32[pcap.got] = r.u32();
+                else
+                    pcap.out[pcap.got] = r.u16();
+                pcap.got++;
+            }
             if (total == 0 || pcap.got >= pcap.total || pcap.got >= pcap.cap) {
                 pcap.done = true;
                 pulseSig->give();
@@ -507,7 +515,9 @@ void onMessage(bool local, uint8_t id, const uint8_t* body, size_t len) {
                 break;
             }
         }
-        if (pcap.active && !pcap.done && msg == M_PULSE_CAPTURE && (local ? (arg | LOCAL) : arg) == pcap.pin) {
+        // Модуль зі старою прошивкою не знає M_PULSE_IN: відмова без піна
+        if (pcap.active && !pcap.done && msg == pcap.msg && local == ((pcap.pin & LOCAL) != 0) &&
+            (arg == (pcap.pin & 0xFF) || (code == E_UNSUPPORTED && arg == 0))) {
             pcap.failed = true; // відмова модуля — не чекати тайм-ауту
             pulseSig->give();
         }
@@ -1395,8 +1405,9 @@ bool pulseSend(int pin, const uint16_t* durs, size_t n, bool firstHigh, int repe
     return postWait(pin, M_PULSE_SEND, body, w.n);
 }
 
-int pulseCapture(int pin, uint16_t* out, size_t cap, int* firstLevel, int idleGapUs, int minUs, int timeoutMs,
-                 int maxEdges) {
+// Спільне для захоплень: запит, чекання звіту (розбирає onMessage), скасування. body[0] — пін
+static int capture(int pin, uint8_t msg, const uint8_t* body, size_t n, uint16_t* out, uint32_t* out32, size_t cap, int* firstLevel,
+                   uint32_t timeoutMs) {
     {
         Guard g;
         if (pin & LOCAL)
@@ -1405,26 +1416,25 @@ int pulseCapture(int pin, uint16_t* out, size_t cap, int* firstLevel, int idleGa
             err = "module not connected";
             return -1;
         }
+        if (pcap.active) {
+            err = "busy";
+            return -1;
+        }
         pcap = PulseCap{};
         pcap.active = true;
         pcap.pin = pin;
+        pcap.msg = msg;
         pcap.out = out;
+        pcap.out32 = out32;
         pcap.cap = cap;
         while (pulseSig->wait(0)) {
         }
-        uint8_t body[9];
-        Writer w(body, sizeof body);
-        w.u8(uint8_t(pin));
-        w.u16(uint16_t(idleGapUs <= 0 ? 5000 : idleGapUs > 65535 ? 65535 : idleGapUs));
-        w.u16(uint16_t(minUs < 0 ? 0 : minUs > 65535 ? 65535 : minUs));
-        w.u16(uint16_t(timeoutMs <= 0 ? 5000 : timeoutMs > 65535 ? 65535 : timeoutMs));
-        w.u16(uint16_t(maxEdges <= 0 ? 512 : maxEdges > 65535 ? 65535 : maxEdges));
-        if (!post(pin, M_PULSE_CAPTURE, body, w.n)) {
+        if (!post(pin, msg, body, n)) {
             pcap.active = false;
             return -1;
         }
     }
-    const bool got = pulseSig->wait(uint32_t(timeoutMs <= 0 ? 5000 : timeoutMs) + 2000);
+    const bool got = pulseSig->wait(timeoutMs + 2000);
     Guard g;
     int r = -1;
     if (got && pcap.done) {
@@ -1438,6 +1448,36 @@ int pulseCapture(int pin, uint16_t* out, size_t cap, int* firstLevel, int idleGa
     }
     pcap.active = false;
     return r;
+}
+
+int pulseCapture(int pin, uint16_t* out, size_t cap, int* firstLevel, int idleGapUs, int minUs, int timeoutMs, int maxEdges) {
+    const auto u16 = [](int v, int dflt) { return uint16_t(v <= 0 ? dflt : v > 65535 ? 65535 : v); };
+    const uint16_t tmo = u16(timeoutMs, 5000);
+    uint8_t body[9];
+    Writer w(body, sizeof body);
+    w.u8(uint8_t(pin));
+    w.u16(u16(idleGapUs, 5000));
+    w.u16(u16(minUs, 0));
+    w.u16(tmo);
+    w.u16(u16(maxEdges, 512));
+    return capture(pin, M_PULSE_CAPTURE, body, w.n, out, nullptr, cap, firstLevel, tmo);
+}
+
+int pulseIn(int pin, int level, uint32_t* out, size_t count, int* firstLevel, int timeoutMs, int trigger) {
+    if (count == 0 || count > PULSE_IN_MAX || (trigger >= 0 && (trigger == pin || (trigger & LOCAL) != (pin & LOCAL)))) {
+        Guard g;
+        err = count == 0 || count > PULSE_IN_MAX ? "count: 1..200" : trigger == pin ? "trigger: same pin" : "trigger: pin is on another device";
+        return -1;
+    }
+    const uint16_t tmo = uint16_t(timeoutMs <= 0 ? 1000 : timeoutMs > 65535 ? 65535 : timeoutMs);
+    uint8_t body[7];
+    Writer w(body, sizeof body);
+    w.u8(uint8_t(pin));
+    w.u8(uint8_t(level < 0 ? 2 : level != 0));
+    w.u16(uint16_t(count));
+    w.u16(tmo);
+    w.u8(trigger < 0 ? 0xFF : uint8_t(trigger));
+    return capture(pin, M_PULSE_IN, body, w.n, nullptr, out, count, firstLevel, tmo);
 }
 
 int uartOpen(int rx, int tx, uint32_t baud, uint8_t cfg) {

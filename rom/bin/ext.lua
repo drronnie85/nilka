@@ -171,7 +171,7 @@ elseif c == "spi-xfer" then
 elseif c == "spi-end" then
     ext.spi_end(num(2))
 elseif c == "rx" then
-    local durs, first = ext.pulse_capture(pin(2), {timeout = num(3, 5) * 1000})
+    local durs, first = ext.pulse_in(pin(2), {timeout = num(3, 5) * 1000})
     if not durs then fail(ext.error()) end
     if #durs == 0 then
         print("nothing captured")

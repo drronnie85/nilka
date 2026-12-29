@@ -15,7 +15,9 @@
 //   ext.spi(bus, cs, str [, n]) -> прийняте (#str + n байтів; n — ще стільки ж нулів передати) | nil
 //   ext.pulse_send(pin, {d1,d2,...} [, {first_high=true, repeat=1, gap=0, carrier=0, duty=0.33}]) -> bool, мкс кадру — відтворити
 //       (замість таблиці — рядок "9000 4500 560"; carrier — Гц, ІЧ)
-//   ext.pulse_capture(pin [, {gap=5000, min=60, timeout=5000, max=512}]) -> {тривалості мкс}, first_level | nil
+//   ext.pulse_in(pin, 0|1 [, timeout = 1000]) -> мкс | nil, помилка — перший імпульс цього рівня; {level=, timeout=, trigger=пін} — теж
+//   ext.pulse_in(pin, {count = N [, level=, timeout=1000, trigger=]}) -> {N тривалостей мкс}, first_level — тиші не чекає (ШІМ, тахометр)
+//   ext.pulse_in(pin, {gap=5000, min=60, timeout=5000, max=512}) -> {тривалості мкс}, first_level — пачка до тиші gap (пульти)
 //   ext.spi_run(bus, {{"select", cs}, {"wait", pin, рівень, мкс}, {"xfer", str}, {"write", str}, {"read", n}, {"delay", мкс},
 //       {"pin", pin, рівень}, {"deselect"}}) -> прийняте xfer і read підряд | nil — кроки одним повідомленням, виконує модуль
 //   ext.uart_begin(rx, tx, baud) -> port | nil (rx або tx nil / "" — не потрібен);  ext.uart_end(port);  ext.uart_write(port, str) -> n
@@ -477,33 +479,74 @@ int e_pulse_send(lua_State* L) {
     return 2;
 }
 
-int e_pulse_capture(lua_State* L) {
-    const int p = pin(L, 1);
-    int gap = 5000, minv = 60, tmo = 5000, maxe = 512;
-    if (lua_istable(L, 2)) {
-        lua_getfield(L, 2, "gap");
-        gap = int(luaL_optinteger(L, -1, gap));
-        lua_pop(L, 1);
-        lua_getfield(L, 2, "min");
-        minv = int(luaL_optinteger(L, -1, minv));
-        lua_pop(L, 1);
-        lua_getfield(L, 2, "timeout");
-        tmo = int(luaL_optinteger(L, -1, tmo));
-        lua_pop(L, 1);
-        lua_getfield(L, 2, "max");
-        maxe = int(luaL_optinteger(L, -1, maxe));
-        lua_pop(L, 1);
-    }
+int optField(lua_State* L, int t, const char* k, int dflt) {
+    lua_getfield(L, t, k);
+    const int v = lua_isboolean(L, -1) ? lua_toboolean(L, -1) : int(luaL_optinteger(L, -1, dflt));
+    lua_pop(L, 1);
+    return v;
+}
+
+int pulseFailed(lua_State* L) {
+    lua_pushnil(L);
+    lua_pushstring(L, ext::lastError());
+    return 2;
+}
+
+// Пачка імпульсів до тиші (RMT)
+int pulseBurst(lua_State* L, int p) {
+    const int gap = optField(L, 2, "gap", 5000), minv = optField(L, 2, "min", 60), tmo = optField(L, 2, "timeout", 5000);
+    int maxe = optField(L, 2, "max", 512);
     if (maxe > 512)
         maxe = 512;
     uint16_t out[512];
     int first = 0;
     const int n = ext::pulseCapture(p, out, 512, &first, gap, minv, tmo, maxe);
     if (n < 0)
-        return 0;
+        return pulseFailed(L);
     lua_createtable(L, n, 0);
     for (int i = 0; i < n; i++) {
         lua_pushinteger(L, out[i]);
+        lua_rawseti(L, -2, i + 1);
+    }
+    lua_pushinteger(L, first);
+    return 2;
+}
+
+int e_pulse_in(lua_State* L) {
+    const int p = pin(L, 1);
+    int level = -1, count = 0, tmo = 1000, trigger = -1;
+    if (lua_istable(L, 2)) {
+        level = optField(L, 2, "level", -1);
+        count = optField(L, 2, "count", 0);
+        lua_getfield(L, 2, "trigger");
+        trigger = optPin(L, lua_gettop(L)); // значення лишається на стеку — не заважає
+        if (level < 0 && count == 0) {
+            luaL_argcheck(L, trigger < 0, 2, "trigger needs level or count");
+            return pulseBurst(L, p);
+        }
+        tmo = optField(L, 2, "timeout", tmo);
+        luaL_argcheck(L, count >= 0 && count <= int(extp::PULSE_IN_MAX), 2, "count: 1..200");
+    } else {
+        level = lua_isboolean(L, 2) ? lua_toboolean(L, 2) : int(luaL_checkinteger(L, 2) != 0);
+        tmo = int(luaL_optinteger(L, 3, tmo));
+    }
+    uint32_t out[extp::PULSE_IN_MAX];
+    int first = 0;
+    const int n = ext::pulseIn(p, level, out, count ? size_t(count) : 1, &first, tmo, trigger);
+    if (n < 0)
+        return pulseFailed(L);
+    if (count == 0) { // один імпульс — просто число
+        if (n == 0) {
+            lua_pushnil(L);
+            lua_pushliteral(L, "timeout");
+            return 2;
+        }
+        lua_pushinteger(L, lua_Integer(out[0]));
+        return 1;
+    }
+    lua_createtable(L, n, 0);
+    for (int i = 0; i < n; i++) {
+        lua_pushinteger(L, lua_Integer(out[i]));
         lua_rawseti(L, -2, i + 1);
     }
     lua_pushinteger(L, first);
@@ -666,7 +709,7 @@ static void openExt(lua_State* L) {
         {"spi", e_spi},
         {"spi_run", e_spi_run},
         {"pulse_send", e_pulse_send},
-        {"pulse_capture", e_pulse_capture},
+        {"pulse_in", e_pulse_in},
         {"uart_begin", e_uart_begin},
         {"uart_end", e_uart_end},
         {"uart_write", e_uart_write},

@@ -127,6 +127,10 @@ bool pulseSend(int pin, const uint16_t* durs, size_t n, bool firstHigh = true, i
 // Захопити один кадр; блокує до timeoutMs. -> кількість тривалостей (0 — тиша) або -1. firstLevel — рівень першої
 int pulseCapture(int pin, uint16_t* out, size_t cap, int* firstLevel = nullptr, int idleGapUs = 5000,
                  int minUs = 60, int timeoutMs = 5000, int maxEdges = 512);
+// Рівно count (до extp::PULSE_IN_MAX) тривалостей від першого краю до рівня level (-1 — до будь-якого), тиші не чекає: pulseIn, ШІМ,
+// тахометр. Похибка — кілька мкс; підтяжка піна лишається. trigger — пін того ж пристрою: 1 на 10 мкс перед виміром (HC-SR04).
+// -> скільки встигли за timeoutMs, або -1
+int pulseIn(int pin, int level, uint32_t* out, size_t count, int* firstLevel = nullptr, int timeoutMs = 1000, int trigger = -1);
 
 // --- UART. cfg — біти 0-1: біти даних - 5; 2-3: парність (1 even, 2 odd); 4: 2 стоп-біти (8N1 = 3)
 int uartOpen(int rx, int tx, uint32_t baud, uint8_t cfg = 3); // rx/tx -1 — не потрібен; -> порт або -1

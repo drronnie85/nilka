@@ -64,6 +64,9 @@ struct FakeModule {
     bool i2cOn = false, spiOn = false;
     int spiCs = -1;
     bool pulseCap = false;
+    bool pulseIn = false, pulseTrig = false; // M_PULSE_IN
+    uint8_t pulseWant = 2;
+    uint16_t pulseCount = 0;
     uint32_t pulseAt = 0;
     uint8_t pulsePin = 0;
     std::vector<uint16_t> pulseBuf; // LOAD
@@ -329,7 +332,21 @@ struct FakeModule {
         case M_PULSE_CAPTURE: {
             pulsePin = r.u8();
             pulseCap = true;
+            pulseIn = false;
             pulseAt = ms() + 80; // вдавана затримка до сигналу
+            break;
+        }
+        case M_PULSE_IN: {
+            pulsePin = r.u8();
+            pulseWant = r.u8();
+            pulseCount = r.u16();
+            r.u16();
+            const uint8_t trig = r.u8();
+            if (!r.ok || pulseCount == 0 || pulseCount > PULSE_IN_MAX || !okPin(id, pulsePin) || (trig != 0xFF && !okPin(id, trig)))
+                break;
+            pulseTrig = trig != 0xFF;
+            pulseCap = pulseIn = true;
+            pulseAt = ms() + 80;
             break;
         }
         case M_PULSE_LOAD: {
@@ -433,6 +450,39 @@ struct FakeModule {
         }
     }
 
+    // Надіслане перед цим (pulse_send) або вигадане: після trigger — відлуння 20 см, інакше сервосигнал 1,5 мс / 50 Гц
+    void pulseInReport() {
+        std::vector<uint32_t> all(pulseSent.begin(), pulseSent.end());
+        uint8_t first = pulseFirst;
+        if (all.empty()) {
+            first = 1;
+            if (pulseTrig)
+                all = {1160};
+            else
+                for (int i = 0; i < 128; i++)
+                    all.insert(all.end(), {1500, 18500});
+        }
+        pulseSent.clear();
+        if (pulseWant < 2 && first != pulseWant && !all.empty()) {
+            all.erase(all.begin());
+            first = pulseWant;
+        }
+        const size_t total = std::min<size_t>(all.size(), pulseCount);
+        size_t off = 0;
+        do {
+            uint8_t b[MAX_MTU];
+            Writer w(b, MAX_MTU - HDR - 2);
+            w.u8(pulsePin);
+            w.u16(uint16_t(off));
+            w.u16(uint16_t(total));
+            w.u8(first);
+            const size_t end = std::min(total, off + PULSE_IN_CHUNK);
+            for (; off < end; off++)
+                w.u32(all[off]);
+            send(M_PULSE_IN_R, w.p, w.n);
+        } while (off < total);
+    }
+
     void poll() {
         const uint32_t now = ms();
         if (session && now - lastRx > 2000) {
@@ -472,7 +522,11 @@ struct FakeModule {
                 reply(M_ADC_REPORT, w);
             }
         }
-        if (pulseCap && int32_t(now - pulseAt) >= 0) {
+        if (pulseCap && pulseIn && int32_t(now - pulseAt) >= 0) {
+            pulseCap = false;
+            pulseInReport();
+        }
+        if (pulseCap && !pulseIn && int32_t(now - pulseAt) >= 0) {
             pulseCap = false;
             // вигаданий OOK-кадр (first_level 1)
             static const uint16_t demo[] = {350, 350, 1050, 350, 350, 1050, 1050, 350,

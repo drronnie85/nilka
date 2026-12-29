@@ -264,7 +264,7 @@ const Guard GUARDS[] = {
     {"pins", "usbkeyboard", NIL, {"type", "key", "send", "media"}},
     {"pins", "serial", NIL, {"begin", "available", "read", "peek", "write", "print", "println"}},
     {"pins", "ext", NIL, {"mode", "write", "read", "pwm", "adc", "watch", "stream", "event", "i2c_begin", "i2c_scan", "i2c",
-                          "spi_begin", "spi", "spi_run", "pulse_send", "pulse_capture", "uart_begin", "uart_write",
+                          "spi_begin", "spi", "spi_run", "pulse_send", "pulse_in", "uart_begin", "uart_write",
                           "uart_available", "uart_read", "shutdown"}},
     {"shell", "os", EXEC, {"execute"}},
     {"shell", "io", NIL, {"popen"}},
