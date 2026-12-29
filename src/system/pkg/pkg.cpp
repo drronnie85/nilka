@@ -547,7 +547,7 @@ struct Installer {
     zip::Reader* z = nullptr;
     std::string name, version, appDir, old;
     // Записи: "f шлях", "d шлях", "a app_dir", "s сервіс". Пошук — перебором: у man 340 файлів, і set забрав би ще ~100 байтів на кожен
-    std::vector<std::string> rec, oldRec; // oldRec — оновлення: записи старої версії
+    std::vector<std::string> rec;
     shell::Output* out = nullptr;
     std::string err;
     bool root = false; // сервіси від root: оголошено (root = "...") і погоджено
@@ -597,6 +597,13 @@ struct Installer {
 
     static bool has(const std::vector<std::string>& list, const std::string& r) {
         return std::find(list.rbegin(), list.rend(), r) != list.rend(); // шукають переважно щойно додане
+    }
+    // Оновлення: чи був запис у старої версії. База до кінця встановлення — стара; тримати її в пам'яті задорого
+    bool had(const std::string& r) const {
+        bool found = false;
+        if (!old.empty())
+            eachRecord(name, [&](const std::string& o) { found = found || o == r; });
+        return found;
     }
     void record(const std::string& r) {
         if (!has(rec, r))
@@ -707,7 +714,7 @@ struct Installer {
         // Ярлик — у ~/desktop того, хто в інтерфейсі (тека Apps), і далі він його: перенести чи прибрати
         // можна будь-як, тому серед файлів пакета його немає (видалення пакета — dropLinks). Оновлення не повертає прибраного
         const std::string desk = users::desktop(true);
-        if (has(oldRec, "f " + target) || hasLink(desk, target, args))
+        if (had("f " + target) || hasLink(desk, target, args))
             return true;
         const std::string dir = fs::join(desk, DESKTOP_FOLDER);
         if (!fs::stat(dir, e)) { // теку прибрали чи перейменували
@@ -767,7 +774,7 @@ struct Installer {
             return false;
         }
         svc::Info was;
-        if (svc::get(id, was) && !has(oldRec, "s " + id) && !has(rec, "s " + id)) {
+        if (svc::get(id, was) && !had("s " + id) && !has(rec, "s " + id)) {
             err = "service " + id + " already exists";
             return false;
         }
@@ -1131,16 +1138,21 @@ bool runHook(const std::string& code, const char* hook, Installer& in, shell::Ou
 // винесли в окремий пакет: залежність ставиться першою й перезаписує файл, а потім оновлення старого пакета
 // прибирало б його разом зі своїми старими файлами).
 // Лише ті, що стосуються rec: у man 340 файлів, а на 100 КБ RAM увесь перелік не дав би оновити й дрібний пакет.
-std::vector<std::string> othersRecords(const std::string& self, std::vector<std::string> rec) { // за абеткою
+// З тієї ж причини rec — не копія, а хеші.
+std::vector<std::string> othersRecords(const std::string& self, const std::vector<std::string>& rec) { // за абеткою
     std::vector<std::string> out, apps;
-    std::sort(rec.begin(), rec.end());
-    for (const std::string& r : rec)
+    std::vector<uint64_t> ours;
+    ours.reserve(rec.size());
+    for (const std::string& r : rec) {
+        ours.push_back(pathHash(r));
         if (r[0] == 'a')
             apps.push_back("f " + r.substr(2) + "/");
+    }
+    std::sort(ours.begin(), ours.end());
     for (const Info& i : installed())
         if (i.name != self)
             eachRecord(i.name, [&](const std::string& r) {
-                if (std::binary_search(rec.begin(), rec.end(), r) ||
+                if (std::binary_search(ours.begin(), ours.end(), pathHash(r)) ||
                     std::any_of(apps.begin(), apps.end(), [&](const std::string& a) { return r.compare(0, a.size(), a) == 0; }))
                     out.push_back(r);
             });
@@ -1148,8 +1160,14 @@ std::vector<std::string> othersRecords(const std::string& self, std::vector<std:
     return out;
 }
 
-// Прибрати зі столів усіх користувачів ярлики на файли пакета (rec), яких уже немає; тека, де лишилась сама назва, — теж
-bool dropLinksIn(const std::string& dir, const std::vector<std::string>& rec) {
+// Чи файл target — серед записаного пакетом: r — один запис
+bool covers(const std::string& r, const std::string& target) {
+    return (r[0] == 'f' && r.compare(2, std::string::npos, target) == 0) || (r[0] == 'a' && target.rfind(r.substr(2) + "/", 0) == 0);
+}
+
+// Прибрати зі столів усіх користувачів ярлики на файли пакета (ours), яких уже немає; тека, де лишилась сама назва, — теж
+using Ours = std::function<bool(const std::string& target)>;
+bool dropLinksIn(const std::string& dir, const Ours& ours) {
     std::vector<fs::Entry> list;
     fs::list(dir, list);
     bool dropped = false;
@@ -1157,7 +1175,7 @@ bool dropLinksIn(const std::string& dir, const std::vector<std::string>& rec) {
         const std::string p = fs::join(dir, e.name);
         if (e.dir) {
             std::vector<fs::Entry> in;
-            if (dropLinksIn(p, rec) && fs::list(p, in) && in.size() == 1 && in[0].name == NAME_FILE)
+            if (dropLinksIn(p, ours) && fs::list(p, in) && in.size() == 1 && in[0].name == NAME_FILE)
                 fs::removeAll(p);
             continue;
         }
@@ -1167,18 +1185,20 @@ bool dropLinksIn(const std::string& dir, const std::vector<std::string>& rec) {
         fs::Entry t;
         if (fs::stat(target, t))
             continue;
-        const bool ours = std::any_of(rec.begin(), rec.end(), [&](const std::string& r) {
-            return r == "f " + target || (r[0] == 'a' && target.rfind(r.substr(2) + "/", 0) == 0);
-        });
-        if (ours)
+        if (ours(target))
             dropped = fs::remove(p) || dropped;
     }
     return dropped;
 }
 
-void dropLinks(const std::vector<std::string>& rec) {
+void dropLinks(const Ours& ours) {
     for (const users::User& u : users::list())
-        dropLinksIn(fs::join(u.home, "desktop"), rec);
+        dropLinksIn(fs::join(u.home, "desktop"), ours);
+}
+void dropLinks(const std::vector<std::string>& rec) {
+    dropLinks([&](const std::string& target) {
+        return std::any_of(rec.begin(), rec.end(), [&](const std::string& r) { return r.size() > 2 && covers(r, target); });
+    });
 }
 
 // Прибрати записане пакетом self (файли, ярлики, сервіси, порожні папки); те, що записав і інший пакет, лишається
@@ -1446,10 +1466,9 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
     }
 
     // Оновлення: зупинити сервіси й прибрати старі файли (дані в appdata лишаються)
-    in.oldRec = files(m.name);
-    const std::vector<std::string>& oldRec = in.oldRec;
     std::vector<std::string> oldServices;
     if (upgrade) {
+        const std::vector<std::string> oldRec = files(m.name); // лише тут: далі потрібна пам'ять на розпакування
         for (const std::string& r : oldRec)
             if (r.size() > 2 && r[0] == 's') {
                 oldServices.push_back(r.substr(2));
@@ -1460,6 +1479,7 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
         undo(oldRec, true, m.name);
     }
     mkdirs(in.appDir);
+    in.rec.reserve(z.entries().size() + 8); // без подвоєнь: 340 файлів — це 12 КБ одним шматком і 6 старих поруч
     in.record("a " + in.appDir);
 
 
@@ -1552,8 +1572,13 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
         }
         return false;
     }
-    if (upgrade) // файли, яких у новій версії немає
-        dropLinks(oldRec);
+    z.close();
+    if (upgrade) // файли, яких у новій версії немає: старий перелік — з бази, не в пам'ять
+        dropLinks([&](const std::string& target) {
+            bool found = false;
+            eachRecord(m.name, [&](const std::string& r) { found = found || (r.size() > 2 && covers(r, target)); });
+            return found;
+        });
     // Старі сервіси, яких нова версія не оголосила — прибрати
     for (const std::string& s : oldServices)
         if (!Installer::has(in.rec, "s " + s))
@@ -1580,7 +1605,6 @@ bool install(const std::string& zipPath, shell::Output* out, const Options& o, s
         if (fs::stat(guess, e) && !e.dir)
             info.main = guess;
     }
-    z.close();
     if (!writeInfo(info) || !writeLines(dbFile(m.name, ".list"), in.rec) || !writeText(dbFile(m.name, ".lua"), code))
         return fail(err, std::string("can't write ") + DB);
     in.say("Done: " + std::to_string(std::count_if(in.rec.begin(), in.rec.end(), [](const std::string& r) {
