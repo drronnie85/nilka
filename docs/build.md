@@ -16,6 +16,12 @@ pio device monitor               # консоль пристрою
 
 Замість `knob` — `lilka`, `lilka_enc`, `tdeck` або `headless`. Під'єднано кілька пристроїв — додайте `--upload-port COM5`.
 
+Cardputer Adv збирається зі своїм ядром ESP-IDF, тож лише так (перша збірка — ~16 хв, теки PlatformIO — ще ~8 ГБ у `~/.pio-nilka`):
+
+```
+powershell -ExecutionPolicy Bypass -File tools/core.ps1 -t upload --upload-port COM11
+```
+
 Окремі проєкти в цьому ж репозиторії:
 
 | Папка | Що це | Команда |

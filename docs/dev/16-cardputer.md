@@ -1,6 +1,6 @@
 # Cardputer Adv і nilka без PSRAM
 
-**27.12.2026: nilka працює на справжньому Cardputer Adv** — `pio run -e cardputer`, плата `boards/cardputer_adv.h`, симулятор `sim/run.ps1 cardputer`.
+**27.12.2026: nilka працює на справжньому Cardputer Adv** — `tools/core.ps1` (звичайний `pio run` цю плату не збирає), плата `boards/cardputer_adv.h`, симулятор `sim/run.ps1 cardputer`.
 
 Стан на ранок 27.12.2026 (усе — на пристрої, якщо не сказано інакше):
 
@@ -55,6 +55,28 @@
 - Низький екран — `NILKA_DISPLAY_SMALL` (< 200 px): `theme::font` на розмір менший, тісніші меню, заголовок, ask.
 - Клавіатура — `tca8418_kbd.cpp`: Fn+` — Esc, Fn+; , . / — стрілки, Fn+1..= — F1-F12, Opt — Win; де літери нікому не потрібні (меню), стрілки й ` діють
   без Fn, Tab — меню пункту (інакше F1 = Fn+1), Opt+Space — розкладка. Екранна клавіатура в полі вводу не з'являється.
+
+### Своє ядро ESP-IDF
+
+`powershell -File tools/core.ps1 [-t upload --upload-port COM11]` — єдиний спосіб зібрати Cardputer: бібліотеки ESP-IDF перезібрано з `tools/sdkconfig.cardputer`.
+Виміряно на пристрої 29.12.2026 (збірки 688 / 693 / 696):
+
+| | готове ядро | A: своє | B: A + кеш даних 16 КБ |
+|---|---|---|---|
+| Вільно після старту, КБ | 124,7 | 144,4 | 159,8 |
+| Найменше під час `pkg install man`, КБ | 4,8 | 16,9 | 29,6 |
+| Полотно, кадрів/с (40 прямокутників) | 12,0-12,5 | 11,7-12,0 | 10,3 |
+| Lua: цикл / рядки, с | 1,05 / 3,16 | 1,05 / 2,60 | 1,07 / 3,34 |
+
+- Вибрано A: `# CONFIG_SPIRAM is not set` (PSRAM на платі немає), `CONFIG_SPI_FLASH_ROM_IMPL` (драйвер flash із ROM чипа), без coredump у flash
+  (падіння й так пише `onPanic` у RTC-пам'ять -> crash.log). B — ще +15 КБ, але полотно на ~12 % повільніше: `CONFIG_ESP32S3_DATA_CACHE_16KB=y`.
+- Решту «функцій в IRAM» (esp_system, esp_timer, intr, log) Kconfig віддає лише з `SPI_FLASH_AUTO_SUSPEND` — а він залежить від мікросхеми flash. BLE у
+  прошивці Cardputer немає, тож і в IRAM його немає.
+- Тека PlatformIO — окрема (`~/.pio-nilka`, ~8 ГБ; немає — pio завантажить пакети сам), прошивка — у `.pio/build-core/cardputer`: pioarduino перезбирає бібліотеки у теці пакетів. Перша збірка й кожна зміна
+  sdkconfig — ~16 хв, далі — як звичайна. Потрібен `nilka_luac` (sim/run.ps1), інакше скрипти /rom лягають без байткоду.
+- `tools/core_flags.py`: перезбирання губить налаштування компонентів поза ESP-IDF, і TinyUSB мовчки зникав із прошивки. `tools/iram.py` на час збірки самого ядра
+  не діє — інакше лінкеру дістається старий sections.ld.
+- Перевірено: екрани й застосунки, WiFi, HTTPS, `pkg install man`, USB-клавіатура. soak_lite — 7 кіл (26 хв) без витоку, на 8-му зник порт COM (пристрій у мережі відповідав); довгий прогін повторити. Не перевірено: USB-флешка, звук на слух, вхід по SSH.
 
 ### Як міряти
 

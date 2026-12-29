@@ -258,6 +258,7 @@ std::string crashReport() {
         }
         r += "\n";
     }
+#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH // своє ядро (Cardputer) - без нього
     size_t addr = 0, size = 0;
     if (esp_core_dump_image_get(&addr, &size) != ESP_OK || size == 0)
         return r;
@@ -285,6 +286,7 @@ std::string crashReport() {
         os::reallocLarge(s, 0);
     if (r.empty())
         r = "coredump present, can't parse\n";
+#endif
     return r;
 #else
     return "";
@@ -294,7 +296,9 @@ std::string crashReport() {
 void eraseCrash() {
 #ifndef NILKA_SIM
     panic.magic = 0;
+#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
     esp_core_dump_image_erase();
+#endif
 #endif
 }
 

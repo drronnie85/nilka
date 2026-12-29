@@ -56,4 +56,14 @@ def make():
     env.Depends("$BUILD_DIR/${PROGNAME}.elf", out)
 
 
-make()
+# Своє ядро (custom_sdkconfig, tools/core.ps1): спершу pioarduino збирає бібліотеки IDF зі своїм sections.ld - наш, зі старого шаблону,
+# йому завадив би. sdkconfig.orig з'являється, коли зібране вже лягло в пакет: далі - звичайна збірка поверх нього
+def building_core():
+    if not env.GetProjectOption("custom_sdkconfig", ""):
+        return False
+    libs = env.PioPlatform().get_package_dir("framework-arduinoespressif32-libs")
+    return not os.path.exists(os.path.join(libs, env.BoardConfig().get("build.mcu"), "sdkconfig.orig"))
+
+
+if not building_core():
+    make()

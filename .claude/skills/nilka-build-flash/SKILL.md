@@ -20,6 +20,15 @@ pioarduino не бачить tool-esptoolpy).
 За замовчуванням збираємо лише **knob** (швидко перевірити, що компілюється). Інші цілі — коли
 доцільно або раз на кілька днів.
 
+**Cardputer** — зі своїм ядром ESP-IDF, лише так (звичайний `pio run -e cardputer` зупиниться з підказкою):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\core.ps1                              # зібрати
+powershell -ExecutionPolicy Bypass -File tools\core.ps1 -t upload --upload-port COM11 # прошити
+```
+
+Перша збірка й кожна зміна `tools/sdkconfig.cardputer` — ~16 хв, далі — як звичайна.
+
 ## Порти
 
 | Ціль | env | Порт |
@@ -27,6 +36,7 @@ pioarduino не бачить tool-esptoolpy).
 | Knob | `knob` | COM5 |
 | Лілка v2 | `lilka` | COM6 |
 | `lilka_enc` | `lilka_enc` | COM8 |
+| Cardputer Adv | `cardputer` (`tools/core.ps1`) | COM11 |
 | Модуль (S3 Zero) | — | `pio run -d extbridge -e s3_cardputeradv -t upload --upload-port COM14` |
 | Модуль (C3 SuperMini) | — | `pio run -d extbridge -e c3_generic -t upload --upload-port COM7` |
 

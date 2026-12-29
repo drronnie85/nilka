@@ -42,3 +42,10 @@ rom/share/doc/
 
 # Моделі корпусів і залізо (поки локально)
 /hardware/
+
+# Своє ядро ESP-IDF (tools/core.ps1): тимчасове від pioarduino
+/.dummy/
+/managed_components/
+/sdkconfig.*
+/dependencies.lock
+/CMakeLists.txt
