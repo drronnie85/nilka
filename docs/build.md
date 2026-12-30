@@ -62,6 +62,8 @@ powershell -File sim/run.ps1 knob        # або lilka, lilka_enc, tdeck, both;
 nilka_sim_knob.exe --zoom 1 --script "wait 3000; enc 1; wait 500; shot menu.bmp; quit"
 ```
 
+Вікна при цьому немає, щоб воно не забирало фокус; `--show` — показати його (фокус лишиться там, де був).
+
 Команди: `wait МС`, `enc N`, `tap X Y`, `press X Y`, `release`, `drag X1 Y1 X2 Y2`, `key N` (0–3 — ↑↓←→, 4 — A, 5 — B), `btn 1|0`, `kbd КОД [МОД]`,
 `type ТЕКСТ`, `shot ФАЙЛ.bmp`, `quit`.
 

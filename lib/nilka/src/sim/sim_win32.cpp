@@ -868,7 +868,14 @@ void init(int argc, char** argv) {
     keyboard = true;
     kbd::attach(true);
 #endif
+    // Без людини (--script, --stdin) вікно сховане: тести запускають симулятор десятками, і кожен забирав би фокус.
+    // --show — показати й тоді, але фокуса не брати
+    bool scripted = false, show = false;
     for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--script") || !strcmp(argv[i], "--stdin"))
+            scripted = true;
+        if (!strcmp(argv[i], "--show"))
+            show = true;
         if (!strcmp(argv[i], "--zoom") && i + 1 < argc)
             zoom = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--kbd")) {
@@ -905,7 +912,10 @@ void init(int argc, char** argv) {
     char title[128];
     snprintf(title, sizeof(title), "nilka sim - %s %dx%d%s", NILKA_BOARD_NAME, W, H, NILKA_DISPLAY_ROUND ? " round" : "");
     hwnd = CreateWindowA("nilka_sim", title, style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
-    ShowWindow(hwnd, SW_SHOW);
+    if (!scripted)
+        ShowWindow(hwnd, SW_SHOW);
+    else if (show)
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     SetTimer(hwnd, 1, 16, nullptr);
 
     os::log("[sim] %s. Mouse = touch, wheel = encoder, arrows/Z/X/C/V/Backspace/Space = keys\n", title);

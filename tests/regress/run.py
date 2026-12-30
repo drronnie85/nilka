@@ -131,7 +131,8 @@ class Tester:
         env = dict(os.environ, NILKA_SIM_PORTS=str(self.offset))
         self.lines = queue.Queue()
         self.proc = subprocess.Popen([str(SIM / f"nilka_sim_{self.board}.exe"), "--zoom", "1", "--stdin"], cwd=self.work,
-                                     env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                     env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
         end = time.time() + 20
         while time.time() < end:
