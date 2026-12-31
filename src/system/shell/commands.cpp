@@ -1281,6 +1281,8 @@ extern const Command TAR_COMMANDS[];
 extern const size_t TAR_COMMANDS_COUNT;
 extern const Command SCREEN_COMMANDS[];
 extern const size_t SCREEN_COMMANDS_COUNT;
+extern const Command SSH_COMMANDS[];
+extern const size_t SSH_COMMANDS_COUNT;
 extern const Command SHELL_COMMANDS[];
 extern const size_t SHELL_COMMANDS_COUNT;
 
@@ -1296,6 +1298,7 @@ const Command* commands(size_t& count) {
         v.insert(v.end() - 2, PROC_COMMANDS, PROC_COMMANDS + PROC_COMMANDS_COUNT); // перед exit/logout
         v.insert(v.end() - 2, SCREEN_COMMANDS, SCREEN_COMMANDS + SCREEN_COMMANDS_COUNT);
         v.insert(v.end() - 2, NET_COMMANDS, NET_COMMANDS + NET_COMMANDS_COUNT);
+        v.insert(v.end() - 2, SSH_COMMANDS, SSH_COMMANDS + SSH_COMMANDS_COUNT);
         v.insert(v.end() - 2, SHELL_COMMANDS, SHELL_COMMANDS + SHELL_COMMANDS_COUNT);
         return v;
     }();

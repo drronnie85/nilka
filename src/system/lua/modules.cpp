@@ -1611,7 +1611,7 @@ int pickCommon(lua_State* L, bool folder) {
         ui::App* app = ui::makeFilePicker(title, dir, exts, folder, [w](const std::string& p) {
             w->text = p;
             w->ok = true;
-        });
+        }, context(L)->script);
         ok = runDialog(L, w, app, true);
         got = w->ok;
         result = w->text;

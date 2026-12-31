@@ -34,7 +34,7 @@
   SPI (12.2026): `M_SPI_XFER` — кроки (`SpiOp`: select/xfer/write/read/delay/pin/wait), модуль виконує підряд без радіо; `spiOpen/spiTransfer/
   spiSequence`, Lua `ext.spi_begin/spi/spi_run`. CS — звичайний вихід. Для Hydra RF (S3 Cap): SCK 3, MISO 5, MOSI 4, CC1101 CS 12 GDO0 6,
   nRF24 CS 2 CE 1. Запису/відтворення імпульсів GDO0 ще немає. На залізі НЕ перевірено.
-  Імпульси: тривалості — `M_PULSE_LOAD` шматками (до 600), `M_PULSE_SEND` — повтори, пауза, несуча (ІЧ; `rmtSetCarrier`). Модуль зі старою
+  Імпульси: тривалості — `M_PULSE_LOAD` шматками (до 600), `M_PULSE_SEND` — повтори, пауза, несуча (ІЧ; `rmtSetCarrier(pin, true, false, ...)`: третій аргумент — active_low, опис у ядрі бреше; з `true` несуча йшла в паузах, телевізор не чув). Модуль зі старою
   прошивкою LOAD не знає («unsupported») — прошити. ІЧ — пакет `ir` (nilka_pkgs): бібліотека + застосунок «ІЧ-пульт»; sim: надіслане віддає
   наступне захоплення, сценарій 35. Прийом справжнім приймачем не перевірено.
   Lua `ext.pulse_in` — одна на два способи: пачка до тиші (`M_PULSE_CAPTURE`, RMT) і рівно N тривалостей без тиші (`M_PULSE_IN`, переривання

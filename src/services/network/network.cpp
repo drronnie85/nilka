@@ -48,6 +48,9 @@ int holds = 0;
 uint32_t retryAt = 0;
 uint32_t retryDelay = RETRY_MIN_MS;
 bool started = false;
+bool suspended = false; // suspend(true)
+bool resuming = false;  // suspend(false), а радіо ще не ввімкнулось: пам'ять програми звільняється не одразу — пробує tick
+uint32_t resumeAt = 0, resumeTries = 0;
 bool forced = false; // startSetup()
 bool openedOffline = false; // точка піднята без мережі: з'явиться мережа — прибрати
 uint32_t offlineSince = 0;
@@ -100,8 +103,16 @@ void fallbackTick(wifi::State st) {
         portal::start();
 }
 
+void radio(bool on);
+
 void tick() {
     Guard g;
+    if (resuming && int32_t(nilka::os::millis() - resumeAt) >= 0) {
+        radio(true);
+        resuming = !wifi::enabled();
+        resumeAt = nilka::os::millis() + (++resumeTries < 10 ? 1000 : 10000);
+        nilka::os::log("[network] WiFi back on: %s\n", resuming ? "not enough memory yet" : "ok");
+    }
     const wifi::State st = wifi::state();
 
     if (pending) {
@@ -189,6 +200,7 @@ void setEnabled(bool on) {
         Guard g;
         prefs::putInt(NS, "enabled", on ? 1 : 0); // і коли радіо не ввімкнулось: після перезапуску пам'яті вистачить
         radio(on);
+        resuming = false;
         pending = false;
         if (!on)
             forced = false;
@@ -201,20 +213,19 @@ void setEnabled(bool on) {
 }
 
 void suspend(bool on) {
-    static bool was = false;
-    {
-        Guard g;
-        if (on == was || (on && !wifi::enabled()))
-            return;
-        was = on;
-        radio(!on);
-        pending = false;
-        userDisconnected = false;
-        retryAt = 0;
-        retryDelay = RETRY_MIN_MS;
-    }
-    if (!on && !wifi::enabled())
-        ui::notify(ui::tr("Not enough memory: WiFi will turn on after a restart"), 5000, ui::NotifyKind::Error);
+    Guard g;
+    if (on == suspended || (on && !wifi::enabled() && !resuming))
+        return;
+    suspended = on;
+    if (on)
+        radio(false);
+    resuming = !on; // увімкне tick
+    resumeAt = nilka::os::millis();
+    resumeTries = 0;
+    pending = false;
+    userDisconnected = false;
+    retryAt = 0;
+    retryDelay = RETRY_MIN_MS;
 }
 
 bool validHostname(const std::string& name) {

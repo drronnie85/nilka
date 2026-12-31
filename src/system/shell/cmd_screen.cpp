@@ -14,6 +14,21 @@
 
 namespace shell {
 
+int resizeSequence(const std::string& b, size_t at, int& rows, int& cols) {
+    static constexpr char HEAD[] = "\x1b[8;";
+    const size_t have = b.size() - at;
+    if (b.compare(at, std::min<size_t>(have, 4), HEAD, std::min<size_t>(have, 4)) != 0)
+        return 0;
+    if (have < 4)
+        return have == 1 ? 0 : -1; // самотній ESC — клавіша, не чекаємо
+    size_t e = at + 4;
+    while (e < b.size() && (isdigit(uint8_t(b[e])) || b[e] == ';'))
+        e++;
+    if (e == b.size())
+        return e - at > 16 ? 0 : -1;
+    return b[e] == 't' && sscanf(b.c_str() + at + 4, "%d;%d", &rows, &cols) == 2 ? int(e - at + 1) : 0;
+}
+
 namespace {
 
 constexpr size_t RING = 16 * 1024, MAX_SCREENS = 4, MAX_INPUT = 4096;
@@ -102,23 +117,6 @@ std::vector<std::shared_ptr<Screen>> visible(const Shell& sh) { // root — ус
 bool attached(Screen& s) {
     std::lock_guard<std::mutex> l(s.m);
     return s.client != 0;
-}
-
-// ESC [ 8 ; рядки ; стовпці t — розмір вікна від Terminal::resize; -> довжина послідовності, 0 — не вона,
-// -1 — ще не вся
-int resizeSequence(const std::string& b, size_t at, int& rows, int& cols) {
-    static constexpr char HEAD[] = "\x1b[8;";
-    const size_t have = b.size() - at;
-    if (b.compare(at, std::min<size_t>(have, 4), HEAD, std::min<size_t>(have, 4)) != 0)
-        return 0;
-    if (have < 4)
-        return have == 1 ? 0 : -1; // самотній ESC — клавіша, не чекаємо
-    size_t e = at + 4;
-    while (e < b.size() && (isdigit(uint8_t(b[e])) || b[e] == ';'))
-        e++;
-    if (e == b.size())
-        return e - at > 16 ? 0 : -1;
-    return b[e] == 't' && sscanf(b.c_str() + at + 4, "%d;%d", &rows, &cols) == 2 ? int(e - at + 1) : 0;
 }
 
 void attach(Shell& sh, const std::shared_ptr<Screen>& s) {

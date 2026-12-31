@@ -67,6 +67,20 @@ The keys are on the device in `~/.ssh/authorized_keys`, one per line; delete a l
 - Not available: port forwarding (`-L`/`-R`), agent, X11, several sessions in one connection (ControlMaster).
 - To switch it off: `sudo service ssh stop`.
 
+### From nilka to another computer
+
+The **SSH** app (Apps) lists the saved hosts: tap to connect; long tap or Menu to edit, delete or log in without a password.
+The same with commands:
+
+```
+ssh pi@192.168.1.20                        # a terminal on a Raspberry Pi
+ssh pi@192.168.1.20 uptime                 # one command
+ssh-keygen                                 # your own key, once
+ssh-copy-id pi@192.168.1.20                # no password from now on
+```
+
+The hosts live in `~/.ssh/config`, as on a computer. `~.` after Enter breaks a stuck session. The host key and yours are ed25519 or ecdsa, not RSA.
+
 ## FTP
 
 For old programs; the password and files travel unencrypted, so SFTP is better. Off by default, port 21, passive mode only, one client at a time.

@@ -1095,7 +1095,8 @@ void Executor::handle(uint8_t id, const uint8_t* body, size_t len) {
         p.repeatLeft = rep ? rep : 1;
         p.gapUs = gap;
         p.nextAt = 0;
-        if ((carrier && !rmtSetCarrier(g, true, true, carrier, float(duty ? duty : 33) / 100)) || !rmtWriteAsync(g, s->psym, ns)) {
+        // Третій аргумент — polarity_active_low, хоч опис у ядрі каже навпаки: false — несуча на рівні 1
+        if ((carrier && !rmtSetCarrier(g, true, false, carrier, float(duty ? duty : 33) / 100)) || !rmtWriteAsync(g, s->psym, ns)) {
             closePulse();
             error(id, E_BAD_ARG, g);
             break;

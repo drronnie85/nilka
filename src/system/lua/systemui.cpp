@@ -318,7 +318,7 @@ void openNow(const std::string& what, const std::string& arg) {
     else if (what == "icon")
         ui::AppManager::open(login::makeIconPicker(arg, nullptr));
     else if (what == "terminal")
-        ui::AppManager::open(new TerminalApp());
+        ui::AppManager::open(new TerminalApp(arg));
     else if (what == "switch_user")
         login::changeUser();
     else if (what == "logout")
@@ -337,6 +337,8 @@ int u_open(lua_State* L) {
         ok = canOpen(w);
         // Переглядач читає файл у таску LVGL (root) — право читати перевіряємо тут, з uid скрипта
         if (ok && w == "text" && !nilka::fs::writable(a, "r"))
+            ok = false;
+        if (w == "terminal" && !a.empty() && perm::restricted()) // оболонка користувача дозволів застосунку не знає
             ok = false;
         if (ok) {
             ui::post([w, a] {

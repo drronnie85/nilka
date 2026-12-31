@@ -29,6 +29,11 @@
   `ssh-copy-id` працює (для нього — sh -c, exec, umask/chmod-заглушки, tail -c). Зворотний тиск: команда чекає в
   `Pipe::throttle` (16 КБ), Terminal — через `Output::throttle()` лише в таску "cmd" (inJob), поза м'ютексом TermOut. Крипто — `pkcrypto.h`:
   ESP PSA/esp_aes (crypto_esp.cpp), sim CNG, Ed25519/X25519 — свій `ed25519.cpp` (PSA Ed25519 не вміє). Вхід ~1.2 с, ~110 КБ/с.
+  Клієнт (12.2026): `Transport` без HostKeys — бік клієнта; `client.cpp` — known_hosts, вхід (ключ, keyboard-interactive, пароль), сеанс у таску
+  самої команди (без Lua й свого таску: Cardputer), вікно 64 КБ (без PSRAM 8), keepalive 30 с / обрив 90 с. Команди — `shell/cmd_ssh.cpp`
+  (ssh, ssh-keygen, ssh-copy-id), застосунок — `rom/apps/ssh` (пише `~/.ssh/config`, термінал — `ui.open("terminal", "ssh ...")`).
+  Транспорти оболонки самі роблять \n -> \r\n, тому самотній \n від повноекранних програм клієнт міняє на ESC D. Застосункам з обмеженнями — заборонено.
+  Немає: RSA, ключів з паролем, scp/sftp-клієнта, пробросу портів. Тест — 44_ssh_client (проти свого сервера).
   Перевірка: OpenSSH-клієнт (усі шифри/KEX, scp -r з порівнянням, RekeyLimit, зіпсовані пакети) у sim і на залізі (12.2026).
 - `nilka::sys::reboot()`. `os::reallocLarge` (PSRAM), `os::startTask` — fn може повернутись (таск видаляється сам).
 - `nilka::uart` (`uart.h`) — порт для застосунків: ESP UART2 (UART1 — міст BT), піни за замовч. `NILKA_EXT_UART_RX/TX`

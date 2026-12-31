@@ -147,7 +147,7 @@ struct TerminalApp::Session {
     os::Signal wake;
     std::atomic<bool> quit{false}, done{false}, busy{false};
     std::string user;
-    std::string command; // модальний: виконати одразу після запрошення
+    std::string command; // виконати одразу після запрошення й скінчити
     Session(int c, int r, std::string user) : vt(c, r), cols(c), rows(r), user(std::move(user)) {
     }
     void send(const std::string& bytes) {
@@ -199,7 +199,7 @@ void sessionTask(void* p) {
             term.poll();
             s->busy = term.busy();
             if (!s->command.empty() && !s->busy)
-                break; // модальний: лише ця команда, далі root-оболонки не лишаємо
+                break; // лише ця команда: після модальної root-оболонки не лишаємо
             std::string in;
             {
                 std::lock_guard<std::mutex> l(s->m);
@@ -225,7 +225,7 @@ void sessionTask(void* p) {
 
 } // namespace
 
-TerminalApp::TerminalApp() : App("terminal") {
+TerminalApp::TerminalApp(std::string command) : App("terminal"), command(std::move(command)) {
     setWallpaper(false);
 }
 
@@ -248,7 +248,7 @@ void TerminalApp::onCreate() {
     const std::string who = modal ? user : users::session();
     s = std::make_shared<Session>(cols, rows, who.empty() ? "nilka" : who);
     s->command = command;
-    s->busy = modal; // поки таск не почав команду, модальний не вважає її скінченою
+    s->busy = !command.empty(); // поки таск не почав команду, вона не скінчена
     os::startTask("terminal", sessionTask, new SessionPtr(s), NILKA_STACK(24 * 1024, 10 * 1024), 1, -1, true);
     timer = lv_timer_create(
         [](lv_timer_t* t) {
@@ -389,7 +389,7 @@ void TerminalApp::drawRow(int y) {
 }
 
 void TerminalApp::paint() {
-    if (s->done && !modal) {
+    if (s->done && command.empty()) {
         close();
         return;
     }
@@ -520,7 +520,8 @@ bool TerminalApp::keyboard(const nilka::Event& e) {
 void TerminalApp::typeLine() {
     SessionPtr ss = s; // колбек — після закриття діалогу; застосунку вже може не бути
     ui::AppManager::open(new ui::TextInput(ui::tr("Command"), "", ui::TextInput::Plain, [ss](const std::string& t) {
-        ss->send(ss->busy ? t : t + "\r"); // програмі — лише текст: Enter є в меню клавіш
+        // програмі — лише текст (Enter є в меню клавіш); ssh з пульта — зазвичай команди: з Enter
+        ss->send(ss->busy && ss->command.empty() ? t : t + "\r");
     }));
 }
 
@@ -587,6 +588,10 @@ bool TerminalApp::onEvent(const nilka::Event& e) {
     using nilka::Key;
     if (modal)
         return modalEvent(e);
+    if (s->done && !command.empty() && (e.type == EventType::KeyDown || e.type == EventType::KbdDown || e.action == nilka::Action::Activate)) {
+        close();
+        return true;
+    }
     switch (e.type) {
         case EventType::KbdDown:
         case EventType::KbdUp:

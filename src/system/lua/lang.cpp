@@ -106,6 +106,8 @@ std::map<std::string, std::string> translations(const std::string& script) {
     Cached c;
     c.size = e.size;
     load(path, c.map);
+    if (NILKA_LITE) // без PSRAM кеш (~8 КБ на застосунок) задорогий
+        return std::move(c.map);
     std::lock_guard<std::mutex> l(mtx());
     cache()[path] = c;
     return c.map;

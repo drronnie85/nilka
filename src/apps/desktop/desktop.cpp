@@ -1018,13 +1018,13 @@ void DesktopApp::addWidget() {
             a->add(LV_SYMBOL_FILE, ui::tr("File..."), [a, addLink] {
                 ui::post([a, addLink] {
                     a->close();
-                    ui::pickFile(ui::tr("File"), "", {}, addLink);
+                    ui::pickFile(ui::tr("File"), "", {}, addLink, "desktop");
                 });
             });
             a->add(LV_SYMBOL_DIRECTORY, ui::tr("Folder..."), [a, addLink] {
                 ui::post([a, addLink] {
                     a->close();
-                    ui::pickFolder(ui::tr("Folder"), "", addLink);
+                    ui::pickFolder(ui::tr("Folder"), "", addLink, "desktop");
                 });
             });
             continue;

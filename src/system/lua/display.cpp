@@ -530,11 +530,14 @@ protected:
                 c->inputAt = nilka::os::millis();
                 return true;
             }
-            if (!c->kbdRead || (e.kbd.code == nilka::kbd::Esc && !c->captureBack))
+            // На Cardputer Esc надруковано на ` — на полотні вона й без Fn є Esc (сам ` — з Shift не потрібен нікому, ~ лишається)
+            const bool esc = k == nilka::kbd::Esc || (NILKA_HAS_TCA8418 && k == nilka::kbd::Grave && !e.kbd.mods);
+            if (!c->kbdRead || (esc && !c->captureBack))
                 return false; // ui перетворить клавішу на кнопку
             if (c->kbd.size() < 64) {
-                KbdEvent k{e.type, e.kbd.code, e.kbd.mods, {}};
-                snprintf(k.text, sizeof(k.text), "%s", ui::keyboard::text(e).c_str());
+                KbdEvent k{e.type, esc ? uint8_t(nilka::kbd::Esc) : e.kbd.code, e.kbd.mods, {}};
+                if (!esc)
+                    snprintf(k.text, sizeof(k.text), "%s", ui::keyboard::text(e).c_str());
                 c->kbd.push_back(k);
             }
             return true;
@@ -1427,6 +1430,11 @@ int show(lua_State* L, Canvas* c) {
         nilka::os::sleepMs(1);
     }
     c->pushMs = nilka::os::millis() - t0;
+    return 0;
+}
+
+int d_release(lua_State* L) {
+    releaseCanvas(L, true);
     return 0;
 }
 
@@ -2481,6 +2489,7 @@ static void openDisplay(lua_State* L) {
         {"image", d_image},
         {"image_file", d_image_file},
         {"render", d_render},
+        {"release", d_release},
         {"_push_ms", d_push_ms},
         {nullptr, nullptr},
     };

@@ -19,8 +19,9 @@ namespace ui {
 
 using PickCallback = std::function<void(const std::string& path)>;
 
-App* makeFilePicker(std::string title, std::string startDir, std::vector<std::string> exts, bool folder, PickCallback cb);
-void pickFile(std::string title, std::string startDir, std::vector<std::string> exts, PickCallback cb);
-void pickFolder(std::string title, std::string startDir, PickCallback cb);
+// who — хто питає (шлях скрипта, назва екрана): startDir порожня -> де він вибирав минулого разу (у налаштуваннях користувача)
+App* makeFilePicker(std::string title, std::string startDir, std::vector<std::string> exts, bool folder, PickCallback cb, const std::string& who);
+void pickFile(std::string title, std::string startDir, std::vector<std::string> exts, PickCallback cb, const std::string& who);
+void pickFolder(std::string title, std::string startDir, PickCallback cb, const std::string& who);
 
 } // namespace ui

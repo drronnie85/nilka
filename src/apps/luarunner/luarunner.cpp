@@ -130,9 +130,21 @@ struct LuaRun {
         ctx.aborted = [raw] {
             return raw->abort.load();
         };
-        const bool radioOff = r->quiet && withoutWifi(r->path);
-        if (radioOff)
-            network::suspend(true);
+        struct Radio { // деструктор: WiFi повернеться, хоч би як таск скінчився (і винятком через брак пам'яті)
+            bool off;
+            explicit Radio(bool off) : off(off) {
+                if (off)
+                    network::suspend(true);
+            }
+            ~Radio() {
+                back();
+            }
+            void back() {
+                if (off)
+                    network::suspend(false);
+                off = false;
+            }
+        } radio(r->quiet && withoutWifi(r->path));
         lua_State* L = r->quiet || memguard::enough(memguard::Kind::App, r->path) ? luart::open(&ctx) : nullptr; // quiet — перевірив launch
         if (L) {
             if (!nilka::os::survive("lua app", [&] { r->ok = luart::runFile(L, r->path, r->args); })) {
@@ -147,8 +159,7 @@ struct LuaRun {
         nilka::os::log("[lua] end: RAM %u KB (%+d), PSRAM %u KB (%+d), stack %u free\n", unsigned(nilka::sys::freeHeap() / 1024),
                        int(nilka::sys::freeHeap() / 1024) - int(ram0 / 1024), unsigned(nilka::sys::freePsram() / 1024),
                        int(nilka::sys::freePsram() / 1024) - int(ps0 / 1024), unsigned(nilka::os::stackFree()));
-        if (radioOff)
-            network::suspend(false);
+        radio.back();
         r->finished = true;
         if (NILKA_LITE)
             deskwidgets::pause(false); // рядки стола, що на екрані, — перерахувати: скрипт міг щось перемкнути

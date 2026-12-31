@@ -124,7 +124,7 @@ ui::App* makeIconPicker(const std::string& name, std::function<void()> done) {
         ui::pickFile(ui::tr("Icon"), "", {".png", ".bmp", ".jpg", ".jpeg"}, [set](const std::string& p) {
             if (!p.empty())
                 set(p);
-        });
+        }, "icon");
     });
     app->add(cur.empty() ? LV_SYMBOL_OK : nullptr, ui::tr("Default"), [set] { set(""); });
     for (const char* s : SYMBOLS)

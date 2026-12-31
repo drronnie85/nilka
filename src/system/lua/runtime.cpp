@@ -654,6 +654,8 @@ int stripTop(lua_State* L, const char* name) {
     int st = LUA_OK;
     if (lua_dump(L, dumpWriter, &b, 1) == 0 && b.n) {
         lua_pop(L, 1);
+        if (NILKA_LITE) // повна копія й сміття розбору — геть, перш ніж читати стислу: інакше в пам'яті всі три
+            lua_gc(L, LUA_GCCOLLECT);
         st = luaL_loadbufferx(L, b.p, b.n, name, "b");
     }
     free(b.p);

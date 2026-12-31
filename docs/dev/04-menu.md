@@ -39,7 +39,7 @@
   (підкладка або текст — за темою), Next/Prev міняють місцями з сусідом, тап / A / Back — кінець; тап-жест лише
   ковтається — кінець робить LVGL-клік (інакше той самий тап відкривав пункт).
 - `ui::pickFile/pickFolder` (`system/dialogs/filepicker.*`): одне вікно, корінь /home /sd /flash, папки з "/", фільтр розширень;
-  колбек через post після close. Lua `ui.pick_file/pick_folder`. Settings -> Система -> Сховище -> Домашня папка — pickFolder.
+  колбек через post після close; без початкової теки — де той самий застосунок (`who`) вибирав минулого разу (prefs `picker` користувача). Lua `ui.pick_file/pick_folder`. Settings -> Система -> Сховище -> Домашня папка — pickFolder.
 - Lua ui.Menu: clear() + add... відкритого меню — відкладена перебудова (`menuCommit` у modules.cpp: на wait/selected/move): той самий вид
   пунктів — міняються лише тексти, вибір користувача не збивається. dispatchInput: змінився верхній застосунок — дотик, якого LVGL не
   бачив, скидається (`lv_indev_wait_release`), інакше «тап-привид» по меню під ним.

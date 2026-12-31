@@ -11,6 +11,7 @@
 #include "system/appmanager.h"
 #include "system/i18n.h"
 #include "system/ui.h"
+#include "system/users.h"
 #include "system/widgets/menu.h"
 
 namespace ui {
@@ -28,8 +29,13 @@ std::string lower(std::string s) {
 
 class FilePickerApp : public App {
 public:
-    FilePickerApp(std::string title, std::string dir, std::vector<std::string> exts, bool folder, PickCallback cb)
+    FilePickerApp(std::string title, std::string dir, std::vector<std::string> exts, bool folder, PickCallback cb, const std::string& who)
         : App("file picker"), title(std::move(title)), dir(std::move(dir)), folder(folder), cb(std::move(cb)) {
+        if (!who.empty()) {
+            key = memoryKey(who + (folder ? "/" : ""));
+            if (this->dir.empty())
+                this->dir = users::prefString(PREFS, key.c_str());
+        }
         for (auto& e : exts)
             this->exts.push_back(lower(e));
         // dir — поточний вибір: файл (чи папка в режимі папки) — відкрити його папку й підсвітити його;
@@ -82,6 +88,16 @@ protected:
     }
 
 private:
+    static constexpr const char* PREFS = "picker";
+    static std::string memoryKey(const std::string& who) { // ключ до 15 символів — хеш (FNV-1a)
+        uint32_t h = 2166136261u;
+        for (unsigned char c : who)
+            h = (h ^ c) * 16777619u;
+        char buf[12];
+        snprintf(buf, sizeof(buf), "d%08x", unsigned(h));
+        return buf;
+    }
+
     bool matches(const std::string& name) const {
         if (exts.empty())
             return true;
@@ -153,6 +169,8 @@ private:
         if (picked)
             return;
         picked = true;
+        if (!key.empty() && users::prefString(PREFS, key.c_str()) != p)
+            users::putPrefString(PREFS, key.c_str(), p);
         PickCallback f = cb;
         post([f, p] {
             if (f)
@@ -161,7 +179,7 @@ private:
         close();
     }
 
-    std::string title, dir, initial;
+    std::string title, dir, initial, key;
     std::vector<std::string> exts;
     bool folder;
     PickCallback cb;
@@ -171,16 +189,17 @@ private:
 
 } // namespace
 
-App* makeFilePicker(std::string title, std::string startDir, std::vector<std::string> exts, bool folder, PickCallback cb) {
-    return new FilePickerApp(std::move(title), std::move(startDir), std::move(exts), folder, std::move(cb));
+App* makeFilePicker(std::string title, std::string startDir, std::vector<std::string> exts, bool folder, PickCallback cb,
+                    const std::string& who) {
+    return new FilePickerApp(std::move(title), std::move(startDir), std::move(exts), folder, std::move(cb), who);
 }
 
-void pickFile(std::string title, std::string startDir, std::vector<std::string> exts, PickCallback cb) {
-    AppManager::open(makeFilePicker(std::move(title), std::move(startDir), std::move(exts), false, std::move(cb)));
+void pickFile(std::string title, std::string startDir, std::vector<std::string> exts, PickCallback cb, const std::string& who) {
+    AppManager::open(makeFilePicker(std::move(title), std::move(startDir), std::move(exts), false, std::move(cb), who));
 }
 
-void pickFolder(std::string title, std::string startDir, PickCallback cb) {
-    AppManager::open(makeFilePicker(std::move(title), std::move(startDir), {}, true, std::move(cb)));
+void pickFolder(std::string title, std::string startDir, PickCallback cb, const std::string& who) {
+    AppManager::open(makeFilePicker(std::move(title), std::move(startDir), {}, true, std::move(cb), who));
 }
 
 } // namespace ui

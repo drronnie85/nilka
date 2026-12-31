@@ -17,7 +17,8 @@ constexpr size_t MAX_PACKET = 35000; // RFC 4253 6.1
 constexpr uint32_t SEND_TIMEOUT_MS = 15000;
 constexpr const char* VERSION = "SSH-2.0-nilka";
 
-const std::string KEX = "curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,kex-strict-s-v00@openssh.com";
+const std::string KEX = "curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256";
+const std::string STRICT_SERVER = "kex-strict-s-v00@openssh.com", STRICT_CLIENT = "kex-strict-c-v00@openssh.com";
 const std::string HOSTKEY = "ssh-ed25519,ecdsa-sha2-nistp256";
 const std::string CIPHERS = "aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes256-ctr";
 const std::string MACS = "hmac-sha2-256-etm@openssh.com,hmac-sha2-256";
@@ -140,6 +141,15 @@ Bytes HostKeys::ecBlob() const {
     return Writer().str("ecdsa-sha2-nistp256").str("nistp256").str(ec.pub, 65).b;
 }
 
+std::string fingerprint(const Bytes& blob) {
+    uint8_t h[32];
+    crypto::sha256(blob.data(), blob.size(), h);
+    std::string s = crypto::base64Encode(h, 32);
+    while (!s.empty() && s.back() == '=')
+        s.pop_back();
+    return "SHA256:" + s;
+}
+
 bool supportedKey(const Bytes& alg) {
     return alg == "ssh-ed25519" || alg == "ecdsa-sha2-nistp256";
 }
@@ -185,7 +195,25 @@ struct Transport::Cipher {
     }
 };
 
-Transport::Transport(int sock, const HostKeys& keys) : sock(sock), keys(keys) {
+struct Transport::Ephemeral {
+    uint8_t priv[32], pub[32]; // x25519
+    crypto::P256Key ec;
+    ~Ephemeral() {
+        memset(priv, 0, sizeof(priv));
+        memset(ec.priv, 0, sizeof(ec.priv));
+    }
+};
+
+Transport::Transport(int sock, const HostKeys& keys) : sock(sock), keys(&keys), hostAlgs(HOSTKEY) {
+    start();
+}
+
+Transport::Transport(int sock, const std::string& hostAlgs)
+    : sock(sock), keys(nullptr), hostAlgs(hostAlgs.empty() ? HOSTKEY : hostAlgs) {
+    start();
+}
+
+void Transport::start() {
     const std::string v = std::string(VERSION) + "\r\n";
     if (!nilka::net::send(sock, v.data(), v.size()))
         dead_ = true;
@@ -368,7 +396,7 @@ void Transport::sendKexInit() {
     crypto::random(cookie, 16);
     Writer w(MSG_KEXINIT);
     w.b.append(reinterpret_cast<char*>(cookie), 16);
-    w.str(KEX).str(HOSTKEY).str(CIPHERS).str(CIPHERS).str(MACS).str(MACS).str("none").str("none").str("").str("").u8(0).u32(0);
+    w.str(KEX + "," + (keys ? STRICT_SERVER : STRICT_CLIENT)).str(hostAlgs).str(CIPHERS).str(CIPHERS).str(MACS).str(MACS).str("none").str("none").str("").str("").u8(0).u32(0);
     myInit = w.b;
     raw(myInit);
     kexing = true;
@@ -386,26 +414,70 @@ void Transport::onKexInit(const Bytes& m) {
     const bool follows = r.u8() != 0;
     if (!r.ok)
         return fail(2, "bad KEXINIT");
-    if (!established && has(kex, "kex-strict-c-v00@openssh.com")) {
+    if (!established && has(kex, keys ? STRICT_CLIENT : STRICT_SERVER)) {
         strict = true;
         if (seqIn != 1)
             return fail(2, "strict kex: KEXINIT must be first");
     }
-    const std::string k = choose(kex, KEX), h = choose(host, HOSTKEY);
-    encIn = choose(eIn, CIPHERS);
-    encOut = choose(eOut, CIPHERS);
-    macIn = choose(mIn, MACS);
-    macOut = choose(mOut, MACS);
+    // Перевага — за списком клієнта; eIn, mIn — напрямок до сервера
+    auto pick = [this](const std::string& peer, const std::string& ours) { return keys ? choose(peer, ours) : choose(ours, peer); };
+    const std::string k = pick(kex, KEX), h = pick(host, hostAlgs);
+    encIn = pick(keys ? eIn : eOut, CIPHERS);
+    encOut = pick(keys ? eOut : eIn, CIPHERS);
+    macIn = pick(keys ? mIn : mOut, MACS);
+    macOut = pick(keys ? mOut : mIn, MACS);
+    if (!keys && h.empty())
+        return fail(3, "the server has no ed25519 or ecdsa host key (RSA is not supported)");
     if (k.empty() || h.empty() || encIn.empty() || encOut.empty() || (!isGcm(encIn) && macIn.empty()) ||
         (!isGcm(encOut) && macOut.empty()) || choose(cIn, "none").empty() || choose(cOut, "none").empty())
         return fail(3, "no common algorithms");
     curve = k != "ecdh-sha2-nistp256";
     hostEd = h == "ssh-ed25519";
     // Клієнт міг уже надіслати свій перший пакет обміну навмання: не вгадав — пропустити
-    skipGuess = follows && (names(kex)[0] != names(KEX)[0] || names(host)[0] != names(HOSTKEY)[0]);
+    skipGuess = keys && follows && (names(kex)[0] != names(KEX)[0] || names(host)[0] != names(HOSTKEY)[0]);
     needInit = true;
     if (!kexing)
         sendKexInit();
+    if (!keys)
+        sendEcdhInit();
+}
+
+void Transport::sendEcdhInit() {
+    eph.reset(new Ephemeral);
+    Writer w(MSG_ECDH_INIT);
+    if (curve) {
+        crypto::random(eph->priv, 32);
+        crypto::x25519Public(eph->priv, eph->pub);
+        w.str(eph->pub, 32);
+    } else {
+        if (!crypto::p256Generate(eph->ec))
+            return fail(3, "key exchange failed");
+        w.str(eph->ec.pub, 65);
+    }
+    raw(w.b);
+}
+
+void Transport::onEcdhReply(const Bytes& m) {
+    Reader r(m, 1);
+    const Bytes ks = r.str(), qs = r.str(), signature = r.str();
+    uint8_t secret[32];
+    const bool ok = r.ok && eph && (curve ? qs.size() == 32 && crypto::x25519(eph->priv, u(qs), secret)
+                                          : qs.size() == 65 && crypto::p256Ecdh(eph->ec, u(qs), secret));
+    if (!ok)
+        return fail(3, "key exchange failed");
+    const Bytes qc(reinterpret_cast<const char*>(curve ? eph->pub : eph->ec.pub), curve ? 32 : 65);
+    eph.reset();
+    kexK = Writer().mpint(secret, 32).b;
+    memset(secret, 0, sizeof(secret));
+    kexH = sha256(Writer().str(VERSION).str(peerVersion).str(myInit).str(peerInit).str(ks).str(qc).str(qs).b + kexK);
+    if (!verifySignature(hostEd ? "ssh-ed25519" : "ecdsa-sha2-nistp256", ks, signature, kexH))
+        return fail(3, "bad host key signature");
+    if (!hostBlob.empty() && hostBlob != ks)
+        return fail(9, "the host key changed during the session");
+    hostBlob = ks;
+    if (sid.empty())
+        sid = kexH;
+    newKeys();
 }
 
 Bytes Transport::derive(char id, size_t n) const {
@@ -437,25 +509,29 @@ void Transport::onEcdhInit(const Bytes& m) {
     }
     if (!ok)
         return fail(3, "key exchange failed");
-    const Bytes ks = hostEd ? keys.edBlob() : keys.ecBlob();
+    const Bytes ks = hostEd ? keys->edBlob() : keys->ecBlob();
     kexK = Writer().mpint(secret, 32).b;
     memset(secret, 0, sizeof(secret));
-    const Bytes ex = Writer().str(clientVersion).str(VERSION).str(peerInit).str(myInit).str(ks).str(qc).str(qs).b;
+    const Bytes ex = Writer().str(peerVersion).str(VERSION).str(peerInit).str(myInit).str(ks).str(qc).str(qs).b;
     kexH = sha256(ex + kexK);
     if (sid.empty())
         sid = kexH;
     uint8_t sig[64];
     Bytes signature;
     if (hostEd) {
-        crypto::ed25519Sign(keys.edSeed, keys.edPub, kexH.data(), kexH.size(), sig);
+        crypto::ed25519Sign(keys->edSeed, keys->edPub, kexH.data(), kexH.size(), sig);
         signature = Writer().str("ssh-ed25519").str(sig, 64).b;
     } else {
         const Bytes hh = sha256(kexH);
-        if (!crypto::p256Sign(keys.ec, u(hh), sig))
+        if (!crypto::p256Sign(keys->ec, u(hh), sig))
             return fail(3, "signing failed");
         signature = Writer().str("ecdsa-sha2-nistp256").str(Writer().mpint(sig, 32).mpint(sig + 32, 32).b).b;
     }
     raw(Writer(MSG_ECDH_REPLY).str(ks).str(qs).str(signature).b);
+    newKeys();
+}
+
+void Transport::newKeys() {
     raw(Writer(MSG_NEWKEYS).b);
 
     auto make = [&](const std::string& enc, const std::string& mac, char ivId, char keyId, char macId) {
@@ -471,8 +547,9 @@ void Transport::onEcdhInit(const Bytes& m) {
         }
         return c;
     };
-    tx = make(encOut, macOut, 'B', 'D', 'F');
-    nextRx = make(encIn, macIn, 'A', 'C', 'E');
+    // A, C, E — до сервера; B, D, F — до клієнта (RFC 4253 7.2)
+    tx = keys ? make(encOut, macOut, 'B', 'D', 'F') : make(encOut, macOut, 'A', 'C', 'E');
+    nextRx = keys ? make(encIn, macIn, 'A', 'C', 'E') : make(encIn, macIn, 'B', 'D', 'F');
     kexK.assign(kexK.size(), '\0');
     if (strict)
         seqOut = 0;
@@ -489,15 +566,20 @@ bool Transport::next(Bytes& msg) {
     while (!gotVersion) {
         const size_t e = inBuf.find('\n', inPos);
         if (e == std::string::npos) {
-            if (inBuf.size() - inPos > 255)
+            if (inBuf.size() - inPos > (keys ? 255u : 4096u))
                 fail(8, "bad version");
             return false;
         }
-        clientVersion = inBuf.substr(inPos, e - inPos);
+        peerVersion = inBuf.substr(inPos, e - inPos);
         inPos = e + 1;
-        if (!clientVersion.empty() && clientVersion.back() == '\r')
-            clientVersion.pop_back();
-        if (clientVersion.compare(0, 8, "SSH-2.0-") != 0 && clientVersion.compare(0, 9, "SSH-1.99-") != 0) {
+        if (!peerVersion.empty() && peerVersion.back() == '\r')
+            peerVersion.pop_back();
+        if (!keys && peerVersion.compare(0, 4, "SSH-") != 0) { // сервер може спершу слати свої рядки (RFC 4253 4.2)
+            err = peerVersion; // закриє з'єднання — це причина ("too many sessions")
+            continue;
+        }
+        err.clear();
+        if (peerVersion.compare(0, 8, "SSH-2.0-") != 0 && peerVersion.compare(0, 9, "SSH-1.99-") != 0) {
             fail(8, "unsupported protocol version");
             return false;
         }
@@ -506,10 +588,14 @@ bool Transport::next(Bytes& msg) {
     while (!dead_ && decode(msg)) {
         const uint8_t t = uint8_t(msg[0]);
         if (t == MSG_DISCONNECT) {
+            if (!keys) {
+                Reader r(msg, 5);
+                err = r.str();
+            }
             dead_ = true;
             return false;
         }
-        if (strict && !established && t != MSG_KEXINIT && t != MSG_ECDH_INIT && t != MSG_NEWKEYS) {
+        if (strict && !established && t != MSG_KEXINIT && t != (keys ? MSG_ECDH_INIT : MSG_ECDH_REPLY) && t != MSG_NEWKEYS) {
             fail(2, "strict kex: unexpected packet");
             return false;
         }
@@ -530,13 +616,15 @@ bool Transport::next(Bytes& msg) {
         } else if (needInit && t >= 30 && t < 50) {
             if (skipGuess)
                 skipGuess = false;
-            else if (t == MSG_ECDH_INIT)
+            else if (keys && t == MSG_ECDH_INIT)
                 onEcdhInit(msg);
+            else if (!keys && t == MSG_ECDH_REPLY)
+                onEcdhReply(msg);
             else
                 fail(2, "unexpected kex packet");
         } else if (!established) {
             fail(2, "unexpected packet");
-        } else if (t == MSG_SERVICE_REQUEST || t >= 50) {
+        } else if (t == (keys ? MSG_SERVICE_REQUEST : MSG_SERVICE_ACCEPT) || t >= 50) {
             return true;
         } else {
             send(Writer(MSG_UNIMPLEMENTED).u32(seqIn - 1).b);

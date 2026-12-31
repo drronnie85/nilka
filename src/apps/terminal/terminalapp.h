@@ -7,6 +7,7 @@
 // Модальний (command): одразу виконує команду від імені user, вводу й виходу немає (Back, «додому», налаштування — ні),
 // лише гортати; команда завершилась (не перезавантажила) — сеанс теж, а журнал лишається, доки не натиснуть будь-що.
 // Скидання, резервна копія й відновлення — так (Lua ui.console).
+// Для однієї команди (ui.open("terminal", CMD), напр. ssh HOST): від користувача сеансу, ввід — як завжди; скінчилась — будь-що закриває
 #include <memory>
 #include <string>
 
@@ -14,7 +15,7 @@
 
 class TerminalApp : public ui::App {
 public:
-    TerminalApp();
+    explicit TerminalApp(std::string command = "");
     TerminalApp(std::string command, std::string user); // модальний
     ~TerminalApp() override;
 

@@ -73,15 +73,6 @@ bool wantListen() {
 #endif
 }
 
-std::string fingerprint(const Bytes& blob) {
-    uint8_t h[32];
-    crypto::sha256(blob.data(), blob.size(), h);
-    std::string s = crypto::base64Encode(h, 32);
-    while (!s.empty() && s.back() == '=')
-        s.pop_back();
-    return "SHA256:" + s;
-}
-
 // Ключі хоста — у NVS (не на картці: її можна вийняти, а ключ не має мінятись разом із нею)
 bool loadKeys() {
     if (haveKeys)
