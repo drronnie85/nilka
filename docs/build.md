@@ -22,6 +22,12 @@ Cardputer Adv збирається зі своїм ядром ESP-IDF, тож л
 powershell -ExecutionPolicy Bypass -File tools/core.ps1 -t upload --upload-port COM11
 ```
 
+Knob теж можна зібрати зі своїм ядром — вільно на ~30 КБ оперативної пам'яті більше (ще ~8 ГБ у `~/.pio-nilka-knob`):
+
+```
+powershell -ExecutionPolicy Bypass -File tools/core.ps1 knob_core -t upload --upload-port COM5
+```
+
 Окремі проєкти в цьому ж репозиторії:
 
 | Папка | Що це | Команда |

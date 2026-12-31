@@ -18,7 +18,8 @@ Waveshare ESP32-S3-Knob-Touch-LCD-1.8 — **JC3636K518CN**.
 
 ## Збірка
 pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x), потрібен PlatformIO Core >= 6.2.
-- envs: `knob` (default), `lilka`, `lilka_enc`, `tdeck`, `cardputer` (Cardputer Adv, без PSRAM, своє ядро: лише `tools/core.ps1`, docs/dev/16-cardputer.md), `headless`. `pio run -e lilka` / `pio run -e knob -t upload` / `pio device monitor`
+- envs: `knob` (default), `lilka`, `lilka_enc`, `tdeck`, `cardputer` (Cardputer Adv, без PSRAM, своє ядро: лише `tools/core.ps1`, docs/dev/16-cardputer.md),
+  `knob_core` (Knob зі своїм ядром, +30 КБ RAM: `tools/core.ps1 knob_core`, docs/dev/15-perf-mem.md), `headless`. `pio run -e lilka` / `pio run -e knob -t upload` / `pio device monitor`
 - `pio` не в PATH: `%USERPROFILE%\.platformio\penv\Scripts\pio.exe`. Запускати з PowerShell (під Git Bash
   pioarduino не бачить tool-esptoolpy).
 - Після зміни build-прапорців — clean. НЕ редагувати platformio.ini під час збірки (pio чистить build посеред компіляції).

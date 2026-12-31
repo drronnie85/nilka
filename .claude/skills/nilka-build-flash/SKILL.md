@@ -27,7 +27,9 @@ powershell -ExecutionPolicy Bypass -File tools\core.ps1                         
 powershell -ExecutionPolicy Bypass -File tools\core.ps1 -t upload --upload-port COM11 # прошити
 ```
 
-Перша збірка й кожна зміна `tools/sdkconfig.cardputer` — ~16 хв, далі — як звичайна.
+**Knob зі своїм ядром** (+30 КБ RAM): `tools\core.ps1 knob_core [-t upload --upload-port COM5]`.
+
+Перша збірка й кожна зміна `tools/sdkconfig.НАЗВА` — ~16 хв, далі — як звичайна.
 
 ## Порти
 

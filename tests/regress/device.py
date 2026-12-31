@@ -32,7 +32,10 @@ ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
 # Що на пристрої не ганяємо: стирає дані людини, потребує пароля root, другого модуля або симулятора
 SKIP = {"07_ext": "справжній модуль", "28_low_memory": "вдавана пам'ять", "29_bt_enable": "справжній міст", "08_backup": "повне відновлення", "09_reset": "скидання", "16_servers-web": "пароль root",
         "17_backup_ui": "відновлення й скидання", "23_cron_telnet-telnet": "telnet",
-        "31_pc_keyboard": "потрібен комп'ютер; USB забрав би консоль"}
+        "31_pc_keyboard": "потрібен комп'ютер; USB забрав би консоль", "33_big_images": "сервер на 127.0.0.1", "35_ir": "вдаване коло TX-RX",
+        "39_image_mic_imu": "вдавані мікрофон і датчик", "40_gps": "вдавані піни", "43_pulse_in": "вдавані імпульси"}
+# Не для пристрою, де в людини є цей пакет (None — будь-який)
+NEEDS_NO_PACKAGE = {"21_repo-screen": None, "30_man-package": "man", "38_asteroids": "asteroids"}
 KEEP_PACKAGES = set()
 
 
@@ -215,7 +218,7 @@ class DevPath:
     def write_bytes(self, data):
         self.parent.mkdir()
         con = self.t.con
-        if len(data) > 12000 and self.t.key:
+        if len(data) > 12000 and self.t.identity:
             return self._scp(data)
         b = base64.b64encode(data).decode()
         if len(b) < 700:
@@ -247,7 +250,7 @@ class Device(Tester):
 
     def __init__(self, con, name, ip, key):
         super().__init__(name, "knob", 0)
-        self.con, self.ip, self.key = con, ip, key
+        self.con, self.ip, self.identity = con, ip, key
         self.work = WORK / name
         self.ssh_opts = ["-i", str(key), "-o", "StrictHostKeyChecking=no", "-o", f"UserKnownHostsFile={WORK / 'known'}", "-o", "BatchMode=yes",
                          "-o", "ConnectTimeout=8", "-F", "none"]
@@ -392,7 +395,7 @@ class Device(Tester):
 def load(path, ip, pc):
     """Сценарій, де людина — regt, а сервери — справжні адреси."""
     text = path.read_text(encoding="utf-8")
-    text = re.sub(r"(?<!\.config/)(?<!\^)\bnilka\b(?!\.(?:need|fps|init|update|draw)|-| backup)", USER, text)
+    text = re.sub(r"(?<!\.config/)(?<!\^)\bnilka\b(?!\.(?:need|fps|fullscreen|init|update|draw)|-| backup)", USER, text)
     text = text.replace("127.0.0.1", pc if "repo" in path.stem else ip)
     spec = importlib.util.spec_from_loader(path.stem, loader=None)
     m = importlib.util.module_from_spec(spec)
@@ -418,7 +421,7 @@ def users_now(con):
     return set(re.findall(r"(?m)^U (\S+)", con.root("lua -e 'for _, u in ipairs(users.list()) do print(\"U \" .. u.name) end'")))
 
 
-TEMP = "/sd/*.zip /flash/lua/u.lua /tmp/*.txt /tmp/*.png /tmp/*.lua /tmp/tab /tmp/*.zip /etc/crontab /tmp/a /tmp/a.tgz /tmp/w"
+TEMP = "/sd/*.zip /flash/lua/u.lua /tmp/*.txt /tmp/*.png /tmp/*.lua /tmp/tab /tmp/*.zip /etc/crontab /tmp/a /tmp/a.tgz /tmp/w /sd/usr/apps/asteroids /home/bob"
 
 
 def leftovers(con):
@@ -506,6 +509,10 @@ def main(port, names, keep=False):
                 why = SKIP.get(p.stem) or SKIP.get(name)
                 if p.stem.startswith("19") and v in before["packages"]:
                     why = "пакет людини"
+                if name in NEEDS_NO_PACKAGE and (NEEDS_NO_PACKAGE[name] or next(iter(before["packages"]), None)) in before["packages"]:
+                    why = "пакети людини"
+                if "knob" not in getattr(m, "BOARDS", ("knob",)):
+                    why = "не для Knob"
                 if why:
                     print(f"skip  {name:28} {why}")
                     continue

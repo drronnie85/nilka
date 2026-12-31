@@ -72,6 +72,8 @@
   (падіння й так пише `onPanic` у RTC-пам'ять -> crash.log). B — ще +15 КБ, але полотно на ~12 % повільніше: `CONFIG_ESP32S3_DATA_CACHE_16KB=y`.
 - Решту «функцій в IRAM» (esp_system, esp_timer, intr, log) Kconfig віддає лише з `SPI_FLASH_AUTO_SUSPEND` — а він залежить від мікросхеми flash. BLE у
   прошивці Cardputer немає, тож і в IRAM його немає.
+- Чи своє це ядро, pioarduino вирішує за `sdkconfig.defaults` у корені проєкту — одним на всі плати; `core.ps1` тримає копію для кожного ядра (`nilka-sdkconfig.defaults` у його теці).
+- Knob зі своїм ядром — `tools/core.ps1 knob_core` (тека `~/.pio-nilka-knob`), результати й пастки — 15-perf-mem.md. ROM-драйвер flash годиться лише платам без PSRAM.
 - Тека PlatformIO — окрема (`~/.pio-nilka`, ~8 ГБ; немає — pio завантажить пакети сам), прошивка — у `.pio/build-core/cardputer`: pioarduino перезбирає бібліотеки у теці пакетів. Перша збірка й кожна зміна
   sdkconfig — ~16 хв, далі — як звичайна. Потрібен `nilka_luac` (sim/run.ps1), інакше скрипти /rom лягають без байткоду.
 - Перебудувавши ядро, pioarduino запускає pio вдруге без `--upload-port` — той сам обирає порт і може прошити іншу плату. Тому `core.ps1` спершу лише збирає,
