@@ -410,3 +410,6 @@ $ f() { echo out; }; (f() { echo in; }; f); f; X=$(f() { echo sub; }; f); echo $
 |out
 |sub
 |out
+$ HOME=/h; echo a:~/b ~/c; X=a:~/b; echo $X
+|a:~/b /h/c
+|a:/h/b

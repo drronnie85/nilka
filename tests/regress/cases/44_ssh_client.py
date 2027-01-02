@@ -1,8 +1,13 @@
-"""SSH-клієнт: ключ хоста, вхід паролем і ключем, код виходу, stdin, великий вивід, термінал, збережені хости й застосунок."""
+"""SSH-клієнт: ключ хоста, вхід паролем і ключем, код виходу, stdin, великий вивід, термінал, збережені хости й застосунок;
+RSA та ключі з паролем; scp і sftp."""
+import pathlib
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 
-VARIANTS = ("command", "app")
+VARIANTS = ("command", "app", "keys", "files")
 BOARDS = ("knob", "cardputer")
 PASS = r"password: ?$"
 
@@ -111,5 +116,113 @@ def app(t):
     t.see("Add a host")
 
 
+def keys(t):
+    port = server(t)
+    t.write("/home/nilka/.ssh/config", f"Host me\n  HostName 127.0.0.1\n  Port {port}\n  User nilka\n")
+    t.sh.run("ssh -o StrictHostKeyChecking=accept-new me true", [(PASS, "nilka")], 20)
+    kg, tmp = shutil.which("ssh-keygen"), pathlib.Path(tempfile.mkdtemp())
+    try:
+        # (назва, прапорці, пароль)
+        for name, how, pw in (("rsa", "-t rsa -b 3072", ""), ("rsa_pw", "-t rsa -b 2048", "s3cret"), ("ed_pw", "-t ed25519 -a 24", "s3cret"),
+                              ("ec_cbc", "-t ecdsa -b 256 -Z aes256-cbc", "s3cret")):
+            subprocess.run([kg, "-q", *how.split(), "-N", pw, "-C", f"key {name}", "-f", str(tmp / name)], check=True)
+            pub = (tmp / f"{name}.pub").read_text().strip()
+            path = f"/home/nilka/.ssh/{name}"
+            t.write(path, (tmp / name).read_text())
+            t.write(path + ".pub", pub + "\n")
+            t.equal(t.sh.run(f"ssh-keygen -y -f {path}").strip(), pub, name)
+            size, print_ = subprocess.run([kg, "-l", "-f", str(tmp / name)], capture_output=True, text=True).stdout.split()[:2]
+            t.has(t.sh.run(f"ssh-keygen -l -f {path}"), re.escape(f"{size} {print_}"))
+            # сервер ключа не знає — пароля ключа не питати
+            t.write("/home/nilka/.ssh/authorized_keys", "# порожньо\n")
+            t.hasnt(t.sh.run(f"ssh -i {path} me whoami", [(PASS, "nilka")], 20), "Passphrase", name)
+            t.write("/home/nilka/.ssh/authorized_keys", pub + "\n")
+            ask = [("Passphrase for [^:]*: ?$", "wrong"), ("Passphrase for [^:]*: ?$", pw)] if pw else []
+            out = t.sh.run(f"ssh -i {path} me whoami; echo code $?", ask, 30)
+            t.has(out, r"(^|\n|key\.\.\.)nilka\ncode 0", name)
+            if pw:
+                t.has(out, "Wrong passphrase")
+        # наш ssh-keygen: пароль поставити, прочитати на комп'ютері, зняти
+        for name in ("rsa", "ed_pw", "ec_cbc"):
+            path = f"/home/nilka/.ssh/{name}"
+            old = "" if name == "rsa" else "-P s3cret"
+            t.has(t.sh.run(f"ssh-keygen -p {old} -N 'new pass' -f {path}", timeout=20), "changed")
+            (tmp / "back").write_bytes(t.read(path).encode())
+            y = subprocess.run([kg, "-y", "-P", "new pass", "-f", str(tmp / "back")], capture_output=True, text=True)
+            t.equal(y.stdout.split()[:2], (tmp / f"{name}.pub").read_text().split()[:2], f"{name}: {y.stderr}")
+            t.has(t.sh.run(f"ssh-keygen -p -N x -f {path}", [("Old passphrase: ?$", "bad")], 20), "wrong passphrase")
+            out = t.sh.run(f"ssh-keygen -p -f {path}", [("Old passphrase: ?$", "new pass"), (r"none\): ?$", ""), ("Again: ?$", "")], 20)
+            t.has(out, "removed")
+            (tmp / "back").write_bytes(t.read(path).encode())
+            y = subprocess.run([kg, "-y", "-P", "", "-f", str(tmp / "back")], capture_output=True, text=True)
+            t.equal(y.stdout.strip(), (tmp / f"{name}.pub").read_text().strip(), f"{name} без пароля: {y.stderr}")
+    finally:
+        shutil.rmtree(tmp)
+
+
+def files(t):
+    port = server(t)
+    t.sh.run("ssh-keygen -q; cat .ssh/id_ed25519.pub > .ssh/authorized_keys; mkdir -p here/sub there")
+    t.write("/home/nilka/.ssh/config", f"Host me\n  HostName 127.0.0.1\n  Port {port}\n  User nilka\n")
+    t.sh.run("ssh -o StrictHostKeyChecking=accept-new me true", timeout=20)
+    t.sh.run("seq 1 60000 > here/big; echo one > here/a.txt; echo two > 'here/b c.txt'; : > here/empty; echo in > here/sub/in.txt")
+    sums = "find . -type f | sort | while read f; do md5sum \"$f\"; done; cd"
+    want = t.sh.run(f"cd here; {sums}")
+    t.check(want.count("\n") == 4, want)
+    code = "; echo code $?"
+    # туди й назад, папкою
+    t.has(t.sh.run("scp -r here me:there" + code, timeout=40), "code 0")
+    t.equal(t.sh.run(f"cd there/here; {sums}"), want, "папка туди")
+    t.has(t.sh.run("scp -rq me:there/here back" + code, timeout=40), "code 0")
+    t.equal(t.sh.run(f"cd back; {sums}"), want, "папка назад")
+    t.sh.run("mkdir into; scp -r me:there/here into", timeout=40)
+    t.equal(t.sh.run(f"cd into/here; {sums}"), want, "у наявну папку")
+    # один файл: нове ім'я, папка, маска, ~, вміст поточної папки
+    t.sh.run("scp me:here/a.txt x.txt; scp x.txt me:~/y.txt; scp 'me:here/*.txt' into; cd here; scp a.txt me:; cd", timeout=40)
+    t.equal(t.sh.run("cat x.txt y.txt a.txt into/a.txt 'into/b c.txt'"), "one\none\none\none\ntwo")
+    t.sh.run("mkdir dot; cd here/sub; scp -r . me:dot; cd", timeout=20)
+    t.equal(t.sh.run("ls dot"), "in.txt")
+    # помилки
+    t.has(t.sh.run("scp me:nope ." + code, timeout=20), "nope: no such file[^$]*code 1")
+    t.has(t.sh.run("scp nope me:" + code, timeout=20), "nope: no such file[^$]*code 1")
+    t.has(t.sh.run("scp me:here ." + code, timeout=20), "is a directory[^$]*code 1")
+    t.has(t.sh.run("scp me:here/a.txt here/a.txt nodir" + code, timeout=20), "one side[^$]*code 1")
+    t.has(t.sh.run("scp 'me:here/*.txt' nodir" + code, timeout=20), "no such directory[^$]*code 1")
+    t.has(t.sh.run("scp 'me:here/*.zip' ." + code, timeout=20), "no match[^$]*code 1")
+    t.has(t.sh.run("scp x.txt me:/proc/version" + code, timeout=20), "code 1")
+    # sftp: з термінала
+    s = t.fresh()
+    s._send("sftp me")
+    prompt = re.compile(r"sftp> $")
+    s._until(prompt, 15)
+
+    def do(cmd, wait=15):
+        s._send(cmd)
+        return s._until(prompt, wait)
+
+    t.has(do("pwd"), "/home/nilka")
+    t.has(do("cd here"), "sftp>")
+    t.has(do("ls"), r"a\.txt\n[^$]*b c\.txt\n[^$]*sub/")
+    t.has(do("ls -l *.txt"), r"4 [^\n]*a\.txt")
+    t.has(do("lcd /tmp"), "sftp>")
+    do('get "b c.txt" got.txt')
+    do("mkdir new")
+    do("put got.txt new")
+    do("rename new/got.txt new/n.txt")
+    t.has(do("ls new"), "n.txt")
+    t.has(do("rmdir new"), "new: ")
+    do("rm new/*")
+    do("rmdir new")
+    t.hasnt(do("ls"), "new")
+    t.has(do("cd /nowhere"), "no such directory")
+    t.has(do("what"), "unknown command")
+    s._send("exit")
+    s._until(re.compile(r"\$ $"), 8)
+    t.equal(s.run("cat /tmp/got.txt; echo $?"), "two\n0")
+    # команди з конвеєра
+    t.has(t.sh.run("echo 'cd here\nls' | sftp me" + code, timeout=20), r"a\.txt[^$]*code 0")
+    t.has(t.sh.run("echo 'get nope' | sftp me" + code, timeout=20), "code 1")
+
+
 def run(t, part):
-    {"command": command, "app": app}[part](t)
+    {"command": command, "app": app, "keys": keys, "files": files}[part](t)

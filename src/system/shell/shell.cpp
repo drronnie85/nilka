@@ -388,8 +388,7 @@ public:
 class StringOutput : public Output {
 public:
     void write(const char* s, size_t n) override {
-        if (data.size() + n <= 4 * 1024 * 1024)
-            data.append(s, n);
+        appendOutput(data, s, n);
     }
     std::string data;
 };
@@ -711,7 +710,7 @@ void Shell::runSimple(const std::string& text0, const std::string* input, Output
     size_t end = 0;
     while (at < text.size() && assignment(text, at, name, end)) {
         const std::string raw = text.substr(at + name.size() + 1, end - at - name.size() - 1);
-        const Args v = split(expand(raw), nullptr, nullptr, true);
+        const Args v = split(expand(raw, true), nullptr, nullptr, true);
         if (badExpand) {
             status = 1;
             return;

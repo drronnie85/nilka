@@ -34,15 +34,6 @@ std::string home(Shell& sh) {
     return sh.getenv("HOME") + "/.ssh";
 }
 
-// Текст від сервера (банер, причина розриву) — без керівних символів: ними можна підробити вивід
-std::string printable(const std::string& s) {
-    std::string out;
-    for (char c : s)
-        if (uint8_t(c) >= 32 ? c != 127 : c == '\n' || c == '\t')
-            out += c;
-    return out;
-}
-
 std::string lower(std::string s) {
     for (char& c : s)
         c = char(tolower(uint8_t(c)));
@@ -92,6 +83,10 @@ bool hasName(const std::string& list, const std::string& name) {
     return false;
 }
 
+std::string signAlg(const std::string& type) { // ssh-rsa — лише тип ключа; підпис — із SHA-2
+    return type == "ssh-rsa" ? "rsa-sha2-256" : type;
+}
+
 // Рядок known_hosts: імена, тип, ключ. false — коментар, @cert-authority, @revoked, хешоване ім'я
 bool parseKnown(const char* line, std::string& names, std::string& type, std::string& key) {
     names = word(line);
@@ -102,25 +97,67 @@ bool parseKnown(const char* line, std::string& names, std::string& type, std::st
     return !key.empty();
 }
 
-class Client {
+class Client : public Link {
 public:
     Client(Shell& sh, const Target& t) : sh(sh), t(t) {
     }
-    ~Client() {
+    ~Client() override {
         tr.reset();
         if (sock >= 0)
             net::close(sock);
     }
 
     int run(const std::string& cmd, bool tty) {
-        if (!connect() || !login() || !openSession(cmd, tty))
+        if (!connect() || !login() || !openSession(cmd.empty() ? "shell" : "exec", cmd, tty))
             return 255;
         return session(tty);
     }
 
+    bool openSftp() {
+        stream = true;
+        if (!connect() || !login() || !openSession("subsystem", "sftp", false))
+            return false;
+        heard = asked = millis();
+        while (!started)
+            if (!step())
+                return false;
+        return true;
+    }
+
+    bool write(const Bytes& b) override {
+        heard = millis();
+        for (size_t at = 0; at < b.size();) {
+            if (!sendWindow || !tr->ready()) {
+                if (!step())
+                    return false;
+                continue;
+            }
+            const size_t n = std::min<size_t>(b.size() - at, std::min(sendWindow, maxPacket));
+            tr->send(Writer(MSG_DATA).u32(chan).str(b.data() + at, n).b);
+            at += n;
+            sendWindow -= uint32_t(n);
+        }
+        return true;
+    }
+
+    bool read(size_t n, Bytes& out) override {
+        heard = millis(); // тиша рахується від запиту
+        while (got.size() - gotAt < n) {
+            if (gotAt) {
+                got.erase(0, gotAt);
+                gotAt = 0;
+            }
+            if (!step())
+                return false;
+        }
+        out.assign(got, gotAt, n);
+        gotAt += n;
+        return true;
+    }
+
 private:
     Shell& sh;
-    const Target& t;
+    const Target t;
     int sock = -1;
     std::unique_ptr<Transport> tr;
     uint32_t chan = 0; // номер каналу на сервері
@@ -181,10 +218,10 @@ private:
         {
             File f(home(sh) + "/known_hosts");
             while (f.next())
-                if (parseKnown(f.line, names, type, key) && supportedKey(type) && hasName(names, name) && !hasName(algs, type))
-                    algs += (algs.empty() ? "" : ",") + type;
+                if (parseKnown(f.line, names, type, key) && supportedKey(signAlg(type)) && hasName(names, name) && !hasName(algs, signAlg(type)))
+                    algs += (algs.empty() ? "" : ",") + signAlg(type);
         }
-        for (const char* a : {"ssh-ed25519", "ecdsa-sha2-nistp256"})
+        for (const char* a : {"ssh-ed25519", "ecdsa-sha2-nistp256", "rsa-sha2-256", "rsa-sha2-512"})
             if (!hasName(algs, a))
                 algs += (algs.empty() ? "" : ",") + std::string(a);
         std::string err;
@@ -215,7 +252,7 @@ private:
         const Bytes& blob = tr->hostKey();
         Reader r(blob);
         const std::string type = r.str(), b64 = crypto::base64Encode(blob.data(), blob.size());
-        const char* shown = type == "ssh-ed25519" ? "ED25519" : "ECDSA";
+        const char* shown = type == "ssh-ed25519" ? "ED25519" : type == "ssh-rsa" ? "RSA" : "ECDSA";
         const std::string path = home(sh) + "/known_hosts";
         std::string names, kind, key;
         bool changed = false;
@@ -283,12 +320,32 @@ private:
         return Auth::No;
     }
 
+    bool unlock(UserKey& k, const std::string& path) {
+        if (!sh.interactive()) {
+            sh.err().printf("ssh: %s: the key has a passphrase, nobody to ask\n", path.c_str());
+            return false;
+        }
+        for (int i = 0; i < TRIES; i++) {
+            std::string pass;
+            if (!sh.readPassword(("Passphrase for " + path + ": ").c_str(), pass) || pass.empty())
+                return false;
+            sh.term().print("Unlocking the key..."); // на платі — кілька секунд
+            const bool ok = k.unlock(pass);
+            sh.term().print("\r\x1b[K");
+            std::fill(pass.begin(), pass.end(), '\0');
+            if (ok)
+                return true;
+            sh.term().print("Wrong passphrase.\n");
+        }
+        return false;
+    }
+
     Auth tryKeys() {
         std::vector<std::string> files;
         if (!t.identity.empty())
             files.push_back(t.identity);
         else
-            for (const char* n : {"/id_ed25519", "/id_ecdsa"})
+            for (const char* n : {"/id_ed25519", "/id_ecdsa", "/id_rsa"})
                 files.push_back(home(sh) + n);
         for (const std::string& path : files) {
             UserKey k;
@@ -298,13 +355,21 @@ private:
                     sh.err().printf("ssh: %s: %s\n", path.c_str(), err.empty() ? "no such file" : err.c_str());
                 continue;
             }
+            Bytes m;
+            if (k.locked) { // пароль питати, лише коли сервер цей ключ знає
+                tr->send(request("publickey").u8(0).str(k.alg()).str(k.blob).b);
+                const Auth a = answer(m);
+                if (a != Auth::No)
+                    return a;
+                if (m.empty() || uint8_t(m[0]) != MSG_AUTH_PK_OK || !unlock(k, path))
+                    continue;
+            }
             Writer w = request("publickey");
-            w.u8(1).str(k.type()).str(k.blob());
+            w.u8(1).str(k.alg()).str(k.blob);
             const Bytes sig = k.sign(Writer().str(tr->sessionId()).b + w.b);
             if (sig.empty())
                 continue;
             tr->send(w.str(sig).b);
-            Bytes m;
             const Auth a = answer(m);
             if (a != Auth::No)
                 return a;
@@ -404,7 +469,8 @@ private:
         return w;
     }
 
-    bool openSession(const std::string& cmd, bool tty) {
+    // what — shell, exec або subsystem; arg — команда чи ім'я підсистеми
+    bool openSession(const char* what, const std::string& arg, bool tty) {
         tr->send(Writer(MSG_OPEN).str("session").u32(0).u32(WINDOW).u32(MAX_DATA).b);
         Bytes m;
         if (!receive(m))
@@ -426,9 +492,9 @@ private:
             tr->send(w.str("xterm-256color").u32(uint32_t(c > 0 ? c : 80)).u32(uint32_t(rows > 0 ? rows : 24)).u32(0).u32(0)
                          .str(Bytes(1, '\0')).b);
         }
-        Writer w = channelRequest(cmd.empty() ? "shell" : "exec", true);
-        if (!cmd.empty())
-            w.str(cmd);
+        Writer w = channelRequest(what, true);
+        if (!arg.empty())
+            w.str(arg);
         tr->send(w.b);
         return true;
     }
@@ -436,6 +502,39 @@ private:
     int status = -1; // -1 — сервер не сказав
     bool started = false, closed = false, eofSent = false, refused = false;
     char lastOut = 0; // останній байт виводу
+    bool stream = false; // sftp: дані — в got, а не на екран
+    Bytes got;
+    size_t gotAt = 0;
+    uint32_t heard = 0, asked = 0; // коли сервер озивався; коли питали, чи він там
+
+    // Один крок обміну в режимі stream. false — зв'язку немає (повідомлено)
+    bool step() {
+        bool active = false;
+        if (!tr->pump(active))
+            return lost();
+        Bytes m;
+        while (!closed && tr->next(m)) {
+            heard = millis();
+            handle(m, false);
+        }
+        if (refused)
+            return fail(t.host + " has no sftp");
+        if (closed || tr->dead())
+            return lost();
+        const uint32_t now = millis();
+        // ^C під час копіювання спиняє саме копіювання (Sftp); тут — коли сервер ще й мовчить
+        if (now - heard > 3000 && sh.interrupted && sh.interrupted())
+            return fail("interrupted");
+        if (now - heard > LOST_MS)
+            return fail(t.host + " does not answer");
+        if (now - heard > ALIVE_MS && now - asked > ALIVE_MS && tr->ready()) {
+            asked = now;
+            tr->send(Writer(MSG_GLOBAL_REQUEST).str("keepalive@openssh.com").u8(1).b);
+        }
+        if (!active)
+            nilka::os::sleepMs(2);
+        return true;
+    }
 
     // Вивід термінала: наш термінал \n робить \r\n, а повноекранним програмам самотній \n — це «рядок нижче, той самий
     // стовпець» (ESC D)
@@ -489,7 +588,9 @@ private:
                 if (ext)
                     r.u32();
                 const Bytes d = r.str();
-                if (tty)
+                if (stream && !ext)
+                    got += d;
+                else if (tty)
                     show(d);
                 else
                     (ext ? sh.err() : sh.o()).write(d.data(), d.size());
@@ -559,7 +660,7 @@ private:
     int session(bool tty) {
         std::string pending; // набране
         size_t inAt = 0; // sh.in: скільки надіслано
-        uint32_t heard = millis(), asked = heard;
+        heard = asked = millis();
         bool ok = true;
         if (tty) {
             sh.rawKeys = true;
@@ -677,6 +778,14 @@ bool setting(const char* line, std::string& key, std::string& value) {
 
 } // namespace
 
+std::string printable(const std::string& s) {
+    std::string out;
+    for (char c : s)
+        if (uint8_t(c) >= 32 ? c != 127 : c == '\n' || c == '\t')
+            out += c;
+    return out;
+}
+
 void configure(Shell& sh, Target& t) {
     File f(home(sh) + "/config");
     bool on = true; // до першого Host — для всіх
@@ -717,37 +826,121 @@ void configure(Shell& sh, Target& t) {
 
 // ---------------------------------------------------------------- ключі
 
+namespace {
+
+void wipe(std::string& s) {
+    std::fill(s.begin(), s.end(), '\0');
+}
+
+Bytes edBlob(const uint8_t pub[32]) {
+    return Writer().str("ssh-ed25519").str(pub, 32).b;
+}
+
+// Шифр закритої частини: ключ та IV — з пароля. Розмір b — кратний 16
+bool passCipher(const std::string& name, bool encrypt, const std::string& pass, const Bytes& salt, uint32_t rounds, Bytes& b) {
+    const size_t keyLen = name == "aes128-ctr" ? 16 : 32;
+    uint8_t k[48];
+    if (b.empty() || b.size() % 16 || rounds > 1000 || !crypto::bcryptPbkdf(pass, salt, rounds, k, keyLen + 16))
+        return false;
+    uint8_t* p = reinterpret_cast<uint8_t*>(&b[0]);
+    bool ok = true;
+    if (name == "aes256-cbc")
+        ok = crypto::aesCbc(encrypt, k, 32, k + 32, p, p, b.size());
+    else
+        crypto::AesCtr(k, keyLen, k + keyLen).crypt(p, p, b.size());
+    memset(k, 0, sizeof(k));
+    return ok;
+}
+
+} // namespace
+
 UserKey::~UserKey() {
     memset(seed, 0, sizeof(seed));
     memset(ec.priv, 0, sizeof(ec.priv));
 }
 
-Bytes UserKey::blob() const {
-    return ed ? Writer().str(type()).str(pub, 32).b : Writer().str(type()).str("nistp256").str(ec.pub, 65).b;
+const char* UserKey::type() const {
+    return kind == Ed ? "ssh-ed25519" : kind == Ec ? "ecdsa-sha2-nistp256" : "ssh-rsa";
+}
+
+const char* UserKey::alg() const {
+    return kind == Rsa ? "rsa-sha2-256" : type();
+}
+
+int UserKey::bits() const {
+    if (kind != Rsa)
+        return 256;
+    Reader r(blob);
+    r.str();
+    r.str();
+    crypto::RsaKey k;
+    k.n = r.str();
+    return int(k.bits());
 }
 
 Bytes UserKey::sign(const Bytes& data) const {
     uint8_t s[64];
-    if (ed) {
+    if (kind == Ed) {
         crypto::ed25519Sign(seed, pub, data.data(), data.size(), s);
         return Writer().str(type()).str(s, 64).b;
     }
     uint8_t h[32];
     crypto::sha256(data.data(), data.size(), h);
+    if (kind == Rsa) {
+        const Bytes sig = crypto::rsaSign(rsa, h);
+        return sig.empty() ? "" : Writer().str(alg()).str(sig).b;
+    }
     if (!crypto::p256Sign(ec, h, s))
         return "";
     return Writer().str(type()).str(Writer().mpint(s, 32).mpint(s + 32, 32).b).b;
 }
 
 std::string UserKey::line() const {
-    const Bytes b = blob();
-    return std::string(type()) + " " + crypto::base64Encode(b.data(), b.size()) + (comment.empty() ? "" : " " + comment);
+    return std::string(type()) + " " + crypto::base64Encode(blob.data(), blob.size()) + (comment.empty() ? "" : " " + comment);
 }
 
 void generate(UserKey& k) {
-    k.ed = true;
+    k.kind = UserKey::Ed;
     crypto::random(k.seed, 32);
     crypto::ed25519Public(k.seed, k.pub);
+    k.blob = edBlob(k.pub);
+}
+
+bool UserKey::parse(const Bytes& priv) {
+    Reader p(priv);
+    const uint32_t c1 = p.u32(), c2 = p.u32();
+    if (!p.ok || c1 != c2 || p.str() != type())
+        return false;
+    if (kind == Ed) {
+        const Bytes open = p.str();
+        Bytes sec = p.str();
+        if (!p.ok || open.size() != 32 || sec.size() != 64)
+            return false;
+        memcpy(seed, sec.data(), 32);
+        memcpy(pub, open.data(), 32);
+        wipe(sec);
+    } else if (kind == Ec) {
+        p.str();
+        const Bytes open = p.str();
+        if (!p.mpint32(ec.priv) || open.size() != 65)
+            return false;
+        memcpy(ec.pub, open.data(), 65);
+    } else {
+        for (std::string* s : {&rsa.n, &rsa.e, &rsa.d, &rsa.iqmp, &rsa.p, &rsa.q})
+            *s = p.str();
+        if (!p.ok || rsa.d.empty() || rsa.p.empty() || rsa.q.empty())
+            return false;
+    }
+    comment = printable(p.str());
+    locked = false;
+    return true;
+}
+
+bool UserKey::unlock(const std::string& pass) {
+    Bytes b = sealed;
+    const bool ok = passCipher(cipher, false, pass, salt, rounds, b) && parse(b);
+    wipe(b);
+    return ok;
 }
 
 bool load(const std::string& path, UserKey& k, std::string& err) {
@@ -761,7 +954,7 @@ bool load(const std::string& path, UserKey& k, std::string& err) {
             if (strncmp(f.line, "-----BEGIN ", 11) == 0) {
                 inside = strstr(f.line, "OPENSSH PRIVATE KEY") != nullptr;
                 if (!inside) {
-                    err = "not an OpenSSH key (convert it: ssh-keygen -p -f FILE)";
+                    err = "not an OpenSSH key (convert it on a computer: ssh-keygen -p -f FILE)";
                     return false;
                 }
             } else if (strncmp(f.line, "-----END", 8) == 0) {
@@ -773,70 +966,113 @@ bool load(const std::string& path, UserKey& k, std::string& err) {
     }
     err = "bad private key";
     const size_t magic = strlen(MAGIC) + 1;
-    if (!crypto::base64Decode(text, raw) || raw.size() < magic || memcmp(raw.data(), MAGIC, magic) != 0)
+    const bool decoded = crypto::base64Decode(text, raw);
+    wipe(text);
+    if (!decoded || raw.size() < magic || memcmp(raw.data(), MAGIC, magic) != 0)
         return false;
     Reader r(raw, magic);
-    const Bytes cipher = r.str();
-    r.str();
-    r.str();
+    k.cipher = r.str();
+    const Bytes kdf = r.str(), options = r.str();
     const uint32_t n = r.u32();
-    r.str();
-    const Bytes priv = r.str();
+    k.blob = r.str();
+    Bytes priv = r.str();
+    wipe(raw);
     if (!r.ok || n != 1)
         return false;
-    if (cipher != "none") {
-        err = "the key has a passphrase, this is not supported";
-        return false;
-    }
-    Reader p(priv);
-    const uint32_t c1 = p.u32(), c2 = p.u32();
-    const Bytes type = p.str();
+    const Bytes type = Reader(k.blob).str();
     if (type == "ssh-ed25519") {
-        const Bytes pub = p.str(), sec = p.str();
-        if (!p.ok || c1 != c2 || pub.size() != 32 || sec.size() != 64)
-            return false;
-        k.ed = true;
-        memcpy(k.seed, sec.data(), 32);
-        memcpy(k.pub, pub.data(), 32);
+        k.kind = UserKey::Ed;
     } else if (type == "ecdsa-sha2-nistp256") {
-        p.str();
-        const Bytes pub = p.str();
-        if (!p.mpint32(k.ec.priv) || c1 != c2 || pub.size() != 65)
+        k.kind = UserKey::Ec;
+    } else if (type == "ssh-rsa") {
+        k.kind = UserKey::Rsa;
+        if (k.bits() < 2048 || k.bits() > 4096) {
+            err = "RSA keys must be 2048 to 4096 bits";
             return false;
-        k.ed = false;
-        memcpy(k.ec.pub, pub.data(), 65);
+        }
     } else {
-        err = "only ed25519 and ecdsa (nistp256) keys are supported";
+        err = "only ed25519, ecdsa (nistp256) and RSA keys are supported";
         return false;
     }
-    k.comment = printable(p.str());
+    k.locked = k.cipher != "none";
+    if (k.locked) {
+        Reader o(options);
+        k.salt = o.str();
+        k.rounds = o.u32();
+        if (kdf != "bcrypt" || !o.ok || (k.cipher != "aes256-ctr" && k.cipher != "aes128-ctr" && k.cipher != "aes256-cbc")) {
+            err = "unsupported key encryption: " + printable(k.cipher);
+            return false;
+        }
+        k.sealed = priv;
+        File f(path + ".pub"); // підпис — під паролем; відкритий він лише тут
+        if (f.next()) {
+            const char* p = f.line;
+            word(p);
+            word(p);
+            p += strspn(p, " \t");
+            k.comment = printable(std::string(p, strcspn(p, "\r\n")));
+        }
+    } else {
+        const bool ok = k.parse(priv);
+        wipe(priv);
+        if (!ok)
+            return false;
+    }
     err.clear();
     return true;
 }
 
-bool save(const std::string& path, const UserKey& k) {
+bool save(const std::string& path, const UserKey& k, const std::string& pass) {
     uint32_t check;
     crypto::random(&check, 4);
     Writer p;
     p.u32(check).u32(check).str(k.type());
-    p.str(k.pub, 32).str(Bytes(reinterpret_cast<const char*>(k.seed), 32) + Bytes(reinterpret_cast<const char*>(k.pub), 32));
+    if (k.kind == UserKey::Ed)
+        p.str(k.pub, 32).str(Bytes(reinterpret_cast<const char*>(k.seed), 32) + Bytes(reinterpret_cast<const char*>(k.pub), 32));
+    else if (k.kind == UserKey::Ec)
+        p.str("nistp256").str(k.ec.pub, 65).mpint(k.ec.priv, 32);
+    else
+        for (const std::string* s : {&k.rsa.n, &k.rsa.e, &k.rsa.d, &k.rsa.iqmp, &k.rsa.p, &k.rsa.q})
+            p.str(*s);
     p.str(k.comment);
-    for (uint8_t i = 1; p.b.size() % 8; i++)
+    for (uint8_t i = 1; p.b.size() % (pass.empty() ? 8 : 16); i++)
         p.u8(i);
     Writer w;
     w.b.assign(MAGIC, strlen(MAGIC) + 1);
-    w.str("none").str("none").str("").u32(1).str(k.blob()).str(p.b);
-    const std::string b = crypto::base64Encode(w.b.data(), w.b.size());
+    if (pass.empty()) {
+        w.str("none").str("none").str("");
+    } else {
+        constexpr uint32_t ROUNDS = 16;
+        Bytes salt(16, '\0');
+        crypto::random(&salt[0], salt.size());
+        if (!passCipher("aes256-ctr", true, pass, salt, ROUNDS, p.b))
+            return false;
+        w.str("aes256-ctr").str("bcrypt").str(Writer().str(salt).u32(ROUNDS).b);
+    }
+    w.u32(1).str(k.blob).str(p.b);
+    wipe(p.b);
+    std::string b = crypto::base64Encode(w.b.data(), w.b.size());
+    wipe(w.b);
     fs::mkdir(fs::parent(path));
-    FILE* f = fs::open(path, "w");
+    const std::string fresh = path + ".new"; // старий ключ — доки новий не записано весь
+    FILE* f = fs::open(fresh, "w");
     if (!f)
         return false;
     bool ok = fputs("-----BEGIN OPENSSH PRIVATE KEY-----\n", f) >= 0;
     for (size_t i = 0; i < b.size(); i += 70)
-        ok = ok && fprintf(f, "%s\n", b.substr(i, 70).c_str()) > 0;
+        ok = ok && fprintf(f, "%.70s\n", b.c_str() + i) > 0;
     ok = ok && fputs("-----END OPENSSH PRIVATE KEY-----\n", f) >= 0;
     ok = fs::close(f) && ok;
-    if (!ok || !(f = fs::open(path + ".pub", "w")))
+    wipe(b);
+    fs::Entry e;
+    if (ok && fs::stat(path, e))
+        ok = fs::remove(path);
+    if (!ok || !fs::rename(fresh, path)) {
+        if (!ok)
+            fs::remove(fresh);
+        return false;
+    }
+    if (!(f = fs::open(path + ".pub", "w")))
         return false;
     ok = fprintf(f, "%s\n", k.line().c_str()) > 0;
     return fs::close(f) && ok;
@@ -867,6 +1103,13 @@ int forget(Shell& sh, const std::string& host) {
 int run(Shell& sh, const Target& t, const std::string& cmd, bool tty) {
     std::unique_ptr<Client> c(new Client(sh, t));
     return c->run(cmd, tty);
+}
+
+std::unique_ptr<Link> openSftp(Shell& sh, const Target& t) {
+    std::unique_ptr<Client> c(new Client(sh, t));
+    if (!c->openSftp())
+        return nullptr;
+    return c;
 }
 
 } // namespace ssh

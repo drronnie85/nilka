@@ -30,6 +30,21 @@ namespace shell {
 constexpr uint32_t STACK = NILKA_STACK(48 * 1024, 12 * 1024);
 constexpr uint32_t STACK_RESERVE = NILKA_STACK(7 * 1024, 4 * 1024);
 
+// Вивід у рядок (конвеєр, $(...)); понад 4 МБ — відкидається. Без PSRAM росте на чверть, а не вдвічі: на 21 КБ інакше треба
+// суцільні 32 КБ, а після години роботи найбільший блок — 31-34
+inline void appendOutput(std::string& data, const char* s, size_t n) {
+    const size_t need = data.size() + n;
+    if (need > 4 * 1024 * 1024)
+        return;
+    if (NILKA_LITE && need > data.capacity() && need > 4096) { // новий рядок: reserve наявного однаково подвоює
+        std::string grown;
+        grown.reserve(need + need / 4);
+        grown.append(data);
+        data.swap(grown);
+    }
+    data.append(s, n);
+}
+
 class Output {
 public:
     virtual ~Output() = default;
@@ -154,7 +169,7 @@ public:
     static std::string defaultPath(const std::string& home); // /rom/bin:/usr/bin:HOME/bin
     std::string getenv(const std::string& name) const; // PWD — cwd; немає — ""
     // $NAME ${NAME} $1 $# $@ $? $(...) `...` $((...)); результати підстановок екрановано для split (лапки, \)
-    std::string expand(const std::string& line);
+    std::string expand(const std::string& line, bool value = false);
     Args params; // $0 $1 ... (скрипт, функція)
     std::map<std::string, std::shared_ptr<Node>> functions;
     // Виконати програму (кілька рядків, керувальні конструкції). false — синтаксична помилка (повідомлено)

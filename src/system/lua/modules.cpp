@@ -34,6 +34,7 @@
 #include "apps/terminal/terminalapp.h"
 #include "apps/textviewer/textviewer.h"
 #include "system/menuapp.h"
+#include "system/pkg/zip.h"
 #include "system/statusbar.h"
 #endif
 #include "system/notify.h"
@@ -281,21 +282,25 @@ const char* onlyPath(lua_State* L, int i) {
     return lua_tostring(L, i);
 }
 
+void pushEntries(lua_State* L, const std::vector<fs::Entry>& v) {
+    lua_createtable(L, int(v.size()), 0);
+    for (size_t i = 0; i < v.size(); i++) {
+        lua_createtable(L, 0, 3);
+        setField(L, "name", v[i].name.c_str());
+        lua_pushboolean(L, v[i].dir);
+        lua_setfield(L, -2, "dir");
+        setField(L, "size", lua_Integer(v[i].size));
+        lua_rawseti(L, -2, lua_Integer(i + 1));
+    }
+}
+
 int fs_list(lua_State* L) {
     const char* dir = argPath(L, 1);
     bool ok;
     {
         std::vector<fs::Entry> v;
         ok = fs::list(dir, v);
-        lua_createtable(L, int(v.size()), 0);
-        for (size_t i = 0; i < v.size(); i++) {
-            lua_createtable(L, 0, 3);
-            setField(L, "name", v[i].name.c_str());
-            lua_pushboolean(L, v[i].dir);
-            lua_setfield(L, -2, "dir");
-            setField(L, "size", lua_Integer(v[i].size));
-            lua_rawseti(L, -2, lua_Integer(i + 1));
-        }
+        pushEntries(L, v);
     }
     if (!ok) {
         lua_pop(L, 1);
@@ -303,6 +308,80 @@ int fs_list(lua_State* L) {
         lua_pushfstring(L, perm::mayAccess(dir, false) ? "can't open %s" : "%s: Permission denied", dir);
         return 2;
     }
+    return 1;
+}
+
+// Архіви .zip: каталог читається потоком, у пам'яті — лише потрібне (база пультів — 2000 файлів)
+int zipFail(lua_State* L, const std::string& err) {
+    lua_pushnil(L);
+    lua_pushstring(L, err.c_str());
+    return 2;
+}
+
+// fs.zip_list(zip [, folder]) -> {{name, dir, size}...} | nil, err
+int fs_zip_list(lua_State* L) {
+    const char* path = argPath(L, 1);
+    const char* dir = luaL_optstring(L, 2, "");
+    std::string err;
+    {
+        const std::string in = *dir ? std::string(dir) + "/" : "";
+        std::vector<fs::Entry> v;
+        zip::Reader z;
+        const bool ok = z.open(path, &err, [&](const zip::Entry& e) {
+            if (e.name.size() <= in.size() || e.name.compare(0, in.size(), in) != 0)
+                return false;
+            const size_t slash = e.name.find('/', in.size());
+            fs::Entry x;
+            x.dir = slash != std::string::npos;
+            x.name = e.name.substr(in.size(), x.dir ? slash - in.size() : std::string::npos);
+            x.size = x.dir ? 0 : e.size;
+            // теку згадує кожен її файл; зазвичай вони поруч — шукаємо з кінця
+            if (!x.dir || std::none_of(v.rbegin(), v.rend(), [&](const fs::Entry& o) { return o.dir && o.name == x.name; }))
+                v.push_back(std::move(x));
+            return false;
+        });
+        if (ok) {
+            pushEntries(L, v);
+            return 1;
+        }
+    }
+    return zipFail(L, err);
+}
+
+// fs.unzip(zip, name, folder) -> скільки файлів | nil, err. name — файл чи тека в архіві, "" — усе; шлях з архіву зберігається
+int fs_unzip(lua_State* L) {
+    const char* path = argPath(L, 1);
+    const char* name = luaL_checkstring(L, 2);
+    const char* dst = argPath(L, 3);
+    std::string err;
+    lua_Integer n = 0;
+    {
+        const std::string want = name;
+        zip::Reader z;
+        bool ok = z.open(path, &err, [&](const zip::Entry& e) {
+            return want.empty() || e.name == want || e.name.compare(0, want.size() + 1, want + "/") == 0;
+        });
+        fs::WriteBatch batch;
+        for (const zip::Entry& e : z.entries()) {
+            if (!ok)
+                break;
+            if (!zip::safeName(e.name))
+                continue;
+            ok = z.extract(e, std::string(dst) + "/" + e.name, &err);
+            n += ok && !e.dir();
+        }
+        if (!batch.finish() && ok) {
+            ok = false;
+            err = "write error";
+        }
+        if (ok && !n)
+            err = want + ": not in the archive";
+        if (!ok)
+            n = 0;
+    }
+    if (!n)
+        return zipFail(L, err);
+    lua_pushinteger(L, n);
     return 1;
 }
 
@@ -3017,6 +3096,8 @@ void openSys(lua_State* L) {
 void openFs(lua_State* L) {
     static const luaL_Reg fsl[] = {
         {"list", fs_list},
+        {"zip_list", fs_zip_list},
+        {"unzip", fs_unzip},
         {"exists", fs_exists},
         {"is_dir", fs_isdir},
         {"size", fs_size},

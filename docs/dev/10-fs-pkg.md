@@ -94,7 +94,7 @@
   BASE/index.lua (лише дані, load з порожнім env; {packages = {{name, version, title, desc, author, depends, file, size, sha256}}}),
   кеш /var/lib/pkg/lists; update/search/install NAME (залежності, sha256 через crypto.sha256, /tmp)/upgrade/sources, source add|rm.
   Репозиторій — ../nilka_pkgs (github drronnie85/nilka_pkgs): packages/NAME/{install.lua, app/|bin/}, `python tools/build.py`
-  -> відтворювані pkgs/*.zip + index.lua (фіксовані дати; LF через .gitattributes). Там: asteroids cat climate craters lc tracker
+  -> відтворювані pkgs/*.zip + index.lua (фіксовані дати; LF через .gitattributes). Там: asteroids cat climate craters ha lc tracker
   (прибрані з data/ і /rom). Бібліотеки: `lib/` архіву -> `pkg::libDir()` (/usr/lib; у package.path
   після cwd, Lua `pkg.dirs()`). Пакет `gps` (12.2026): порт читає один сервіс
   `gps` (app/serve.lua; розбір NMEA+UBX — app/parser.lua), стан роздає рядком service.set_status; lib/gps.lua — лише читання (read/position/
@@ -107,6 +107,9 @@
   батька (`runChild(..., tty)` — setInput поверх Context::readByte): lc F4 -> nano. nano — пакет `nano` у nilka_pkgs
   (bin/, бере termui з /rom/lua), у /rom його немає.
 
+- `zip::Reader::open(path, err, keep)` — каталог архіву потоком, у пам'яті лише записи, які пропустив `keep`: база пультів (2000 файлів) без PSRAM інакше
+  не відкривається. Ним користуються `unzip` і Lua `fs.zip_list` / `fs.unzip`.
+- База Flipper-IRDB (CC0): `../nilka_pkgs/tools/irdb.py` -> `extra/irdb.zip` (ВИД/МАРКА/ПУЛЬТ.ir, 1,6 МБ), пакет ir качає її в `/sd/irdb.zip`.
 - Архіви й резервні копії: `zip::Writer` (system/pkg/zip.*: deflate lodepng до 1 МБ, крім стиснених; більші — stored потоком з
   дописуванням CRC; і так само, коли на стиснення замало пам'яті; Reader розпаковує все потоком — `gz::inflate`, ~40 КБ), команди `zip`/`unzip` (`shell/cmd_zip.cpp`, ZIP_COMMANDS; unzip — safeName,
   без -o не перезаписує). `rom/bin/{backup,restore}.lua` (root; спільне — rom/lua/backuplib.lua): список файлів складає Lua (без CACHEDIR.TAG — `fs.cache_dir()`,

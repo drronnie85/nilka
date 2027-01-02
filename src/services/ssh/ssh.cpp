@@ -114,7 +114,7 @@ bool authorized(const users::User& user, const Bytes& alg, const Bytes& blob) {
         if (*type == '#' || !*type)
             continue;
         char* end = type + strcspn(type, sep);
-        if (Bytes(type, size_t(end - type)) != alg)
+        if (Bytes(type, size_t(end - type)) != keyType(alg))
             continue;
         char* key = end + strspn(end, sep);
         Bytes b;
@@ -352,6 +352,10 @@ private:
         if (method == "publickey") {
             const bool hasSig = r.u8() != 0;
             const Bytes alg = r.str(), blob = r.str();
+#ifndef NILKA_SIM // RSA на вході свідомо немає; у симуляторі — щоб перевіряти свого клієнта
+            if (keyType(alg) == "ssh-rsa")
+                return authFailed(false);
+#endif
             if (!r.ok || !supportedKey(alg) || !known || !authorized(who, alg, blob))
                 return authFailed(false);
             if (!hasSig) // проба: цей ключ підійде

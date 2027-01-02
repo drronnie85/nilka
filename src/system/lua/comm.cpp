@@ -3,12 +3,14 @@
 //   serial.begin([baud = 115200 [, config [, rx [, tx]]]])  — піни за замовчуванням — роз'єм розширення плати
 //   serial.available() -> n;  serial.read() -> байт | -1;  serial.read(n) -> рядок (до n байт);  serial.peek()
 //   serial.write(рядок | байт);  serial.print(...);  serial.println(...);  serial.flush();  serial.end()
-//   http.execute{url = ..., method = "GET", body = ..., file = шлях}
+//   http.execute{url = ..., method = "GET", body = ..., headers = {ІМ'Я = ЗНАЧЕННЯ}, file = шлях}
 //     -> {code = статус, size = байт, response = тіло (без file), error = текст (при помилці)}
 //   http.request{...} -> job  — те саме у фоні (скрипт не чекає; запити йдуть по черзі, з'єднання тримається):
 //     job:done() -> bool;  job:result() -> таблиця як у execute | nil (ще не готово);  job:cancel()
 //   http.download{url =, image = | file =, names =, title =} -> true | nil, err;  http.downloading() -> n, err — docs/lua/network.md
 // Порт закривається наприкінці скрипта.
+#include <string.h>
+
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -169,6 +171,15 @@ nilka::http::Request requestFrom(lua_State* L, const char* fn) {
     const char* method = optField(L, "method");
     const char* body = optField(L, "body");
     const char* file = optField(L, "file");
+    const bool headers = lua_getfield(L, 1, "headers") == LUA_TTABLE; // лишається на стеку: рядки живі
+    if (headers) {
+        for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1))
+            if (lua_type(L, -2) != LUA_TSTRING || lua_type(L, -1) != LUA_TSTRING || strpbrk(lua_tostring(L, -2), "\r\n:") ||
+                strpbrk(lua_tostring(L, -1), "\r\n"))
+                luaL_error(L, "%s: bad header", fn);
+    } else if (!lua_isnil(L, -1)) {
+        luaL_error(L, "%s: headers must be a table", fn);
+    }
     nilka::http::Request r;
     r.url = url;
     if (method)
@@ -177,6 +188,10 @@ nilka::http::Request requestFrom(lua_State* L, const char* fn) {
         r.body = body;
     if (file)
         r.file = resolve(L, file);
+    if (headers)
+        for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1))
+            r.headers.emplace_back(lua_tostring(L, -2), lua_tostring(L, -1));
+    lua_pop(L, 1);
     return r;
 }
 

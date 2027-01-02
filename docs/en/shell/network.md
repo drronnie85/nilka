@@ -77,9 +77,12 @@ ssh pi@192.168.1.20                        # a terminal on a Raspberry Pi
 ssh pi@192.168.1.20 uptime                 # one command
 ssh-keygen                                 # your own key, once
 ssh-copy-id pi@192.168.1.20                # no password from now on
+scp -r pi@192.168.1.20:music /sd/          # fetch a directory
+scp photo.jpg pi@192.168.1.20:             # send a file
+sftp pi@192.168.1.20                       # browse: ls, cd, get, put
 ```
 
-The hosts live in `~/.ssh/config`, as on a computer. `~.` after Enter breaks a stuck session. The host key and yours are ed25519 or ecdsa, not RSA.
+The hosts live in `~/.ssh/config`, as on a computer. `~.` after Enter breaks a stuck session. The host key and yours are ed25519, ecdsa or RSA; yours may have a passphrase (`ssh-keygen -p`).
 
 ## FTP
 

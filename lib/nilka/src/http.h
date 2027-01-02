@@ -10,6 +10,8 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace nilka {
 namespace http {
@@ -18,6 +20,7 @@ struct Request {
     std::string url;
     std::string method = "GET";
     std::string body; // для POST/PUT
+    std::vector<std::pair<std::string, std::string>> headers; // з ними перенаправлень немає: токен не піде на чужий хост
     std::string file; // порожньо — тіло відповіді в Response::body
     uint32_t timeoutMs = 15000;
 };

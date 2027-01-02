@@ -154,33 +154,40 @@ void cmdUnzip(Shell& sh, const Args& a) {
     const Args only(o.rest.begin() + 1, o.rest.end());
     zip::Reader r;
     std::string err;
-    if (!r.open(archive, &err)) {
-        sh.fail("unzip: %s\n", err.c_str());
-        return;
-    }
-    if (o.has('l')) {
-        uint64_t total = 0;
-        size_t n = 0;
-        sh.o().printf("    Size  Packed  Name\n");
-        for (const zip::Entry& e : r.entries()) {
-            if (!wanted(e.name, only))
-                continue;
+    const bool listing = o.has('l');
+    uint64_t total = 0;
+    size_t n = 0;
+    const auto header = [&] {
+        if (!n)
+            sh.o().printf("    Size  Packed  Name\n");
+    };
+    const auto keep = [&](const zip::Entry& e) {
+        if (stopped(sh) || !wanted(e.name, only))
+            return false;
+        if (listing) { // одразу на екран: список великого архіву в пам'ять не вміститься
+            header();
             sh.o().printf("%8u %7u  %s\n", unsigned(e.size), unsigned(e.csize), e.name.c_str());
             total += e.size;
             n++;
         }
+        return !listing;
+    };
+    if (!r.open(archive, &err, keep)) {
+        sh.fail("unzip: %s\n", err.c_str());
+        return;
+    }
+    if (listing) {
+        header();
         sh.o().printf("%8llu          %u files\n", (unsigned long long)total, unsigned(n));
         return;
     }
     if (o.has('t')) {
-        size_t bad = 0, n = 0;
+        size_t bad = 0;
         for (const zip::Entry& e : r.entries()) {
             if (stopped(sh)) {
                 sh.fail("unzip: interrupted\n");
                 return;
             }
-            if (!wanted(e.name, only))
-                continue;
             n++;
             if (!r.test(e, &err)) {
                 sh.err().printf("unzip: %s\n", err.c_str());
@@ -201,8 +208,6 @@ void cmdUnzip(Shell& sh, const Args& a) {
             sh.fail("unzip: interrupted\n");
             return;
         }
-        if (!wanted(e.name, only))
-            continue;
         if (!zip::safeName(e.name)) { // ../, абсолютні, '\\' — не розпаковуємо поза папкою
             sh.err().printf("unzip: %s: unsafe name, skipped\n", e.name.c_str());
             errors++;

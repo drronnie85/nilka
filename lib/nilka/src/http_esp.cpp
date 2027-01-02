@@ -238,6 +238,8 @@ Response execute(const Request& r) {
     }
     const esp_http_client_method_t method = methodOf(r.method.empty() ? "GET" : r.method);
     esp_http_client_set_method(h, method);
+    for (const auto& f : r.headers)
+        esp_http_client_set_header(h, f.first.c_str(), f.second.c_str());
     if (parts.on)
         setRange(h, 0, PART);
     // Слабкий WiFi губить пакети: збережене з'єднання могло померти мовчки, а SYN — загубитись. Тому запит, який можна
@@ -288,7 +290,7 @@ Response execute(const Request& r) {
             return res;
         }
         reused = false; // далі повтор лише на свіжому з'єднанні не потрібен
-        if ((res.code == 301 || res.code == 302 || res.code == 303 || res.code == 307 || res.code == 308) && redirects < 5) {
+        if ((res.code == 301 || res.code == 302 || res.code == 303 || res.code == 307 || res.code == 308) && redirects < 5 && r.headers.empty()) {
             esp_http_client_set_redirection(h);
             esp_http_client_close(h);
             char next[512] = "";
@@ -369,6 +371,8 @@ Response execute(const Request& r) {
     }
     // Відповідь дочитана повністю — з'єднання придатне для наступного запиту (keep-alive)
     if (!NILKA_LITE && ok && wifi::state() == wifi::State::Connected) { // полегшена: TLS між запитами не тримаємо
+        for (const auto& f : r.headers) // з'єднання дістанеться іншому запиту
+            esp_http_client_delete_header(h, f.first.c_str());
         putIdle(h, hostKey(r.url));
     } else {
         esp_http_client_close(h);

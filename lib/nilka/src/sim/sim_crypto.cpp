@@ -1,9 +1,13 @@
 #ifdef NILKA_SIM
 // Хеші й AES симулятора — Windows CNG (bcrypt.lib).
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 
 #include <bcrypt.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "../crypto.h"
@@ -209,6 +213,46 @@ bool p256Verify(const uint8_t pub[65], const uint8_t hash[32], const uint8_t sig
     Alg a(BCRYPT_ECDSA_P256_ALGORITHM);
     BCRYPT_KEY_HANDLE h = eccKey(a.h, BCRYPT_ECDSA_PUBLIC_P256_MAGIC, pub, nullptr);
     const bool ok = h && BCryptVerifySignature(h, nullptr, const_cast<PUCHAR>(hash), 32, const_cast<PUCHAR>(sig), 64, 0) == 0;
+    if (h)
+        BCryptDestroyKey(h);
+    return ok;
+}
+
+namespace {
+
+BCRYPT_KEY_HANDLE rsaKey(BCRYPT_ALG_HANDLE a, const RsaKey& k) {
+    auto trim = [](const std::string& s) { return s.substr(std::min(s.find_first_not_of('\0'), s.size())); };
+    const bool priv = !k.d.empty();
+    const std::string n = trim(k.n), e = trim(k.e), p = priv ? trim(k.p) : "", q = priv ? trim(k.q) : "";
+    BCRYPT_RSAKEY_BLOB head = {ULONG(priv ? BCRYPT_RSAPRIVATE_MAGIC : BCRYPT_RSAPUBLIC_MAGIC), ULONG(k.bits()), ULONG(e.size()),
+                               ULONG(n.size()), ULONG(p.size()), ULONG(q.size())};
+    std::string b(reinterpret_cast<char*>(&head), sizeof(head));
+    b += e + n + p + q;
+    BCRYPT_KEY_HANDLE h = nullptr;
+    BCryptImportKeyPair(a, nullptr, priv ? BCRYPT_RSAPRIVATE_BLOB : BCRYPT_RSAPUBLIC_BLOB, &h, reinterpret_cast<PUCHAR>(&b[0]), ULONG(b.size()), 0);
+    return h;
+}
+
+} // namespace
+
+std::string rsaSign(const RsaKey& k, const uint8_t hash[32]) {
+    Alg a(BCRYPT_RSA_ALGORITHM);
+    BCRYPT_KEY_HANDLE h = rsaKey(a.h, k);
+    BCRYPT_PKCS1_PADDING_INFO pad = {BCRYPT_SHA256_ALGORITHM};
+    std::string sig((k.bits() + 7) / 8, '\0');
+    ULONG n = 0;
+    const bool ok = h && BCryptSignHash(h, &pad, const_cast<PUCHAR>(hash), 32, reinterpret_cast<PUCHAR>(&sig[0]), ULONG(sig.size()), &n, BCRYPT_PAD_PKCS1) == 0;
+    if (h)
+        BCryptDestroyKey(h);
+    return ok ? sig : "";
+}
+
+bool rsaVerify(const RsaKey& k, bool sha512, const uint8_t* hash, const std::string& sig) {
+    Alg a(BCRYPT_RSA_ALGORITHM);
+    BCRYPT_KEY_HANDLE h = rsaKey(a.h, k);
+    BCRYPT_PKCS1_PADDING_INFO pad = {sha512 ? BCRYPT_SHA512_ALGORITHM : BCRYPT_SHA256_ALGORITHM};
+    const bool ok = h && BCryptVerifySignature(h, &pad, const_cast<PUCHAR>(hash), sha512 ? 64 : 32,
+                                               reinterpret_cast<PUCHAR>(const_cast<char*>(sig.data())), ULONG(sig.size()), BCRYPT_PAD_PKCS1) == 0;
     if (h)
         BCryptDestroyKey(h);
     return ok;

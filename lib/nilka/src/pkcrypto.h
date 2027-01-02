@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include <memory>
+#include <string>
 
 namespace nilka {
 namespace crypto {
@@ -31,6 +32,19 @@ bool p256Verify(const uint8_t pub[65], const uint8_t hash[32], const uint8_t sig
 void ed25519Public(const uint8_t seed[32], uint8_t pub[32]);
 void ed25519Sign(const uint8_t seed[32], const uint8_t pub[32], const void* msg, size_t n, uint8_t sig[64]);
 bool ed25519Verify(const uint8_t pub[32], const void* msg, size_t n, const uint8_t sig[64]);
+
+// RSA, підпис PKCS#1 v1.5. Числа — старші байти першими; лише n та e — відкритий ключ
+struct RsaKey {
+    std::string n, e, d, p, q, iqmp;
+    size_t bits() const;
+    std::string der() const; // RSAPrivateKey або RSAPublicKey
+    ~RsaKey();
+};
+std::string rsaSign(const RsaKey& k, const uint8_t hash[32]); // SHA-256; "" — не вдалося
+bool rsaVerify(const RsaKey& k, bool sha512, const uint8_t* hash, const std::string& sig);
+
+// Ключ із пароля, як у закритих ключах OpenSSH. На платі — секунди (rounds 16..24)
+bool bcryptPbkdf(const std::string& pass, const std::string& salt, uint32_t rounds, uint8_t* key, size_t n);
 
 // AES-CTR, лічильник триває між викликами (шматки будь-якої довжини)
 class AesCtr {

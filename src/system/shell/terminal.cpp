@@ -985,7 +985,7 @@ void Terminal::startJob(const std::string& l, bool background) {
     if (nilka::os::startTask("cmd", jobTask, holder, STACK, 1, -1, true))
         return;
     delete holder; // стек не виділився: інакше сеанс чекав би команду вічно
-    out.print("out of memory\n");
+    out.print(NILKA_LITE ? "out of memory: close the app on the screen and try again\n" : "out of memory\n");
     j->status = 126;
     procs::remove(j->pid);
     j->done = true;

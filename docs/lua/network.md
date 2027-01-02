@@ -19,8 +19,9 @@ if r.code == 200 then print(r.response) else print("помилка", r.code, r.e
 
 ## http
 
-- `http.execute{url, method = "GET", body, file} -> {code, size, response, error}` — синхронно;
-  `file` — зберегти тіло у файл (папки створюються).
+- `http.execute{url, method = "GET", body, headers, file} -> {code, size, response, error}` — синхронно;
+  `file` — зберегти тіло у файл (папки створюються); `headers` — `{Authorization = "Bearer ...", ["Content-Type"] = "application/json"}`, з ними
+  перенаправлення не виконуються: повернеться сам код 301/302.
 - `http.request{...} -> job` — у фоні: `job:done()`, `job:result()` (таблиця як у `execute` або `nil`),
   `job:cancel()`. Запити йдуть по черзі, з'єднання з хостом тримається відкритим.
 

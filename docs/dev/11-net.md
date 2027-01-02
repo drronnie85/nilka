@@ -25,15 +25,17 @@
   nistp256, strict kex), шифри (aes-gcm, aes-ctr + hmac-sha2-256[-etm]), rekey лише за запитом клієнта; `ssh.cpp` — вхід (пароль
   `users::checkRemote` / ключ з ~/.ssh/authorized_keys, рядки з опціями не діють), один канал: shell з pty -> Terminal, exec -> таск
   "cmd" (24 КБ PSRAM, uid користувача) через `Pipe` (pipe.h); `scp.cpp` — старий `scp -O`; `sftp.cpp` — SFTP v3
-  (subsystem, той самий таск/uid/Pipe; до 6 відкритих файлів на сеанс, простій сеансу рахується). RSA свідомо немає: ed25519/ecdsa.
+  (subsystem, той самий таск/uid/Pipe; до 6 відкритих файлів на сеанс, простій сеансу рахується). RSA для входу на сервер свідомо немає (лише в sim — ним перевіряється клієнт).
   `ssh-copy-id` працює (для нього — sh -c, exec, umask/chmod-заглушки, tail -c). Зворотний тиск: команда чекає в
   `Pipe::throttle` (16 КБ), Terminal — через `Output::throttle()` лише в таску "cmd" (inJob), поза м'ютексом TermOut. Крипто — `pkcrypto.h`:
   ESP PSA/esp_aes (crypto_esp.cpp), sim CNG, Ed25519/X25519 — свій `ed25519.cpp` (PSA Ed25519 не вміє). Вхід ~1.2 с, ~110 КБ/с.
   Клієнт (12.2026): `Transport` без HostKeys — бік клієнта; `client.cpp` — known_hosts, вхід (ключ, keyboard-interactive, пароль), сеанс у таску
   самої команди (без Lua й свого таску: Cardputer), вікно 64 КБ (без PSRAM 8), keepalive 30 с / обрив 90 с. Команди — `shell/cmd_ssh.cpp`
-  (ssh, ssh-keygen, ssh-copy-id), застосунок — `rom/apps/ssh` (пише `~/.ssh/config`, термінал — `ui.open("terminal", "ssh ...")`).
+  (ssh, scp, sftp, ssh-keygen, ssh-copy-id), застосунок — `rom/apps/ssh` (пише `~/.ssh/config`, термінал — `ui.open("terminal", "ssh ...")`).
   Транспорти оболонки самі роблять \n -> \r\n, тому самотній \n від повноекранних програм клієнт міняє на ESC D. Застосункам з обмеженнями — заборонено.
-  Немає: RSA, ключів з паролем, scp/sftp-клієнта, пробросу портів. Тест — 44_ssh_client (проти свого сервера).
+  Ключі користувача — ще й RSA (rsa-sha2-256, `rsa.cpp`: DER для PSA) і з паролем (`bcrypt_pbkdf.cpp`, пароль питаємо, лише коли сервер ключ
+  прийме; 24 раунди на Cardputer — 7 с). scp/sftp — `sftpclient.cpp` поверх `Link` (підсистема sftp як потік байтів): 4 запити по 15 КБ у дорозі (без PSRAM 2 по 3).
+  Немає: пробросу портів. Тест — 44_ssh_client (проти свого сервера).
   Перевірка: OpenSSH-клієнт (усі шифри/KEX, scp -r з порівнянням, RekeyLimit, зіпсовані пакети) у sim і на залізі (12.2026).
 - `nilka::sys::reboot()`. `os::reallocLarge` (PSRAM), `os::startTask` — fn може повернутись (таск видаляється сам).
 - `nilka::uart` (`uart.h`) — порт для застосунків: ESP UART2 (UART1 — міст BT), піни за замовч. `NILKA_EXT_UART_RX/TX`
@@ -41,7 +43,7 @@
   HTTP(S): ESP esp_http_client + esp_crt_bundle (редиректи вручну), sim WinHTTP; file — у файл (папки створює, невдалий видаляє).
   Lua (`lua/comm.cpp`): serial.* (`serial.supported` — є UART плати; Knob — ні), http.execute і http.request (у фоні: job:done/result/cancel;
   таск "http" 10 КБ, стек у PSRAM (файли — через проксі fs), черга по одному, живе поки є робота +15 с; keep-alive — одне збережене з'єднання на scheme://host;
-  GET/HEAD — до 2 повторів, на старому з'єднанні відповіді чекає 3 с, далі 5 с (слабкий WiFi Knob); `http::closeIdle` наприкінці скрипта){url, method, body, file} як у Keira; console.print -> sys.log.
+  GET/HEAD — до 2 повторів, на старому з'єднанні відповіді чекає 3 с, далі 5 с (слабкий WiFi Knob); `http::closeIdle` наприкінці скрипта){url, method, body, headers, file} як у Keira, headers — наше: з ними редиректів немає, щоб токен не пішов на чужий хост; console.print -> sys.log.
   Сумісність з Keira: абсолютні шляхи поза /flash і /sd — від кореня SD ("/gps" -> "/sd/gps"); `state` = nil, якщо файлу стану
   немає (скрипти пишуть `state = state or {...}`); шрифт print за замовч. 20 (10x20). GPS-трекер користувача (автор — він сам) —
   пакет tracker (-> /usr/apps/tracker; маніфест, @config tiles; приймач — пакет `gps`), state і кеш тайлів OSM — ~/appdata/usr/apps/tracker

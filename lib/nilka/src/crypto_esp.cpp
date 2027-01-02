@@ -168,6 +168,30 @@ bool p256Verify(const uint8_t pub[65], const uint8_t hash[32], const uint8_t sig
     return ok;
 }
 
+std::string rsaSign(const RsaKey& k, const uint8_t hash[32]) {
+    constexpr psa_algorithm_t alg = PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_SHA_256);
+    std::string der = k.der();
+    const psa_key_id_t id = importKey(PSA_KEY_TYPE_RSA_KEY_PAIR, 0, PSA_KEY_USAGE_SIGN_HASH, alg,
+                                      reinterpret_cast<const uint8_t*>(der.data()), der.size());
+    memset(&der[0], 0, der.size());
+    std::string sig((k.bits() + 7) / 8, '\0');
+    size_t n = 0;
+    const bool ok = id && psa_sign_hash(id, alg, hash, 32, reinterpret_cast<uint8_t*>(&sig[0]), sig.size(), &n) == PSA_SUCCESS &&
+                    n == sig.size();
+    psa_destroy_key(id);
+    return ok ? sig : "";
+}
+
+bool rsaVerify(const RsaKey& k, bool sha512, const uint8_t* hash, const std::string& sig) {
+    const psa_algorithm_t alg = PSA_ALG_RSA_PKCS1V15_SIGN(sha512 ? PSA_ALG_SHA_512 : PSA_ALG_SHA_256);
+    const std::string der = k.der();
+    const psa_key_id_t id = importKey(PSA_KEY_TYPE_RSA_PUBLIC_KEY, 0, PSA_KEY_USAGE_VERIFY_HASH, alg,
+                                      reinterpret_cast<const uint8_t*>(der.data()), der.size());
+    const bool ok = id && psa_verify_hash(id, alg, hash, sha512 ? 64 : 32, reinterpret_cast<const uint8_t*>(sig.data()), sig.size()) == PSA_SUCCESS;
+    psa_destroy_key(id);
+    return ok;
+}
+
 struct AesCtr::Impl {
     esp_aes_context ctx;
     size_t off = 0;

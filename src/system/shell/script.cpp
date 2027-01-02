@@ -44,8 +44,7 @@ namespace fs = nilka::fs;
 class StringOut : public Output {
 public:
     void write(const char* s, size_t n) override {
-        if (data.size() + n <= 4 * 1024 * 1024)
-            data.append(s, n);
+        appendOutput(data, s, n);
     }
     std::string data;
 };
@@ -1153,7 +1152,7 @@ struct Exec {
             sh.quit = true;
     }
 
-    static std::string expand(Shell& sh, const std::string& line, bool raw) {
+    static std::string expand(Shell& sh, const std::string& line, bool raw, bool value = false) { // value — права частина присвоєння
         std::string r;
         char quote = 0;
         auto put = [&](const std::string& v) {
@@ -1187,8 +1186,15 @@ struct Exec {
                 r += c;
                 continue;
             }
-            // ~ і ~user на початку слова поза лапками -> домашня папка
-            if (c == '~' && !raw && !quote && (i == 0 || strchr(" \t=:", line[i - 1]))) {
+            // ~ і ~user на початку слова поза лапками -> домашня папка; після : — лише в присвоєнні (PATH=a:~/b, а не scp HOST:~/f)
+            auto assigned = [&] {
+                if (value)
+                    return true;
+                const size_t w = line.find_last_of(" \t;", i);
+                const size_t from = w == std::string::npos ? 0 : w + 1;
+                return line.substr(from, i - from).find('=') != std::string::npos;
+            };
+            if (c == '~' && !raw && !quote && (i == 0 || strchr(" \t=", line[i - 1]) || (line[i - 1] == ':' && assigned()))) {
                 size_t e = i + 1;
                 while (e < line.size() && !strchr(" \t/;|&<>:", line[e]))
                     e++;
@@ -1642,8 +1648,8 @@ struct Exec {
     }
 };
 
-std::string Shell::expand(const std::string& line) {
-    return Exec::expand(*this, line, false);
+std::string Shell::expand(const std::string& line, bool value) {
+    return Exec::expand(*this, line, false, value);
 }
 
 bool Shell::stopping() {

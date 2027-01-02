@@ -73,19 +73,38 @@ print("notir", ir.load("/tmp/trip.lua"))
     t.has(out, r"notir\s+nil\s+not an .ir file", out)
 
     # База Flipper-IRDB на картці: дві групи пультів LG (NEC 4 — двічі, NECext — раз) і чужі файли поруч
+    base = {}
+
     def ir(name, buttons):
-        t.write(f"/sd/irdb/TVs/LG/{name}.ir", "Filetype: IR signals file\r\nVersion: 1\r\n" + "".join(
+        base[f"TVs/LG/{name}.ir"] = ("Filetype: IR signals file\r\nVersion: 1\r\n" + "".join(
             f"# \r\nname: {n}\r\ntype: parsed\r\nprotocol: {p}\r\naddress: {a}\r\ncommand: {c}\r\n" for n, p, a, c in buttons))
     lg = [("Power", "NEC", "04 00 00 00", "08 00 00 00"), ("VOL +", "NEC", "04 00 00 00", "02 00 00 00")]
     ir("LG_A", lg)
     ir("LG_B", lg + [("Vol_dn", "NEC", "04 00 00 00", "03 00 00 00"), ("MUTE", "NEC", "04 00 00 00", "09 00 00 00"),
                      ("Ch_next", "NEC", "04 00 00 00", "00 00 00 00"), ("Arw_up", "NEC", "04 00 00 00", "40 00 00 00")])
     ir("LG_C", [("Vol_up", "NECext", "00 BF 00 00", "0D F2 00 00")])
+    base["ACs/Midea/AC_1.ir"] = base["TVs/LG/LG_C.ir"]
+    for i in range(120):  # багато марок: без PSRAM меню — сторінками
+        base[f"TVs/Brand{i:03}/x.ir"] = base["TVs/LG/LG_C.ir"]
+    t.write("/sd/irdb/TVs/LG/LG_A.ir", base["TVs/LG/LG_A.ir"])  # для «З файлу .ir»
+    zb = io.BytesIO()
+    with zipfile.ZipFile(zb, "w", zipfile.ZIP_DEFLATED) as f:
+        for k in sorted(base):
+            f.writestr(k, base[k])
+    t.write("/sd/irdb.zip", zb.getvalue())
+    t.has(t.sh.run("unzip -l /sd/irdb.zip TVs/LG"), r"TVs/LG/LG_B\.ir\n.*TVs/LG/LG_C\.ir\n.* 3 files")
     app = "/usr/apps/ir/remote.lua"
     for f in (t.lua, lambda c: t.sh.run(f"lua -e '{c}'")):
         f(f"""sys.set_app_config("{app}", "tx", "{tx}") sys.set_app_config("{app}", "rx", "{rx}")""")
     t.sh.run("perm allow ir files")
     data = "/home/nilka/appdata/usr/apps/ir/remote/data/remotes/"
+
+    def ready(page):
+        t.open("Ready-made")
+        t.open("TVs")
+        if t.board == "cardputer":
+            t.open(page)
+        t.open("^LG$")
 
     def saved(name):
         s = t.read(data + name)
@@ -93,9 +112,7 @@ print("notir", ir.load("/tmp/trip.lua"))
 
     t.lua(f'screensaver.wake(600) ui.launch("{app}")')
     t.open("Add a remote")
-    t.open("Ready for a TV")
-    t.see("Panasonic")  # з пакета — поруч із базою
-    t.open("^LG$")
+    ready("^LG$|LG — |— Panasonic")
     t.open("Find by testing")
     t.answer(True)  # телевізор увімкнено
     t.see(r"Did the TV react\? 1/2")
@@ -104,14 +121,14 @@ print("notir", ir.load("/tmp/trip.lua"))
     t.open("Yes")
     time.sleep(1.5)
     t.shot("found")
+    t.wait(lambda: t.read(data + "LG.ir"), "пульт збережено")
     t.has(saved("LG.ir"), "NECext")
 
     def menu():
         t.sim({"knob": "tap 285 285", "lilka": "key 9", "cardputer": "kbd 2b"}[t.board])  # сектор меню | Start | Tab
     menu()
     t.open("Add a remote")
-    t.open("Ready for a TV")
-    t.open("^LG$")
+    ready("^LG$|LG — |— Panasonic")
     t.open("Choose the model")
     t.open("LG B")
     time.sleep(2.5)

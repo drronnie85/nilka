@@ -72,7 +72,14 @@ Response execute(const Request& r) {
     }
     const int t = int(r.timeoutMs);
     WinHttpSetTimeouts(q, t, t, t, t);
-    if (!WinHttpSendRequest(q, WINHTTP_NO_ADDITIONAL_HEADERS, 0, LPVOID(r.body.data()), DWORD(r.body.size()), DWORD(r.body.size()), 0) ||
+    std::wstring extra;
+    for (const auto& f : r.headers)
+        extra += widen(f.first + ": " + f.second + "\r\n");
+    if (!extra.empty()) {
+        DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        WinHttpSetOption(q, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof(never));
+    }
+    if (!WinHttpSendRequest(q, extra.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : extra.c_str(), DWORD(extra.size()), LPVOID(r.body.data()), DWORD(r.body.size()), DWORD(r.body.size()), 0) ||
         !WinHttpReceiveResponse(q, nullptr)) {
         res.error = lastError("request");
         done();

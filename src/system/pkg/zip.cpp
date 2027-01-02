@@ -73,7 +73,7 @@ void Reader::close() {
     list.clear();
 }
 
-bool Reader::open(const std::string& path, std::string* err) {
+bool Reader::open(const std::string& path, std::string* err, const Keep& keep) {
     close();
     f = fs::open(path, "rb");
     if (!f)
@@ -109,7 +109,7 @@ bool Reader::open(const std::string& path, std::string* err) {
     if (cdOff == 0xFFFFFFFF || uint64_t(cdOff) + cdSize > uint64_t(size))
         return close(), fail(err, "zip64 / broken zip");
     fseek(f, long(cdOff), SEEK_SET);
-    if (count <= cdSize / 46)
+    if (!keep && count <= cdSize / 46)
         list.reserve(count);
     size_t p = 0;
     for (uint16_t i = 0; i < count; i++) {
@@ -129,7 +129,8 @@ bool Reader::open(const std::string& path, std::string* err) {
             return close(), fail(err, "broken central directory");
         if (flags & 1)
             return close(), fail(err, en.name + ": encrypted");
-        list.push_back(std::move(en));
+        if (!keep || keep(en))
+            list.push_back(std::move(en));
         if (xl + cl)
             fseek(f, xl + cl, SEEK_CUR);
         p += 46 + size_t(nl) + xl + cl;

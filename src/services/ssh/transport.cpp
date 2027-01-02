@@ -20,6 +20,7 @@ constexpr const char* VERSION = "SSH-2.0-nilka";
 const std::string KEX = "curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256";
 const std::string STRICT_SERVER = "kex-strict-s-v00@openssh.com", STRICT_CLIENT = "kex-strict-c-v00@openssh.com";
 const std::string HOSTKEY = "ssh-ed25519,ecdsa-sha2-nistp256";
+const std::string RSA = "rsa-sha2-256,rsa-sha2-512"; // лише чужі ключі: своїх RSA немає
 const std::string CIPHERS = "aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes256-ctr";
 const std::string MACS = "hmac-sha2-256-etm@openssh.com,hmac-sha2-256";
 
@@ -151,13 +152,30 @@ std::string fingerprint(const Bytes& blob) {
 }
 
 bool supportedKey(const Bytes& alg) {
-    return alg == "ssh-ed25519" || alg == "ecdsa-sha2-nistp256";
+    return has(HOSTKEY + "," + RSA, alg);
+}
+
+Bytes keyType(const Bytes& alg) {
+    return has(RSA, alg) ? "ssh-rsa" : alg;
 }
 
 bool verifySignature(const Bytes& alg, const Bytes& keyBlob, const Bytes& sigBlob, const Bytes& data) {
     Reader k(keyBlob), s(sigBlob);
-    if (!supportedKey(alg) || k.str() != alg || s.str() != alg)
+    if (!supportedKey(alg) || k.str() != keyType(alg) || s.str() != alg)
         return false;
+    if (has(RSA, alg)) {
+        crypto::RsaKey key;
+        key.e = k.str();
+        key.n = k.str();
+        const Bytes sig = s.str();
+        const size_t bits = key.bits();
+        if (!k.ok || !s.ok || bits < 2048 || bits > 4096 || key.e.empty() || key.e.size() > 8)
+            return false;
+        const bool wide = alg == "rsa-sha2-512";
+        uint8_t h[64];
+        (wide ? crypto::sha512 : crypto::sha256)(data.data(), data.size(), h);
+        return crypto::rsaVerify(key, wide, h, sig);
+    }
     if (alg == "ssh-ed25519") {
         const Bytes pub = k.str(), sig = s.str();
         return k.ok && s.ok && pub.size() == 32 && sig.size() == 64 && crypto::ed25519Verify(u(pub), data.data(), data.size(), u(sig));
@@ -209,7 +227,7 @@ Transport::Transport(int sock, const HostKeys& keys) : sock(sock), keys(&keys), 
 }
 
 Transport::Transport(int sock, const std::string& hostAlgs)
-    : sock(sock), keys(nullptr), hostAlgs(hostAlgs.empty() ? HOSTKEY : hostAlgs) {
+    : sock(sock), keys(nullptr), hostAlgs(hostAlgs.empty() ? HOSTKEY + "," + RSA : hostAlgs) {
     start();
 }
 
@@ -427,12 +445,12 @@ void Transport::onKexInit(const Bytes& m) {
     macIn = pick(keys ? mIn : mOut, MACS);
     macOut = pick(keys ? mOut : mIn, MACS);
     if (!keys && h.empty())
-        return fail(3, "the server has no ed25519 or ecdsa host key (RSA is not supported)");
+        return fail(3, "no common host key type");
     if (k.empty() || h.empty() || encIn.empty() || encOut.empty() || (!isGcm(encIn) && macIn.empty()) ||
         (!isGcm(encOut) && macOut.empty()) || choose(cIn, "none").empty() || choose(cOut, "none").empty())
         return fail(3, "no common algorithms");
     curve = k != "ecdh-sha2-nistp256";
-    hostEd = h == "ssh-ed25519";
+    hostAlg = h;
     // Клієнт міг уже надіслати свій перший пакет обміну навмання: не вгадав — пропустити
     skipGuess = keys && follows && (names(kex)[0] != names(KEX)[0] || names(host)[0] != names(HOSTKEY)[0]);
     needInit = true;
@@ -470,7 +488,7 @@ void Transport::onEcdhReply(const Bytes& m) {
     kexK = Writer().mpint(secret, 32).b;
     memset(secret, 0, sizeof(secret));
     kexH = sha256(Writer().str(VERSION).str(peerVersion).str(myInit).str(peerInit).str(ks).str(qc).str(qs).b + kexK);
-    if (!verifySignature(hostEd ? "ssh-ed25519" : "ecdsa-sha2-nistp256", ks, signature, kexH))
+    if (!verifySignature(hostAlg, ks, signature, kexH))
         return fail(3, "bad host key signature");
     if (!hostBlob.empty() && hostBlob != ks)
         return fail(9, "the host key changed during the session");
@@ -509,6 +527,7 @@ void Transport::onEcdhInit(const Bytes& m) {
     }
     if (!ok)
         return fail(3, "key exchange failed");
+    const bool hostEd = hostAlg == "ssh-ed25519";
     const Bytes ks = hostEd ? keys->edBlob() : keys->ecBlob();
     kexK = Writer().mpint(secret, 32).b;
     memset(secret, 0, sizeof(secret));

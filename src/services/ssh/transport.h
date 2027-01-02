@@ -1,7 +1,7 @@
 #pragma once
 // Транспортний шар SSH-2 (RFC 4253), сервер і клієнт: пакети, обмін ключами (повторний — за запитом іншого боку), шифрування.
 //   обмін: curve25519-sha256, ecdh-sha2-nistp256 (+ strict kex — захист від Terrapin); ключі хоста: ssh-ed25519,
-//   ecdsa-sha2-nistp256; шифри: aes128/256-gcm@openssh.com, aes128/256-ctr з hmac-sha2-256 (і -etm)
+//   ecdsa-sha2-nistp256, чужі — ще й RSA (від 2048 біт, rsa-sha2-256/512); шифри: aes128/256-gcm@openssh.com, aes128/256-ctr з hmac-sha2-256 (і -etm)
 // Усе — з одного таску (сеансу).
 #include <stdint.h>
 
@@ -74,7 +74,8 @@ struct HostKeys {
     Bytes ecBlob() const;
 };
 
-bool supportedKey(const Bytes& alg); // тип ключа користувача
+bool supportedKey(const Bytes& alg); // алгоритм підпису: ssh-ed25519, ecdsa-sha2-nistp256, rsa-sha2-256, rsa-sha2-512
+Bytes keyType(const Bytes& alg); // його тип ключа: для rsa-sha2-* — ssh-rsa
 std::string fingerprint(const Bytes& blob); // "SHA256:..."
 // Підпис відкритим ключем у форматі SSH (вхід за ключем). false — чужий тип або підпис не той
 bool verifySignature(const Bytes& alg, const Bytes& keyBlob, const Bytes& sigBlob, const Bytes& data);
@@ -132,7 +133,8 @@ private:
     Bytes inBuf, peerVersion, sid, myInit, peerInit;
     size_t inPos = 0;
     uint32_t seqIn = 0, seqOut = 0;
-    bool curve = true, hostEd = true;
+    bool curve = true;
+    std::string hostAlg;
     std::string encIn, encOut, macIn, macOut;
     Bytes kexK, kexH; // K (mpint) і H поточного обміну
     std::unique_ptr<Cipher> rx, tx, nextRx;

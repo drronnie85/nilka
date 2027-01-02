@@ -3,7 +3,8 @@
 Створити ключ для входу без пароля
 
 ```
-ssh-keygen [-f FILE] [-C COMMENT]
+ssh-keygen [-f FILE] [-C COMMENT] [-N PASSPHRASE]
+ssh-keygen -p [-f FILE]
 ssh-keygen -y [-f FILE]
 ssh-keygen -l [-f FILE]
 ssh-keygen -R HOST
@@ -13,10 +14,13 @@ ssh-keygen -R HOST
 
 - `-f FILE` — інший файл
 - `-C COMMENT` — підпис замість `USER@ПРИСТРІЙ`
+- `-N PASSPHRASE` — одразу з паролем (лишиться в історії команд; краще потім `-p`)
+- `-p` — поставити, змінити чи прибрати пароль ключа
 - `-y` — показати відкритий ключ
 - `-l` — показати відбиток
 - `-R HOST` — забути ключ хоста (коли систему на ньому перевстановлено); порт не 22 — `'[HOST]:PORT'`
 
-Підійде й ключ з комп'ютера, якщо він ed25519 або ecdsa (nistp256) і без пароля.
+Підійде й ключ з комп'ютера: ed25519, ecdsa (nistp256) або RSA від 2048 біт, з паролем чи без. Старий формат (`BEGIN RSA PRIVATE KEY`) спершу
+перетворіть на комп'ютері: `ssh-keygen -p -f FILE`.
 
 Див. також: [ssh-copy-id](ssh-copy-id.md), [ssh](ssh.md).

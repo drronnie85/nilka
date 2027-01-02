@@ -25,7 +25,9 @@ struct Entry {
 class Reader {
 public:
     ~Reader();
-    bool open(const std::string& path, std::string* err = nullptr);
+    using Keep = std::function<bool(const Entry&)>;
+    // keep — які записи тримати в пам'яті (nullptr — усі): у базі пультів їх 2000, без PSRAM список не вміщається
+    bool open(const std::string& path, std::string* err = nullptr, const Keep& keep = nullptr);
     void close();
     const std::vector<Entry>& entries() const {
         return list;

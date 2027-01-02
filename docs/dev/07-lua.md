@@ -24,6 +24,8 @@
   живуть в одному lua_State: у кожного своє _ENV (`nilka`, `config`, `_`, глобальні), полотно display підміняється на час виклику.
   Віджети пакетів і користувача — кожен у власному стані (дозволи, помилки, зависання не чіпають решти). `ps`: `lua (statusbar)`, `lua (widgets)`.
   Knob (507 -> 509, після перезапуску): станів 9 -> 3, вільна PSRAM 6811 -> 7059 КБ, RAM 103 -> 107; тека «Екран і звук» — 6175 -> 6827 і 87 -> 95.
+- ha (пакет) — пульт Home Assistant по HTTP: вхід логіном і паролем через `/auth/login_flow`, зберігається лише refresh token; стани — `/api/template` готовим
+  текстом (увесь `/api/states` у пам'ять не влізе), дії — `/api/services`. `supported_features` у HA — IntFlag (ітерований): у шаблоні — `|int(0)`. Тест — 45_ha.
 - Lua 5.4 (`mischief/lua @0.1.1`, MIT; у sim — бібліотека з `.pio/libdeps/knob/lua`, з `-DARDUINO_ARCH_ESP32` лише для неї,
   бо файловий I/O там під цим макросом). `src/system/lua/runtime.*` — `luart::open(Context{out, aborted, cwd})`, хук
   одноразовий: таск "lua watch" (2 КБ PSRAM, prio 5) раз на 100 мс взводить його всім станам (yield 1 мс + переривання;
