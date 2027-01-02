@@ -22,19 +22,22 @@ def server(t):
 def command(t):
     port = server(t)
     ssh, host = f"ssh -p {port}", "nilka@127.0.0.1"
+    known_as = "127.0.0.1" if port == 22 else f"[127.0.0.1]:{port}"  # 22 — на самому пристрої
     # незнайомий хост: відмова, згода, далі не питає
     t.has(t.sh.run(f"{ssh} {host} whoami", [(r"yes/no\)\? $", "no")], 20), "not accepted")
     out = t.sh.run(f"{ssh} {host} whoami; echo code $?", [(r"yes/no\)\? $", "yes"), (PASS, "nilka")], 20)
     t.has(out, "nilka\ncode 0")
-    t.has(t.read("/home/nilka/.ssh/known_hosts"), rf"^\[127\.0\.0\.1\]:{port} ssh-ed25519 ")
+    t.has(t.read("/home/nilka/.ssh/known_hosts"), rf"^{re.escape(known_as)} ssh-ed25519 ")
     t.has(t.sh.run(f"{ssh} {host} true; echo code $?", [(PASS, "bad1"), (PASS, "nilka")], 20), "again[^$]*code 0", "друга спроба")
     # свій ключ
     t.has(t.sh.run("ssh-keygen"), "SHA256:")
     t.has(t.sh.run("ssh-keygen"), "already exists")
     t.has(t.sh.run("ssh-keygen -y"), "^ssh-ed25519 AAAA")
+    keys = "cat .ssh/authorized_keys 2>/dev/null | wc -l"
+    had = int(t.sh.run(keys))  # на пристрої там уже ключ самого стенда
     t.has(t.sh.run(f"ssh-copy-id -p {port} {host}", [(PASS, "nilka")], 20), "Key added")
     t.has(t.sh.run(f"ssh-copy-id -p {port} {host}", timeout=20), "Key added", "удруге — вже за ключем")
-    t.equal(t.sh.run("wc -l < .ssh/authorized_keys").strip(), "1", "ключ записано один раз")
+    t.equal(int(t.sh.run(keys)), had + 1, "ключ записано один раз")
     # збережений хост
     t.write("/home/nilka/.ssh/config", f"# моє\nHost me\n  HostName 127.0.0.1\n  Port={port}\n  User nilka\n\nHost *\n  User nobody\n")
     t.equal(t.sh.run("ssh me 'echo a; exit 7'; echo $?", timeout=20), "a\n7")
@@ -50,10 +53,12 @@ def command(t):
     swap = "B" if known.rstrip()[-1] != "B" else "C"
     t.write("/home/nilka/.ssh/known_hosts", known.rstrip()[:-1] + swap + "\n")
     t.has(t.sh.run("ssh me whoami"), "HAS CHANGED")
-    t.has(t.sh.run(f"ssh-keygen -R '[127.0.0.1]:{port}'"), "forgotten")
+    t.has(t.sh.run(f"ssh-keygen -R '{known_as}'"), "forgotten")
     t.equal(t.sh.run("ssh -o StrictHostKeyChecking=accept-new me whoami", timeout=20), "nilka")
     # термінал: ^C перериває команду там, а не ssh; ~. — обрив
     s = t.fresh()
+    if not hasattr(s, "sock"):  # на пристрої — USB-консоль, не telnet
+        return
     s._send("ssh me")
     s._until(re.compile(r"\$ $"), 15)
     s._send("sleep 30")
@@ -190,8 +195,13 @@ def files(t):
     t.has(t.sh.run("scp 'me:here/*.txt' nodir" + code, timeout=20), "no such directory[^$]*code 1")
     t.has(t.sh.run("scp 'me:here/*.zip' ." + code, timeout=20), "no match[^$]*code 1")
     t.has(t.sh.run("scp x.txt me:/proc/version" + code, timeout=20), "code 1")
+    # команди з конвеєра
+    t.has(t.sh.run("echo 'cd here\nls' | sftp me" + code, timeout=20), r"a\.txt[^$]*code 0")
+    t.has(t.sh.run("echo 'get nope' | sftp me" + code, timeout=20), "code 1")
     # sftp: з термінала
     s = t.fresh()
+    if not hasattr(s, "sock"):  # на пристрої — USB-консоль, не telnet
+        return
     s._send("sftp me")
     prompt = re.compile(r"sftp> $")
     s._until(prompt, 15)
@@ -219,9 +229,6 @@ def files(t):
     s._send("exit")
     s._until(re.compile(r"\$ $"), 8)
     t.equal(s.run("cat /tmp/got.txt; echo $?"), "two\n0")
-    # команди з конвеєра
-    t.has(t.sh.run("echo 'cd here\nls' | sftp me" + code, timeout=20), r"a\.txt[^$]*code 0")
-    t.has(t.sh.run("echo 'get nope' | sftp me" + code, timeout=20), "code 1")
 
 
 def run(t, part):

@@ -29,10 +29,48 @@
 #define LV_FONT_MONTSERRAT_20 0
 #define LV_FONT_MONTSERRAT_28 0
 #define LV_FONT_MONTSERRAT_48 0
+#define LV_USE_FONT_COMPRESSED 1
+#if defined(NILKA_LITE) && NILKA_LITE // гліфи 48 — стиснені (tools/font_lite.py)
+#define NILKA_FONT_MONTSERRAT_48 0
+#else
+#define NILKA_FONT_MONTSERRAT_48_LITE 0
+#endif
 #define LV_FONT_CUSTOM_DECLARE \
     LV_FONT_DECLARE(lv_font_montserrat_14) LV_FONT_DECLARE(lv_font_montserrat_20) \
     LV_FONT_DECLARE(lv_font_montserrat_28) LV_FONT_DECLARE(lv_font_montserrat_48)
 #define LV_FONT_DEFAULT &lv_font_montserrat_20
+
+// Чого не вживаємо — не збирати: віджети тягне за собою тема LVGL, навіть якщо їх ніхто не створює (разом ~100 КБ прошивки)
+#define LV_USE_ANIMIMG 0
+#define LV_USE_CALENDAR 0
+#define LV_USE_CHART 0
+#define LV_USE_DROPDOWN 0
+#define LV_USE_IMAGEBUTTON 0
+#define LV_USE_KEYBOARD 0
+#define LV_USE_LED 0
+#define LV_USE_LINE 0
+#define LV_USE_LIST 0
+#define LV_USE_MENU 0
+#define LV_USE_MSGBOX 0
+#define LV_USE_ROLLER 0
+#define LV_USE_SCALE 0
+#define LV_USE_SPAN 0
+#define LV_USE_SPINBOX 0
+#define LV_USE_SPINNER 0
+#define LV_USE_SWITCH 0
+#define LV_USE_TABLE 0
+#define LV_USE_TABVIEW 0
+#define LV_USE_TEXTAREA 0
+#define LV_USE_TILEVIEW 0
+#define LV_USE_WIN 0
+#define LV_USE_GRID 0
+// Формати, в які й з яких LVGL тут ніколи не малює (є RGB565, RGB565_SWAPPED, RGB565A8, ARGB8888, A8)
+#define LV_DRAW_SW_SUPPORT_RGB888 0
+#define LV_DRAW_SW_SUPPORT_XRGB8888 0
+#define LV_DRAW_SW_SUPPORT_ARGB8888_PREMULTIPLIED 0
+#define LV_DRAW_SW_SUPPORT_L8 0
+#define LV_DRAW_SW_SUPPORT_AL88 0
+#define LV_DRAW_SW_SUPPORT_I1 0
 
 // Декодери зображень (system/imagecodec.cpp викликає їх напряму, з пам'яті)
 #define LV_USE_LODEPNG 1

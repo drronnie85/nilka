@@ -5,11 +5,12 @@ import time
 import zipfile
 
 BOARDS = ("knob", "lilka", "cardputer")
+VARIANTS = ("codes", "ready", "buttons", "files")
 SRC = pathlib.Path(__file__).resolve().parents[4] / "nilka_pkgs" / "packages" / "ir"
 PINS = {"knob": ("EXT 4", "EXT 5"), "lilka": ("P3", "P5"), "cardputer": ("IR", "G1")}
 
 
-def run(t):
+def run(t, part):
     tx, rx = PINS[t.board]
     z = io.BytesIO()
     with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as f:
@@ -24,6 +25,13 @@ for _ = 1, 60 do if ext.status().state == "connected" then break end sys.sleep(2
     t.has(t.sh.run("pkg list"), r"(?m)^ir\b", out)
     t.sh.run("perm allow ir pins")
 
+    if part == "codes":
+        codes(t, tx, rx)
+    else:
+        remotes(t, part, tx, rx)
+
+
+def codes(t, tx, rx):
     # Сигнал, переданий на tx, вигаданий приймач віддає на rx (без несучої, рівень навпаки)
     t.write("/tmp/trip.lua", """
 local ir = require("ir")
@@ -72,6 +80,8 @@ print("notir", ir.load("/tmp/trip.lua"))
     t.has(out, r"again\s+true\s+1 2 3\s+1 2 3\s+true", out)
     t.has(out, r"notir\s+nil\s+not an .ir file", out)
 
+
+def remotes(t, part, tx, rx):
     # База Flipper-IRDB на картці: дві групи пультів LG (NEC 4 — двічі, NECext — раз) і чужі файли поруч
     base = {}
 
@@ -111,8 +121,12 @@ print("notir", ir.load("/tmp/trip.lua"))
         return s.decode("utf-8") if isinstance(s, bytes) else s
 
     t.lua(f'screensaver.wake(600) ui.launch("{app}")')
+    if part == "files":
+        return from_files(t, saved)
     t.open("Add a remote")
     ready("^LG$|LG — |— Panasonic")
+    if part == "buttons":
+        return buttons(t, saved)
     t.open("Find by testing")
     t.answer(True)  # телевізор увімкнено
     t.see(r"Did the TV react\? 1/2")
@@ -124,11 +138,11 @@ print("notir", ir.load("/tmp/trip.lua"))
     t.wait(lambda: t.read(data + "LG.ir"), "пульт збережено")
     t.has(saved("LG.ir"), "NECext")
 
+
+
+def buttons(t, saved):
     def menu():
         t.sim({"knob": "tap 285 285", "lilka": "key 9", "cardputer": "kbd 2b"}[t.board])  # сектор меню | Start | Tab
-    menu()
-    t.open("Add a remote")
-    ready("^LG$|LG — |— Panasonic")
     t.open("Choose the model")
     t.open("LG B")
     time.sleep(2.5)
@@ -180,6 +194,8 @@ print("notir", ir.load("/tmp/trip.lua"))
     t.answer(True)
     t.gone("LG B")
 
+
+def from_files(t, saved):
     # З файлу: наступного разу вибір відкриває ту саму теку; зайві пульти видаляються з головного меню
     def back():  # Cardputer — ` (Esc без Fn)
         time.sleep(0.6)

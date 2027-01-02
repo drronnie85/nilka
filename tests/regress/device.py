@@ -33,7 +33,7 @@ ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
 SKIP = {"07_ext": "справжній модуль", "28_low_memory": "вдавана пам'ять", "29_bt_enable": "справжній міст", "08_backup": "повне відновлення", "09_reset": "скидання", "16_servers-web": "пароль root",
         "17_backup_ui": "відновлення й скидання", "23_cron_telnet-telnet": "telnet",
         "31_pc_keyboard": "потрібен комп'ютер; USB забрав би консоль", "33_big_images": "сервер на 127.0.0.1", "35_ir": "вдаване коло TX-RX",
-        "39_image_mic_imu": "вдавані мікрофон і датчик", "40_gps": "вдавані піни", "43_pulse_in": "вдавані імпульси"}
+        "39_image_mic_imu": "вдавані мікрофон і датчик", "40_gps": "вдавані піни", "44_ssh_client-keys": "вхід за ключем RSA — лише в симуляторі", "43_pulse_in": "вдавані імпульси"}
 # Не для пристрою, де в людини є цей пакет (None — будь-який)
 NEEDS_NO_PACKAGE = {"21_repo-screen": None, "30_man-package": "man", "38_asteroids": "asteroids"}
 KEEP_PACKAGES = set()
@@ -396,7 +396,8 @@ def load(path, ip, pc):
     """Сценарій, де людина — regt, а сервери — справжні адреси."""
     text = path.read_text(encoding="utf-8")
     text = re.sub(r"(?<!\.config/)(?<!\^)\bnilka\b(?!\.(?:need|fps|fullscreen|init|update|draw)|-| backup)", USER, text)
-    text = text.replace("127.0.0.1", pc if "repo" in path.stem else ip)
+    if "ssh_client" not in path.stem:  # той з'єднується сам із собою, а через адресу WiFi lwIP так не вміє
+        text = text.replace("127.0.0.1", pc if "repo" in path.stem else ip)
     spec = importlib.util.spec_from_loader(path.stem, loader=None)
     m = importlib.util.module_from_spec(spec)
     m.__file__ = str(path)

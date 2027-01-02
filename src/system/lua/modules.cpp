@@ -1831,10 +1831,10 @@ int ui_input(lua_State* L) {
 // open() знову — відкриває заново. Події (activate/menu/show/closed) — у черзі, скрипт забирає wait().
 struct LMenu {
     struct Item {
-        std::string icon, text;
-        bool sep = false;
-        bool slider = false;
+        ui::RcStr icon, text; // спільні з MenuApp і віджетом
         std::shared_ptr<ui::SliderSpec> spec; // лише у повзунка
+        bool sep = false;
+        bool valued = false; // у тексті після '\t' — значення, задане окремо (umFields)
     };
     std::string title;
     std::vector<Item> items;
@@ -1889,25 +1889,22 @@ int menu_new(lua_State* L) {
 
 void menuAddTo(const std::shared_ptr<LMenu>& m, size_t i) {
     const LMenu::Item& it = m->items[i];
-    std::weak_ptr<LMenu> wm = m;
     if (it.sep) {
         m->app->separator(it.text);
         return;
     }
-    if (it.slider) {
-        m->app->slider(it.icon.empty() ? nullptr : it.icon.c_str(), it.text, *it.spec, [wm, i](int v) {
-            if (auto m = wm.lock()) {
-                const int idx = m->app ? m->app->selected() : int(i);
-                if (idx >= 0 && idx < int(m->items.size()))
-                    m->items[size_t(idx)].spec->value = v; // переживає закриття / відкриття
-                m->push(LMenu::EV_CHANGE, idx + 1, v);
-            }
-        });
+    if (!it.spec) {
+        m->app->add(it.icon, it.text); // натиснули — спільний обробник (menu_open)
         return;
     }
-    m->app->add(it.icon.empty() ? nullptr : it.icon.c_str(), it.text, [wm, i] {
-        if (auto m = wm.lock()) // індекс — з меню (пункти могли зсунутись після remove)
-            m->push(LMenu::EV_ACTIVATE, m->app ? m->app->selected() + 1 : int(i) + 1);
+    std::weak_ptr<LMenu> wm = m;
+    m->app->slider(it.icon.c_str(), it.text.c_str(), *it.spec, [wm, i](int v) {
+        if (auto m = wm.lock()) { // індекс — з меню (пункти могли зсунутись після remove)
+            const int idx = m->app ? m->app->selected() : int(i);
+            if (idx >= 0 && idx < int(m->items.size()) && m->items[size_t(idx)].spec)
+                m->items[size_t(idx)].spec->value = v; // переживає закриття / відкриття
+            m->push(LMenu::EV_CHANGE, idx + 1, v);
+        }
     });
 }
 
@@ -1924,8 +1921,8 @@ void menuCommit(const std::shared_ptr<LMenu>& m) {
     bool same = m->shown.size() == m->items.size();
     for (size_t i = 0; same && i < m->items.size(); i++) {
         const LMenu::Item &a = m->shown[i], &b = m->items[i];
-        same = a.sep == b.sep && a.slider == b.slider && (!a.sep || a.text == b.text) &&
-               (!a.slider || (a.spec->min == b.spec->min && a.spec->max == b.spec->max && a.spec->step == b.spec->step &&
+        same = a.sep == b.sep && !a.spec == !b.spec && (!a.sep || a.text == b.text) &&
+               (!a.spec || (a.spec->min == b.spec->min && a.spec->max == b.spec->max && a.spec->step == b.spec->step &&
                               a.spec->unit == b.spec->unit));
     }
     if (same) {
@@ -1935,7 +1932,7 @@ void menuCommit(const std::shared_ptr<LMenu>& m) {
                 continue;
             m->app->setIcon(int(i), it.icon);
             m->app->setText(int(i), it.text);
-            if (it.slider)
+            if (it.spec)
                 m->app->setSliderValue(int(i), it.spec->value);
         }
         if (want != now)
@@ -1949,19 +1946,22 @@ void menuCommit(const std::shared_ptr<LMenu>& m) {
     m->shown.clear();
 }
 
-// h:add(icon, text) / h:add_sep([text]) -> індекс (з 1)
+// h:add(icon, text[, valued]) / h:add_sep([text]) -> індекс (з 1)
 int menuAdd(lua_State* L, bool sep) {
     auto& m = lmenu(L);
     LMenu::Item it;
     it.sep = sep;
     if (!sep) {
-        it.icon = iconArg(luaL_optstring(L, 2, ""));
-        it.text = luaL_checkstring(L, 3);
+        it.icon = ui::RcStr(iconArg(luaL_optstring(L, 2, "")));
+        it.text = ui::RcStr(luaL_checkstring(L, 3));
+        it.valued = lua_toboolean(L, 4);
     } else {
-        it.text = luaL_optstring(L, 2, ""); // підпис групи
+        it.text = ui::RcStr(luaL_optstring(L, 2, "")); // підпис групи
     }
     {
         ui::Lock lock;
+        if (!m->items.empty() && m->items.back().icon == it.icon)
+            it.icon = m->items.back().icon; // у списку значок зазвичай один на всіх
         ui::growBy4(m->items);
         m->items.push_back(std::move(it));
         if (m->app && !m->rebuilding)
@@ -1983,10 +1983,9 @@ int menu_add_sep(lua_State* L) {
 int menu_add_slider(lua_State* L) {
     auto& m = lmenu(L);
     LMenu::Item it;
-    it.slider = true;
     it.spec = std::make_shared<ui::SliderSpec>();
-    it.icon = iconArg(luaL_optstring(L, 2, ""));
-    it.text = luaL_checkstring(L, 3);
+    it.icon = ui::RcStr(iconArg(luaL_optstring(L, 2, "")));
+    it.text = ui::RcStr(luaL_checkstring(L, 3));
     it.spec->min = int(luaL_checkinteger(L, 4));
     it.spec->max = int(luaL_checkinteger(L, 5));
     it.spec->step = int(luaL_optinteger(L, 6, 1));
@@ -2008,7 +2007,7 @@ int menu_set_slider(lua_State* L) {
     auto& m = lmenu(L);
     const lua_Integer i = luaL_checkinteger(L, 2);
     const int v = int(luaL_checkinteger(L, 3));
-    if (i < 1 || i > lua_Integer(m->items.size()) || !m->items[size_t(i - 1)].slider)
+    if (i < 1 || i > lua_Integer(m->items.size()) || !m->items[size_t(i - 1)].spec)
         return luaL_argerror(L, 2, "not a slider");
     ui::Lock lock;
     m->items[size_t(i - 1)].spec->value = v;
@@ -2017,7 +2016,7 @@ int menu_set_slider(lua_State* L) {
     return 0;
 }
 
-// h:set(i, icon, text)
+// h:set(i, icon, text[, valued])
 int menu_set(lua_State* L) {
     auto& m = lmenu(L);
     const lua_Integer i = luaL_checkinteger(L, 2);
@@ -2027,12 +2026,11 @@ int menu_set(lua_State* L) {
         return luaL_argerror(L, 2, "no such item");
     ui::Lock lock;
     LMenu::Item& it = m->items[size_t(i - 1)];
-    const bool iconChanged = it.icon != icon;
-    it.icon = icon;
-    it.text = text;
-    if (m->app && !m->rebuilding) {
-        if (iconChanged)
-            m->app->setIcon(int(i - 1), it.icon);
+    it.icon = ui::RcStr(icon);
+    it.text = ui::RcStr(text);
+    it.valued = lua_toboolean(L, 5);
+    if (m->app && !m->rebuilding) { // без змін — меню саме нічого не робить
+        m->app->setIcon(int(i - 1), it.icon);
         m->app->setText(int(i - 1), it.text);
     }
     return 0;
@@ -2142,6 +2140,10 @@ int menu_open(lua_State* L) {
     for (size_t i = 0; i < m->items.size(); i++)
         menuAddTo(m, i);
     std::weak_ptr<LMenu> wm = m;
+    app->setOnActivate([wm](int i) {
+        if (auto m = wm.lock())
+            m->push(LMenu::EV_ACTIVATE, i + 1);
+    });
     app->setOnShow([wm] {
         if (auto m = wm.lock())
             m->push(LMenu::EV_SHOW, 0);
@@ -2441,22 +2443,64 @@ int ui_require_admin(lua_State* L) {
 // m:move(i) — перенесення пункту енкодером / ↑↓ (Menu::startMove): m.on_move(m, from, to) після кожного кроку
 // (пункти вже переставлено), m.on_move_end(m) — готово.
 // На C, а не на Lua: обгортка на Lua коштувала кожному меню 9 КБ (і ще 10 під час компіляції).
-// m — таблиця {h = примітив, items = {{icon=, text=, value=, fn=, slider=, sep=}, ...}}; поля on_* і interval ставить скрипт
+// m — таблиця {h = примітив, items = {fn або false, ...}}; поля on_* і interval ставить скрипт. Тексти пунктів — у примітива,
+// таблиця на кожен пункт коштувала б 150 байтів. m:get(i) робить з пункту таблицю {icon=, text=, value=, fn=, slider=, sep=}, і вона
+// лишається в items: скрипти кладуть туди своє (m:get(i).key = ...)
 
-// self.items[i] — на стек; немає або роздільник — помилка
-void umItem(lua_State* L, int arg) {
+// Поля пункту i (аргумент arg) — таблицею на стек: та, що вже є в items (true), або нова. Немає такого — nil
+bool umFields(lua_State* L, int arg) {
     luaL_checktype(L, 1, LUA_TTABLE);
     const lua_Integer i = luaL_checkinteger(L, arg);
     lua_getfield(L, 1, "items");
-    if (lua_rawgeti(L, -1, i) == LUA_TTABLE) {
-        const bool sep = lua_getfield(L, -1, "sep") != LUA_TNIL;
-        lua_pop(L, 1);
-        if (!sep) {
-            lua_remove(L, -2);
-            return;
+    const int kind = lua_rawgeti(L, -1, i);
+    lua_remove(L, -2);
+    if (kind == LUA_TTABLE || kind == LUA_TNIL)
+        return true;
+    const int fn = lua_gettop(L);
+    lua_getfield(L, 1, "h");
+    const LMenu* m = static_cast<std::shared_ptr<LMenu>*>(luaL_checkudata(L, -1, MENU_META))->get();
+    lua_createtable(L, 0, 4);
+    if (size_t(i) <= m->items.size()) {
+        const LMenu::Item& it = m->items[size_t(i - 1)]; // пункти міняє лише скрипт; move — під час його ж wait()
+        const char* text = it.text.c_str();
+        const char* tab = it.valued ? strchr(text, '\t') : nullptr;
+        if (it.sep) {
+            lua_pushboolean(L, 1);
+            lua_setfield(L, -2, "sep");
+        }
+        lua_pushstring(L, it.icon.c_str());
+        lua_setfield(L, -2, "icon");
+        lua_pushlstring(L, text, tab ? size_t(tab - text) : strlen(text));
+        lua_setfield(L, -2, "text");
+        if (it.spec) {
+            lua_pushinteger(L, it.spec->value);
+            lua_setfield(L, -2, "value");
+            lua_pushboolean(L, 1);
+            lua_setfield(L, -2, "slider");
+        } else if (tab) {
+            lua_pushstring(L, tab + 1);
+            lua_setfield(L, -2, "value");
         }
     }
-    luaL_error(L, "no such item: %I", i);
+    if (lua_toboolean(L, fn)) {
+        lua_pushvalue(L, fn);
+        lua_setfield(L, -2, "fn");
+    }
+    lua_replace(L, fn);
+    lua_settop(L, fn);
+    return false;
+}
+
+// Те саме, але пункту немає або це роздільник — помилка
+bool umItem(lua_State* L, int arg) {
+    const bool kept = umFields(L, arg);
+    if (lua_istable(L, -1)) {
+        const bool sep = lua_getfield(L, -1, "sep") != LUA_TNIL;
+        lua_pop(L, 1);
+        if (!sep)
+            return kept;
+    }
+    return luaL_error(L, "no such item: %I", luaL_checkinteger(L, arg));
 }
 
 // h:fn(...): функція примітива і self.h — на стек (далі аргументи й lua_call)
@@ -2466,28 +2510,29 @@ void umHandle(lua_State* L, lua_CFunction fn) {
     lua_getfield(L, 1, "h");
 }
 
-// icon і "text\tvalue" пункту it
-void umLook(lua_State* L, int it) {
-    if (lua_getfield(L, it, "icon") == LUA_TNIL) {
-        lua_pop(L, 1);
-        lua_pushliteral(L, "");
+// Значення value до тексту на вершині: text -> "text\tvalue", і чи було воно
+void umJoin(lua_State* L, int value) {
+    const bool has = !lua_isnil(L, value);
+    if (has) {
+        lua_pushliteral(L, "\t");
+        luaL_tolstring(L, value, nullptr);
+        lua_concat(L, 3);
     }
-    lua_getfield(L, it, "text");
-    if (lua_getfield(L, it, "value") == LUA_TNIL) {
-        lua_pop(L, 1);
-        return;
-    }
-    luaL_tolstring(L, -1, nullptr);
-    lua_remove(L, -2);
-    lua_pushliteral(L, "\t");
-    lua_insert(L, -2);
-    lua_concat(L, 3);
+    lua_pushboolean(L, has);
 }
 
-// На стеку [пункт, i] -> self.items[i] = пункт; лишається i
-int umKeep(lua_State* L, int it) {
+// На вершині — i: self.items[i] = fn (на місці from) або false; лишається i
+int umKeep(lua_State* L, int from) {
     lua_getfield(L, 1, "items");
-    lua_pushvalue(L, it);
+    if (lua_toboolean(L, from) && !lua_isfunction(L, from)) { // не функція, а щось, що вміє викликатись
+        lua_createtable(L, 0, 1);
+        lua_pushvalue(L, from);
+        lua_setfield(L, -2, "fn");
+    } else if (lua_toboolean(L, from)) {
+        lua_pushvalue(L, from);
+    } else {
+        lua_pushboolean(L, 0);
+    }
     lua_rawseti(L, -2, lua_tointeger(L, -3));
     lua_pop(L, 1);
     return 1;
@@ -2505,15 +2550,12 @@ int um_add(lua_State* L) {
     luaL_checkstring(L, 3);
     if (lua_isfunction(L, 4) && lua_isnil(L, 5))
         lua_insert(L, 4); // без значення: (icon, text, fn)
-    lua_createtable(L, 0, 4);
-    umField(L, 6, "icon", 2);
-    umField(L, 6, "text", 3);
-    umField(L, 6, "value", 4);
-    umField(L, 6, "fn", 5);
     umHandle(L, menu_add);
-    umLook(L, 6);
-    lua_call(L, 3, 1);
-    return umKeep(L, 6);
+    lua_pushstring(L, luaL_optstring(L, 2, ""));
+    lua_pushvalue(L, 3);
+    umJoin(L, 4);
+    lua_call(L, 4, 1);
+    return umKeep(L, 5);
 }
 
 lua_Integer umOpt(lua_State* L, const char* name, lua_Integer def) { // поле таблиці 4; не ціле — типове
@@ -2533,14 +2575,6 @@ int um_slider(lua_State* L) {
         lua_replace(L, 4);
     }
     const lua_Integer min = umOpt(L, "min", 0), v = umOpt(L, "value", min);
-    lua_createtable(L, 0, 5);
-    umField(L, 6, "icon", 2);
-    umField(L, 6, "text", 3);
-    umField(L, 6, "fn", 5);
-    lua_pushinteger(L, v);
-    lua_setfield(L, 6, "value");
-    lua_pushboolean(L, 1);
-    lua_setfield(L, 6, "slider");
     umHandle(L, menu_add_slider);
     lua_pushstring(L, luaL_optstring(L, 2, ""));
     lua_pushvalue(L, 3);
@@ -2553,54 +2587,75 @@ int um_slider(lua_State* L) {
         lua_pushliteral(L, "");
     }
     lua_call(L, 8, 1);
-    return umKeep(L, 6);
+    return umKeep(L, 5);
 }
 
 int um_separator(lua_State* L) {
     lua_settop(L, 2);
-    lua_createtable(L, 0, 2);
-    lua_pushboolean(L, 1);
-    lua_setfield(L, 3, "sep");
-    umField(L, 3, "text", 2);
     umHandle(L, menu_add_sep);
     lua_pushvalue(L, 2);
     lua_call(L, 2, 1);
+    lua_pushboolean(L, 0);
+    lua_insert(L, 3);
     return umKeep(L, 3);
 }
 
-// Пункт (на вершині) i (аргумент 2) — показати
-void umShowItem(lua_State* L) {
+// Поля пункту i (аргумент 2) з таблиці на вершині — показати; kept — вона вже в items, інакше лишити саму функцію
+void umShowItem(lua_State* L, bool kept) {
     const int it = lua_gettop(L);
     umHandle(L, menu_set);
     lua_pushvalue(L, 2);
-    umLook(L, it);
-    lua_call(L, 4, 0);
+    if (lua_getfield(L, it, "icon") == LUA_TNIL) {
+        lua_pop(L, 1);
+        lua_pushliteral(L, "");
+    }
+    lua_getfield(L, it, "value");
+    lua_getfield(L, it, "text");
+    umJoin(L, lua_gettop(L) - 1);
+    lua_remove(L, -3); // value
+    lua_call(L, 5, 0);
+    if (kept)
+        return;
+    lua_pushvalue(L, 2);
+    lua_getfield(L, it, "fn");
+    lua_insert(L, -2);
+    umKeep(L, lua_gettop(L) - 1);
 }
 
 // m:set(i, {icon=, text=, value=, fn=})
 int um_set(lua_State* L) {
     lua_settop(L, 3);
     luaL_checktype(L, 3, LUA_TTABLE);
-    umItem(L, 2);
+    bool kept = umItem(L, 2);
     lua_pushnil(L);
     while (lua_next(L, 3)) {
+        if (!kept && lua_type(L, -2) == LUA_TSTRING) { // своє поле — таблиця лишається
+            const char* k = lua_tostring(L, -2);
+            if (strcmp(k, "icon") && strcmp(k, "text") && strcmp(k, "value") && strcmp(k, "fn")) {
+                lua_getfield(L, 1, "items");
+                lua_pushvalue(L, 4);
+                lua_rawseti(L, -2, lua_tointeger(L, 2));
+                lua_pop(L, 1);
+                kept = true;
+            }
+        }
         lua_pushvalue(L, -2);
         lua_insert(L, -2);
         lua_settable(L, 4);
     }
-    umShowItem(L);
+    umShowItem(L, kept);
     return 0;
 }
 
 int um_set_value(lua_State* L) {
     lua_settop(L, 3);
-    umItem(L, 2);
+    const bool kept = umItem(L, 2);
     umField(L, 4, "value", 3);
     lua_getfield(L, 4, "slider");
     const bool slider = lua_toboolean(L, -1);
     lua_pop(L, 1);
     if (!slider) {
-        umShowItem(L);
+        umShowItem(L, kept);
         return 0;
     }
     umHandle(L, menu_set_slider);
@@ -2611,8 +2666,13 @@ int um_set_value(lua_State* L) {
 }
 
 int um_get(lua_State* L) {
-    lua_getfield(L, 1, "items");
-    lua_rawgeti(L, -1, luaL_checkinteger(L, 2));
+    lua_settop(L, 2);
+    if (!umFields(L, 2)) {
+        lua_getfield(L, 1, "items");
+        lua_pushvalue(L, 3);
+        lua_rawseti(L, -2, lua_tointeger(L, 2));
+        lua_settop(L, 3);
+    }
     return 1;
 }
 
@@ -2657,12 +2717,11 @@ int um_clear(lua_State* L) {
     return 0;
 }
 
-// self[name](self, a, b), якщо є; a, b < 0 — без них. Повертає, чи функція дала true
-bool umCall(lua_State* L, int obj, const char* name, int a = 0, int b = 0) {
-    if (lua_getfield(L, obj, name) == LUA_TNIL) {
-        lua_pop(L, 1);
+// fn(self, a, b), якщо fn (місце на стеку) є; a, b = 0 — без них. Повертає, чи функція дала true
+bool umFn(lua_State* L, int fn, int a = 0, int b = 0) {
+    if (!lua_toboolean(L, fn))
         return false;
-    }
+    lua_pushvalue(L, fn);
     lua_pushvalue(L, 1);
     if (a)
         lua_pushvalue(L, a);
@@ -2672,6 +2731,12 @@ bool umCall(lua_State* L, int obj, const char* name, int a = 0, int b = 0) {
     const bool yes = lua_isboolean(L, -1) && lua_toboolean(L, -1);
     lua_pop(L, 1);
     return yes;
+}
+
+void umCall(lua_State* L, const char* name, int a = 0, int b = 0) { // self[name], якщо є
+    lua_getfield(L, 1, name);
+    umFn(L, lua_gettop(L), a, b);
+    lua_pop(L, 1);
 }
 
 // Події меню до закриття. Стек: 1 — self, далі "подія", i, v
@@ -2699,13 +2764,13 @@ int umLoop(lua_State* L) {
             return 0;
         if (is("tick")) {
             armed = false;
-            umCall(L, 1, "on_tick");
+            umCall(L, "on_tick");
         } else if (is("show")) {
-            umCall(L, 1, "on_show");
+            umCall(L, "on_show");
         } else if (is("menu")) {
-            umCall(L, 1, "on_menu", 3);
+            umCall(L, "on_menu", 3);
         } else if (is("move_end")) {
-            umCall(L, 1, "on_move_end");
+            umCall(L, "on_move_end");
         } else {
             lua_getfield(L, 1, "items"); // 5
             const lua_Integer i = lua_tointeger(L, 3), v = lua_tointeger(L, 4);
@@ -2714,12 +2779,16 @@ int umLoop(lua_State* L) {
                 lua_rawgeti(L, 5, v);
                 lua_rawseti(L, 5, i);
                 lua_rawseti(L, 5, v);
-                umCall(L, 1, "on_move", 3, 4);
-            } else if (lua_rawgeti(L, 5, i) == LUA_TTABLE) { // 6
+                umCall(L, "on_move", 3, 4);
+            } else if (lua_rawgeti(L, 5, i) != LUA_TNIL) { // 6
                 const bool change = is("change");
-                if (change)
-                    umField(L, 6, "value", 4);
-                if (umCall(L, 6, "fn", 3, change ? 4 : 0)) {
+                if (lua_istable(L, 6)) {
+                    if (change)
+                        umField(L, 6, "value", 4);
+                    lua_getfield(L, 6, "fn");
+                    lua_replace(L, 6);
+                }
+                if (umFn(L, 6, 3, change ? 4 : 0)) {
                     umHandle(L, menu_close);
                     lua_call(L, 1, 0);
                 }

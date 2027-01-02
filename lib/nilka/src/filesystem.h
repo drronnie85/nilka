@@ -42,12 +42,13 @@ struct RomFile {
     const char* path; // від кореня /rom: "/bin/lc.lua"
     const uint8_t* data;
     size_t size; // розмір файлу
-    size_t packed; // 0 — data як є; інакше data — gzip цієї довжини (розпаковується при відкритті у PSRAM)
+    size_t packed; // 0 — data як є; інакше data + head — gzip цієї довжини (розпаковується з першим читанням за head)
     const uint8_t* code; // NILKA_LITE: байткод скрипта (tools/romfs.py); nullptr — немає
     size_t codeSize;
+    size_t head; // перші head байтів data — як є (заголовок скрипта: його читають часто), стиснено лише решту
 };
 const RomFile* romFile(const std::string& path); // "/rom/..." або "/flash/.rom/..."; nullptr — немає (і в симуляторі)
-// Розпакувати f.data (packed байт) рівно в f.size байт out; false — пошкоджено
+// Розпакувати f.data + f.head (packed байт) рівно в f.size - f.head байт out; false — пошкоджено або немає пам'яті
 using RomUnpack = bool (*)(const RomFile& f, uint8_t* out);
 void setRom(const RomFile* files, size_t count, RomUnpack unpack); // ESP; у симуляторі не потрібна
 struct Mount {

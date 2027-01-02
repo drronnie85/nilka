@@ -23,7 +23,8 @@ try:
 except NameError:  # запуск руками: python tools/romfs.py
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 no_rom = os.environ.get("NILKA_NO_ROM", "") not in ("", "0") or "NILKA_NO_ROM" in flags
-lite = "NILKA_LITE" in flags  # без PSRAM: файли лежать як є — читаються просто з flash, без копії в RAM
+lite = "NILKA_LITE" in flags  # без PSRAM: файли лежать як є — читаються просто з flash, без копії в RAM; стиснено лише тексти
+# скриптів, що мають байткод: самі тексти потрібні хіба для cat, крім заголовка — він лишається відкритим
 
 src = os.path.join(root, "rom")
 # Свій заголовок на кожен вид: IDE переіндексовує проєкт (для knob) і посеред збірки — спільний ставав би чужим
@@ -114,6 +115,16 @@ def flash_code(d):
     return bytes(out)
 
 
+def head_size(data):
+    """Заголовок скрипта (коментарі з @name...) і перший рядок коду — на ньому readManifest спиняється."""
+    n = 0
+    for line in data.splitlines(True):
+        n += len(line)
+        if line.strip() and not line.strip().startswith(b"--"):
+            break
+    return n
+
+
 def compile_all(files):
     exe = next((p for p in (os.path.join(root, "build", "sim", c, "nilka_luac" + e) for c in ("Release", "") for e in (".exe", ""))
                 if os.path.exists(p)), None)
@@ -161,8 +172,16 @@ codes = compile_all(files) if lite and files else {}
 entries = []
 total = stored = 0
 for i, (rel, data) in enumerate(files):
-    packed = gzip.compress(data, 9, mtime=0)
-    body, plen = (packed, len(packed)) if not lite and len(packed) + 64 < len(data) else (data, 0)  # дрібне — як є
+    code = codes.get(rel)
+    body, plen, head = data, 0, 0
+    if not lite or code:
+        if code:
+            head = head_size(data)
+        packed = gzip.compress(data[head:], 9, mtime=0)
+        if len(packed) + 64 < len(data) - head:  # дрібне — як є
+            body, plen = data[:head] + packed, len(packed)
+        else:
+            head = 0
     total += len(data)
     stored += len(body)
     out.append("// %s" % rel)
@@ -170,17 +189,16 @@ for i, (rel, data) in enumerate(files):
     for k in range(0, len(body), 24):
         out.append("    " + ",".join(str(b) for b in body[k:k + 24]) + ",")
     out.append("    0};")  # нуль у кінці — щоб масив не був порожнім
-    code = codes.get(rel)
     if code:
         stored += len(code)
         out.append("alignas(4) static const uint8_t ROMC_%d[] = {" % i)
         for k in range(0, len(code), 24):
             out.append("    " + ",".join(str(b) for b in code[k:k + 24]) + ",")
         out.append("};")
-    entries.append('    {"%s", ROM_%d, %d, %d, %s, %d},' % (rel, i, len(data), plen, "ROMC_%d" % i if code else "nullptr", len(code or b"")))
+    entries.append('    {"%s", ROM_%d, %d, %d, %s, %d, %d},' % (rel, i, len(data), plen, "ROMC_%d" % i if code else "nullptr", len(code or b""), head))
 out.append("")
 out.append("static const RomFile ROM_FILES[] = {")
-out += entries or ["    {nullptr, nullptr, 0, 0, nullptr, 0},  // порожній /rom (NILKA_NO_ROM)"]
+out += entries or ["    {nullptr, nullptr, 0, 0, nullptr, 0, 0},  // порожній /rom (NILKA_NO_ROM)"]
 out.append("};")
 out.append("static const size_t ROM_COUNT = %d;" % len(entries))
 text = "\n".join(out) + "\n"

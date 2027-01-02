@@ -5,7 +5,6 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sstream>
 #include <string.h>
 
 #include <memory>
@@ -529,8 +528,10 @@ void cmdUiTest(Shell& sh, const Args& a) {
                 }
                 const nilka::sys::Heap h = nilka::sys::heapInternal();
                 std::string s;
-                std::istringstream in(ui::screenText());
-                for (std::string l; std::getline(in, l);) { // "x y w h вибраний ТЕКСТ"
+                const std::string all = ui::screenText(); // без istringstream: сам він — 150 КБ прошивки (locale)
+                for (size_t at = 0, end; at < all.size(); at = end + 1) { // "x y w h вибраний ТЕКСТ"
+                    end = std::min(all.find('\n', at), all.size());
+                    const std::string l = all.substr(at, end - at);
                     size_t p = 0;
                     for (int i = 0; i < 5 && p != std::string::npos; i++)
                         p = l.find(' ', p ? p + 1 : 0);

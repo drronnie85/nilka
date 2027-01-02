@@ -44,8 +44,9 @@
   `sys::mountRom()` (src/system/romfs.cpp, після nilka::begin) -> `fs::setRom`; ESP: окремий VFS НЕ можна (CONFIG_VFS_MAX_COUNT 8,
   дев'ятий — abort у esp_vfs_lwip_sockets_register, цикл перезапусків), тож real("/rom/x") = "/flash/.rom/x" і проксі /flash
   віддає з rodata (fd 96..111); sim — папка `rom/` з кореня (hostPath). Стиснення: romfs.py пише файл gzip-ом, якщо так менше
-  (`RomFile::packed` > 0; ~482 -> ~202 КБ у прошивці), проксі при open розпаковує його цілком у PSRAM (`RomUnpack` з
-  romfs.cpp — `gz::decompress`), close звільняє. Збірка без вмісту /rom: `NILKA_NO_ROM=1` (оточення) або `-DNILKA_NO_ROM`
+  (`RomFile::packed` > 0; ~482 -> ~202 КБ у прошивці), проксі з першим читанням розпаковує його цілком у PSRAM (`RomUnpack` з
+  romfs.cpp — `gz::decompress`), close звільняє. У скриптів, що мають байткод, перші `RomFile::head` байтів (коментарі з @name... і перший рядок
+  коду — на ньому спиняється readManifest) лежать як є: меню й каталоги читають лише їх, нічого не розпаковуючи. Збірка без вмісту /rom: `NILKA_NO_ROM=1` (оточення) або `-DNILKA_NO_ROM`
   у build_flags — заголовок порожній (`ROM_COUNT` 0), rom/ копіюється в `data/.rom` (не в git), проксі тоді не перехоплює
   `/.rom` і /rom читається з LittleFS (`-t uploadfs`; правки Lua без перепрошивки). Звичайна збірка `data/.rom` прибирає.
   `rom/bin` — перша в PATH (системні Lua-команди: reset pkg service wget curl ping nslookup/host nc hostname wifi ifconfig ext

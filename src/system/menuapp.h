@@ -20,13 +20,27 @@ public:
     explicit MenuApp(std::string title, bool back = true);
 
     MenuApp& add(const char* icon, std::string text, Menu::Callback onActivate = nullptr);
-    MenuApp& separator(const std::string& text = ""); // роздільник / підпис групи (займає індекс, не вибирається)
+    // Тексти — спільні з тим, хто додає; без cb — setOnActivate
+    MenuApp& add(RcStr icon, RcStr text, std::shared_ptr<Menu::Callback> cb = nullptr);
+    void setOnActivate(Menu::ChangeCallback cb) { // пункти без свого колбека (до відкриття)
+        onActivateCb = std::move(cb);
+    }
+    MenuApp& separator(const std::string& text = "") {
+        return separator(RcStr(text));
+    }
+    MenuApp& separator(RcStr text);  // роздільник / підпис групи (займає індекс, не вибирається)
     // Повзунок (Menu::addSlider): значення змінюється прямо в меню, onChange — на кожну зміну
     MenuApp& slider(const char* icon, std::string text, const SliderSpec& spec, Menu::ChangeCallback onChange);
     void setSliderValue(int i, int value); // без onChange
     // Змінити текст пункту i (порядок add) — напр. значення налаштування після тапу
-    void setText(int i, std::string text);
-    void setIcon(int i, std::string icon);
+    void setText(int i, const std::string& text) {
+        setText(i, RcStr(text));
+    }
+    void setText(int i, RcStr text);
+    void setIcon(int i, const std::string& icon) {
+        setIcon(i, RcStr(icon));
+    }
+    void setIcon(int i, RcStr icon);
     void setTitle(std::string text);
     void remove(int i);
     void clear();
@@ -71,11 +85,10 @@ private:
     static void openApp(App* app);
 
     struct Entry {
-        std::string icon; // символ або шлях картинки (копія — можна тимчасовий рядок)
-        std::string text;
-        Menu::Callback cb;
+        RcStr icon; // символ або шлях картинки
+        RcStr text;
+        std::shared_ptr<Menu::Callback> cb; // як і тексти — спільний з меню
         bool sep = false;
-        bool slider = false;
         struct Slide {
             SliderSpec spec; // поточне значення тримаємо тут (переживає перебудову меню)
             Menu::ChangeCallback onChange;
@@ -90,6 +103,7 @@ private:
     std::vector<Entry> entries;
     std::unique_ptr<Menu> menu;
     std::function<void()> onShowCb;
+    Menu::ChangeCallback onActivateCb;
     std::function<void(int)> onMenuCb;
 };
 

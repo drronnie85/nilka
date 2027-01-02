@@ -233,7 +233,8 @@ public:
         for (const std::string& f : from) {
             if (stopped())
                 return;
-            const std::string path = trimmed(f), name = base(path);
+            // "ТЕКА/." — її вміст: ім'я лишається порожнім, а сам шлях — без крапки (FAT такого не знаходить)
+            const std::string name = base(trimmed(f)), path = shell::resolvePath("/", f);
             fs::Entry e;
             if (path != "/" && !fs::stat(path, e)) {
                 say(path + ": no such file");

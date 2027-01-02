@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "scaledview.h"
+#include "system/rcstr.h"
 
 namespace ui {
 
@@ -43,6 +44,9 @@ struct SliderSpec {
     int value = 0;
     std::string unit; // після числа ("%" — впритул, інше — через пробіл)
 };
+
+// Пунктів може бути сотні, а об'єкти LVGL (рядок з мітками — ~1,3 КБ, на круглому ще й маски) є лише в тих, що на екрані
+// або поруч: їх створює й прибирає Menu::realize / layoutRound. Решта пункту — тексти (RcStr, спільні з MenuApp) і колбек.
 
 // Вектор пунктів росте по 4, а не вдвічі: на платі без PSRAM зайва ємність — кілобайти
 template <class V>
@@ -72,6 +76,11 @@ public:
     // icon — символ LVGL (LV_SYMBOL_*) або шлях картинки ("/flash/lua/x/icon.png" — PNG/BMP/JPEG, зменшується під
     // висоту рядка, кеш); nullptr / "" — без іконки
     int add(const char* icon, const char* text, Callback onActivate = nullptr);
+    int add(RcStr icon, RcStr text, std::shared_ptr<Callback> onActivate);
+    // Пункти без свого колбека (списки: один обробник на всіх дешевший за колбек на кожен); index — власний
+    void setOnActivate(ChangeCallback cb) {
+        activateCb = std::move(cb);
+    }
     // Роздільник: займає індекс, як пункт, але не вибирається — вибір його перескакує. Без тексту — тонка риска,
     // з текстом — підпис групи між двома рисками (сірий, менший шрифт)
     int addSeparator(const char* text = nullptr);
@@ -79,8 +88,14 @@ public:
     // перенесення — як у звичайного пункту
     int addCard(const char* name, int32_t w, int32_t h, Callback onActivate);
     void setCardImage(int index, const lv_draw_buf_t* buf); // той самий буфер із новим вмістом — теж викликати
-    void setText(int index, const char* text);
-    void setIcon(int index, const char* icon); // nullptr — без іконки
+    void setText(int index, const char* text) {
+        setText(index, RcStr(text));
+    }
+    void setText(int index, RcStr text);
+    void setIcon(int index, const char* icon) { // nullptr — без іконки
+        setIcon(index, RcStr(icon));
+    }
+    void setIcon(int index, RcStr icon);
     void setCallback(int index, Callback onActivate);
     // Повзунок (див. угорі); onChange — на кожну зміну (перегляд наживо: яскравість, гучність)
     int addSlider(const char* icon, const char* text, const SliderSpec& spec, ChangeCallback onChange);
@@ -109,29 +124,31 @@ public:
     bool handle(const nilka::Event& e);
 
 private:
+    // Об'єкти LVGL пункту — лише поки він на екрані або поруч
+    struct Row {
+        lv_obj_t* obj = nullptr;
+        lv_obj_t* iconLbl = nullptr;
+        lv_obj_t* textLbl = nullptr;
+        lv_obj_t* valueLbl = nullptr; // значення праворуч
+        lv_obj_t* iconImg = nullptr;  // іконка-картинка (створюється, коли потрібна)
+        lv_obj_t* bar = nullptr;      // прямокутний: lv_slider у рядку
+        std::unique_ptr<ScaledView> view; // круглий: зменшена копія, поки пункт не в центрі
+        std::string viewKey;              // вміст, з якого знято маски копії
+        uint8_t tone = 0;                 // як пофарбований: звичайний / вибраний / переноситься (setTone)
+    };
     struct Item {
-        std::string text;
-        std::string icon;
-        Callback cb;
-        lv_obj_t* obj;
-        lv_obj_t* iconLbl;
-        lv_obj_t* textLbl; // полегшена, прямокутний: мітки є лише в пунктів біля видимої частини (realize)
-        lv_obj_t* valueLbl = nullptr; // прямокутний: значення праворуч
-        lv_obj_t* iconImg = nullptr; // іконка-картинка (створюється, коли потрібна)
-        bool sep = false; // роздільник (без міток)
-        std::shared_ptr<ScaledView> view; // круглий: зменшена копія, поки пункт не в центрі
-        std::string viewKey; // вміст, з якого знято маски копії
-        uint8_t tone = 0; // як пофарбований: звичайний / вибраний / переноситься (setTone)
-        // Повзунок
-        bool slider = false;
+        RcStr text;
+        RcStr icon;
+        std::shared_ptr<Callback> cb;
         struct Slide {
             std::string name; // текст без значення
             SliderSpec spec;
             ChangeCallback onChange;
         };
         std::shared_ptr<Slide> s; // лише у повзунка
-        lv_obj_t* bar = nullptr; // прямокутний: lv_slider у рядку
-        int32_t cardH = 0; // > 0 — картка: textLbl — назва, iconImg — картинка
+        std::unique_ptr<Row> row;
+        int16_t cardH = 0; // > 0 — картка: textLbl — назва, iconImg — картинка
+        bool sep = false;  // роздільник (без міток)
     };
 
     // Внутрішні індекси (з урахуванням пункту «назад»)
@@ -140,14 +157,24 @@ private:
     }
     void selectAt(int index, bool animate = true, int dir = 0); // dir — куди перескакувати роздільник (0 — від sel)
     void activate(int index);
-    lv_obj_t* createItem(Item& it);
-    void createItemRound(Item& it);
-    void createItemRect(Item& it);
-    void createLabels(Item& it); // мітки рядка
+    int append(Item it, bool first); // спільне для add*: first — вибрати його
+    bool firstOwn() const; // досі — лише «назад» і роздільники
+    void createRow(Item& it);
+    void dropRow(Item& it);
+    void createRowRound(Item& it);
+    void createRowRect(Item& it);
+    void createSeparator(Item& it);
     void createValue(Item& it);
-    void realize(); // полегшена: мітки видимим рядкам, у далеких — прибрати (рядок із мітками — ~1,3 КБ, порожній — ~0,2)
+    // Прямокутний: y рядків рахуємо самі (не flex) — рядок без об'єктів місця в списку не має
+    int32_t rowHeight(const Item& it) const;
+    int rowAt(int32_t y) const; // -1 — нижче останнього
+    void placeRows();
+    void scrollToSelected();
+    void realize(); // об'єкти рядкам біля видимої частини; у далеких — прибрати
+    void styleRow(int index);
     bool realizing = false;
-    void rowEvents(lv_obj_t* o); // тап по рядку списку
+    int32_t plainH = 0;    // висота звичайного рядка
+    lv_obj_t* tail = nullptr; // невидимий, під останнім рядком: межа прокрутки
     void refreshItem(Item& it);
     void updateMarquee(); // довгий текст прокручується лише на вибраному пункті // тексти, ширина міток (і точка масштабу на круглому)
     void layoutRound(); // розставити пункти каруселі за поточною позицією pos
@@ -173,7 +200,7 @@ private:
 
     static void animExec(void* var, int32_t v);
     static void onRootEvent(lv_event_t* e);
-    static void onItemClicked(lv_event_t* e);
+    static void onListClicked(lv_event_t* e);
 
     const bool round;
     std::vector<Item> items;
@@ -192,6 +219,7 @@ private:
     lv_obj_t* gauge = nullptr; // круглий: дуга-шкала повзунка (поки правка)
     int editIdx = -1; // пункт-повзунок, що зараз правиться (внутрішній індекс)
     int moveIdx = -1; // пункт, що переноситься (внутрішній індекс)
+    ChangeCallback activateCb;
     MoveCallback moveCb;
     Callback moveEndCb;
     void stepMove(int d);

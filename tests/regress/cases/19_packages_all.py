@@ -33,8 +33,14 @@ def install(t, name):
     return text
 
 
+def files(t, name):
+    """Файли в /usr з ім'ям пакета; сторінка довідки команди з таким самим ім'ям буває і в пакета man."""
+    return {str(p.relative_to(t.work)) for p in t.path("/sd/usr").rglob("*") if p.is_file() and re.search(rf"\b{re.escape(name)}\b", str(p.relative_to(t.work)))}
+
+
 def run(t, name):
     t.lua("screensaver.wake(600) ext.set_enabled(true) if not ext.status().paired then ext.pair() end")
+    before = files(t, name)
     text = install(t, name)
     m = re.search(r'\bmain\s*=\s*"([^"]+)"', text)
     if m:
@@ -60,6 +66,6 @@ def run(t, name):
         t.lua('ui.set_theme("dark")')
     out = t.sh.sudo(f"pkg purge -f {name}", 20)
     t.hasnt(t.sh.run("pkg list"), rf"(?m)^{re.escape(name)}\b", out)
-    left = [str(p.relative_to(t.work)) for p in t.path("/sd/usr").rglob("*") if p.is_file() and re.search(rf"\b{re.escape(name)}\b", str(p.relative_to(t.work)))]
+    left = sorted(files(t, name) - before)
     t.equal(left, [], "purge лишив файли")
     t.has(t.sh.run("echo ok"), "ok")

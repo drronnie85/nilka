@@ -88,6 +88,9 @@ pioarduino (`platform = .../stable/platform-espressif32.zip`, Arduino core 4.x),
   працюють на пристрої; запис і програвання в `recorder`, пакет `motion` — теж. Не перевірено рукою: «Будити рухом», напрям осей нахилу, кроки; GPS зі справжнім приймачем.
 - SSH-клієнт (scp, sftp, RSA, ключі з паролем), пакет `ha` (Home Assistant), база ІЧ-пультів `extra/irdb.zip` (31.12.2026): sim — сценарії 35 44 45;
   Knob — ssh/scp/sftp, база; Cardputer — ssh/scp, `ha` проти вигаданого сервера, підбір пульта за базою. Не перевірено: `ha` зі справжнім HA з пристрою, HTTPS на Cardputer.
+- Ощадне меню (об'єкти LVGL лише видимим рядкам) і менша прошивка (Cardputer 4,78 -> 4,20 МБ, Knob 4,38 -> 4,25) (2.01.2027): sim — усі 177 сценаріїв;
+  Knob — автотести на пристрої (70) і soak, Cardputer — soak. Знайдено: `scp -r .` на FAT; раз зі ста перезапусків interrupt watchdog під час зупинки WiFi
+  (після «ssh stopped», стеку немає, чіп однаково перезапускається) — причину не з'ясовано. Деталі — docs/dev/04-menu.md, 16-cardputer.md. Лілка — не перевірено.
 - УВАГА: НЕ перезаписувати файли через PowerShell Get-Content/Set-Content (UTF-8 без BOM читається як cp1252 —
   кракозябри). Правки — Edit або python з encoding=utf-8.
 - Симулятор: MSVC розкручує longjmp помилок Lua через кадри з C++-об'єктами (навіть у вкладеному блоці до lua_call) — псує

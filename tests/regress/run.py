@@ -428,9 +428,22 @@ def load(path):
     return m
 
 
-def execute(name, board, module, variant, index):
+# Зсуви портів: до 48500 — далі порти, які Windows роздає сама або тримає зайнятими. Звільнений іде в кінець черги
+OFFSETS = queue.Queue()
+for _i in range(78):
+    OFFSETS.put(10000 + _i * 500)
+
+
+def execute(name, board, module, variant):
     """Один сценарій у своєму симуляторі -> (ім'я, помилка | None, рядок звіту)."""
-    t = Tester(name, board, 10000 + index * 500)
+    offset = OFFSETS.get()
+    try:
+        return attempt(Tester(name, board, offset), name, module, variant)
+    finally:
+        OFFSETS.put(offset)
+
+
+def attempt(t, name, module, variant):
     at, error = time.time(), None
     try:
         t.prepare()
@@ -493,7 +506,7 @@ def main():
         shutil.rmtree(WORK)
     failed, began = [], time.time()
     with concurrent.futures.ThreadPoolExecutor(args.j) as pool:
-        jobs = [pool.submit(execute, *c, i) for i, c in enumerate(cases)]
+        jobs = [pool.submit(execute, *c) for c in cases]
         for job in concurrent.futures.as_completed(jobs):
             name, error, report = job.result()
             print(f"{'FAIL' if error else 'ok':5} {name:24} {report}" + (f"\n      {error}" if error else ""))

@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <string.h>
 #include <utime.h>
+#include <algorithm>
 #include <esp_heap_caps.h>
 #include <sdmmc_cmd.h>
 #include <sys/stat.h>
@@ -159,8 +160,7 @@ constexpr int ROM_FD_BASE = 96; // локальні fd проксі: LittleFS д
 constexpr int ROM_FDS = 16;
 struct RomFd {
     const RomFile* file = nullptr;
-    const uint8_t* data = nullptr; // file->data або розпакований буфер (own)
-    uint8_t* own = nullptr; // PSRAM, звільняється при закритті
+    uint8_t* own = nullptr; // розпаковане (без head), звільняється при закритті
     size_t pos = 0;
 };
 RomFd romFds[ROM_FDS];
@@ -232,41 +232,59 @@ int romOpen(const std::string& p, int flags) {
     const RomFile* f = romFind(p);
     if (!f)
         return romErr(romIsDir(p) ? EISDIR : ENOENT);
-    // Стиснутий — розпакувати цілком (файли /rom — десятки КБ), поза м'ютексом
-    uint8_t* own = nullptr;
-    if (f->packed) {
-        own = static_cast<uint8_t*>(os::reallocLarge(nullptr, f->size ? f->size : 1));
-        if (!own)
-            return romErr(ENOMEM);
-        if (!romUnpack || !romUnpack(*f, own)) {
-            os::reallocLarge(own, 0);
-            os::log("[rom] %s: can't unpack\n", f->path);
-            return romErr(EIO);
-        }
-    }
     Guard g;
-    for (int i = 0; i < ROM_FDS; i++)
-        if (!romFds[i].file) {
-            romFds[i] = {f, own ? own : f->data, own, 0};
-            return ROM_FD_BASE + i;
+    for (RomFd& r : romFds)
+        if (!r.file) {
+            r = {f, nullptr, 0};
+            return ROM_FD_BASE + int(&r - romFds);
         }
-    os::reallocLarge(own, 0);
     return romErr(ENFILE);
 }
 
-ssize_t romRead(int fd, void* dst, size_t n, off_t at) { // at < 0 — з поточної позиції
+// Стиснене — розпакувати цілком (файли /rom — до десятків КБ), поза м'ютексом. Той самий fd водночас читає лише один таск
+int romUnpacked(int fd, const RomFile* f) {
+    const size_t n = f->size - f->head;
+    auto* own = static_cast<uint8_t*>(os::reallocLarge(nullptr, n ? n : 1));
+    if (!own)
+        return ENOMEM;
+    if (!romUnpack || !romUnpack(*f, own)) {
+        os::reallocLarge(own, 0);
+        os::log("[rom] %s: can't unpack\n", f->path);
+        return EIO;
+    }
     Guard g;
-    RomFd* f = romFd(fd);
-    if (!f)
-        return romErr(EBADF);
-    const size_t pos = at < 0 ? f->pos : size_t(at);
-    const size_t left = pos < f->file->size ? f->file->size - pos : 0;
-    if (n > left)
-        n = left;
-    memcpy(dst, f->data + pos, n);
-    if (at < 0)
-        f->pos += n;
-    return ssize_t(n);
+    RomFd* r = romFd(fd);
+    if (r && r->file == f && !r->own)
+        r->own = own;
+    else
+        os::reallocLarge(own, 0);
+    return 0;
+}
+
+ssize_t romRead(int fd, void* dst, size_t n, off_t at) { // at < 0 — з поточної позиції
+    for (;;) {
+        const RomFile* file;
+        {
+            Guard g;
+            RomFd* f = romFd(fd);
+            if (!f)
+                return romErr(EBADF);
+            file = f->file;
+            const size_t pos = at < 0 ? f->pos : size_t(at);
+            const size_t plain = file->packed ? file->head : file->size; // скільки є без розпаковування
+            const size_t end = pos < plain ? plain : file->size;
+            n = pos < end ? std::min(n, end - pos) : 0;
+            if (!n || pos < plain || f->own) {
+                if (n)
+                    memcpy(dst, pos < plain ? file->data + pos : f->own + (pos - plain), n);
+                if (at < 0)
+                    f->pos += n;
+                return ssize_t(n);
+            }
+        }
+        if (const int e = romUnpacked(fd, file))
+            return romErr(e);
+    }
 }
 
 struct RomDirData {
